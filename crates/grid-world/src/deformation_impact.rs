@@ -57,16 +57,103 @@ fn mean(sum: [f32; 4], count: usize) -> Result<[f32; 4], Error> {
     }))
 }
 
-fn clip(node: &mut Node) {
-    for i in 0..4 {
+fn clip(position: &[f32; 4], node: &Node) -> [f32; 4] {
+    std::array::from_fn(|i| {
         let lower = node.rest[i] - node.bounds[i];
-        let value = if lower > node.position[i] {
-            lower
-        } else {
-            node.position[i]
-        };
+        let value = if lower > position[i] { lower } else { position[i] };
         let upper = node.bounds[i] + node.rest[i];
-        node.position[i] = if upper < value { upper } else { value };
+        if upper < value { upper } else { value }
+    })
+}
+
+/// The approximate reciprocal root of `squared` and that root's reciprocal.
+#[cfg(not(all(feature = "hw-sse", any(target_arch = "x86", target_arch = "x86_64"))))]
+use crate::sse_approx::rsqrt_rcp as root_seeds;
+#[cfg(all(feature = "hw-sse", any(target_arch = "x86", target_arch = "x86_64")))]
+fn root_seeds(squared: f32) -> (f32, f32) {
+    let seed = |v, reciprocal| reference_seed(v, reciprocal).expect("every x86-64 CPU has SSE");
+    let inverse = seed(squared, false);
+    (inverse, seed(inverse, true))
+}
+
+/// Whether a node has a value the step refuses: nonfinite (a motion only in
+/// the first `used` nodes) or a negative bound. Without an early end: every
+/// node is fine in every normal step.
+fn bad_nodes(nodes: &[Node], used: usize) -> bool {
+    const EXPONENT: u32 = 0x7f80_0000;
+    let mut bad = [false; 4];
+    for (i, n) in nodes.iter().enumerate() {
+        for (k, bad) in bad.iter_mut().enumerate() {
+            let wild = |v: f32| v.to_bits() & EXPONENT == EXPONENT;
+            *bad |= wild(n.position[k]) | wild(n.rest[k]) | wild(n.bounds[k]) | (n.bounds[k] < 0.);
+            *bad |= (i < used) & wild(n.motion[k]);
+        }
+        bad[0] |= !n.marker.is_finite();
+    }
+    bad.contains(&true)
+}
+
+/// The step's iterations: records push their nodes, edges pull their ends,
+/// nodes move.
+#[allow(clippy::assign_op_pattern)] // Preserve observed factor/position-first SSE operand order.
+fn iterate(input: &Input<'_>, scalars: &[f32], out: &mut Output) {
+    let count = input.dimensions.iter().product::<usize>();
+    // Positions and motions apart from the rest of the nodes: an edge reads
+    // only positions and writes only motions.
+    let mut positions: Vec<[f32; 4]> = out.nodes.iter().map(|n| n.position).collect();
+    let mut motions: Vec<[f32; 4]> = out.nodes.iter().map(|n| n.motion).collect();
+    let factors = [input.integration_step, input.integration_step, input.integration_step, 0.];
+    while out.counter > 0 {
+        out.counter -= 1;
+        for (record, scalar) in input.records.iter().zip(scalars) {
+            let p = &mut positions[record.node];
+            let delta: [f32; 4] = std::array::from_fn(|i| {
+                if i == 3 {
+                    0.
+                } else {
+                    p[i] - record.anchor[i]
+                }
+            });
+            let products: [f32; 4] = std::array::from_fn(|i| delta[i] * record.direction[i]);
+            let dot = (products[0] + products[1]) + (products[2] + products[3]);
+            let step = 1. - out.counter.min(input.iterations - 1) as f32 / input.iterations as f32;
+            let value = step * (*scalar - dot);
+            let value = if *scalar > value { value } else { *scalar };
+            if value > 0. {
+                for (p, d) in p.iter_mut().zip(record.direction) {
+                    *p = value * d + *p;
+                }
+            }
+        }
+        if input.clip_each_iteration {
+            for (p, n) in positions.iter_mut().zip(input.nodes).take(count) {
+                *p = clip(p, n);
+            }
+        }
+        // Original packs four edges and drops its trailing incomplete group.
+        for edge in input.edges.iter().take(input.edges.len() / 4 * 4) {
+            let [a, b] = edge.endpoints;
+            let (from, to) = (positions[a], positions[b]);
+            let delta: [f32; 4] = std::array::from_fn(|i| to[i] - from[i]);
+            let squared = (delta[0] * delta[0] + delta[1] * delta[1]) + delta[2] * delta[2];
+            let (inverse, distance) = root_seeds(squared);
+            let factor = (edge.length - distance) * inverse;
+            let correction = delta.map(|v| factor * v);
+            // Both endpoint values are loaded before either write, including
+            // aliased endpoints. Edge order then controls accumulated motion.
+            let (old_a, old_b) = (motions[a], motions[b]);
+            motions[a] = std::array::from_fn(|i| old_a[i] - correction[i]);
+            motions[b] = std::array::from_fn(|i| old_b[i] + correction[i]);
+        }
+        // Original unrolls four nodes, including padding outside dimensions.
+        for (p, m) in positions.iter_mut().zip(&mut motions).take(count.div_ceil(4) * 4) {
+            let change: [f32; 4] = std::array::from_fn(|i| m[i] * factors[i]);
+            *p = std::array::from_fn(|i| p[i] + change[i]);
+            *m = m.map(|v| v * input.damping);
+        }
+    }
+    for (n, (position, motion)) in out.nodes.iter_mut().zip(positions.into_iter().zip(motions)) {
+        (n.position, n.motion) = (position, motion);
     }
 }
 
@@ -101,16 +188,7 @@ pub fn calculate(input: Input<'_>) -> Result<Output, Error> {
         .into_iter()
         .chain(input.offset)
         .any(|v| !v.is_finite())
-        || input.nodes.iter().enumerate().any(|(i, n)| {
-            n.position
-                .into_iter()
-                .chain(n.rest)
-                .chain(n.bounds)
-                .chain([n.marker])
-                .any(|v| !v.is_finite())
-                || (i < used && n.motion.iter().any(|v| !v.is_finite()))
-                || n.bounds.iter().any(|v| *v < 0.)
-        })
+        || bad_nodes(input.nodes, used)
         || input
             .edges
             .iter()
@@ -168,61 +246,7 @@ pub fn calculate(input: Input<'_>) -> Result<Output, Error> {
     if !scalars.iter().any(|v| *v > f32::from_bits(0x3a83126f)) {
         return Ok(out);
     }
-    while out.counter > 0 {
-        out.counter -= 1;
-        for (record, scalar) in input.records.iter().zip(&scalars) {
-            let n = &mut out.nodes[record.node];
-            let delta: [f32; 4] = std::array::from_fn(|i| {
-                if i == 3 {
-                    0.
-                } else {
-                    n.position[i] - record.anchor[i]
-                }
-            });
-            let products: [f32; 4] = std::array::from_fn(|i| delta[i] * record.direction[i]);
-            let dot = (products[0] + products[1]) + (products[2] + products[3]);
-            let step = 1. - out.counter.min(input.iterations - 1) as f32 / input.iterations as f32;
-            let value = step * (*scalar - dot);
-            let value = if *scalar > value { value } else { *scalar };
-            if value > 0. {
-                for (p, d) in n.position.iter_mut().zip(record.direction) {
-                    *p = value * d + *p;
-                }
-            }
-        }
-        if input.clip_each_iteration {
-            for n in out.nodes.iter_mut().take(count) {
-                clip(n);
-            }
-        }
-        // Original packs four edges and drops its trailing incomplete group.
-        for edge in input.edges.iter().take(input.edges.len() / 4 * 4) {
-            let [a, b] = edge.endpoints;
-            let delta: [f32; 4] =
-                std::array::from_fn(|i| out.nodes[b].position[i] - out.nodes[a].position[i]);
-            let squared = (delta[0] * delta[0] + delta[1] * delta[1]) + delta[2] * delta[2];
-            let inverse = reference_seed(squared, false)?;
-            let distance = reference_seed(inverse, true)?;
-            let factor = (edge.length - distance) * inverse;
-            let correction = delta.map(|v| factor * v);
-            // Both endpoint values are loaded before either write, including
-            // aliased endpoints. Edge order then controls accumulated motion.
-            let old_b = out.nodes[b].motion;
-            for (i, c) in correction.into_iter().enumerate() {
-                out.nodes[a].motion[i] -= c;
-                out.nodes[b].motion[i] = old_b[i] + c;
-            }
-        }
-        // Original unrolls four nodes, including padding outside dimensions.
-        for n in out.nodes.iter_mut().take(count.div_ceil(4) * 4) {
-            for i in 0..4 {
-                let step = if i == 3 { 0. } else { input.integration_step };
-                let change = n.motion[i] * step;
-                n.position[i] += change;
-                n.motion[i] *= input.damping;
-            }
-        }
-    }
+    iterate(&input, &scalars, &mut out);
     sum = [0.; 4];
     for (n, previous) in out
         .nodes
@@ -339,6 +363,126 @@ mod tests {
             assert!(out.nodes.iter().all(|n| n.position.map(f32::to_bits)
                 == node.position.map(f32::to_bits)
                 && n.motion.map(f32::to_bits) == node.motion.map(f32::to_bits)));
+        }
+    }
+
+    /// The iterations with one record per node and one edge at a time, as
+    /// the original's order reads.
+    #[allow(clippy::assign_op_pattern)]
+    fn iterate_plainly(input: &Input<'_>, scalars: &[f32], out: &mut Output) {
+        let count = input.dimensions.iter().product::<usize>();
+        while out.counter > 0 {
+            out.counter -= 1;
+            for (record, scalar) in input.records.iter().zip(scalars) {
+                let n = &mut out.nodes[record.node];
+                let delta: [f32; 4] = std::array::from_fn(|i| {
+                    if i == 3 {
+                        0.
+                    } else {
+                        n.position[i] - record.anchor[i]
+                    }
+                });
+                let products: [f32; 4] = std::array::from_fn(|i| delta[i] * record.direction[i]);
+                let dot = (products[0] + products[1]) + (products[2] + products[3]);
+                let step = 1. - out.counter.min(input.iterations - 1) as f32 / input.iterations as f32;
+                let value = step * (*scalar - dot);
+                let value = if *scalar > value { value } else { *scalar };
+                if value > 0. {
+                    for (p, d) in n.position.iter_mut().zip(record.direction) {
+                        *p = value * d + *p;
+                    }
+                }
+            }
+            if input.clip_each_iteration {
+                for n in out.nodes.iter_mut().take(count) {
+                    n.position = clip(&n.position, n);
+                }
+            }
+            // Original packs four edges and drops its trailing incomplete group.
+            for edge in input.edges.iter().take(input.edges.len() / 4 * 4) {
+                let [a, b] = edge.endpoints;
+                let delta: [f32; 4] =
+                    std::array::from_fn(|i| out.nodes[b].position[i] - out.nodes[a].position[i]);
+                let squared = (delta[0] * delta[0] + delta[1] * delta[1]) + delta[2] * delta[2];
+                let inverse = reference_seed(squared, false).unwrap();
+                let distance = reference_seed(inverse, true).unwrap();
+                let factor = (edge.length - distance) * inverse;
+                let correction = delta.map(|v| factor * v);
+                // Both endpoint values are loaded before either write, including
+                // aliased endpoints. Edge order then controls accumulated motion.
+                let old_b = out.nodes[b].motion;
+                for (i, c) in correction.into_iter().enumerate() {
+                    out.nodes[a].motion[i] -= c;
+                    out.nodes[b].motion[i] = old_b[i] + c;
+                }
+            }
+            // Original unrolls four nodes, including padding outside dimensions.
+            for n in out.nodes.iter_mut().take(count.div_ceil(4) * 4) {
+                for i in 0..4 {
+                    let step = if i == 3 { 0. } else { input.integration_step };
+                    let change = n.motion[i] * step;
+                    n.position[i] += change;
+                    n.motion[i] *= input.damping;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn iterations_have_the_bits_of_the_plain_order() {
+        let mut seed = 9u32;
+        let mut next = move |n: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) % n
+        };
+        for round in 0..40u32 {
+            let dimensions = [[6, 5, 13], [3, 3, 3], [2, 2, 2], [5, 4, 12]][round as usize % 4];
+            let count: usize = dimensions.iter().product();
+            let mut wobble = || next(2001) as f32 * 1e-4 - 0.1;
+            let nodes: Vec<Node> = (0..400)
+                .map(|i| {
+                    let at = [i % dimensions[0], i / dimensions[0] % dimensions[1], i / dimensions[0] / dimensions[1]];
+                    // Spare nodes lie on one point, as in the original's pool.
+                    let rest = if i < count { [at[0] as f32 * 0.4, at[1] as f32 * 0.4, at[2] as f32 * 0.4, 1.] } else { [0., 0., 0., 1.] };
+                    let mut move_by = |by: f32| if i < count { wobble() * by } else { 0. };
+                    Node {
+                        position: [rest[0] + move_by(1.), rest[1] + move_by(1.), rest[2] + move_by(1.), 1.],
+                        rest,
+                        bounds: [0.08, 0.08, 0.08, 1.],
+                        motion: [move_by(3.), move_by(3.), move_by(3.), 0.],
+                        marker: 1.,
+                    }
+                })
+                .collect();
+            let edges: Vec<_> = (0..next(1150) + 8)
+                .map(|i| deformation_settle::Edge {
+                    // Some ends coincide; the list ends on the spare node.
+                    endpoints: if i % 97 == 5 { [399, 399] } else { [next(count as u32) as usize, next(count as u32) as usize] },
+                    length: 0.4,
+                })
+                .collect();
+            let records: Vec<_> = (0..next(60))
+                .map(|_| Record {
+                    direction: [0.6, 0., 0.8, 0.],
+                    anchor: [next(100) as f32 * 0.01, 0.2, next(100) as f32 * 0.02, 1.],
+                    node: next(count as u32) as usize,
+                    scalar: next(100) as f32 * 0.01,
+                })
+                .collect();
+            let mut step = input(&nodes, &records);
+            (step.dimensions, step.edges, step.clip_each_iteration) = (dimensions, &edges, round % 3 != 0);
+            let scalars: Vec<f32> = records.iter().map(|r| r.scalar).collect();
+            let start = || Output { nodes: nodes.clone(), lengths: vec![], offset: [0.; 4], counter: 10, dirty: false };
+            let (mut ours, mut plain) = (start(), start());
+            iterate(&step, &scalars, &mut ours);
+            iterate_plainly(&step, &scalars, &mut plain);
+            // The spare node's motion is NaN; its payload means nothing.
+            let bits = |v: f32| if v.is_nan() { u32::MAX } else { v.to_bits() };
+            for (i, (a, b)) in ours.nodes.iter().zip(&plain.nodes).enumerate() {
+                assert_eq!(a.position.map(bits), b.position.map(bits), "round {round} node {i}");
+                assert_eq!(a.motion.map(bits), b.motion.map(bits), "round {round} node {i}");
+            }
+            assert_eq!((ours.counter, plain.counter), (0, 0));
         }
     }
 

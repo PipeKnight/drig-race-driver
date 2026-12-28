@@ -590,9 +590,9 @@ pub(crate) fn on_compute_pool<T: Sync, R: Send + 'static>(inputs: &[T], project:
 
 /// Writes a dented part's projection, for the player's car and the
 /// opponents alike. A batched part (`hidden`) is drawn by its batch: its own
-/// mesh stays in the main world until it leaves (car_batch::Demoted), and the
-/// write, recorded there without a change event, makes the batch stream the
-/// moved vertices (`GRID_DENT_QUIET=0`: with the event, as before backlog row
+/// buffer on the GPU keeps the old vertices until it leaves
+/// (car_batch::Demoted), and the write, recorded there without a change
+/// event, makes the batch stream the moved vertices (`GRID_DENT_QUIET=0`: with the event, as before backlog row
 /// 458). The caller keeps the part's `Aabb` current. Any other part
 /// streams its moved vertices over its own GPU buffer (mesh_stream::replace)
 /// instead of being prepared and uploaded whole. `fast` false (comparisons)
@@ -610,10 +610,12 @@ pub(crate) fn write_dent(
     fast: bool,
 ) {
     if fast && hidden && let Some(demoted) = demoted {
-        mesh.asset_usage = RenderAssetUsages::MAIN_WORLD;
+        if !keep_render_copies() {
+            mesh.asset_usage = RenderAssetUsages::MAIN_WORLD;
+        }
         demoted.0.insert(entity, handle.id());
         if quiet_dents() {
-            // Nothing renders this asset (main world only): the event's only
+            // Nothing draws this mesh now: the event's only
             // reader would be the batch, which reads Demoted instead.
             demoted.1.insert(handle.id());
             if let Some(stream) = stream {
@@ -657,7 +659,7 @@ pub(crate) fn write_dent_vertices(
     stream: Option<&mesh_stream::MeshStream>,
     bounds: Aabb,
 ) {
-    let demote = hidden && demoted.is_some();
+    let demote = hidden && demoted.is_some() && !keep_render_copies();
     let usage = if demote { RenderAssetUsages::MAIN_WORLD } else { source.asset_usage };
     if !meshes.get(handle).is_some_and(|drawn| drawn.asset_usage == usage) {
         let mesh = body_damage::Change::Vertices(positions, normals).into_mesh(source, moved);
@@ -684,6 +686,15 @@ pub(crate) fn write_dent_vertices(
     } else if let Some(mut target) = meshes.get_mut(handle) {
         edit(&mut target);
     }
+}
+
+/// Whether a batched part's mesh keeps its render copy while its dents reach
+/// only the batch: when the part leaves, its vertices are streamed over that
+/// copy. `GRID_DENT_KEEP=0` drops the copy at the first dent, and the part
+/// that leaves is prepared and uploaded whole (rows 605 and 611).
+pub(crate) fn keep_render_copies() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| quiet_dents() && crate::dev::var("GRID_DENT_KEEP").map_or(true, |v| v != "0"))
 }
 
 /// Whether a batched part's dent is written without its change event
@@ -898,7 +909,7 @@ mod dent_tests {
         assert_eq!(demoted.0.get(&entity), Some(&handle.id()));
         assert!(demoted.1.contains(&handle.id()));
         let written = meshes.get(&handle).unwrap();
-        assert_eq!(written.asset_usage, RenderAssetUsages::MAIN_WORLD);
+        assert_eq!(written.asset_usage, part(0.).asset_usage);
         assert_eq!(
             written.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().get_bytes(),
             part(0.5).attribute(Mesh::ATTRIBUTE_POSITION).unwrap().get_bytes()

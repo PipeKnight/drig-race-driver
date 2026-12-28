@@ -60,6 +60,40 @@ pub fn rsqrt(value: f32) -> f32 {
     })
 }
 
+/// `(rsqrt(value), rcp(rsqrt(value)))` with one table step: the reciprocal
+/// reads only the top mantissa bits of the root's table entry, so its entry
+/// belongs to the root's; the input's exponent then moves both results.
+#[inline]
+pub(crate) fn rsqrt_rcp(value: f32) -> (f32, f32) {
+    let x = value.to_bits();
+    if x.wrapping_sub(0x0080_0000) >= 0x7f00_0000 {
+        // Zero, denormal, negative, infinite or NaN.
+        let inverse = rsqrt(value);
+        return (inverse, rcp(inverse));
+    }
+    // The table's parity bit is the inverted lowest exponent bit; the shift
+    // is half the exponent's distance from 127 or 128.
+    let index = (((x >> 13) & 0x7ff) ^ 0x400) as usize;
+    let shift = (((x + 0x0080_0000) >> 1) & 0x7f80_0000).wrapping_sub(64 << 23);
+    (
+        f32::from_bits(RSQRT_BASE[index].wrapping_sub(shift)),
+        f32::from_bits(RSQRT_RCP[index].wrapping_add(shift)),
+    )
+}
+
+/// `rcp` of each entry of `RSQRT_BASE`.
+static RSQRT_RCP: [u32; 2048] = {
+    let mut out = [0; 2048];
+    let mut i = 0;
+    while i < 2048 {
+        let root = RSQRT_BASE[i];
+        let base = RCP_BASE[((root & 0x7f_ffff) >> 12) as usize];
+        out[i] = ((((base >> 23) & 0xff) + 127 - (root >> 23)) << 23) | (base & 0x7f_ffff);
+        i += 1;
+    }
+    out
+};
+
 #[rustfmt::skip]
 pub(crate) const RCP_BASE: [u32; 2048] = [
     0x3f7ff000, 0x3f7fd000, 0x3f7fb000, 0x3f7f9000, 0x3f7f7000, 0x3f7f5000, 0x3f7f3000, 0x3f7f1000,
@@ -604,6 +638,16 @@ mod tests {
             0x7fc0_0001,
         ]);
         inputs
+    }
+
+    #[test]
+    fn root_and_its_reciprocal_in_one_step_have_the_same_bits() {
+        for bits in inputs() {
+            let value = f32::from_bits(bits);
+            let (inverse, length) = super::rsqrt_rcp(value);
+            assert_eq!(inverse.to_bits(), super::rsqrt(value).to_bits(), "{bits:#x}");
+            assert_eq!(length.to_bits(), super::rcp(super::rsqrt(value)).to_bits(), "{bits:#x}");
+        }
     }
 
     /// FNV-1a-64 of the emulated outputs over `inputs()`, recorded on the validation CPU (Intel

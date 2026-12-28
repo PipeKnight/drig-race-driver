@@ -293,8 +293,8 @@ pub(crate) fn drive_present(
         // changes. The parts are projected on the compute pool (the same
         // bits as one by one), and a projection equal to the mesh a part
         // has is not written: that would re-upload the mesh and rebuild its
-        // car batch for nothing. A batched part's mesh is written for the
-        // main world only (car_batch::Demoted).
+        // car batch for nothing. A batched part's own buffer is written when
+        // the part leaves its batch (car_batch::Demoted).
         let opponent_keys = &mut presentation.1;
         opponent_keys.resize(opponents.multi.cars.len(), None);
         let mut dirty = Vec::new();

@@ -45,14 +45,17 @@ pub(crate) fn validate(input: &Input<'_>) -> Result<(), Error> {
         || input.spacing <= 0.
         || !input.threshold.is_finite()
         || !input.gain.is_finite()
-        || input.nodes.iter().any(|n| {
-            n.position
-                .into_iter()
-                .chain(n.rest)
-                .chain(n.bounds)
-                .any(|v| !v.is_finite())
-                || n.bounds.iter().any(|v| *v < 0.)
-        })
+        || {
+            // Without an early end: every node is fine in every normal step.
+            let mut bad = [false; 4];
+            for n in input.nodes {
+                for (k, bad) in bad.iter_mut().enumerate() {
+                    let wild = |v: f32| v.to_bits() & 0x7f80_0000 == 0x7f80_0000;
+                    *bad |= wild(n.position[k]) | wild(n.rest[k]) | wild(n.bounds[k]) | (n.bounds[k] < 0.);
+                }
+            }
+            bad.contains(&true)
+        }
         || input
             .edges
             .iter()

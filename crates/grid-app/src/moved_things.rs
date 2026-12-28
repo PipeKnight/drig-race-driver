@@ -5,9 +5,17 @@
 //! ticks, which lie side by side in the tables, and then visits only the
 //! objects that moved. Bevy's `propagate_parent_transforms` follows as before.
 //!
+//! In the same way the objects whose mesh was modified: Bevy looks every
+//! object's mesh up in a hash set in each frame in which any mesh changed,
+//! which a pile-up does with its dents. Here a small bit table answers for
+//! nearly all of them (row 611).
+//!
 //! `GRID_MOVED_THINGS=0` keeps Bevy's systems (comparisons).
 use crate::columns::{any_added, any_changed, mark_added, mark_changed};
+use bevy::asset::AssetEventSystems;
 use bevy::ecs::schedule::ScheduleCleanupPolicy;
+use bevy::mesh::mark_3d_meshes_as_changed_if_their_assets_changed as mark_meshes;
+use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use bevy::transform::components::TransformTreeChanged;
 use bevy::transform::systems::{
@@ -24,13 +32,66 @@ pub(crate) fn install(app: &mut App) {
         let removed = [
             app.remove_systems_in_set(PostUpdate, mark_dirty_trees, ScheduleCleanupPolicy::RemoveSystemsOnly),
             app.remove_systems_in_set(PostUpdate, sync_simple_transforms, ScheduleCleanupPolicy::RemoveSystemsOnly),
+            app.remove_systems_in_set(PostUpdate, mark_meshes, ScheduleCleanupPolicy::RemoveSystemsOnly),
         ];
-        if !matches!(removed, [Ok(1), Ok(1)]) {
+        if !matches!(removed, [Ok(1), Ok(1), Ok(1)]) {
             println!("moved_things replaced={removed:?}");
         }
         // In here, or a removal that waits would leave a frame with both.
         app.add_systems(PostUpdate, follow.in_set(TransformSystems::Propagate).before(propagate_parent_transforms));
+        // The removed system's name still orders what followed it.
+        app.add_systems(PostUpdate, mark_modified.after(AssetEventSystems).before(mark_meshes));
     });
+}
+
+/// The meshes modified in a frame: the set, and one bit for each value of
+/// their numbers' low bits, which sorts out nearly every other mesh.
+#[derive(Default)]
+struct Modified {
+    ids: HashSet<AssetId<Mesh>>,
+    bits: Vec<u64>,
+}
+
+impl Modified {
+    /// Bits of the table; a scene has some thousands of meshes.
+    const BITS: usize = 1 << 14;
+
+    fn place(id: AssetId<Mesh>) -> Option<usize> {
+        match id {
+            AssetId::Index { index, .. } => Some(index.to_bits() as u32 as usize % Self::BITS),
+            AssetId::Uuid { .. } => None,
+        }
+    }
+
+    fn collect(&mut self, ids: impl Iterator<Item = AssetId<Mesh>>) {
+        self.ids.clear();
+        self.ids.extend(ids);
+        self.bits.clear();
+        self.bits.resize(Self::BITS / 64, 0);
+        for at in self.ids.iter().filter_map(|&id| Self::place(id)) {
+            self.bits[at / 64] |= 1 << (at % 64);
+        }
+    }
+
+    fn contains(&self, id: AssetId<Mesh>) -> bool {
+        Self::place(id).is_none_or(|at| self.bits[at / 64] >> (at % 64) & 1 != 0) && self.ids.contains(&id)
+    }
+}
+
+/// `mark_3d_meshes_as_changed_if_their_assets_changed` with [`Modified`].
+fn mark_modified(mut meshes: Query<&mut Mesh3d>, mut events: MessageReader<AssetEvent<Mesh>>, mut modified: Local<Modified>) {
+    modified.collect(events.read().filter_map(|event| match event {
+        AssetEvent::Modified { id } => Some(*id),
+        _ => None,
+    }));
+    if modified.ids.is_empty() {
+        return;
+    }
+    for mut mesh in &mut meshes {
+        if modified.contains(mesh.0.id()) {
+            mesh.set_changed();
+        }
+    }
 }
 
 type Places<'w, 's> = Query<
@@ -175,11 +236,55 @@ mod tests {
 
     fn app(columns: bool) -> App {
         let mut app = App::new();
-        app.add_plugins((TaskPoolPlugin::default(), TransformPlugin)).init_resource::<Seen>().add_systems(Last, look);
+        app.add_plugins((TaskPoolPlugin::default(), TransformPlugin, AssetPlugin::default(), bevy::mesh::MeshPlugin)).init_resource::<Seen>().add_systems(Last, look);
         if columns {
             install(&mut app);
         }
         app
+    }
+
+    #[derive(Resource, Default)]
+    struct Marked(Vec<usize>);
+
+    /// Runs behind the marking by the name of Bevy's system, as the material
+    /// checks do.
+    fn note(things: Query<(&Number, Ref<Mesh3d>)>, mut marked: ResMut<Marked>) {
+        marked.0 = things.iter().filter(|(_, mesh)| mesh.is_changed()).map(|(n, _)| n.0).collect();
+        marked.0.sort_unstable();
+    }
+
+    /// 100 frames in which some of 20,000 meshes, more than the table has
+    /// bits, are modified: the same objects are marked, in the same frame.
+    #[test]
+    fn modified_meshes_mark_their_objects_as_with_bevys_system() {
+        let mut found = [Vec::new(), Vec::new()];
+        for (columns, found) in [true, false].into_iter().zip(&mut found) {
+            let mut app = app(columns);
+            app.init_resource::<Marked>().add_systems(PostUpdate, note.after(mark_meshes));
+            let mesh = || Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, Default::default());
+            let handles: Vec<_> = {
+                let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+                (0..20_000).map(|_| meshes.add(mesh())).collect()
+            };
+            for n in 0..3000 {
+                app.world_mut().spawn((Number(n), Mesh3d(handles[n * 7 % handles.len()].clone())));
+            }
+            app.world_mut().spawn((Number(9999), Mesh3d(Handle::default())));
+            app.update();
+            for frame in 0..100usize {
+                let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+                for i in 0..frame % 5 {
+                    meshes.get_mut(&handles[(frame * 131 + i * 4099) % handles.len()]).unwrap().into_inner();
+                }
+                if frame % 9 == 0 {
+                    meshes.insert(&Handle::default(), mesh()).unwrap();
+                }
+                app.update();
+                found.push(app.world().resource::<Marked>().0.clone());
+            }
+        }
+        assert_eq!(found[0], found[1]);
+        assert!(found[0].iter().filter(|m| !m.is_empty()).count() > 20 && found[0].iter().any(|m| m.is_empty()));
     }
 
     /// 200 frames in which random things move, get a parent, lose it, come

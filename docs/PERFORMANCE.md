@@ -6404,6 +6404,9 @@ Le Mans and Milan 5000 ticks, Haruna 3000, same settings as above (`local/mainsy
   batch patch path are unchanged: nothing is merged or dropped. A shown part (not batched) and
   `restore` still send the event, which they need for extraction. `GRID_DENT_QUIET=0` restores
   the event.
+  Since [F2021](../log/F2021.md)
+  (rows 605 and 611) a dented batched part keeps its render copy, and `restore` streams the vertices
+  over it without an event. `GRID_DENT_KEEP=0` drops the copy and uploads the whole mesh as before.
 - **Row 457, materials written every frame [O], no change.** Every material write met in a race
   is either guarded by a value change (`foundation_backing` and `mapped_ornament`
   `apply_timeline`, `track_surface`, `start_lights`, `sky`, `object_materials` night emissive,

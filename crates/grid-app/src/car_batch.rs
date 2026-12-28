@@ -93,11 +93,12 @@ pub fn install(app: &mut App) {
     }
 }
 
-/// Part meshes written for the main world only: a batched part is drawn by
-/// its batch, so a dent need not clone and upload its own mesh too.
-/// `drive_present` records each; [`restore`] gives the part its render copy
-/// back in the frame it leaves the hidden layer (a loose panel, a level
-/// shown on its own), before extraction. The second field holds the part
+/// Part meshes whose render copy is out of date: a batched part is drawn by
+/// its batch, so a dent need not write its own buffer too. `drive_present`
+/// records each; [`restore`] writes the part's vertices over that copy in the
+/// frame it leaves the hidden layer (a loose panel, a level shown on its
+/// own), before extraction. A mesh without a render copy
+/// (`GRID_DENT_KEEP=0`) gets one there. The second field holds the part
 /// meshes dented since [`refresh`] last ran: such a write sends no change
 /// event (which would make Bevy revisit every mesh entity and re-check every
 /// material's entities that frame, backlog row 458), so the batch learns of
@@ -113,11 +114,23 @@ pub fn hidden(layers: Option<&RenderLayers>) -> bool {
     layers == Some(&RenderLayers::layer(HIDDEN_LAYER))
 }
 
-fn restore(mut demoted: ResMut<Demoted>, parts: Query<Option<&RenderLayers>>, mut meshes: ResMut<Assets<Mesh>>) {
-    demoted.0.retain(|&entity, &mut mesh| match parts.get(entity) {
+fn restore(
+    mut demoted: ResMut<Demoted>,
+    parts: Query<Option<&RenderLayers>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    stream: Option<Res<crate::mesh_stream::MeshStream>>,
+) {
+    demoted.0.retain(|&entity, &mut id| match parts.get(entity) {
         Ok(layers) if hidden(layers) => true,
         Ok(_) => {
-            if let Some(mut mesh) = meshes.get_mut(mesh) {
+            let kept = meshes.get(id).filter(|mesh| crate::frame_split::uploaded(mesh));
+            if let Some((stream, mesh)) = stream.as_ref().zip(kept) {
+                // The copy it kept has the mesh's layout and size; only its
+                // vertices are old.
+                stream.write_at(id, 0, crate::mesh_stream::VertexLayout::of(mesh).stride, |bytes| {
+                    crate::mesh_stream::pack_vertices(mesh, 0..mesh.count_vertices(), bytes);
+                });
+            } else if let Some(mut mesh) = meshes.get_mut(id) {
                 mesh.asset_usage |= bevy::asset::RenderAssetUsages::RENDER_WORLD;
             }
             false
@@ -2067,5 +2080,38 @@ mod tests {
         app.update();
         assert!(usage(&app).contains(RenderAssetUsages::RENDER_WORLD));
         assert!(app.world().resource::<Demoted>().0.is_empty());
+    }
+
+    /// A mesh that kept its render copy gets its vertices written over it
+    /// when its part leaves the batch, without a change event.
+    #[test]
+    fn a_kept_render_copy_gets_the_dented_vertices_when_its_part_shows() {
+        #[derive(Resource, Default)]
+        struct Changed(usize);
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_resource::<Demoted>()
+            .init_resource::<Changed>()
+            .init_resource::<crate::mesh_stream::MeshStream>()
+            .add_systems(PostUpdate, restore)
+            .add_systems(Last, |mut events: MessageReader<AssetEvent<Mesh>>, mut changed: ResMut<Changed>| {
+                changed.0 += events.read().filter(|e| matches!(e, AssetEvent::Modified { .. })).count();
+            });
+        let dented = Mesh::new(PrimitiveTopology::TriangleList, Default::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0f32, 0., 0.], [1., 0.25, 0.], [0., 1., 0.]])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0f32, 0., 1.]; 3]);
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(dented.clone());
+        let part = app.world_mut().spawn(RenderLayers::layer(HIDDEN_LAYER)).id();
+        app.world_mut().resource_mut::<Demoted>().0.insert(part, mesh.id());
+        app.update();
+        let written = |app: &App| app.world().resource::<crate::mesh_stream::MeshStream>().queued(mesh.id());
+        assert_eq!(written(&app), None);
+        app.world_mut().entity_mut(part).remove::<RenderLayers>();
+        app.update();
+        app.update();
+        assert_eq!(written(&app).as_deref(), Some(dented.create_packed_vertex_buffer_data().as_slice()));
+        assert!(app.world().resource::<Demoted>().0.is_empty());
+        assert_eq!(app.world().resource::<Changed>().0, 0);
     }
 }

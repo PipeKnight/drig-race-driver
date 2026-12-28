@@ -12,6 +12,8 @@ pub struct Field {
     current: Vec<[f32; 4]>,
     rest: Vec<[f32; 4]>,
     active: bool,
+    /// [`Self::layout`], once it was asked for: every part of a car does.
+    layout: std::sync::OnceLock<Vec<u32>>,
 }
 /// Points located in one car's deformation layout ([`Field::probes`]).
 pub struct Probes {
@@ -71,6 +73,7 @@ impl Field {
                 .map(|i| std::array::from_fn(|a| f(0x4890 + i * 80 + a * 4)))
                 .collect(),
             active: owner[0xc7ac / 4] >> 8 & 255 != 0,
+            layout: Default::default(),
         };
         out.grid(false).prepare()?;
         out.grid(true).prepare()?;
@@ -124,6 +127,7 @@ impl Field {
             current: current.to_vec(),
             rest: self.rest.clone(),
             active,
+            layout: self.layout.clone(),
         };
         out.grid(false).prepare()?;
         Ok(out)
@@ -174,14 +178,16 @@ impl Field {
     }
     /// The words that set where points sample and what the rest lattice
     /// gives there: the layout and the rest nodes, fixed per car.
-    fn layout(&self) -> Vec<u32> {
-        self.dimensions
-            .into_iter()
-            .map(|d| d as u32)
-            .chain([self.spacing.to_bits()])
-            .chain(self.minimum.map(f32::to_bits))
-            .chain(self.rest.iter().flatten().map(|v| v.to_bits()))
-            .collect()
+    fn layout(&self) -> &[u32] {
+        self.layout.get_or_init(|| {
+            self.dimensions
+                .into_iter()
+                .map(|d| d as u32)
+                .chain([self.spacing.to_bits()])
+                .chain(self.minimum.map(f32::to_bits))
+                .chain(self.rest.iter().flatten().map(|v| v.to_bits()))
+                .collect()
+        })
     }
     /// The part of [`Self::displacements`] of `points` that the layout and
     /// the rest lattice set (where each point samples and its rest sample),
@@ -200,7 +206,7 @@ impl Field {
                 Ok((at, rest.sample_at(&at)?))
             })
             .collect::<Result<_, Error>>()?;
-        Ok(Probes { layout: self.layout(), located })
+        Ok(Probes { layout: self.layout().to_vec(), located })
     }
     /// Whether `probes` were made for this field's layout and rest lattice.
     pub fn fits(&self, probes: &Probes) -> bool {
@@ -215,21 +221,17 @@ impl Field {
         if !self.active {
             return Ok(vec![[0.; 3]; probes.located.len()]);
         }
+        // Every way to make a field prepares its lattice.
         let current_grid = self.grid(false);
-        let current = current_grid.prepare()?;
-        probes
-            .located
-            .iter()
-            .map(|(at, b)| {
-                let a = current.sample_at(at)?;
-                let delta = std::array::from_fn(|i| a[i] - b[i]);
-                if delta.iter().any(|v| !v.is_finite()) {
-                    Err(Error("nonfinite visual deformation displacement"))
-                } else {
-                    Ok(delta)
-                }
-            })
-            .collect()
+        let current = current_grid.prepared();
+        let mut out = vec![[0.; 3]; probes.located.len()];
+        let mut finite = true;
+        for (delta, (at, b)) in out.iter_mut().zip(&probes.located) {
+            let a = current.sample_at(at)?;
+            *delta = std::array::from_fn(|i| a[i] - b[i]);
+            finite &= delta.iter().fold(true, |ok, v| ok & v.is_finite());
+        }
+        if finite { Ok(out) } else { Err(Error("nonfinite visual deformation displacement")) }
     }
     /// Delta relative to the pristine source lattice avoids baseline rounding
     /// shifts and cumulative mesh drift. XYZ are the chosen visual policy.

@@ -1,7 +1,7 @@
 //! Independent CPU body-dent presentation; the original renderer is not emulated.
 use bevy::{
     camera::primitives::Aabb,
-    mesh::{Indices, PrimitiveTopology, VertexAttributeValues, triangle_normal},
+    mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
     prelude::*,
 };
 use grid_tools::body_deformation::{Field, Probes};
@@ -199,11 +199,98 @@ fn holds_rest(drawn: &Mesh, source: &Mesh, original: &[[f32; 3]], moved: bool) -
         && drawn.indices() == source.indices()
 }
 
+/// Triangles calculated side by side.
+const LANES: usize = 8;
+
+/// `acos` as `Vec3::angle_between` takes it (glam's `acos_approx`), without
+/// branches.
+#[allow(clippy::approx_constant, clippy::excessive_precision)]
+#[inline(always)]
+fn acos(v: f32) -> f32 {
+    let x = v.abs();
+    let rest = 1.0 - x;
+    let root = (if rest < 0.0 { 0.0 } else { rest }).sqrt();
+    let near = ((((((-0.001_262_491_1 * x + 0.006_670_09) * x - 0.017_088_126) * x + 0.030_891_88) * x - 0.050_174_303) * x
+        + 0.088_978_99)
+        * x
+        - 0.214_598_8)
+        * x
+        + 1.570_796_3;
+    let near = near * root;
+    if v >= 0.0 { near } else { std::f32::consts::PI - near }
+}
+
+/// `v` as `normalize_or_zero` gives it, without branches.
+#[inline(always)]
+fn unit(v: [f32; 3]) -> [f32; 3] {
+    let scale = 1.0 / ((v[0] * v[0] + v[1] * v[1]) + v[2] * v[2]).sqrt();
+    let usable = (scale > 0.0) & (scale < f32::INFINITY);
+    [
+        if usable { v[0] * scale } else { 0.0 },
+        if usable { v[1] * scale } else { 0.0 },
+        if usable { v[2] * scale } else { 0.0 },
+    ]
+}
+
+/// The normals of `compute_smooth_normals` for `positions` and `triangles`
+/// (indices within `positions`), with the same bits: each triangle's normal
+/// weighted by its corner angles, [`LANES`] triangles at a time, summed in
+/// triangle order. An edge has the same squared length from either end, so
+/// three lengths serve the three corners.
+fn smooth_normals(positions: &[[f32; 3]], triangles: &[[u32; 3]]) -> Vec<[f32; 3]> {
+    let mut sums = vec![[0f32; 3]; positions.len()];
+    for group in triangles.chunks(LANES) {
+        // Corner, axis, lane.
+        let mut p = [[[0f32; LANES]; 3]; 3];
+        for (lane, triangle) in group.iter().enumerate() {
+            for (corner, &i) in p.iter_mut().zip(triangle) {
+                let [x, y, z] = positions[i as usize];
+                corner[0][lane] = x;
+                corner[1][lane] = y;
+                corner[2][lane] = z;
+            }
+        }
+        let [a, b, c] = &p;
+        let mut normal = [[0f32; LANES]; 3];
+        let mut angles = [[0f32; LANES]; 3];
+        for i in 0..LANES {
+            let ab = [b[0][i] - a[0][i], b[1][i] - a[1][i], b[2][i] - a[2][i]];
+            let ac = [c[0][i] - a[0][i], c[1][i] - a[1][i], c[2][i] - a[2][i]];
+            let bc = [c[0][i] - b[0][i], c[1][i] - b[1][i], c[2][i] - b[2][i]];
+            let dot = |u: [f32; 3], w: [f32; 3]| (u[0] * w[0] + u[1] * w[1]) + u[2] * w[2];
+            let (ab2, ac2, bc2) = (dot(ab, ab), dot(ac, ac), dot(bc, bc));
+            let angle = |dot: f32, squares: f32| {
+                let angle = acos(dot / squares.sqrt());
+                if squares > f32::EPSILON { angle } else { 0.0 }
+            };
+            angles[0][i] = angle(dot(ab, ac), ab2 * ac2);
+            // From b, the way to a is the way back.
+            angles[1][i] = angle(-dot(ab, bc), ab2 * bc2);
+            angles[2][i] = angle(dot(ac, bc), ac2 * bc2);
+            let n = unit([ab[1] * ac[2] - ac[1] * ab[2], ab[2] * ac[0] - ac[2] * ab[0], ab[0] * ac[1] - ac[0] * ab[1]]);
+            for (axis, n) in normal.iter_mut().zip(n) {
+                axis[i] = n;
+            }
+        }
+        for (lane, triangle) in group.iter().enumerate() {
+            let n = [normal[0][lane], normal[1][lane], normal[2][lane]];
+            for (angle, &i) in angles.iter().zip(triangle) {
+                let sum = &mut sums[i as usize];
+                *sum = std::array::from_fn(|axis| sum[axis] + n[axis] * angle[lane]);
+            }
+        }
+    }
+    for sum in &mut sums {
+        *sum = unit(*sum);
+    }
+    sums
+}
+
 struct Cache {
     original: Vec<[f32; 3]>,
     queries: Vec<[f32; 4]>,
     inverse: Mat4,
-    triangles: Vec<[usize; 3]>,
+    triangles: Vec<[u32; 3]>,
     /// Where the queries sample the last layout seen; none when it refuses
     /// one (each field is then sampled whole and refuses it too).
     probes: Option<Probes>,
@@ -236,12 +323,12 @@ impl Cache {
             return Ok(None);
         }
         // `compute_smooth_normals` takes whole triples, in index order.
-        let triangles: Vec<[usize; 3]> = match source.indices() {
-            Some(Indices::U16(i)) => i.as_chunks::<3>().0.iter().map(|t| t.map(usize::from)).collect(),
-            Some(Indices::U32(i)) => i.as_chunks::<3>().0.iter().map(|t| t.map(|i| i as usize)).collect(),
+        let triangles: Vec<[u32; 3]> = match source.indices() {
+            Some(Indices::U16(i)) => i.as_chunks::<3>().0.iter().map(|t| t.map(u32::from)).collect(),
+            Some(Indices::U32(i)) => i.as_chunks::<3>().0.to_vec(),
             None => return Ok(None),
         };
-        if triangles.iter().flatten().any(|&i| i >= original.len()) {
+        if triangles.iter().flatten().any(|&i| i as usize >= original.len()) {
             return Ok(None);
         }
         let queries = original
@@ -269,29 +356,22 @@ impl Cache {
         if deltas.iter().all(|d| *d == [0.; 3]) {
             return Ok(None);
         }
+        let mut inside = true;
         let positions: Vec<[f32; 3]> = self
             .original
             .iter()
             .zip(deltas)
-            .map(|(p, d)| (Vec3::from_array(*p) + self.inverse.transform_vector3(Vec3::from_array(d))).to_array())
+            .map(|(p, d)| {
+                let p = (Vec3::from_array(*p) + self.inverse.transform_vector3(Vec3::from_array(d))).to_array();
+                // False for a nonfinite value too.
+                inside &= p.iter().fold(true, |ok, v| ok & (v.abs() <= 1e6));
+                p
+            })
             .collect();
-        if positions.iter().flatten().any(|v| !v.is_finite() || v.abs() > 1e6) {
+        if !inside {
             return Err("body damage positions exceed bounds");
         }
-        // `compute_smooth_normals`, term by term.
-        let mut sums = vec![Vec3::ZERO; positions.len()];
-        for &[a, b, c] in &self.triangles {
-            let (pa, pb, pc) = (Vec3::from(positions[a]), Vec3::from(positions[b]), Vec3::from(positions[c]));
-            let weight = |u: Vec3, w: Vec3| {
-                if u.length_squared() * w.length_squared() > f32::EPSILON { u.angle_between(w) } else { 0.0 }
-            };
-            let (wa, wb, wc) = (weight(pb - pa, pc - pa), weight(pa - pb, pc - pb), weight(pa - pc, pb - pc));
-            let normal = Vec3::from(triangle_normal(positions[a], positions[b], positions[c]));
-            sums[a] += normal * wa;
-            sums[b] += normal * wb;
-            sums[c] += normal * wc;
-        }
-        let normals: Vec<[f32; 3]> = sums.into_iter().map(|n| n.try_normalize().unwrap_or(Vec3::ZERO).to_array()).collect();
+        let normals = smooth_normals(&positions, &self.triangles);
         if normals.iter().flatten().any(|v| !v.is_finite()) {
             return Err("nonfinite body damage normals");
         }
@@ -465,6 +545,36 @@ pub(crate) mod tests {
         assert_eq!(bits(&mesh, Mesh::ATTRIBUTE_POSITION), bits(&whole, Mesh::ATTRIBUTE_POSITION));
         assert_eq!(bits(&mesh, Mesh::ATTRIBUTE_NORMAL), bits(&whole, Mesh::ATTRIBUTE_NORMAL));
     }
+    #[test]
+    fn normals_side_by_side_have_the_bits_of_smooth_normals() {
+        let mut seed = 77u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed >> 8
+        };
+        // Triangle counts around the lanes; random, flat, tiny, huge and
+        // doubled corners.
+        for round in 0..400usize {
+            let points = 3 + next() as usize % 40;
+            let scale = [1., 1e-3, 1e-12, 1e5, 0.][round % 5];
+            let positions: Vec<[f32; 3]> = (0..points)
+                .map(|_| {
+                    let mut axis = || (next() % 2001) as f32 * 1e-3 * scale - scale;
+                    let p = [axis(), axis(), axis()];
+                    if round % 3 == 0 { [p[0], (p[1] * 2.).round() * 0.5, 0.] } else { p }
+                })
+                .collect();
+            let triangles: Vec<[u32; 3]> =
+                (0..next() % 40).map(|_| std::array::from_fn(|_| next() % points as u32)).collect();
+            let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions.clone())
+                .with_inserted_indices(Indices::U32(triangles.as_flattened().to_vec()));
+            mesh.compute_smooth_normals();
+            let ours: Vec<_> = smooth_normals(&positions, &triangles).iter().map(|n| n.map(f32::to_bits)).collect();
+            assert_eq!(ours, bits(&mesh, Mesh::ATTRIBUTE_NORMAL), "round {round}");
+        }
+    }
+
     #[test]
     fn edits_in_place_give_the_whole_projection() {
         use crate::car_reflection_overlay::{lamp_linear_trial::SAVED_NORMAL, paint_normal::AXES};

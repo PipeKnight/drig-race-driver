@@ -33,6 +33,11 @@ impl Grid<'_> {
         }
         Ok(Sampler { grid: *self })
     }
+    /// [`Self::prepare`] of a grid that passed it before and has not changed
+    /// since: the nodes are not looked through again.
+    pub fn prepared(&self) -> Sampler<'_> {
+        Sampler { grid: *self }
+    }
     pub fn sample(&self, point: [f32; 4]) -> Result<[f32; 4], Error> {
         self.prepare()?.sample(point)
     }
@@ -61,6 +66,7 @@ impl Grid<'_> {
     }
 }
 /// The lattice's displacement at `location`, added to its point.
+#[inline]
 fn interpolate(
     dimensions: [usize; 3],
     location: &Location,
@@ -83,7 +89,7 @@ fn interpolate(
     };
     let interpolated = blend(plane(cell[2]), plane(cell[2] + 1), fraction[2]);
     let result = std::array::from_fn(|i| (interpolated[i] - clamped[i]) + point[i]);
-    if result.iter().any(|v| !v.is_finite()) {
+    if !result.iter().fold(true, |ok, v: &f32| ok & v.is_finite()) {
         return Err(Error("nonfinite deformation grid result"));
     }
     Ok(result)
@@ -130,6 +136,7 @@ impl Sampler<'_> {
         self.sample_at(&self.locate(point)?)
     }
     /// [`Self::sample`] of a point this layout located.
+    #[inline]
     pub fn sample_at(&self, location: &Location) -> Result<[f32; 4], Error> {
         interpolate(self.grid.dimensions, location, |i| self.grid.positions[i])
     }
