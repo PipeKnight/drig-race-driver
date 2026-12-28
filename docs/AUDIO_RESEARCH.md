@@ -4076,12 +4076,7 @@ TYRE_SMOKE_RESEARCH.md §4. One mesh holds every car's flames.
 - The trigger draws its own random numbers, so an opponent's flame and its bang can fall at
   different moments [port]. The same holds for the player's random backfires.
 - The start distance is always 400 m; displacement by damage does not stop a node.
-- The held smoke `V_Exhaust_Smoke` (0x645440) belongs to the intros. 0x64FCF0 switches it on for
-  every car in the race intro (setup_race_intro 0x59E3EA, not on Shibuya) and in the drift intro
-  (0x59D179), and off in 0x584DF0 [I: the end of the intro]. The value it passes is the intro's
-  `fake_car_speed` (+0xD0, `system/states.bin`: 1.0 in `race_intro`, 0 in the drift intros), and the
-  rate is `smoke_emitter_rate` (3.0 and 2.0) [V data]. The port does not draw it
-  (row 616).
+- The held smoke `V_Exhaust_Smoke` (0x645440) belongs to the intros: FRONT_END_FLOW.md, "Smoke of the standing cars".
 - A run without an audio device shows no flame unless `GRID_EXHAUST_FLAMES` is set (developer
   build): the trigger needs the engine bank.
 

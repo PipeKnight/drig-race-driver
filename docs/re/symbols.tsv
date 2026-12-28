@@ -2030,8 +2030,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00644C60		func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:34	F1021			| 0x00644C60 | `update_task_work` | Reads the flag at 0x644D12 and posts the exit message (class 0xCD83D4, restart 0) at 0x644D23/0x644D48. |
 0x00644D12		label	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:34				inside 0x00644C60; | 0x00644C60 | `update_task_work` | Reads the flag at 0x644D12 and posts the exit message (class 0xCD83D4, restart 0) at 0x644D23/0x644D48. |
 0x00644D23		label	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:34				inside 0x00644C60; | 0x00644C60 | `update_task_work` | Reads the flag at 0x644D12 and posts the exit message (class 0xCD83D4, restart 0) at 0x644D23/0x644D48. |
+0x00644E10	exhaust_smoke_rate_zero	func	crates/grid-app/src/exhaust_smoke.rs grid-app::exhaust_smoke	docs/FRONT_END_FLOW.md		[D]		birth rate 0 for every held V_Exhaust_Smoke, at the exit of both intro states
 0x006452D0	exhaust_flame_start_all	func	not ported	docs/AUDIO_RESEARCH.md §58	F1739	[D]		starts V_Exhaust at the eight nodes of every car; no caller found
-0x00645440	exhaust_smoke_held	func	not ported	docs/AUDIO_RESEARCH.md §58	F1739	[D]		holds V_Exhaust_Smoke at the exhaust nodes; 0x64FCF0 turns it on in the race and drift intros
+0x00645440	exhaust_smoke_held	func	crates/grid-app/src/exhaust_smoke.rs grid-app::exhaust_smoke	docs/FRONT_END_FLOW.md	F1739	[D]		one V_Exhaust_Smoke a car, midway between wheel_bl and wheel_br; the player's from exhaust_emmitter or exhaust where present
 0x00645940	ground_vision_blocking	func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md §2.9	F1881	[V]		visionBlocking (material +0x230) of the ground under wheel 0 of the first car with a body; ignores its argument
 0x00646320	virtual_race_new	func	crates/grid-tools/src/virtual_race.rs:356 grid-tools::virtual_race::new	docs/DISCIPLINES.md:474	F764	[V]	new	Career event setup reads event_track_pool. Free Race uses 0x646A90.
 0x006467E0	FirstRaceMode::start	func	crates/grid-app/src/career_screen/options.rs	docs/CAREER_SCREEN.md	F1868	[D]		layout from the event_track_pool row
@@ -2087,7 +2088,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0064ECD0	replay_setup	func	crates/grid-app/src/replay_effects.rs:10 grid-app::replay_effects	docs/REPLAY.md:75	F803 F776 F769	[V]		(0x64ECD0) registers recordables for "skidmarks" (SkidmarksPlugin+0x78),
 0x0064EDDF		label	crates/grid-app/src/replay/stream.rs:6 grid-app::replay::stream	docs/REPLAY.md:55		[D]		inside 0x0064ECD0; 0x64EDDF/0x936670 inside the 7.5 MiB `REPLAY` pool of
 0x0064EE25	CHUNK_BYTES	label	crates/grid-app/src/replay/stream.rs:29 grid-app::replay::stream::CHUNK_BYTES					inside 0x0064ECD0; 0x64EE25).
-0x0064FCF0	exhaust_smoke_set	func	not ported	docs/AUDIO_RESEARCH.md §58	F1739	[D]		(on, height) for every car: calls 0x645440 or, off, 0x6456D0
+0x0064FCF0	exhaust_smoke_set	func	crates/grid-app/src/exhaust_smoke.rs grid-app::exhaust_smoke	docs/FRONT_END_FLOW.md	F1739	[D]		(on, height) for every car: calls 0x645440 or, off, 0x6456D0
 0x006501B0	main_career	func	crates/grid-tools/src/career/state.rs:3 grid-tools::career::state	docs/CAREER_RESEARCH.md:563		[V]		save 0x6501B0, docs §9) where that is known; the rest is AUTHORED.
 0x00650A30	make_race_result	func	not ported	docs/CAREER_RESEARCH.md	F1868	[D]		+0x1A8 = 0x640FD0; result record per competition kind
 0x00650C09		label	not ported		F512 F510 F509	[V]		inside 0x00650A30; new identities (rebuilt `grid-opponent-race` first): solo 18b369f9…a6ee (was 79a990f6…4bcc), 12-car c235bab2…8552 (was 40cd67ca…ab8d), 12-car with DF01 and c...
@@ -3743,6 +3744,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x008807E0	profile_key_table	data	not ported	docs/RACE_HUD.md	F1442	[D]		profile key/value table: 0x40-byte keys, 0x128-byte entries
 0x00882940	particle_slot_alloc	func	crates/grid-app/src/tyre_smoke.rs grid-app::tyre_smoke::Slots	docs/TYRE_SMOKE_RESEARCH.md		[V]		takes one of 160 emitter draw slots from a last-in first-out stack; the slot index is the draw order
 0x00882EC0	tyre_smoke_stop	func	crates/grid-tools/src/tyre_smoke.rs:1052 grid-tools::tyre_smoke::stop	docs/TYRE_SMOKE_RESEARCH.md:217			stop	Stop (0x882EC0 / release 0x886840): emission ends, particles live on.
+0x00882F20	particle_system_set_rate	func	crates/grid-app/src/exhaust_smoke.rs grid-app::exhaust_smoke	docs/FRONT_END_FLOW.md		[D]		writes +0x138 (rate) of every emitter of a system
 0x00882FA0	particle_system_find_emitter	func	crates/grid-tools/src/tyre_smoke.rs grid-tools::tyre_smoke::Pfx::update	docs/TYRE_SMOKE_RESEARCH.md 3.2		[V]		vtable 0xD09F40 +0x10: number of the first living emitter of that name (list +0x408..+0x40C, name +0x240), 0x57 when none; +0x0C counts them, +0x18 fetches one
 0x00883830	postprocess_link_input_to_output_port	func	not ported	docs/ORIGINAL_POSTPROCESS.md:170		[D]		`0x00883830` writes the consumer input's linked producer-output pointer and
 0x008840B0	plugin_list_finalise	func	not ported	docs/CROWD_ANIMATION_RESEARCH.md	G355	[D]		Configured ordinary finalise state2 -> callback+14 -> successful AL promotes state3; not actor readiness.

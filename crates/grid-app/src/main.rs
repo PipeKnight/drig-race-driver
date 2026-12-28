@@ -352,6 +352,7 @@ mod wheel_debris;
 mod effect_systems;
 mod damage_smoke;
 mod exhaust_flame;
+mod exhaust_smoke;
 mod wheel_exposure;
 mod wheel_ground;
 mod wheel_presentation;
@@ -2455,6 +2456,11 @@ fn scene_app(
                 && let Err(error) = damage_smoke::install(&mut app, &root, &field, &car.low_lods)
             {
                 warn!("Smoke of damaged parts unavailable; driving continues: {error}");
+            }
+            if graphics.options.particles
+                && let Err(error) = exhaust_smoke::install(&mut app, &root, &field, &car.low_lods)
+            {
+                warn!("Smoke of the standing cars unavailable; driving continues: {error}");
             }
         }
         if let Some(actions) = drive_input.take() {

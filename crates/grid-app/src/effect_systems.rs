@@ -1,6 +1,6 @@
 //! The original's particle systems (`effects/particle_systems/*.xml`): starts,
-//! runs and draws them for whoever asks (`contact_sparks` and the damage
-//! smoke). One limit on systems and one on particles bounds the cost of all
+//! runs and draws them for whoever asks (`contact_sparks`, the damage smoke and
+//! the smoke of the race intro). One limit on systems and one on particles bounds the cost of all
 //! users together. `smokeHalf` particles are drawn with the tyre smoke, whose
 //! light, order and soft edge they share; the others have one mesh a texture.
 //! docs/GROUND_EFFECTS_RESEARCH.md §7. Presentation only.
@@ -210,6 +210,7 @@ struct Source {
 pub(crate) enum User {
     Contact,
     Damage,
+    Intro,
 }
 
 /// Where a system's `place` and `turn` are given.

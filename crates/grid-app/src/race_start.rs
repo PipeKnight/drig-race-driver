@@ -163,6 +163,9 @@ struct Source {
     derby: bool,
     /// A test offer's target and the slot its one car stands on.
     test_offer: Option<(TestTarget, letters::Corners)>,
+    /// Whether the cars smoke while the intro's cameras run: on every grid but
+    /// Shibuya's (0x59E3CD) and of the staged intros in the derby's (0x59D11A).
+    smoke: bool,
     letters: Option<letters::Design>,
 }
 
@@ -190,6 +193,7 @@ impl Source {
         let scene = osd::read_scene(&tree)?;
         let scripted_intro = grid.as_ref().is_some_and(|grid| grid.intro.scripted());
         let derby = grid.as_ref().is_some_and(|grid| matches!(grid.intro, Intro::Derby(_)));
+        let smoke = derby || grid.as_ref().is_some_and(|grid| !scripted_intro && grid.route.track_name() != "shibuya");
         let intro_state = grid.as_ref().map_or("race_intro", |grid| grid.intro.state());
         let staged_pair = grid.as_ref().is_some_and(|grid| matches!(grid.intro, Intro::DriftGp(_)));
         let test_offer = grid.as_ref().and_then(|grid| match grid.intro {
@@ -241,6 +245,7 @@ impl Source {
             staged_pair,
             derby,
             test_offer,
+            smoke,
         })
     }
 }
@@ -504,6 +509,13 @@ impl Presentation {
     pub(crate) fn intro_picture(&self) -> Option<Picture> {
         self.reveal_shot()?;
         Some(if self.source.scripted_intro { Picture::Staged } else { Picture::Grid })
+    }
+
+    /// Whether the standing cars smoke: from the end of the intro's setup to its
+    /// exit, which ends the emission (0x58BE8E, 0x598698). In two recordings the
+    /// last smoke is gone 7 s after the fade to black begins, as if it ended there.
+    pub(crate) fn cars_smoke(&self) -> bool {
+        self.source.smoke && self.reveals() && matches!(self.phase, Phase::Reveal | Phase::Approach)
     }
 
     pub(crate) fn reveal_shot(&self) -> Option<crate::camera::Shot> {
@@ -1003,6 +1015,7 @@ mod tests {
             p.advance(0., true, false, None);
             p.advance(0.1, true, false, None);
             assert_eq!((p.phase, p.start_state(0), p.start_state(7)), (Phase::Reveal, 3, 3));
+            assert!(p.cars_smoke());
             let middle = (Vec3::from_array(pair[0].center) + Vec3::from_array(pair[1].center)) * 0.5;
             let (mut heard, mut eyes, mut frames) = (Vec::new(), vec![p.reveal_shot().unwrap().eye], 0);
             while matches!(p.phase, Phase::Reveal | Phase::Approach) && frames < 900 {
@@ -1026,6 +1039,7 @@ mod tests {
             // The camera stays above the road and near the front row.
             assert!(eyes.iter().all(|eye| eye.y > middle.y - 0.5 && eye.distance(middle) < 25.), "{path}");
             assert!(eyes[0].distance(*eyes.last().unwrap()) > 1., "{path}");
+            assert!(!p.cars_smoke());
             p.advance(0.1, true, false, None);
             assert_eq!(p.phase, Phase::Handoff(2));
         }
@@ -1196,8 +1210,11 @@ mod tests {
             // The intro's picture leaves with its cameras.
             let mut p = Presentation::new(source);
             assert_eq!(p.intro_picture(), Some(Picture::Grid), "{path}");
+            assert!(!p.cars_smoke(), "{path}: before the setup ends");
+            p.phase = Phase::Reveal;
+            assert_eq!(p.cars_smoke(), !path.contains("shibuya"), "{path}");
             p.phase = Phase::Pan;
-            assert_eq!(p.intro_picture(), None, "{path}");
+            assert_eq!((p.intro_picture(), p.cars_smoke()), (None, false), "{path}");
         }
     }
 
@@ -1228,6 +1245,7 @@ mod tests {
                 p.advance(0., true, head_cam, None);
                 p.advance(0.1, true, head_cam, None);
                 assert_eq!(p.phase, Phase::Reveal);
+                assert!(!p.cars_smoke());
                 assert!(p.stages_intro_actors());
                 // The drift intro (0x59D050) revs the whole field at S = 3.
                 assert_eq!((p.start_state(0), p.start_state(1)), (3, 3));
