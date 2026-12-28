@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1977](F1977.md) | 2026-12-28 | Row 902: the phone also finishes its prepass while the main draws are recorded, 5% more FPS |
 | [F1976](F1976.md) | 2026-12-28 | The original's rivals are light and mostly rigid |
 | [F1975](F1975.md) | 2026-12-28 | How often and in how many bits the original sends a car |
 | [F1974](F1974.md) | 2026-12-27 | Driver Offers stands in the garage as the original's boards |

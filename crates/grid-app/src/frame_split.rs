@@ -1476,10 +1476,10 @@ fn overlap_enabled(default_on: bool) -> bool {
         && bevy::tasks::ComputeTaskPool::try_get().is_some_and(|pool| pool.thread_num() > 1)
 }
 
-/// On by default on Windows and Linux (docs/GRAPHICS_AA_COST.md, "Shared
-/// scheduling rule"); not measured on Android, macOS has its own rule.
+/// On by default on Windows, Linux and Android (docs/GRAPHICS_AA_COST.md,
+/// "Shared scheduling rule"); macOS has its own rule.
 pub(crate) fn overlap_view_encoding() -> bool {
-    overlap_enabled(cfg!(any(windows, target_os = "linux")))
+    overlap_enabled(cfg!(any(windows, target_os = "linux", target_os = "android")))
 }
 
 /// Which views finish their prepass and shadows while the main draws are

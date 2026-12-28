@@ -857,10 +857,11 @@ changes neither draw order nor attachments. Submit once at the usual point,
 with completed tasks, deferred encoders and prefinished buffers in list order.
 
 `GRID_VIEW_OVERLAP=0` restores the F1604 scheduling boundaries with deferred
-finish. The default is on for Windows and Linux; other platforms can test
-with `1`. The player's view is split with and without motion blur; until
+finish. The default is on for Windows, Linux and Android; other platforms can
+test with `1`. The player's view is split with and without motion blur; until
 27 December only views with the Type2 marker were, which a player without
-motion blur does not have. Measurements on Linux: "Split on Linux" below.
+motion blur does not have. Measurements: "Split on Linux" and "Split on
+Android" below.
 It requires the shared view encoder, parallel finish and a compute pool
 with at least two workers. `GRID_LAMP_SPLIT=0` still suppresses replay
 splits independently of the prepass boundary.
@@ -936,6 +937,22 @@ wait is 0.66 and 0.87 ms, and the part after the cut still ends last. Further
 cuts before transparency and before postprocessing were tried and dropped:
 their gain was within the spread of the runs, and without motion blur the
 first of them lost 0.4 ms.
+
+### Split on Android
+
+28 December 2026, Adreno 740, build 7c5ac8e6d, 540 rows, Donington by day, 12
+cars on autopilot, eight races of about three minutes in the order A B B A A B
+B A. A = off, B = `GRID_VIEW_OVERLAP=1`. Range over the four races of an arm:
+
+| | A | B |
+|---|---:|---:|
+| FPS | 51.0 to 52.6 | 53.9 to 55.4 |
+| Render schedule, ms a frame | 16.25 to 16.57 | 15.07 to 15.36 |
+| of it submit, ms | 7.08 to 7.18 | 5.11 to 5.42 |
+| Median p99 frame, ms | 26.5 to 26.9 | 25.6 to 26.6 |
+| Freezes of 0.38 s and more | 7 | 7 |
+
+The freezes are those of row 903. A Mali phone is not measured.
 
 ### Where native AA spends CPU time (row 485)
 
