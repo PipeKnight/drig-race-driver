@@ -291,9 +291,10 @@ fn calculate_owned(
         || byte(car, 0xb14) != 1
         || (0..4).any(|i| byte(car, 0x22e4 + i) > 1)
         || byte(b, 0x442) > 1
+        // Status 5: an engine destroyed by an impact (`deformation_publication`).
         // Status 6: a disqualified car (0x9E64E0(6, 0); Demolition Derby).
         || !(b[0x444 / 4] == 7
-            || (empty_notification_receiver && matches!(b[0x444 / 4], 3 | 4 | 6)))
+            || (empty_notification_receiver && matches!(b[0x444 / 4], 3..=6)))
         || (matches!(b[0x444 / 4], 3 | 4) && byte(b, 0x448) > 3)
         || byte(b, 0x440) > 1
         || byte(car, 0xc7ae) > 1
@@ -797,6 +798,13 @@ mod tests {
                 .0,
             "unsupported handling notification event"
         );
+        // A destroyed engine (status 5) stays the reason when a wheel goes too.
+        let mut engine = s.clone();
+        engine.vehicle[(MUTABLE + 0x444) / 4] = 5;
+        for _ in 0..2 {
+            engine = calculate_with_empty_notification_receiver(&engine, 0.016, Some(&[])).unwrap();
+            assert_eq!(engine.vehicle[(MUTABLE + 0x444) / 4], 5);
+        }
         // 9E64E0 ignores the request while +442 is clear.
         let mut quiet = s.clone();
         quiet.vehicle.store_byte(MUTABLE + 0x442, 0);

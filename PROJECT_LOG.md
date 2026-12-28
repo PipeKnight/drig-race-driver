@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1997](log/F1997.md) | 2026-12-28 | A hard crash destroys the engine and ends the car's race |
 | [F1996](log/F1996.md) | 2026-12-28 | One driver offer opens below its board, with its event and its car |
 | [F1995](log/F1995.md) | 2026-12-28 | The Team Mate page in the original's artwork |
 | [F1994](log/F1994.md) | 2026-12-28 | The packs' online events are championships of the career |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1940](log/F1940.md) | 2026-12-27 | Far wrecks leave the track as in the original |
 | [F1939](log/F1939.md) | 2026-12-27 | Career pages in the original's order |
 | [F1938](log/F1938.md) | 2026-12-27 | Garage: wash a car, set the eBay sale |
-| [F1937](log/F1937.md) | 2026-12-27 | A hard start smokes as thickly as the original's |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

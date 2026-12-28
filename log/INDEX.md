@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1997](F1997.md) | 2026-12-28 | A hard crash destroys the engine and ends the car's race |
 | [F1996](F1996.md) | 2026-12-28 | One driver offer opens below its board, with its event and its car |
 | [F1995](F1995.md) | 2026-12-28 | The Team Mate page in the original's artwork |
 | [F1994](F1994.md) | 2026-12-28 | The packs' online events are championships of the career |

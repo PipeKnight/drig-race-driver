@@ -1242,7 +1242,7 @@ pub fn update(
         );
         post.on_retire();
     }
-    let wrecked = driving.runtime.terminal_wheel().is_some() && !finished;
+    let wrecked = driving.runtime.wrecked() && !finished;
     // The race ended with the player out by some other path than terminal
     // damage (the autopilot's removal request, drive_tick): the results, as
     // after Retire from Race. Without it the frozen race never leaves.

@@ -838,6 +838,9 @@ pub(crate) fn driving_overlay_visibility(
 }
 
 pub(crate) fn terminal_damage_message(runtime: &grid_tools::source_vehicle::Runtime) -> Option<String> {
+    if runtime.engine_failed() {
+        return Some("The engine is destroyed; controls disabled; R resets".into());
+    }
     runtime.terminal_wheel().map(|i| {
         let wheel = ["rear-left", "rear-right", "front-left", "front-right"]
             .get(i)

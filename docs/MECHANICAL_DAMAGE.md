@@ -96,6 +96,32 @@ and `Assists::damage`, parsed from `damage=realistic|normal|off` (also `realisti
 now returns its input unchanged when +B13 or +B14 is 0, as 9F3E80 does. Old app logs without
 `damage=` replay with `Normal`, the gain those builds used (soak log parser).
 
+### A strong impact ends the car's race (status 5) [D]
+
+- **When.** The collision callback (0xA06050) turns the car's deformation mode +C7A0 to 1 when three things hold:
+  - the strongest impact of the moment (+C794, the speed into the obstacle, m/s) is at least
+    `terminalDamageSpeed` (mph, +D16C) × 0.44803 (0xD1676C) × +D22C. `standard.hdm` has 65, every car uses that file,
+    and +D22C is 1 with no writer but the constructor: **29.1 m/s**;
+  - the strength of the impact (+C754) is above 1: (dv / limit) × table(speed) × (speed / limit), where dv is the speed the
+    contacts take from the car in this one step and the table (0xE4FC48, per 10 mph) gives 0.37 at 65 mph and 0.60 from
+    130 mph. A dead stop in one step reaches 1 only from about 41 m/s (150 km/h), 38 m/s with some rebound. This, not the
+    65 mph, is what makes the event rare;
+  - the callback runs at all: 0x5BB5C0 registers it (0xA06A10) anew every frame, only for the four cars nearest to the
+    player's, his own included, and only within 200 m. Checked on three recorded races [V]: the wheel lattice moved in 43
+    of 46 hits of cars this rule names and in none of 59 hits of the others. A rival that hit a wall at 59 m/s 153 m from
+    the player lost a wheel (status 4) and never got status 5;
+  - bulk deformation is on (+C7AF = 0) and the mode is not 1 yet.
+- **How long.** Nothing in a race takes the mode back: only a repair or restart (0xA06540, 0x5EC370) and the replay's
+  record (0x930CF0) write 0.
+- **What it does.** Every publication with mode 1 (0xA032A9) sets the engine temperature to 1, the turbo level to 1 on a
+  car with a turbo (+104D), and calls 0x9E64E0(5, 0). The status becomes 5 whatever it was before; the wheel checks
+  (3, 4) only replace 7. The temperature falls back to its cap in the same tick (0x9C4EB0).
+- **Who.** The gate +442 is 1 from the constructor; its only other writer is an online class (0x70B480, 0x99A020). 0xA14E40
+  wants +B13 and +B14, which are 1 for every car offline. So the player and the rivals fall under the same rule, and
+  `realistic_damage` changes nothing about it: that option scales the levels (+430), not the impact speed.
+- **Port.** `contact_preparation` (the mode), `deformation_publication::wreck` (the status), `Runtime::engine_failed` and
+  `Runtime::wrecked`.
+
 ## 4. HUD damage icons [D]
 
 `Osd/sceneconfig.xml` attaches `object/dial_damage=damage` with animated nodes engine, gears,

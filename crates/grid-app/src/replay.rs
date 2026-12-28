@@ -1067,7 +1067,7 @@ pub fn effects(runtime: &Runtime) -> frame::Effects {
     let byte = |o: usize| (b[o / 4] >> (o % 4 * 8)) & 255;
     let w = runtime.angular_velocity();
     // The engine sound's control as engine_sound builds it for a live car.
-    let throttle = if runtime.terminal_wheel().is_some() {
+    let throttle = if runtime.wrecked() {
         0.
     } else {
         grid_tools::engine_audio::Control::applied_throttle(b)

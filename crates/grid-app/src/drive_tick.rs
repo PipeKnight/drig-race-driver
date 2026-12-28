@@ -557,7 +557,7 @@ pub(crate) fn drive_tick(
             // AI stops on the spot first (retire drive 0x79C6E0) and leaves
             // through its removal request below.
             use grid_tools::race::{Out, Status};
-            if driving.runtime.terminal_wheel().is_some()
+            if driving.runtime.wrecked()
                 && opponents.standings.status(0) == Status::Racing
             {
                 opponents.standings.retire(0, Out::Wrecked);

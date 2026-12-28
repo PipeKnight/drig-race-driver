@@ -45,8 +45,7 @@ nearer than the effect distance (`tunePfx.xml` ignoreDist, 400 m), player and op
 ## 3. Port
 
 - `grid_tools::damage_smoke`: `Config` (the file), `Levels` (the car's words), `Source::rate` (the rules).
-  It only reads the damage model. That model raises the turbo level at a wreck on every car
-  (`deformation_publication`), so `Levels::vehicle` tests +104D itself.
+  It only reads the damage model.
 - `grid-app/src/damage_smoke.rs` follows every car, live and in replays, and starts, steers and stops its
   systems in `effect_systems.rs`, the particle player shared with the sparks of contacts
   (GROUND_EFFECTS_RESEARCH.md section 7). A replay records the engine level of every car
