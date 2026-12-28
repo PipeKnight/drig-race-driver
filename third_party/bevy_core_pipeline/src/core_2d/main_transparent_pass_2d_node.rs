@@ -34,6 +34,9 @@ pub fn main_transparent_pass_2d(
     #[cfg(feature = "trace")]
     let _span = info_span!("main_transparent_pass_2d").entered();
 
+    if target.direct_display() && transparent_phase.items.is_empty() {
+        return;
+    }
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
 

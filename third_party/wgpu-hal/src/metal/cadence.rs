@@ -5,6 +5,7 @@
 pub(super) struct History {
     displayed: [Option<(usize, f64)>; 8],
     requested: Option<(usize, f64)>,
+    offset: DisplayOffset,
 }
 
 impl History {
@@ -13,6 +14,7 @@ impl History {
         let slot = &mut self.displayed[index];
         if slot.is_none_or(|(old, _)| old < id) {
             *slot = Some((id, time));
+            self.offset.observe(id, time);
         }
     }
 
@@ -25,7 +27,12 @@ impl History {
         let target = self.next_target(id, now);
         // An untimed present breaks the chain, including after a stall.
         self.requested = target.map(|time| (id, time));
-        target
+        // Keep the paired clock in display time. Only the time handed
+        // to Metal is advanced when a sustained offset is detected.
+        let pending = id.checked_sub(2).is_some_and(|k| {
+            self.displayed[k % self.displayed.len()].is_none_or(|(seen, _)| seen < k)
+        });
+        self.offset.schedule(id, now, target, pending)
     }
 
     fn next_target(&self, id: usize, now: f64) -> Option<f64> {
@@ -104,6 +111,64 @@ impl History {
     }
 }
 
+// A composited FIFO surface can consistently land one extra 120 Hz
+// refresh late. Look for both a deeper queue and a sustained offset on
+// requests sent well ahead of time. A single stall cannot arm this.
+#[derive(Default)]
+struct DisplayOffset {
+    sent: [Option<(usize, f64)>; 8],
+    pending: u32,
+    votes: u8,
+    early: u8,
+    active: bool,
+}
+
+impl DisplayOffset {
+    fn schedule(&mut self, id: usize, now: f64, target: Option<f64>, pending: bool) -> Option<f64> {
+        self.pending = (self.pending << 1) | u32::from(pending);
+        let slot = &mut self.sent[id % 8];
+        *slot = None;
+        let mut time = target?;
+        if self.active && time - now > 0.009 {
+            time -= 1.0 / 120.0;
+        }
+        // Score only requests with enough lead. The adjusted ones have
+        // already given up one refresh of lead time.
+        let minimum = if self.active { 0.015 } else { 0.023 };
+        if time - now >= minimum {
+            *slot = Some((id, time));
+        }
+        Some(time)
+    }
+
+    fn observe(&mut self, id: usize, displayed: f64) {
+        let slot = &mut self.sent[id % 8];
+        let Some((key, target)) = *slot else { return };
+        if key != id {
+            return;
+        }
+        *slot = None;
+        let late = displayed - target;
+        // Observed 0.7 ms on the normal path and 9.0 or 13.2 ms
+        // with the extra refresh. Ignore larger stalls. Require at
+        // least 24 supporting samples and 8 pending pairs in 32 frames.
+        if late > 0.0079 && late < 0.0145 {
+            self.votes = (self.votes + 1).min(24);
+            self.early = 0;
+            if self.votes == 24 && self.pending.count_ones() >= 8 {
+                self.active = true;
+            }
+        } else if (0.0..0.0079).contains(&late) {
+            self.votes = self.votes.saturating_sub(3);
+            self.early = self.early.saturating_add(1);
+            if self.active && self.early >= 3 {
+                self.active = false;
+                self.votes = 0;
+            }
+        }
+    }
+}
+
 // DRIG: do not let an uncapped view exhaust the drawable pool.
 // Each callback owns just its sender. A late completion cannot release
 // a different frame, even after reconfiguration or a timeout.
@@ -124,6 +189,49 @@ impl Immediate {
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc::TryRecvError;
+
+    #[test]
+    fn offset_needs_both_a_deep_queue_and_sustained_late_presentations() {
+        for (lag, pending, lead) in [
+            (0.009, false, 0.030),
+            (0.0007, true, 0.030),
+            (0.035, true, 0.030),
+            (0.009, true, 0.012),
+            (f64::NAN, true, 0.030),
+        ] {
+            let mut offset = super::DisplayOffset::default();
+            for id in 0..64 {
+                let t = 1.0 + id as f64 / 60.0;
+                let sent = offset.schedule(id, t - lead, Some(t), pending);
+                assert_eq!(sent, Some(t));
+                offset.observe(id, t + lag);
+            }
+            assert!(!offset.active);
+        }
+    }
+
+    #[test]
+    fn compensate_one_refresh_and_restore_the_clock_after_recovery() {
+        let mut offset = super::DisplayOffset::default();
+        for id in 0..24 {
+            let t = 1.0 + id as f64 / 60.0;
+            assert_eq!(offset.schedule(id, t - 0.030, Some(t), true), Some(t));
+            offset.observe(id, t + 0.009);
+        }
+        assert!(offset.active);
+        assert!(offset.schedule(24, 1.4, None, true).is_none());
+        assert_eq!(offset.schedule(25, 1.42, Some(1.425), true), Some(1.425));
+        for id in 26..29 {
+            let t = 1.0 + id as f64 / 60.0;
+            let sent = offset.schedule(id, t - 0.030, Some(t), false).unwrap();
+            assert_eq!(sent, t - 1.0 / 120.0);
+            offset.observe(id - 8, sent + 0.009);
+            offset.observe(id, sent + 0.0007);
+            offset.observe(id, sent + 0.0007);
+        }
+        assert!(!offset.active);
+        assert_eq!(offset.schedule(29, 1.46, Some(1.49), false), Some(1.49));
+    }
 
     #[test]
     fn immediate_waits_only_for_the_preceding_commit() {
