@@ -96,6 +96,17 @@ pub fn set_shown(shown: bool) {
     SHOWN.store(shown, Ordering::Relaxed);
 }
 
+/// The GPU's time is needed without the counter (`render_scale`: garages at
+/// twice the size). Only with markers that cost next to nothing.
+static WATCHED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn watch_gpu(on: bool) {
+    if WATCHED.swap(on, Ordering::Relaxed) != on {
+        // An older view's time says nothing about this one.
+        LAST_GPU_NS.store(0, Ordering::Relaxed);
+    }
+}
+
 fn with_acc<R>(f: impl FnOnce(&mut Acc) -> R) -> R {
     let mut guard = ACC.lock().unwrap_or_else(|e| e.into_inner());
     f(guard.get_or_insert_with(Acc::default))
@@ -1334,7 +1345,7 @@ fn gpu_begin(gpu: Res<FrameGpu>, device: Res<RenderDevice>) {
     let (read, lost) = {
         let mut g = gpu.inner.lock().unwrap_or_else(|e| e.into_inner());
         let collected = g.collect(device);
-        g.open(SHOWN.load(Ordering::Relaxed));
+        g.open(SHOWN.load(Ordering::Relaxed) || (gpu.direct && WATCHED.load(Ordering::Relaxed)));
         collected
     };
     if !read.is_empty() || lost > 0 {

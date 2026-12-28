@@ -61,19 +61,26 @@ fn bound_main_colour(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn display_x4(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let size = textureDimensions(src);
-    let destination = max(size / 4u, vec2<u32>(1u));
-    let base = vec2<i32>(vec2<u32>(input.position.xy) * size / destination);
-    let bound = vec2<i32>(size) - 1;
+    // A view drawn n times as large is averaged to the output's pixels first.
+    let n = max(motion_viewport.z, 1u);
+    let output = size / n;
+    let destination = max(output / 4u, vec2<u32>(1u));
+    let base = vec2<i32>(vec2<u32>(input.position.xy) * output / destination);
+    let bound = vec2<i32>(output) - 1;
     // The first source reduction takes four point samples around the
     // quarter-resolution texel's origin and averages their display values.
     var rgb = vec3<f32>(0.0);
     for (var y = -1; y <= 1; y += 2) {
         for (var x = -1; x <= 1; x += 2) {
             let coordinate = clamp(base + vec2<i32>(x, y), vec2<i32>(0), bound);
-            rgb += to_display(textureLoad(src, coordinate, 0).rgb);
+            for (var j = 0; j < i32(n); j++) {
+                for (var i = 0; i < i32(n); i++) {
+                    rgb += to_display(textureLoad(src, coordinate * i32(n) + vec2<i32>(i, j), 0).rgb);
+                }
+            }
         }
     }
-    return source_rgb8_target(0.25 * rgb);
+    return source_rgb8_target(0.25 * rgb / f32(n * n));
 }
 
 fn rgb10_codes(colour: vec3<f32>) -> vec3<f32> {
@@ -97,19 +104,26 @@ fn encode_scene_rgb10(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn main_ds(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let size = textureDimensions(src);
-    let destination = max(size / 4u, vec2<u32>(1u));
-    let base = vec2<i32>(vec2<u32>(input.position.xy) * size / destination);
-    let bound = vec2<i32>(size) - 1;
+    // A view drawn n times as large is averaged to the output's pixels first.
+    let n = max(motion_viewport.z, 1u);
+    let output = size / n;
+    let destination = max(output / 4u, vec2<u32>(1u));
+    let base = vec2<i32>(vec2<u32>(input.position.xy) * output / destination);
+    let bound = vec2<i32>(output) - 1;
     // The first source reduction takes four point samples around the
     // quarter-resolution texel's origin and averages their display values.
     var rgb = vec3<f32>(0.0);
     for (var y = -1; y <= 1; y += 2) {
         for (var x = -1; x <= 1; x += 2) {
             let coordinate = clamp(base + vec2<i32>(x, y), vec2<i32>(0), bound);
-            rgb += textureLoad(src, coordinate, 0).rgb;
+            for (var j = 0; j < i32(n); j++) {
+                for (var i = 0; i < i32(n); i++) {
+                    rgb += textureLoad(src, coordinate * i32(n) + vec2<i32>(i, j), 0).rgb;
+                }
+            }
         }
     }
-    return source_rgb8_target(0.25 * rgb);
+    return source_rgb8_target(0.25 * rgb / f32(n * n));
 }
 
 @fragment
@@ -245,6 +259,11 @@ fn swig_tap(uv: vec2<f32>, centre: vec4<f32>) -> vec3<f32> {
     return select(tap.rgb, centre.rgb, other_partition);
 }
 
+// The blur is as long as in a view drawn at the output's size.
+fn output_size() -> vec2<f32> {
+    return vec2<f32>(textureDimensions(src) / max(motion_viewport.z, 1u));
+}
+
 fn swig_colour(uv: vec2<f32>, motion: vec2<f32>) -> vec4<f32> {
     let half_texel = 0.5 / vec2<f32>(textureDimensions(src));
     let centre = textureSampleLevel(src, linear_sampler, uv - half_texel, 0.0);
@@ -272,8 +291,8 @@ fn swig_base(input: FullscreenVertexOutput) -> vec4<f32> {
     // the texture at output size. The reconstructed scene fills the output.
     let extent_in = min(motion_viewport.xy, textureDimensions(extra));
     let coord = min(vec2<u32>(input.position.xy * vec2<f32>(extent_in) / size), extent_in - 1u);
-    let velocity = textureLoad(extra, vec2<i32>(coord), 0).rg * size * fx.motion.z;
-    let extent = velocity * (fx.motion.y / max(1.0, length(velocity))) / size;
+    let velocity = textureLoad(extra, vec2<i32>(coord), 0).rg * output_size() * fx.motion.z;
+    let extent = velocity * (fx.motion.y / max(1.0, length(velocity))) / output_size();
     return swig_colour(input.uv, extent);
 }
 
@@ -331,8 +350,8 @@ fn swig_depth(input: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         // Behind the previous camera there is no earlier picture position.
         if previous.w > 0.0 {
             let earlier = previous.xy / previous.w;
-            let velocity = (ndc.xy - earlier) * vec2(0.5, -0.5) * size * fx.motion.z;
-            extent = velocity * (fx.motion.y / max(1.0, length(velocity))) / size;
+            let velocity = (ndc.xy - earlier) * vec2(0.5, -0.5) * output_size() * fx.motion.z;
+            extent = velocity * (fx.motion.y / max(1.0, length(velocity))) / output_size();
         }
     }
     return swig_colour(input.uv, extent);

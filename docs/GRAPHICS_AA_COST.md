@@ -925,14 +925,18 @@ other timing or build on the machine. Mean render schedule in ms over frames
 | Scene | A | B | Change |
 |---|---:|---:|---:|
 | Garage 1 | 3.33 | 2.47 | -0.86 |
-| Garage 2 | 3.16 | 2.49 | -0.67 |
-| Garage 3 | 3.39 | 2.73 | -0.65 |
+| Garage 1 again | 3.16 | 2.49 | -0.67 |
+| Garage 2 | 3.39 | 2.73 | -0.65 |
+| Garage 3 (28 December) | 3.54 | 2.78 | -0.75 |
 | Washington, 11 rivals | 6.26 | 5.35 | -0.91 |
 | Shibuya, 11 rivals | 7.36 | 6.42 | -0.94 |
 | Washington, no motion blur | 5.48 | 4.99 | -0.49 |
 
+`--garage-preview` 1 and 2 are both garage 1, 3 is garage 2 and 5 is garage 3.
+Garage 1 measured beside garage 3 on 28 December: 3.02 to 2.42 ms.
+
 Without the split one buffer, the main view, takes 1.33 of the 1.39 ms the
-render thread waits in garage 1 and 1.44 of 1.49 ms in garage 3. With it the
+render thread waits in garage 1 and 1.44 of 1.49 ms in garage 2. With it the
 wait is 0.66 and 0.87 ms, and the part after the cut still ends last. Further
 cuts before transparency and before postprocessing were tried and dropped:
 their gain was within the spread of the runs, and without motion blur the

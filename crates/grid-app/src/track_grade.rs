@@ -488,6 +488,7 @@ pub fn install(app: &mut App) {
         ExtractComponentPlugin::<EffectUniform>::default(),
         UniformComponentPlugin::<EffectUniform>::default(),
         ExtractComponentPlugin::<MainPassZeroAlphaMaterial>::default(),
+        ExtractComponentPlugin::<Supersampled>::default(),
     ));
     if depth_motion() {
         app.add_systems(PostUpdate, sampleable_depth);
@@ -701,6 +702,18 @@ fn initialize(
     });
 }
 
+/// How many times as large as the output this view is drawn, per axis
+/// (`render_scale`: the garages at 1080p and below). The glow, the light
+/// meter and the length of the motion blur are in pixels of the output.
+#[derive(Clone, Component, Copy, Debug, ExtractComponent, PartialEq, Eq)]
+pub(crate) struct Supersampled(pub u32);
+
+impl Supersampled {
+    fn times(this: Option<&Self>) -> u32 {
+        this.map_or(1, |s| s.0.max(1))
+    }
+}
+
 #[derive(Default, Resource)]
 struct Scratch(Option<Images>);
 
@@ -711,6 +724,7 @@ impl Scratch {
         view: Entity,
         target: &ViewTarget,
         resolution: Option<&MainPassResolutionOverride>,
+        times: u32,
     ) -> &mut Images {
         let texture = target.main_texture();
         let size = UVec2::new(texture.width(), texture.height());
@@ -718,10 +732,12 @@ impl Scratch {
         if self
             .0
             .as_ref()
-            .is_none_or(|old| old.view != view || old.size != size || old.motion_extent != motion_extent)
+            .is_none_or(|old| {
+                old.view != view || old.size != size || old.motion_extent != motion_extent || old.times != times
+            })
         {
             let old = self.0.take();
-            self.0 = Some(Images::replacing(old, device, view, size, motion_extent));
+            self.0 = Some(Images::replacing(old, device, view, size, motion_extent, times));
         }
         self.0.as_mut().expect("Type2 scratch allocated")
     }
@@ -730,6 +746,8 @@ impl Scratch {
 struct Images {
     view: Entity,
     size: UVec2,
+    /// [`Supersampled`].
+    times: u32,
     initialized: bool,
     prepared_frame: Option<u32>,
     motion_extent: UVec2,
@@ -818,22 +836,23 @@ fn stage_texture(
 }
 
 impl Images {
-    fn new(device: &RenderDevice, view: Entity, size: UVec2, motion_extent: UVec2) -> Self {
+    fn new(device: &RenderDevice, view: Entity, size: UVec2, motion_extent: UVec2, times: u32) -> Self {
         let motion_viewport = device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("Type2 motion viewport"),
             contents: &[
                 motion_extent.x.to_le_bytes(), motion_extent.y.to_le_bytes(),
-                0u32.to_le_bytes(), 0u32.to_le_bytes(),
+                times.to_le_bytes(), 0u32.to_le_bytes(),
             ].concat(),
             usage: BufferUsages::UNIFORM,
         });
         let colour = |name, size| stage_texture(device, name, size, COLOUR_FORMAT);
         let record = history::requested();
-        let quarter = size / 4;
-        let eighth = size / 8;
+        let quarter = size / times / 4;
+        let eighth = size / times / 8;
         Self {
             view,
             size,
+            times,
             initialized: false,
             prepared_frame: None,
             motion_extent,
@@ -870,8 +889,9 @@ impl Images {
         view: Entity,
         size: UVec2,
         motion_extent: UVec2,
+        times: u32,
     ) -> Self {
-        let mut images = Self::new(device, view, size, motion_extent);
+        let mut images = Self::new(device, view, size, motion_extent, times);
         if let Some(old) = old.filter(|old| old.view == view && old.initialized) {
             images.adapt_from(old);
         }
@@ -1051,7 +1071,7 @@ impl StageBindings<'_> {
 /// Swig bounds the composed scene in its shared RGB10 store instead.
 #[expect(clippy::too_many_arguments)] // Keep the pipeline and render-target borrows separate.
 fn prepare_scene(
-    view: ViewQuery<(RenderView, &ExtractedView, Option<&MainPassResolutionOverride>)>,
+    view: ViewQuery<(RenderView, &ExtractedView, Option<&MainPassResolutionOverride>, Option<&Supersampled>)>,
     stage_a: crate::ornament_phase_witness::StageA,
     pipeline: Res<Pipeline>,
     cache: Res<PipelineCache>,
@@ -1062,7 +1082,7 @@ fn prepare_scene(
     mut scratch: ResMut<Scratch>,
 ) {
     let entity = view.entity();
-    let ((view, target, effect, index), extracted, resolution) = view.into_inner();
+    let ((view, target, effect, index), extracted, resolution, times) = view.into_inner();
     if target.main_texture_format() != TextureFormat::Rgba16Float {
         return;
     }
@@ -1072,7 +1092,7 @@ fn prepare_scene(
     let Some(binding) = uniforms.uniforms().binding() else {
         return;
     };
-    let images = scratch.images(ctx.render_device(), view, target, resolution);
+    let images = scratch.images(ctx.render_device(), view, target, resolution, Supersampled::times(times));
     let bindings = StageBindings {
         layout: cache.get_bind_group_layout(&pipeline.layout),
         sampler: &pipeline.sampler,
@@ -1097,6 +1117,7 @@ type DrawView<'w> = (
     &'w Msaa,
     Option<&'w MainPassResolutionOverride>,
     Option<&'w ViewDepthTexture>,
+    Option<&'w Supersampled>,
 );
 
 #[expect(clippy::too_many_arguments)] // Keep the pipeline and render-target borrows separate.
@@ -1116,7 +1137,7 @@ fn draw(
     mut ctx: RenderContext,
     mut scratch: ResMut<Scratch>,
 ) {
-    let ((view, target, effect, index), prepass, msaa, resolution, depth) = view.into_inner();
+    let ((view, target, effect, index), prepass, msaa, resolution, depth, times) = view.into_inner();
     if target.main_texture_format() != TextureFormat::Rgba16Float {
         return;
     }
@@ -1178,7 +1199,7 @@ fn draw(
     let Some(merge) = (if no_blur { final_merge } else { cheap_final_merge }) else {
         return;
     };
-    let images = scratch.images(ctx.render_device(), view, target, resolution);
+    let images = scratch.images(ctx.render_device(), view, target, resolution, Supersampled::times(times));
     if images.prepared_frame != Some(frame.0) {
         return;
     }
@@ -1200,7 +1221,7 @@ fn draw(
             h.view != view || h.size != *size || h.motion_extent != images.motion_extent
         }) {
             let old = high.take();
-            *high = Some(Images::replacing(old, ctx.render_device(), view, *size, images.motion_extent));
+            *high = Some(Images::replacing(old, ctx.render_device(), view, *size, images.motion_extent, 1));
         }
         high.as_mut().expect("reconstructed Type2 images allocated")
     } else {

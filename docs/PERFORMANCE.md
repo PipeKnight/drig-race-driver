@@ -2639,7 +2639,8 @@ own, and with those markers NVIDIA's Windows driver held single submits for 15 t
 runs (row 736, [F1866](../log/F1866.md)). The shadow cascades use the render pass
 descriptor's timestamps. Without the feature the line says `gpu_markers=off reason=...` and
 `frame_stats` says `gpu=off`; the CPU split is unchanged. `GRID_FRAME_GPU=0` turns the
-markers off. They run only while the counter is shown (`gpu=hidden` otherwise).
+markers off. They run only while the counter is shown (`gpu=hidden` otherwise) and, with direct
+markers, in a garage drawn at twice the window's size (`render_scale.rs` watches its GPU time).
 
 Bevy's `RenderDiagnosticsPlugin` measures passes with `TIMESTAMP_QUERY_INSIDE_PASSES`,
 which Metal lacks, and on macOS Bevy skips encoder timestamps near present
