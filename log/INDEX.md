@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1976](F1976.md) | 2026-12-28 | The original's rivals are light and mostly rigid |
 | [F1975](F1975.md) | 2026-12-28 | How often and in how many bits the original sends a car |
 | [F1974](F1974.md) | 2026-12-27 | Driver Offers stands in the garage as the original's boards |
 | [F1973](F1973.md) | 2026-12-28 | Rows 903 and 904: rare day freezes counted in turn, and the tree card shaders on a desktop card |

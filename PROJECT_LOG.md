@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1976](log/F1976.md) | 2026-12-28 | The original's rivals are light and mostly rigid |
 | [F1975](log/F1975.md) | 2026-12-28 | How often and in how many bits the original sends a car |
 | [F1974](log/F1974.md) | 2026-12-27 | Driver Offers stands in the garage as the original's boards |
 | [F1973](log/F1973.md) | 2026-12-28 | Rows 903 and 904: rare day freezes counted in turn, and the tree card shaders on a desktop card |
@@ -265,7 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1919](log/F1919.md) | 2026-12-27 | Sky fix confirmed on six tracks; road registers and lamp passes closed |
 | [F1918](log/F1918.md) | 2026-12-27 | The phone's main thread looks for changes in whole columns, and the Le Mans clock steps ten times a second |
 | [F1917](log/F1917.md) | 2026-12-27 | The garages' people: own sizes, glass visors, reflections |
-| [F1916](log/F1916.md) | 2026-12-27 | The engine's volume glides as in the original |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
