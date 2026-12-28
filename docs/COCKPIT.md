@@ -41,8 +41,20 @@ fail. Their original masks and thresholds are retained.
   and zon. The port draws them with the same material; they keep their depth against the bodywork
   instead of the cockpit's own depth.
 - [D] `interior_netting.fx` is the window net of gtr: texture × (ambient light + shadow × |N·L|),
-  lit from both sides, with an alpha test at 0.1 and alpha to coverage. The port has the light and
-  the alpha test (`surface::Face::Net`). Its crack map and dust are not ported.
+  lit from both sides, with an alpha test at 0.1 and alpha to coverage (`surface::Face::Net`). The
+  texture first moves towards `DustColour` by the green of `TDustMap` × `_DustAmount`. This layer is
+  most of what one sees: the texture is nearly black (mean 7 of 255), the weave is in the dust map.
+- [D] `cockpit_glass_publish_dust_and_cracks` (0x9FE020) sets the dust only for the panes
+  `int_window_f`, `_fl`, `_fr`, `_bl` and `_br`; the net's node is `int_window`. Its registers
+  therefore keep what an earlier draw left there, where other programs hold `PhongColour` and
+  `FresnelMin` [I]. The port takes white and the amount 1 (`NET_DUST`): on the San Francisco grid
+  the net is then 13.6 of 255 on average, 15 in a recording of the original [V], 5 without
+  the layer. The crack map is not ported.
+- **Mirror glass.** Some cars have the plate of the outer mirror's housing in the glass's own plane
+  (both mirrors of 787 and sal, the left one of gtr), in spk 0.9 mm before it. The original draws
+  the cockpit in a depth range of its own, so the glass always wins there [D]. In the port the plate
+  won and the mirror was a flat grey; the glass now has a depth bias of about 1 mm at arm's length
+  (`MIRROR_BIAS`, AUTHORED).
 - [D] Leather and shiny plastic of bos and sal bind an occlusion map but neither a normal nor a
   specular map. 0x61AC00 gives them the first program that holds all their maps; without a specular
   map nothing is reflected. The port draws them as a normal-mapped surface with a flat normal [I].

@@ -205,6 +205,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2020](log/F2020.md) | 2026-12-28 | The window net shows its weave and the outer mirrors show the road |
+| [F2019](log/F2019.md) | 2026-12-28 | The small map follows the road, not the racing line |
 | [F2018](log/F2018.md) | 2026-12-28 | SMAA looks for its edges in display values |
 | [F2017](log/F2017.md) | 2026-12-27 | Engineer lines the original never plays |
 | [F2016](log/F2016.md) | 2026-12-28 | The voices in the game's own language and the player's name |
@@ -263,8 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1963](log/F1963.md) | 2026-12-27 | Engine, exhaust, gearbox and cockpit sound from their own places |
 | [F1962](log/F1962.md) | 2026-12-27 | The crowd pass timed on the owner's graphics card |
 | [F1961](log/F1961.md) | 2026-12-27 | My Team and the rankings stand in the garage as the original's |
-| [F1960](log/F1960.md) | 2026-12-27 | Memory in a long race levels off after ten minutes; names of shadow passes are freed |
-| [F1959](log/F1959.md) | 2026-12-27 | Garage people no longer jump between two clips |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

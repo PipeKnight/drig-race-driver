@@ -700,12 +700,75 @@ const MAP_TRACK_WIDTH: f32 = 0.03;
 /// Near and far planes of `minimap_root` (0x6AB8D0 [D]).
 const MAP_NEAR: f32 = 0.1;
 const MAP_FAR: f32 = 10_000.;
-/// Track ribbon colour 0xEFD2D2D2 (ARGB, field +0x34 [D]).
-const MAP_TRACK_RGB: f32 = 210. / 255.;
+/// Track ribbon colour 0xEFD2D2D2 (ARGB, field +0x34 [D]). The original
+/// blends it by its alpha into a cleared target, colour and alpha alike, and
+/// blends that target over the frame by its alpha: the colour arrives times
+/// the alpha and the alpha squared.
+const MAP_TRACK_RGB: f32 = 210. / 255. * MAP_TRACK_ALPHA;
 const MAP_TRACK_ALPHA: f32 = 239. / 255.;
-/// Sides of the polygon that stands in for the ring when the ribbon is cut
-/// to it (AUTHORED; the original masks a render target with `track_mask`).
+/// Colour of the start line, 0xFF212121 (field +0x40 [D]).
+const MAP_MARK_RGB: f32 = 33. / 255.;
+/// Half sizes per zoom unit of the start line across and along the track
+/// (fields +0x54 and +0x58), of the player's marker (+0x44) and of the
+/// opponents' (+0x48) [D]: each is a quad from -1 to 1 (0x6A4940, 0x6A40E0).
+const MAP_MARK: Vec2 = Vec2::new(0.0742, 0.0099);
+const MAP_PLAYER: f32 = 0.13;
+const MAP_OPPONENT: f32 = 0.1513;
+/// Sides of the polygon the ribbon is cut to, to draw no more than the mask
+/// can show (AUTHORED).
 const RING_SIDES: usize = 64;
+
+/// The small map's line: the points of the route's `progress_track.xml`,
+/// closed for a circuit (0x909EF0 builds the route object whose nodes the
+/// ribbon 0x6B1610 walks [D]). The racing line the AI follows swings across
+/// the road and is not it.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct MapLine {
+    points: Vec<[f32; 3]>,
+    open: bool,
+    marks: Vec<MapMark>,
+}
+
+/// A start or finish line on the map: its middle and the unit vector across
+/// the track, in world x and z.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MapMark {
+    at: Vec2,
+    side: Vec2,
+}
+
+impl MapLine {
+    /// The line and its marks (0x6A4D10 [D]): a circuit's start line, or the
+    /// start and the finish of a run. Both directions of a run show the same.
+    pub fn from_progress(progress: &grid_formats::progress::Progress) -> Self {
+        use grid_formats::progress::{SplitKind, TrackKind};
+        let points: Vec<_> = progress.points.iter().map(|p| p.position).collect();
+        let open = progress.kind == TrackKind::PointToPoint;
+        let gate = |kind| {
+            let split = progress.routes.first()?.splits.iter().find(|s| s.kind == kind)?;
+            let gate = progress.gates.get(split.gate)?;
+            let flat = |p: [f32; 3]| Vec2::new(p[0], p[2]);
+            Self::mark(&points, open, (flat(gate.left) + flat(gate.right)) / 2.)
+        };
+        let kinds: &[SplitKind] = if open { &[SplitKind::Start, SplitKind::Finish] } else { &[SplitKind::Finish] };
+        let marks = kinds.iter().filter_map(|&k| gate(k)).collect();
+        Self { points, open, marks }
+    }
+
+    /// The mark where the line passes nearest to a gate's middle.
+    fn mark(points: &[[f32; 3]], open: bool, gate: Vec2) -> Option<MapMark> {
+        let n = points.len();
+        let flat = |i: usize| Vec2::new(points[i % n][0], points[i % n][2]);
+        (0..if open { n.saturating_sub(1) } else { n })
+            .filter_map(|i| {
+                let (a, d) = (flat(i), flat(i + 1) - flat(i));
+                let along = d.try_normalize()?;
+                let at = a + d * ((gate - a).dot(d) / d.length_squared()).clamp(0., 1.);
+                Some(MapMark { at, side: Vec2::new(-along.y, along.x) })
+            })
+            .min_by(|a, b| a.at.distance_squared(gate).total_cmp(&b.at.distance_squared(gate)))
+    }
+}
 
 /// The `track_model` row of `route` (`tracks/<folder>/<file>/<route>`),
 /// else the first row of its venue.
@@ -795,18 +858,10 @@ fn clip_polygon<T: Copy>(poly: &[T], out: &mut Vec<T>, inside: impl Fn(T) -> boo
 /// cut to the ring: the route at height 0, `half_width` either side of each
 /// point (0x6B1610 [D]; the original's nodes carry their own side vectors,
 /// here the route's flat normal), closed unless `open`.
-fn map_ribbon(
-    points: &[[f32; 3]],
-    open: bool,
-    half_width: f32,
-    (view, projection): (Mat4, Mat4),
-    centre: Vec2,
-    radius: f32,
-) -> grid_formats::osd::Mesh {
-    let mut m = grid_formats::osd::Mesh::default();
+fn map_ribbon(points: &[[f32; 3]], open: bool, half_width: f32, cam: (Mat4, Mat4), centre: Vec2, radius: f32) -> grid_formats::osd::Mesh {
     let n = points.len();
     if n < 2 {
-        return m;
+        return default();
     }
     let flat = |p: [f32; 3]| Vec2::new(p[0], p[2]);
     let sides: Vec<[Vec3; 2]> = (0..n)
@@ -816,22 +871,35 @@ fn map_ribbon(
             let d = (flat(points[next]) - flat(points[prev])).normalize_or_zero();
             let s = Vec2::new(-d.y, d.x) * half_width;
             let p = flat(points[i]);
-            [Vec3::new(p.x + s.x, 0., p.y + s.y), Vec3::new(p.x - s.x, 0., p.y - s.y)]
+            [p + s, p - s].map(|p| cam.0.transform_point3(Vec3::new(p.x, 0., p.y)))
         })
-        .map(|[l, r]| [view.transform_point3(l), view.transform_point3(r)])
         .collect();
+    let segments = if open { n - 1 } else { n };
+    map_quads((0..segments).map(|i| (sides[i], sides[(i + 1) % n])), cam.1, centre, radius)
+}
+
+/// The start and finish lines of the map, as [`map_ribbon`].
+fn map_marks(marks: &[MapMark], zoom: f32, cam: (Mat4, Mat4), centre: Vec2, radius: f32) -> grid_formats::osd::Mesh {
+    let quads = marks.iter().map(|m| {
+        let (across, along) = (m.side * MAP_MARK.x * zoom, m.side.perp() * MAP_MARK.y * zoom);
+        let edge = |p: Vec2| [p + across, p - across].map(|p| cam.0.transform_point3(Vec3::new(p.x, 0., p.y)));
+        (edge(m.at + along), edge(m.at - along))
+    });
+    map_quads(quads, cam.1, centre, radius)
+}
+
+/// Quads between two edges in the map camera's space, on the mask: cut to
+/// the ring, with the mask texture's coordinates.
+fn map_quads(quads: impl Iterator<Item = ([Vec3; 2], [Vec3; 2])>, projection: Mat4, centre: Vec2, radius: f32) -> grid_formats::osd::Mesh {
+    let mut m = grid_formats::osd::Mesh::default();
     let ring: Vec<Vec2> = (0..RING_SIDES)
         .map(|k| centre + Vec2::from_angle(k as f32 * std::f32::consts::TAU / RING_SIDES as f32) * radius)
         .collect();
     // Inside every side of the ring polygon: no cut needed.
     let safe = radius * (std::f32::consts::PI / RING_SIDES as f32).cos();
-    let segments = if open { n - 1 } else { n };
     let mut near: Vec<Vec3> = Vec::with_capacity(8);
     let (mut poly, mut cut): (Vec<Vec2>, Vec<Vec2>) = (Vec::with_capacity(16), Vec::with_capacity(16));
-    for i in 0..segments {
-        let j = (i + 1) % n;
-        let [l0, r0] = sides[i];
-        let [l1, r1] = sides[j];
+    for ([l0, r0], [l1, r1]) in quads {
         for tri in [[l0, r0, r1], [l0, r1, l1]] {
             if tri.iter().all(|v| v.z > -MAP_NEAR) {
                 continue;
@@ -864,7 +932,8 @@ fn map_ribbon(
             for p in &poly {
                 m.positions.push([p.x, p.y, 0.]);
                 m.normals.push([0., 0., 1.]);
-                m.uvs.push([0., 0.]);
+                let at = (*p - centre) / (2. * radius);
+                m.uvs.push([0.5 + at.x, 0.5 - at.y]);
             }
             for k in 1..poly.len() as u16 - 1 {
                 m.indices.extend([base, base + k, base + k + 1]);
@@ -874,38 +943,75 @@ fn map_ribbon(
     m
 }
 
-/// The minimap's parts: the ribbon and one marker per car.
+/// How much of a marker the mask leaves at `distance` ring radii from its
+/// centre: a smooth step through the values of `minimap_mask`'s alpha
+/// (AUTHORED fit; the marker fades as a whole, by its middle).
+fn mask_fade(distance: f32) -> f32 {
+    let t = ((0.94 - distance) / 0.24).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+/// A car's marker: its node, its own material (it fades by itself at the
+/// rim) and that material's alpha as last set and as in the scene.
+struct Marker {
+    entity: Entity,
+    material: Option<(Handle<crate::osd_scene::OsdMaterial>, f32, f32)>,
+}
+
+/// A part of the map that is built anew each frame, with its streamed asset
+/// (F854).
+struct MapPart {
+    entity: Entity,
+    mesh: Handle<Mesh>,
+    soup: crate::mesh_stream::SoupMesh,
+}
+
+/// The minimap's parts: the ribbon, the start line and one marker per car.
 #[derive(Default)]
 pub struct Minimap {
     done: bool,
-    markers: Vec<Entity>,
+    markers: Vec<Marker>,
     /// The mask's centre and ring radius in its local space.
     ring: Option<(Vec2, f32)>,
-    ribbon: Option<(Entity, Handle<Mesh>)>,
-    /// The ribbon's streamed asset: it changes every frame (F854).
-    soup: crate::mesh_stream::SoupMesh,
+    /// The ribbon and the start line on it.
+    parts: Vec<MapPart>,
     /// The markers' saved depth in the mask's space.
     depth: f32,
-    /// The opponent marker's saved scale.
-    scale: Vec3,
 }
 
 /// Depth step between minimap markers, toward the OSD camera (AUTHORED, scene
 /// units): a few float steps at the camera's distance of about 3,300 units,
 /// and 12 cars span 0.024, a tenth of the route ribbon's 0.2 offset.
 const MARKER_STEP: f32 = 0.002;
+/// Depth of the ribbon behind the markers in the mask's space, and of the
+/// start line before it (AUTHORED).
+const RIBBON_DEPTH: f32 = 0.2;
+const MARK_STEP: f32 = 0.05;
 
-/// Draws the original minimap (0x6B28A0 [D]): the route ribbon and the cars
-/// as the minimap camera sees them from behind and above the player, heading
-/// up, inside the `track_mask` ring. The player arrow points up; opponent
-/// discs scale with their distance like the original's world-sized icons
-/// (0x6AB520), and leave the map outside the ring.
+/// Where a part of the map standing at `t` in the mask's space is sorted, in
+/// its own space: at the ring's centre by its own depth. The panel is tilted
+/// against the camera, so a part sorted by its own middle came before or
+/// behind another by where on the map it was, not by its depth: on some
+/// bends the ribbon covered the player's arrow.
+fn map_sort_centre(t: &Transform, ring: Vec2) -> Vec3 {
+    t.compute_affine().inverse().transform_point3(ring.extend(t.translation.z))
+}
+
+/// Draws the original minimap (0x6B28A0 [D]): the route ribbon, the start
+/// line (not in drift events) and the cars as the minimap camera sees them
+/// from behind and above the player, heading up. The markers have a size in
+/// the world and face the camera (0x6AB520, 0x6AB1A0). The original draws
+/// all of it into a target and lays that over the frame through the mask's
+/// texture and its `alphaScaler` (0x69DA30); here each part passes the mask
+/// by itself.
 #[allow(clippy::too_many_arguments)]
 pub fn minimap(
     mut commands: Commands,
     driving: Res<crate::Driving>,
     osd: Option<Res<Osd>>,
     view: Option<Res<MapView>>,
+    line: Option<Res<MapLine>>,
+    drift: Option<Res<crate::drift_event::DriftEvent>>,
     mut state: Local<Minimap>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<crate::osd_scene::OsdMaterial>>,
@@ -914,7 +1020,8 @@ pub fn minimap(
     globals: Query<&GlobalTransform>,
     stream: Option<Res<crate::mesh_stream::MeshStream>>,
 ) {
-    let (Some(osd), Some(line)) = (osd, &driving.reset_line) else {
+    // The arenas have no AI line and a placeholder for the route's points.
+    let (Some(osd), Some(line), true) = (osd, line, driving.reset_line.is_some()) else {
         return;
     };
     let (Some(mask), Some(bounds)) = (osd.entity("track_mask"), osd.bounds("track_mask")) else {
@@ -927,36 +1034,47 @@ pub fn minimap(
         let centre = Vec2::new(bounds[0] + bounds[3], bounds[1] + bounds[4]) / 2.;
         let radius = (bounds[3] - bounds[0]).min(bounds[4] - bounds[1]) / 2.;
         state.ring = Some((centre, radius));
-        let ribbon = meshes.add(crate::osd_scene::mesh(&grid_formats::osd::Mesh::default()));
+        // The mask's own look: its texture hides the rim, its alpha scales all.
+        let shown = looks.get(mask).ok().and_then(|look| materials.get(&look.material)).cloned();
+        let strength = shown.as_ref().map_or(1., |m| m.alpha());
         commands.entity(mask).remove::<crate::osd_scene::OsdDraw>();
-        let mut look = crate::osd_scene::OsdDraw::new(
-            ribbon.clone(),
-            materials.add(osd.colour_material(Vec3::splat(MAP_TRACK_RGB), MAP_TRACK_ALPHA)),
-        );
-        look.group = crate::hud_layout::Group::Minimap;
-        let entity = commands.spawn((
-            look,
-            Transform::from_xyz(0., 0., 0.2),
-            ChildOf(mask),
-        )).id();
-        state.ribbon = Some((entity, ribbon));
+        for (rgb, alpha) in [(MAP_TRACK_RGB, MAP_TRACK_ALPHA * MAP_TRACK_ALPHA), (MAP_MARK_RGB, 1.)] {
+            let mesh = meshes.add(crate::osd_scene::mesh(&grid_formats::osd::Mesh::default()));
+            let material = match &shown {
+                Some(m) => m.masked_colour(Vec3::splat(rgb), alpha),
+                None => osd.colour_material(Vec3::splat(rgb), alpha),
+            };
+            let mut look = crate::osd_scene::OsdDraw::new(mesh.clone(), materials.add(material));
+            look.group = crate::hud_layout::Group::Minimap;
+            let entity = commands.spawn((look, Transform::from_xyz(0., 0., RIBBON_DEPTH), ChildOf(mask))).id();
+            state.parts.push(MapPart { entity, mesh, soup: default() });
+        }
         let player = osd.entity("player");
         let opponent = osd.entity("opponent");
         if let Some(Ok(t)) = opponent.or(player).map(|e| transforms.get(e)) {
             state.depth = t.translation.z;
         }
-        state.scale = opponent.and_then(|o| transforms.get(o).ok()).map_or(Vec3::ONE, |t| t.scale);
-        state.markers = vec![player.unwrap_or(Entity::PLACEHOLDER)];
+        let mut entities = vec![player.unwrap_or(Entity::PLACEHOLDER)];
         if let Some(o) = opponent {
-            state.markers.push(o);
+            entities.push(o);
             if let (Ok(look), Ok(t)) = (looks.get(o), transforms.get(o)) {
                 for _ in 2..cars {
-                    let e = commands
-                        .spawn((look.clone(), *t, ChildOf(mask)))
-                        .id();
-                    state.markers.push(e);
+                    entities.push(commands.spawn((look.clone(), *t, ChildOf(mask))).id());
                 }
             }
+        }
+        for (car, entity) in entities.into_iter().enumerate() {
+            let node = if car == 0 { player } else { opponent };
+            let look = node.and_then(|e| looks.get(e).ok()).cloned();
+            let own = look.and_then(|mut look| {
+                let material = materials.get(&look.material)?.clone();
+                let alpha = material.alpha() * strength;
+                look.material = materials.add(material);
+                let handle = look.material.clone();
+                commands.entity(entity).insert(look);
+                Some((handle, f32::NAN, alpha))
+            });
+            state.markers.push(Marker { entity, material: own });
         }
         return;
     }
@@ -966,17 +1084,6 @@ pub fn minimap(
     let Some(cam) = view.camera(Vec3::new(player[12], player[13], player[14]), Vec3::new(player[8], 0., player[10])) else {
         return;
     };
-    if let Some((entity, handle)) = state.ribbon.clone() {
-        let ribbon = map_ribbon(line.points(), line.is_open(), MAP_TRACK_WIDTH * view.zoom, cam, centre, radius);
-        // The ribbon's asset is created at spawn, so no new handle comes back.
-        let mesh = crate::osd_scene::mesh(&ribbon);
-        // The overlay sorts by the unpadded bounds centre, as the plain asset
-        // would be (the streamed asset carries padding vertices).
-        if let (Some(aabb), Ok(mut look)) = (bevy::camera::primitives::MeshAabb::compute_aabb(&mesh), looks.get_mut(entity)) {
-            look.set_centre(aabb.center.into());
-        }
-        let _ = state.soup.update(mesh, &handle, entity, &mut meshes, stream.as_deref());
-    }
     // The markers blend at one saved depth, so where they overlap their
     // order was a sort tie that unrelated changes flipped. Each car now has
     // its own depth: the player's arrow in front, then the opponents in car
@@ -988,30 +1095,63 @@ pub fn minimap(
         }
         _ => 1.,
     };
-    let player_depth = map_view_point(cam.0, [player[12], 0., player[14]]).map_or(1., |v| -v.z);
+    let marks = if drift.is_some() { &[][..] } else { &line.marks[..] };
+    let shapes = [
+        map_ribbon(&line.points, line.open, MAP_TRACK_WIDTH * view.zoom, cam, centre, radius),
+        map_marks(marks, view.zoom, cam, centre, radius),
+    ];
+    let depth = state.depth;
+    for (k, (part, shape)) in state.parts.iter_mut().zip(shapes).enumerate() {
+        // The part's asset is created at spawn, so no new handle comes back.
+        let mesh = crate::osd_scene::mesh(&shape);
+        if let Ok(mut t) = transforms.get_mut(part.entity) {
+            t.translation.z = depth - toward * (RIBBON_DEPTH - MARK_STEP * k as f32);
+            if let Ok(mut look) = looks.get_mut(part.entity) {
+                look.set_centre(map_sort_centre(&t, centre));
+            }
+        }
+        let _ = part.soup.update(mesh, &part.mesh, part.entity, &mut meshes, stream.as_deref());
+    }
     let count = state.markers.len();
-    for (car, &e) in state.markers.iter().enumerate() {
-        let Ok(mut t) = transforms.get_mut(e) else {
+    for (car, marker) in state.markers.iter_mut().enumerate() {
+        let Ok(mut t) = transforms.get_mut(marker.entity) else {
             continue;
         };
-        t.translation.z = state.depth + toward * MARKER_STEP * (count - car) as f32;
+        t.translation.z = depth + toward * MARKER_STEP * (count - car) as f32;
         let seen = crate::race_hud::car_pose(&driving, car)
             .filter(|_| car < cars)
             .and_then(|p| map_view_point(cam.0, [p[12], 0., p[14]]))
             .map(|v| (map_target(cam.1, v, centre, radius), -v.z))
             .filter(|(at, _)| at.distance(centre) <= radius);
-        match seen {
-            Some((at, depth)) => {
-                t.translation.x = at.x;
-                t.translation.y = at.y;
-                if car == 0 {
-                    // The camera follows the heading: the arrow points up.
-                    t.rotation = Quat::IDENTITY;
-                } else {
-                    t.scale = state.scale * (player_depth / depth).clamp(0.25, 4.);
-                }
+        let Some(((middle, away), b)) = seen.zip(osd.bounds(if car == 0 { "player" } else { "opponent" })) else {
+            t.translation.x = 1.0e6;
+            continue;
+        };
+        // A quad `half` either side at the car's distance, over the saved
+        // quad's own half width. The original's quads mirror the texture.
+        let half = view.zoom * if car == 0 { MAP_PLAYER } else { MAP_OPPONENT };
+        let size = half / (away * (MAP_FOV.to_radians() / 2.).tan()) * radius * 2. / (b[3] - b[0]);
+        t.scale = Vec3::new(-size, size, size);
+        let origin = middle - Vec2::new(-(b[0] + b[3]), b[1] + b[4]) / 2. * size;
+        t.translation.x = origin.x;
+        t.translation.y = origin.y;
+        if car == 0 {
+            // The camera follows the heading: the arrow points up.
+            t.rotation = Quat::IDENTITY;
+        }
+        if let Ok(mut look) = looks.get_mut(marker.entity) {
+            look.set_centre(map_sort_centre(&t, centre));
+        }
+        if let Some((handle, set, alpha)) = &mut marker.material {
+            // `set` starts as NaN, which is near nothing.
+            let want = *alpha * mask_fade(middle.distance(centre) / radius);
+            if (want - *set).abs() < 1. / 512. {
+                continue;
             }
-            None => t.translation.x = 1.0e6,
+            if let Some(mut m) = materials.get_mut(&*handle) {
+                m.set_alpha(want);
+                *set = want;
+            }
         }
     }
 }
@@ -1162,6 +1302,71 @@ mod tests {
         let near_car: Vec<f32> = m.positions.iter().filter(|p| (p[1] - (4. - 0.166)).abs() < 0.02).map(|p| p[0]).collect();
         let width = near_car.iter().cloned().fold(f32::MIN, f32::max) - near_car.iter().cloned().fold(f32::MAX, f32::min);
         assert!((width / 2. - 0.135).abs() < 0.02, "{width}");
+    }
+
+    #[test]
+    fn minimap_parts_carry_the_mask_s_texture_coordinates() {
+        let points: Vec<[f32; 3]> = (-100..300).map(|i| [0., 0., i as f32 * 5.]).collect();
+        let (centre, radius) = (Vec2::new(3., 4.), 2.);
+        let marks = [MapMark { at: Vec2::new(0., 60.), side: Vec2::X }];
+        let ribbon = map_ribbon(&points, true, 6., donington_camera(), centre, radius);
+        let line = map_marks(&marks, 200., donington_camera(), centre, radius);
+        for m in [&ribbon, &line] {
+            assert!(!m.positions.is_empty());
+            for (p, uv) in m.positions.iter().zip(&m.uvs) {
+                let at = centre + Vec2::new(uv[0] - 0.5, 0.5 - uv[1]) * 2. * radius;
+                assert!(at.distance(Vec2::new(p[0], p[1])) < 1e-4, "{p:?} {uv:?}");
+            }
+        }
+        // The start line is wider than the ribbon (14.8 m to 6 m a side) and thin.
+        let span = |k: usize| line.positions.iter().map(|p| p[k]).fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
+        let (x, y) = (span(0), span(1));
+        assert!(x.1 - x.0 > 5. * (y.1 - y.0) && y.0 > 4., "{x:?} {y:?}");
+    }
+
+    #[test]
+    fn the_map_fades_as_its_mask() {
+        // Alpha of `minimap_mask` along its middle row, by ring radii.
+        for (at, alpha) in [(0., 255.), (0.67, 253.), (0.766, 231.), (0.8125, 151.), (0.86, 58.), (0.906, 14.), (1., 0.)] {
+            assert!((mask_fade(at) - alpha / 255.).abs() < 0.1, "{at} {}", mask_fade(at));
+        }
+    }
+
+    #[test]
+    fn the_map_s_parts_sort_by_their_depth_alone() {
+        let ring = Vec2::new(30., -12.);
+        let ribbon = Transform::from_xyz(0., 0., RIBBON_DEPTH);
+        for (x, y) in [(-40., 25.), (90., -60.)] {
+            let marker = Transform::from_xyz(x, y, -MARKER_STEP).with_scale(Vec3::new(-1.7, 1.7, 1.7));
+            // Both stand on the ring's axis, so any view sees them in the order of their depths.
+            for t in [&ribbon, &marker] {
+                let at = t.transform_point(map_sort_centre(t, ring));
+                assert!(at.distance(ring.extend(t.translation.z)) < 1e-3, "{at}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_mark_stands_where_the_line_passes_its_gate() {
+        let square = [[0., 0., 0.], [100., 5., 0.], [100., 5., 100.], [0., 0., 100.]];
+        // On the side that closes the line; an open line has no such side.
+        let m = MapLine::mark(&square, false, Vec2::new(-3., 40.)).unwrap();
+        assert!(m.at.distance(Vec2::new(0., 40.)) < 1e-3 && m.side.abs() == Vec2::X, "{m:?}");
+        let m = MapLine::mark(&square, true, Vec2::new(-3., 40.)).unwrap();
+        assert_eq!((m.at, m.side.abs()), (Vec2::ZERO, Vec2::Y));
+        assert_eq!(MapLine::mark(&[], true, Vec2::ZERO), None);
+    }
+
+    #[test]
+    #[ignore = "needs GRID_GAME_ROOT"]
+    fn every_route_has_a_minimap_line_and_its_marks() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"));
+        for path in grid_tools::route::CIRCUITS {
+            let route = grid_tools::route::Route::new(path).unwrap();
+            let progress = grid_tools::lap_progress::read_route(&root, &route).unwrap();
+            let line = MapLine::from_progress(&progress);
+            assert!(!line.open && line.points.len() > 40 && line.marks.len() == 1, "{path} {:?}", line.marks);
+        }
     }
 
     #[test]

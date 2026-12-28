@@ -290,7 +290,7 @@ the repository. Private evidence: worktree `local/race-hud-look/` (`dial2-tree.t
 - Minimap [D] (F777): a chase-camera view of the flat track inside the
   `track_mask` ring, the player arrow fixed below the centre pointing up, one opponent disc per car
   projected from the same camera ("Minimap [D]" below). The port hides the mask quad and draws the
-  ribbon itself (`race_osd::minimap`, `race_osd::MapView`).
+  parts itself, each through the mask's texture (`race_osd::minimap`, `MapView`, `MapLine`).
 - The OSD is off while the pause menu, a post-race screen, a replay or the front end is up
   (`post_race_entry` turns it off [D]; pause and replay from the original's pause frame [I]).
 - Screen Setup still hides the four groups.
@@ -445,12 +445,31 @@ Minimap [D]: a camera view of the track drawn by the `rd4minimap` attach.
   billboards on the camera axes, size·zoom) and the player (0x6AB1A0).
 - Ribbon 0x6B1610: per route node (closed routes add a closing pair) two vertices at
   node ± side·w with y 0, w = 0.03·zoom (Donington 6 m each side), vertex colour from the ARGB.
+- The nodes are the points of the route's `progress_track.xml` (record 0x40 bytes, parsed by
+  0x9163E0), closed when its `track type` is `circuit` (route object +0x44, 0x909EF0). It is the
+  middle of the road, not the racing line of `ai_track.xml`.
+- Start and finish [D] (0x6A4D10): a circuit with one route shows its start line, a point-to-point
+  track the start and the finish. The mark is a quad from −1 to 1 (0x6A4940) scaled by 0.0742·zoom
+  across and 0.0099·zoom along the track, in 0xFF212121. The markers are such quads too (0x6A40E0,
+  with the texture mirrored left to right), so at zoom 200 the player's is 52 m wide.
+- Compositing [D]: the ribbon's program writes its vertex colour, blended by its alpha into a cleared
+  target with colour and alpha alike. The target, icons included, is laid over the frame through
+  `minimap_mask.tga` (`osd_minimap`: colour of the target, product of both alphas) with the
+  material's `alphaScaler` 0.9. The ribbon therefore arrives as 0.772 grey at 0.79 opacity, 158 of
+  255 over a dark ground [V: measured 158 in three recordings], the white arrow as 229 [V: 227 to
+  230], and all of it fades out between about 0.72 and 0.94 of the ring's radius.
 - Port: `race_osd::MapView` reads the three columns through `track_model` (route key, venue
-  fallback; defaults 500/116/110 otherwise) and builds the same view and a 60° projection; the
-  ribbon runs along the AI line [I: the original's node list is the route; the AI line follows it],
-  clipped to the near plane and to a 64-gon of the ring (AUTHORED), in the 0xEFD2D2D2 colour. The
-  arrow keeps its dial2 size and stays upright; opponent discs keep theirs, scaled with the inverse
-  depth (AUTHORED: the original draws them at 0.1513·zoom world size).
+  fallback; defaults 500/116/110 otherwise) and builds the same view and a 60° projection.
+  `race_osd::MapLine` holds the points and the marks. Ribbon and marks are cut to the near plane and
+  to a 64-gon of the ring (AUTHORED) and drawn in the overlay with the mask's texture (`osd.wgsl`
+  mode 9); the markers have the original's size in the world and fade as a whole by their middle
+  (AUTHORED fit of the mask). Without a target of their own, parts that overlap blend one by one: a
+  sharp bend is up to 12 levels lighter where the ribbon covers itself. The original's target also
+  has fewer pixels than the screen, so its map is softer and about 1.5 pixels further right and down
+  at 1080p [I: half a texel]; the port's is sharp.
+- Order: ribbon, start line, opponents, player, as the original draws them. The panel is tilted against
+  the camera, so all parts sort at the ring's centre by their own depth (`map_sort_centre`). Sorted by
+  their own middles, the ribbon covered the player's arrow on some bends.
 - `minimap_file_string` [I: a per-track model; its loader is not traced, and the camera draw does
   not use it].
 

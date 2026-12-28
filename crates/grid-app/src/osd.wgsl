@@ -170,6 +170,10 @@ fn fragment(i: Out) -> @location(0) vec4<f32> {
             rgb = stored(t.rgb) * colour * (light * draw.p.b.w + environment(model, turned) * draw.p.b.z);
             a = clamp(t.a * (draw.p.b.w + draw.p.b.z), 0.0, 1.0) * alpha;
         }
+        // the small map's line behind its mask texture (race_osd.rs)
+        case 9u: {
+            a = textureSample(diffuse, diffuse_sampler, i.uv).a * alpha;
+        }
         // osd3d_flat_image, and osd2d_font with its glyph atlas
         default: {
             let t = textureSample(diffuse, diffuse_sampler, i.uv);

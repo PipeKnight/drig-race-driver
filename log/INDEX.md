@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2020](F2020.md) | 2026-12-28 | The window net shows its weave and the outer mirrors show the road |
+| [F2019](F2019.md) | 2026-12-28 | The small map follows the road, not the racing line |
 | [F2018](F2018.md) | 2026-12-28 | SMAA looks for its edges in display values |
 | [F2017](F2017.md) | 2026-12-27 | Engineer lines the original never plays |
 | [F2016](F2016.md) | 2026-12-28 | The voices in the game's own language and the player's name |

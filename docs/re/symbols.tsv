@@ -2277,6 +2277,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0069C860	name_tag_flag	func	crates/grid-app/src/name_tag.rs:36 grid-app::name_tag::flag	docs/RACE_HUD.md:552	F782		flag	(0x69C860).
 0x0069CFC0	needle_blur	func	crates/grid-app/src/race_osd.rs:51 grid-app::race_osd::needle_blur	docs/RACE_HUD.md:382		[D]		not a function entry in the master analysis; Needle blur (0x69CFC0 [D]): a smoothed needle value follows the needle
 0x0069D100		func	not ported	docs/RACE_HUD.md:382		[D]		not a function entry in the master analysis; Needle blur [D]: 0x69D100 binds `needle_blur_up` and `needle_blur_down`; 0x69CFC0 runs every frame:
+0x0069DA30	minimap_composite	func	crates/grid-app/src/osd.wgsl mode 9	docs/RACE_HUD.md	F2019	[D]		lays the map's target over the frame through the mask (program osd_minimap)
 0x0069DF40	hours_minutes	func	crates/grid-app/src/race_osd.rs:337 grid-app::race_osd::hours_minutes	docs/LE_MANS.md:123 ; docs/RACE_HUD.md:620	F814	[D]		rounded up (0x69DF40), or minutes:seconds with `minutes` (its mode
 0x0069DF90	minutes_seconds	func	crates/grid-app/src/race_osd.rs:352 grid-app::race_osd::minutes_seconds	docs/RACE_HUD.md:621	F814	[D]		not a function entry in the master analysis; Minutes and seconds of a time, "%02u:%02u" (0x69DF90) [D].
 0x0069E050	osd_clock	func	crates/grid-app/src/race_hud.rs:106 grid-app::race_hud::osd_clock	docs/RACE_HUD.md:478	F763	[D]		The OSD's lap and race timers use the split clock's format (0x69E050 for the lap
@@ -2310,7 +2311,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006A3490		func	not ported	docs/RACE_HUD.md:438				start/end, final); 0x6A3490 creates the render targets.
 0x006A38E0		func	crates/grid-app/src/race_osd.rs:574 grid-app::race_osd::MapView	docs/RACE_HUD.md:430				0x6A38E0 stores them on the minimap camera).
 0x006A3DF0		func	not ported	docs/RACE_HUD.md:437				`minimap_alphacamera` (−1..1) and the render instances (opponent, player, track 0x6A3DF0,
-0x006A4D10		func	not ported	docs/RACE_HUD.md:441				(0x6B2330 → 0x6B1610), start/end (0x6A4D10, only with the +0x64 flag), opponents (0x6AB520,
+0x006A40E0	minimap_player_quad	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::minimap	docs/RACE_HUD.md	F2019	[D]		builds the player marker's quad from -1 to 1, texture mirrored left to right
+0x006A4940	minimap_mark_quad	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::map_marks	docs/RACE_HUD.md	F2019	[D]		builds the mark's quad from -1 to 1
+0x006A4D10	minimap_start_finish	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::map_marks	docs/RACE_HUD.md	F2019	[D]		the small map's start (circuit) or start and finish marks: quad half sizes 0.0742 and 0.0099 of the zoom, colour 0xFF212121
 0x006A5ED0		func	not ported	docs/RACE_HUD.md:495				not a function entry in the master analysis; HUD widget at HUD+0x6CC (ctor 0x6A5ED0, vtable 0xCEC820, no per-frame update) and hides it; the HUD
 0x006A6330	drift_meter_visible	func	crates/grid-app/src/drift_osd.rs grid-app::drift_osd::drive	docs/RACE_HUD.md 6.5	F1987	[D]		Per frame after 0x6BB130: shows the drift meter (OSD +0x384) while the current view 0x82D190(0) has class +0x6C == 1 (Mounted: bumper, bonnet), else hides it.
 0x006A63B0	format_grouped_int	func	crates/grid-app/src/drift_osd.rs:189 grid-app::drift_osd::roll	docs/RACE_HUD.md:662		[D]		the truncated, grouped value (0x6A63B0).
@@ -2334,8 +2337,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006AA780	race_osd_driver_tags_new	func	crates/grid-app/src/name_tag.rs grid-app::name_tag::depth	docs/RACE_HUD.md	F2000	[D]		Constructor of the driver tags: depths -20, -40, -60, -80 at +0x2B0, nearest car first.
 0x006AA900	race_osd_team_to_beat_cars	func	crates/grid-app/src/name_tag.rs grid-app::name_tag::TeamToBeat::pick	docs/RACE_HUD.md	F1985	[D]		Collects up to seven race cars whose driver belongs to the given team id into +0x28C..+0x2A4.
 0x006AAB90		func	not ported	docs/RACE_HUD.md:529				`driver_id_team` shows the team-mate (0x6AAB90). A rival who is the team-mate is dropped; no
-0x006AB1A0		func	not ported	docs/RACE_HUD.md:442				billboards on the camera axes, size·zoom) and the player (0x6AB1A0).
-0x006AB520		func	crates/grid-app/src/race_osd.rs:801 grid-app::race_osd::minimap	docs/RACE_HUD.md:441				(0x6AB520), and leave the map outside the ring.
+0x006AB1A0	minimap_player	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::minimap	docs/RACE_HUD.md	F2019	[D]		the player's marker on the camera axes, half size 0.13 of the zoom
+0x006AB520	minimap_opponents	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::minimap	docs/RACE_HUD.md	F2019	[D]		the opponents' markers on the camera axes, half size 0.1513 of the zoom
 0x006AB8D0	MAP_NEAR	func	crates/grid-app/src/race_osd.rs:601 grid-app::race_osd::MAP_NEAR	docs/RACE_HUD.md:435		[D]		Near and far planes of `minimap_root` (0x6AB8D0 [D]).
 0x006AC650		func	not ported	docs/RACE_HUD.md:361				not a function entry in the master analysis; `maxduration` 10 and `minduration` 5; 0x6AC650 copies them into the controller. 0x6B94C0 hides the
 0x006ACAB0	osd_shaker_ctor	func	crates/grid-app/src/drift_osd.rs:47 grid-app::drift_osd::SHAKE_BELOW	docs/RACE_HUD.md:686	F785	[D]		The ring shake [D 0x6B5EF0, 0x6A77E0; drifteffect constructor 0x6ACAB0]:
@@ -2363,8 +2366,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006B0C40		func	not ported	docs/RACE_HUD.md:534				when the car count (+0x280) changes, 0x6BD0B0 calls 0x6B0C40, the team-mate lookup 0x6AAB90 and
 0x006B1260		func	not ported	docs/RACE_HUD.md:432				Setup: 0x6B1260 calls 0x6C0680, which fills the defaults: FOV 60 (+0x24), zoom 500, target height
 0x006B14D0		func	not ported		F763			Minimap: the original draws `rd4minimap` instances with `minimap_alphacamera` and the `osd_minimap_track` shader (0x6B14D0, 0x6B26A0) from the track's `minim...
-0x006B1610	map_ribbon	func	crates/grid-app/src/race_osd.rs:598 grid-app::race_osd::MAP_TRACK_WIDTH	docs/RACE_HUD.md:441		[D]	MAP_TRACK_WIDTH	Ribbon half-width per zoom unit (field +0x30 [D]): 0x6B1610 places each
-0x006B2330		func	not ported	docs/RACE_HUD.md:441				(0x6B2330 → 0x6B1610), start/end (0x6A4D10, only with the +0x64 flag), opponents (0x6AB520,
+0x006B1610	map_ribbon	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::map_ribbon	docs/RACE_HUD.md	F2019	[D]		the ribbon along the points of progress_track.xml: node +- side * 0.03 * zoom
+0x006B2330	minimap_track	func	crates/grid-app/src/race_osd.rs grid-app::race_osd::map_ribbon	docs/RACE_HUD.md	F2019	[D]		draws the ribbon 0x6B1610, and its highlighted stretch when there is an index
 0x006B26A0		func	not ported		F763			Minimap: the original draws `rd4minimap` instances with `minimap_alphacamera` and the `osd_minimap_track` shader (0x6B14D0, 0x6B26A0) from the track's `minim...
 0x006B28A0	camera	func	crates/grid-app/src/race_osd.rs:653 grid-app::race_osd::camera	docs/RACE_HUD.md:439		[D]	minimap	camera before 0x6B28A0 draws [D value]; [I] vertical, square target).
 0x006B2D00		func	crates/grid-app/src/race_hud.rs:287 grid-app::race_hud::LAP_HOLD ; crates/grid-app/src/race_osd.rs:448 grid-app::race_osd (in lap_group)	docs/RACE_HUD.md:464		[D]		clears it when the count drops; 0x6B7A90 shows the pill, 0x6B2D00 hides
@@ -4636,7 +4639,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x009FBCB3		label	not ported	docs/MECHANICAL_DAMAGE.md:61				inside 0x009FA6E0; per-wheel wobble angle +3D0 (car D1C0 + 0x18·wheel) is read by 9FBCB3 in the wheel presentation.
 0x009FDE40	interior_update	func	crates/grid-app/src/dash.rs:518 grid-app::dash::feed	docs/CAMERA_VIEWS.md:419 ; docs/COCKPIT.md:262	F630	[D]	dash_feed feed	fed from the player's car while the cockpit is shown (0x9FDE40, feeder | note: per frame: if +0x50 every display slot4(dt) [D]
 0x009FDEF0	interior_set_active	func	crates/grid-app/src/camera.rs:1796 grid-app::camera::OwnCar	docs/CAMERA_VIEWS.md:297				0x9FDEF0; docs/CAMERA_VIEWS.md "Own car per view").
-0x009FE020	cockpit_glass_publish_dust_and_cracks	func	not ported	docs/CAR_REFLECTIONS.md:193 ; docs/COCKPIT.md:45 ; docs/VISUAL_DAMAGE_PARTS_RESEARCH.md:346		[D]		Reads per-car mud record +0x10 for _DustAmount; publishes dust and crack inputs to the available glass and mirror slots.
+0x009FE020	cockpit_glass_publish_dust_and_cracks	func	not ported	docs/CAR_REFLECTIONS.md:193 ; docs/COCKPIT.md:45 ; docs/VISUAL_DAMAGE_PARTS_RESEARCH.md:346		[D]		Reads per-car mud record +0x10 for _DustAmount; publishes dust and crack inputs to the available glass and mirror slots. Not to the window net (node int_window), whose program reads what an earlier draw left.
 0x009FE6A0	interior_set_backlight	func	crates/grid-app/src/dash.rs:338 grid-app::dash::backlight	docs/COCKPIT.md:290	F678	[D]	backlight	interior_set_backlight (0x9FE6A0): on a change, each backlight shader's | note: EmissiveMapScale of backlight shaders = +0x184 (on) or PSSG value (off) [D]
 0x009FEC70		func	not ported	docs/CONTACT_PREPARATION.md:19 ; docs/DEFORMATION_CONSTRUCTION.md:13 ; docs/DEFORMATION_GRID.md:69				The bounds candidate remains explicitly highLOD LOD1 excluding the aerial. The whole original probe executes `9A2E30 -> 9A2A70 -> 9FED60`, including reached ...
 0x009FED60		func	not ported	docs/DEFORMATION_CONSTRUCTION.md:17 ; docs/DEFORMATION_SOURCE_INITIALIZATION.md:9	F255			The bounds candidate remains explicitly highLOD LOD1 excluding the aerial. The whole original probe executes `9A2E30 -> 9A2A70 -> 9FED60`, including reached ...

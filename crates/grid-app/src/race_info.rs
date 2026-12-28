@@ -38,6 +38,13 @@ pub(crate) fn install_race_info(
         map_view.above
     );
     app.insert_resource(map_view);
+    // The line it shows: the route's own points, whichever way a run goes.
+    match grid_tools::lap_progress::read_route(root, route) {
+        Ok(progress) => {
+            app.insert_resource(race_osd::MapLine::from_progress(&progress));
+        }
+        Err(e) => println!("osd_minimap version=1 event=line_error {e}"),
+    }
     // The world record the record pill compares a new best with.
     let world_record = race_hud::WorldRecord::load(root, route.path(), player_car.stem());
     println!(

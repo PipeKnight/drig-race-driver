@@ -57,6 +57,32 @@ pub struct OsdMaterial {
     params: Params,
 }
 
+impl OsdMaterial {
+    /// A flat colour seen through this material's texture: its alpha channel
+    /// and the material's own `alphaScaler` scale `alpha` (the small map's
+    /// parts behind `minimap_mask`, race_osd.rs).
+    pub(crate) fn masked_colour(&self, colour: Vec3, alpha: f32) -> Self {
+        let mut material = self.clone();
+        material.params = Params {
+            colour: colour.extend(alpha * self.params.colour.w),
+            a: Vec4::ZERO,
+            b: Vec4::new(MASKED_COLOUR, 0.01, 1., 1.),
+            c: Vec4::new(1., 0., 0., 1.),
+        };
+        material
+    }
+    /// The material's `alphaScaler`.
+    pub(crate) fn alpha(&self) -> f32 {
+        self.params.colour.w
+    }
+    pub(crate) fn set_alpha(&mut self, alpha: f32) {
+        self.params.colour.w = alpha;
+    }
+}
+
+/// `osd.wgsl` mode of [`OsdMaterial::masked_colour`].
+const MASKED_COLOUR: f32 = 9.;
+
 /// A mesh node of the OSD scene, drawn by the overlay pass with its
 /// [`OsdMaterial`] while visible.
 #[derive(Component, Clone, Debug)]
