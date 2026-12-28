@@ -534,7 +534,10 @@ DLC/patch package), has an eligible livery (0x637780; eligible = not `not_in_fre
 without `_hero`/`_user`, 0x62BE40), its `ai_vehicle_type_statistics` does not contain "banned", and,
 when `match_vehicle_class` is set, its class is the player's. While more than four remain, index
 `rng(0, len) % len` is removed. The player's vehicle (or a counting row of the same model) overwrites
-the first entry when missing. `limit_to_free_race_discipline` is not read for AI cars.
+the first entry when missing. When that vehicle has no eligible livery, the second entry is copied over
+the first instead; when its statistics are "banned", nothing is overwritten (0x660370 to 0x6604A3 [D]).
+The first case is every Le Mans prototype that Race Day also offers in Prototype (`r10`, `cre`, `b05`,
+`b06`, `lc7`, `c65`). `limit_to_free_race_discipline` is not read for AI cars.
 
 **Entries (0x664630).** The 16 `free_race_drivers` are reduced to N = `max_cars` by removing
 `mgr.rng(0, len) % len`. With k = max(N >> 2, 1), entry i gets driver i, vehicle `(i / k) % len`

@@ -8,6 +8,14 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1981](F1981.md) | 2026-12-28 | Bathurst has its map in the menu, and the original also falls back to default AI data |
+| [F1980](F1980.md) | 2026-12-28 | Garages are drawn at twice the size up to 1080 rows |
+| [F1979](F1979.md) | 2026-12-27 | A loose boot lid balances at its hinge and no longer trembles |
+| [F1978](F1978.md) | 2026-12-27 | The 911's rear wheel stands where the original's does; the test camera was too high |
+| [F1977](F1977.md) | 2026-12-28 | Row 902: the phone also finishes its prepass while the main draws are recorded, 5% more FPS |
+| [F1976](F1976.md) | 2026-12-28 | The original's rivals are light and mostly rigid |
+| [F1975](F1975.md) | 2026-12-28 | How often and in how many bits the original sends a car |
+| [F1974](F1974.md) | 2026-12-27 | Driver Offers stands in the garage as the original's boards |
 | [F1973](F1973.md) | 2026-12-28 | Rows 903 and 904: rare day freezes counted in turn, and the tree card shaders on a desktop card |
 | [F1972](F1972.md) | 2026-12-27 | Phone freezes: the one-call tree card shader hangs the Adreno 740; only Mali keeps it |
 | [F1971](F1971.md) | 2026-12-27 | The main view's commands are finished in two parts on Linux too |

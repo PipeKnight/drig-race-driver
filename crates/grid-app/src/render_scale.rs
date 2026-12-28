@@ -136,6 +136,112 @@ fn align() -> u32 {
     })
 }
 
+/// Largest output in rows whose garages are drawn at twice its size (row 901).
+const SUPERSAMPLED_ROWS: u32 = 1080;
+/// GPU time of a garage frame above which that stops, ms: 100 frames a second
+/// with a reserve.
+const SUPERSAMPLED_GPU_MS: f32 = 9.;
+/// It stops only where the GPU holds the frame up, by this share of the frame:
+/// under a display's limit a GPU slows its clock down and seems slow.
+const SUPERSAMPLED_GPU_SHARE: f32 = 0.8;
+/// By the frame time where the GPU's is unknown, ms: below 50 FPS.
+const SUPERSAMPLED_FRAME_MS: f32 = 20.;
+/// The first seconds of a garage load textures and build pipelines.
+const SUPERSAMPLED_SETTLE_SECONDS: f32 = 2.;
+/// This many slow seconds in a row end it.
+const SUPERSAMPLED_SLOW_SECONDS: u32 = 3;
+
+/// A garage's still letters show steps at low resolution. Its frame is light,
+/// so it is drawn at twice the output's size and averaged two by two.
+fn supersampled_size(screen: UVec2) -> Option<UVec2> {
+    (screen.x > 0 && (1..=SUPERSAMPLED_ROWS).contains(&screen.y)).then_some(screen * 2)
+}
+
+/// Whether a garage frame is too slow to be drawn at twice the size.
+fn too_slow_to_supersample(gpu_ms: f32, frame_ms: f32) -> bool {
+    if gpu_ms > 0. {
+        gpu_ms > SUPERSAMPLED_GPU_MS && gpu_ms > SUPERSAMPLED_GPU_SHARE * frame_ms
+    } else {
+        frame_ms > SUPERSAMPLED_FRAME_MS
+    }
+}
+
+/// Set for the rest of the run once a garage was too slow.
+static TOO_SLOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `GRID_SUPERSAMPLE=0|1` (developer builds): never, or without the time limit.
+fn supersample_switch() -> Option<bool> {
+    static SWITCH: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    *SWITCH.get_or_init(|| crate::dev::var("GRID_SUPERSAMPLE").ok().map(|v| v != "0"))
+}
+
+/// Windows and Linux only: phones keep their frame time, macOS has MetalFX.
+fn may_supersample() -> bool {
+    cfg!(any(windows, target_os = "linux"))
+        && !crate::mobile::enabled()
+        && supersample_switch()
+            .unwrap_or_else(|| !TOO_SLOW.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Watches a garage drawn at twice the size: slow seconds in a row end it.
+#[derive(Default)]
+struct Watch {
+    settled: f32,
+    told: bool,
+    slow: u32,
+    seconds: f32,
+    gpu_ms: f32,
+    frame_ms: f32,
+    frames: u32,
+}
+
+impl Watch {
+    /// Adds a frame; the GPU's and the frame's mean of the last second once
+    /// they were slow often enough.
+    fn frame(&mut self, dt: f32, gpu_ms: f32) -> Option<(f32, f32)> {
+        self.settled += dt;
+        if self.settled < SUPERSAMPLED_SETTLE_SECONDS {
+            return None;
+        }
+        self.seconds += dt;
+        self.gpu_ms += gpu_ms;
+        self.frames += 1;
+        if self.seconds < 1. {
+            return None;
+        }
+        let n = self.frames as f32;
+        let mean = (self.gpu_ms / n, self.seconds * 1000. / n);
+        let slow = if too_slow_to_supersample(mean.0, mean.1) { self.slow + 1 } else { 0 };
+        if !self.told {
+            println!("render_scale supersampling=on gpu_ms={:.1} frame_ms={:.1}", mean.0, mean.1);
+        }
+        *self = Watch { settled: self.settled, told: true, slow, ..Watch::default() };
+        (slow >= SUPERSAMPLED_SLOW_SECONDS).then_some(mean)
+    }
+}
+
+fn watch_supersampling(
+    mut watch: Local<Watch>,
+    scale: Res<RenderScale>,
+    time: Res<Time<Real>>,
+    fade: Option<Res<crate::transition::Fade>>,
+    warmup: Option<Res<crate::pipeline_warmup::Warmup>>,
+) {
+    let covered = fade.is_some_and(|f| f.loading) || warmup.is_some_and(|w| !w.ready());
+    let watched = scale.supersampled && supersample_switch().is_none();
+    crate::frame_split::watch_gpu(watched);
+    if !watched || covered {
+        *watch = Watch::default();
+        return;
+    }
+    if let Some((gpu_ms, frame_ms)) =
+        watch.frame(time.delta_secs(), crate::frame_split::last_gpu_ns() as f32 / 1e6)
+    {
+        TOO_SLOW.store(true, std::sync::atomic::Ordering::Relaxed);
+        println!("render_scale supersampling=off gpu_ms={gpu_ms:.1} frame_ms={frame_ms:.1}");
+    }
+}
+
 fn aligned(size: UVec2, align: u32) -> UVec2 {
     if align <= 1 {
         return size;
@@ -589,6 +695,8 @@ pub struct RenderScale {
     pub scale_factor: f32,
     /// Size the 3D view renders at (equal to `screen` when native).
     pub render: UVec2,
+    /// The view is a garage drawn at twice the window's size.
+    supersampled: bool,
     /// The dynamic height, while the setting is `Auto`.
     pub dynamic: Option<Dynamic>,
     /// The Performance test holds the setting (no dynamic height).
@@ -815,7 +923,8 @@ fn apply(
     mut commands: Commands,
     mut scale: ResMut<RenderScale>,
     window: Query<&Window, With<PrimaryWindow>>,
-    viewer: Query<Entity, With<crate::ViewerCamera>>,
+    viewer: Query<(Entity, Has<bevy::anti_alias::smaa::Smaa>), With<crate::ViewerCamera>>,
+    garage: Option<Res<crate::garage_world::GarageCamera>>,
     mut images: ResMut<Assets<Image>>,
     shown: Query<&MaterialNode<SceneDisplay>, With<DisplayImage>>,
     mut displays: ResMut<Assets<SceneDisplay>>,
@@ -823,7 +932,7 @@ fn apply(
     mut ui_scale: ResMut<UiScale>,
     #[cfg(target_os = "macos")] previous: Query<(Option<&crate::spatial::Spatial>, Has<bevy::anti_alias::taa::TemporalAntiAliasing>)>,
 ) {
-    let (Some(w), Some(camera)) = (window.iter().next(), viewer.iter().next()) else {
+    let (Some(w), Some((camera, smooth))) = (window.iter().next(), viewer.iter().next()) else {
         return;
     };
     let screen = UVec2::new(w.physical_width(), w.physical_height());
@@ -840,7 +949,11 @@ fn apply(
     {
         dynamic.start_window(screen.y, w.scale_factor());
     }
-    let wanted = scaled_size(screen, scale.effective());
+    // A player who chose a lower height or no anti-aliasing keeps that.
+    let double = (garage.is_some() && smooth && scale.height == RenderHeight::Native && may_supersample())
+        .then(|| supersampled_size(screen))
+        .flatten();
+    let wanted = double.or_else(|| scaled_size(screen, scale.effective()));
     #[cfg(target_os = "macos")]
     if let Ok((Some(old), _)) = previous.get(camera)
         && old.temporal_failed()
@@ -855,6 +968,11 @@ fn apply(
         return;
     }
     scale.screen = screen;
+    scale.supersampled = double.is_some();
+    if garage.is_some() {
+        // Always present, so that the render world sees it end.
+        commands.entity(camera).insert(crate::track_grade::Supersampled(if double.is_some() { 2 } else { 1 }));
+    }
     let Some(size) = wanted else {
         // Native: the 3D camera draws to the window as before.
         if scale.image.take().is_some() {
@@ -886,8 +1004,12 @@ fn apply(
     ));
     commands
         .entity(camera)
-        .insert(RenderTarget::Image(image.clone().into()));
-    if crate::temporal_upscale::enabled() {
+        .insert(RenderTarget::Image(bevy::camera::ImageRenderTarget {
+            handle: image.clone(),
+            // Positions in the view stay the window's (the mouse on the letters).
+            scale_factor: if double.is_some() { 2. * w.scale_factor() } else { 1. },
+        }));
+    if crate::temporal_upscale::enabled() && double.is_none() {
         let history = crate::temporal_upscale::History::new(image.clone(), screen, &mut images);
         commands.entity(camera).insert(history);
     }
@@ -904,7 +1026,8 @@ fn apply(
     } else {
         commands.entity(camera).remove::<crate::spatial::Spatial>();
     }
-    let filter = scale.upscaler.window_filter();
+    // Bilinear at exactly half the size is the average of two by two pixels.
+    let filter = if double.is_some() { Filter::Bilinear } else { scale.upscaler.window_filter() };
     match scale.display {
         Some(_) => {
             for node in &shown {
@@ -964,8 +1087,9 @@ fn apply(
         ui_scale.0 = 1.;
     }
     println!(
-        "render_scale height={:?} render={}x{} screen={}x{} mode=upscaled-image hud=window upscaler={:?}",
-        scale.effective(), size.x, size.y, screen.x, screen.y, scale.upscaler
+        "render_scale height={:?} render={}x{} screen={}x{} mode={} hud=window upscaler={:?}",
+        scale.effective(), size.x, size.y, screen.x, screen.y,
+        if double.is_some() { "supersampled-garage" } else { "upscaled-image" }, scale.upscaler
     );
 }
 
@@ -1145,6 +1269,7 @@ pub fn install(app: &mut App, profile: &crate::settings::Settings) {
         screen: UVec2::ZERO,
         scale_factor: 1.,
         render: UVec2::ZERO,
+        supersampled: false,
         dynamic,
         hold: false,
         thermal_share: None,
@@ -1163,7 +1288,7 @@ pub fn install(app: &mut App, profile: &crate::settings::Settings) {
             work_end.in_set(RunFixedMainLoopSystems::AfterFixedMainLoop),
         ),
     )
-    .add_systems(Last, adjust_height)
+    .add_systems(Last, (adjust_height, watch_supersampling))
     .add_systems(
         PostUpdate,
         (apply, ui_on_window)
@@ -1175,6 +1300,25 @@ pub fn install(app: &mut App, profile: &crate::settings::Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn garages_are_drawn_at_twice_the_size_up_to_1080_rows() {
+        assert_eq!(supersampled_size(UVec2::new(1280, 720)), Some(UVec2::new(2560, 1440)));
+        assert_eq!(supersampled_size(UVec2::new(1920, 1080)), Some(UVec2::new(3840, 2160)));
+        assert_eq!(supersampled_size(UVec2::new(2560, 1440)), None);
+        assert_eq!(supersampled_size(UVec2::ZERO), None);
+        // A slow display is no reason, and neither is a GPU that idles under it.
+        assert!(!too_slow_to_supersample(4., 16.7) && !too_slow_to_supersample(11., 16.7));
+        assert!(!too_slow_to_supersample(8., 8.3) && too_slow_to_supersample(12., 12.5));
+        assert!(!too_slow_to_supersample(0., 16.7) && too_slow_to_supersample(0., 25.));
+        // Slow while it loads: it stays. Slow for good: it ends after five seconds.
+        let mut watch = Watch::default();
+        assert!((0..45).all(|_| watch.frame(0.04, 38.).is_none()));
+        assert!((0..600).all(|_| watch.frame(0.01, 6.).is_none()));
+        let mut watch = Watch::default();
+        let ends = (0..).find(|_| watch.frame(0.04, 38.).is_some()).unwrap();
+        assert!((120..=130).contains(&ends), "{ends}");
+    }
 
     #[test]
     fn parse_native_and_rows() {

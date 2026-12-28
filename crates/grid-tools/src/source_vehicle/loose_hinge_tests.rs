@@ -384,6 +384,83 @@ fn the_headwind_lifts_a_loose_bonnet() {
     });
 }
 
+/// Row 894: every car's boot is counterweighted (9D9F80), so it balances close
+/// to its hinge. The wind holds it at its open stop without trembling, and it
+/// comes off in place. With its mass in its middle it turned back at the stop
+/// by more than 0.23 degrees 6 (lac) to 17 times (911, b05) a second.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
+fn a_loose_boot_lid_rests_at_its_stop() {
+    run(|| {
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let root = Path::new(&root);
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let route = Route::new(crate::route::DONINGTON).unwrap();
+        for name in ["lac", "911", "b05"] {
+            let mut car = Runtime::load(root, &route, &Car::new(name).unwrap(), "slot_00", 200679).unwrap();
+            let geometry = car.prepare_body_geometry(root, &table).unwrap();
+            assert!(car.loose_parts.boot_counterweighted, "{name}");
+            *car.parts.states.get_mut("boot").unwrap() = State::Loose;
+            car.parts.pending_loose.push("boot");
+            car.add_loose_wheels([false; 4]).unwrap();
+            let link = car.props.as_ref().unwrap().hanging(0, "boot").unwrap().clone();
+            // The mass centre against the middle of the box, from the hinge.
+            let (lo, hi) = car.panel_nodes.as_ref().unwrap().nodes["boot"].local;
+            let arm = (0..3).map(|k| ((lo[k] + hi[k]) * 0.5).powi(2)).sum::<f32>().sqrt();
+            let joint = &car.state.world.groups.joints[link.hinge.unwrap().joint].joint;
+            let lever = vec3(&joint.words, 0xa0).iter().map(|v| v * v).sum::<f32>().sqrt();
+            assert!((lever - 0.05 * arm).abs() < 1e-3, "{name}: {lever} of {arm}");
+            let (mut turns, mut fast) = (Vec::new(), 0f32);
+            for _ in 0..500 {
+                car.tick_with_body_geometry(Controls { throttle: 1., ..Controls::default() }, &geometry).unwrap();
+                let speed = car.velocity().iter().map(|v| v * v).sum::<f32>().sqrt();
+                // Stop at the first corner's wall.
+                if speed < fast - 1. {
+                    break;
+                }
+                fast = fast.max(speed);
+                if speed > 30. {
+                    turns.push(state(&car, "boot", [1., 0., 0.]).1);
+                }
+            }
+            let settled = turns.get(40..).unwrap_or_default();
+            assert!(settled.len() > 60, "{name}: {}", settled.len());
+            // Turns back of more than 0.23 degrees.
+            let (mut back, mut end, mut way) = (0, settled[0], 0f32);
+            for &t in settled {
+                if (t - end) * way >= 0. {
+                    (end, way) = (t, if way == 0. { t - end } else { way });
+                } else if (t - end).abs() > 0.004 {
+                    (back, end, way) = (back + 1, t, -way);
+                }
+            }
+            let rate = back as f32 / (settled.len() as f32 * DELTA);
+            let steps = settled.windows(2).map(|w| (w[1] - w[0]).powi(2)).sum::<f32>();
+            let rms = (steps / settled.len() as f32).sqrt();
+            let mean = settled.iter().sum::<f32>() / settled.len() as f32;
+            eprintln!("boot {name}: {} ticks, to {fast:.1} m/s, turn {mean:.4}, {rate:.1} turns back a second, step {rms:.5}", settled.len());
+            assert!(rate < 2. && rms < 0.002, "{name} trembles: {rate} a second, {rms}");
+            // It comes off where it hangs.
+            let middle = |car: &Runtime| -> [f32; 3] {
+                let props = car.props.as_ref().unwrap();
+                let w = props.wheels.iter().find(|w| w.panel == Some("boot")).unwrap();
+                let frame = w.frame(&car.state.world.groups.bodies).unwrap();
+                let (lo, hi) = car.panel_nodes.as_ref().unwrap().bounds["boot"];
+                std::array::from_fn(|c| {
+                    (0..3).map(|k| (lo[k] + hi[k]) * 0.5 * frame[k][c]).sum::<f32>() + frame[3][c]
+                })
+            };
+            let at = middle(&car);
+            car.state.world.groups.joints[link.hinge.unwrap().joint].joint.words[0x48 / 4] |= 1;
+            car.tick_with_body_geometry(Controls::default(), &geometry).unwrap();
+            assert_eq!(car.parts().state("boot"), Some(State::Detached), "{name}");
+            let now = middle(&car);
+            let moved = (0..3).map(|k| (now[k] - at[k]).powi(2)).sum::<f32>().sqrt();
+            assert!(moved < fast * DELTA + 0.1, "{name}: it jumped {moved} m");
+        }
+    });
+}
+
 /// A rear bumper that hangs from one end is kept off the road by its lower
 /// line (9D7FE0), as in the recorded original: it stays on its hinge, short of
 /// its stop, and turns by small steps.

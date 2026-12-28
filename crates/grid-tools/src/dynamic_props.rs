@@ -1431,6 +1431,18 @@ impl PieceSpec {
         Ok(spec)
     }
 
+    /// The counterweighted boot (9D9F80): the box lies at `box_at` from the
+    /// body's mass centre and the angular damping is 0.1.
+    pub(crate) fn balance(&mut self, box_at: [f32; 3]) -> Result<(), Error> {
+        let [x, y, z] = box_at;
+        let local = [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [x, y, z, 1.]];
+        for shape in &mut self.shapes {
+            *shape = PieceShape::new(shape.primitive, shape.shell, shape.round, Some(local))?;
+        }
+        self.body.angular_damping = [0.1; 3];
+        Ok(())
+    }
+
     /// A rigid body without shapes (the armco posts of Istanbul Park, Le
     /// Mans and the Nürburgring): 0xB11520 finds no shape mass and keeps
     /// mass 1 and a unit inertia before sphericalising; it collides with

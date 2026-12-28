@@ -1,5 +1,5 @@
 //! The original's front-end 3D materials `fe3d_generic`, `fe3d_genericGD`,
-//! `fe3d_genericGPD`, `fe3d_genericGMPD` and `fe3d_genericI`
+//! `fe3d_genericGPD`, `fe3d_genericGMPD`, `fe3d_genericI` and `fe3d_genericIGMD`
 //! (docs/RACE_HUD.md §6.7), shared by every screen
 //! that draws front-end package nodes: the post-race and pause screens, the
 //! loading world.
@@ -470,6 +470,7 @@ pub const GPD: u32 = 2;
 pub const I: u32 = 3;
 pub const GMPD: u32 = 4;
 pub const RAMP: u32 = 5;
+pub const IGMD: u32 = 6;
 
 /// The shader family of a front-end effect, `None` for effects this module
 /// does not draw.
@@ -481,6 +482,7 @@ pub fn family(effect: &str) -> Option<u32> {
         "fe3d_genericI" => Some(I),
         "fe3d_genericGMPD" => Some(GMPD),
         "fe3d_ramp" => Some(RAMP),
+        "fe3d_genericIGMD" => Some(IGMD),
         _ => None,
     }
 }
@@ -653,8 +655,9 @@ pub fn mesh(m: &osd::Mesh, bounds: &[f32; 6], family: u32) -> Mesh {
         m.positions.iter().enumerate().map(|(i, _)| {
             [m.colors_argb.get(i).map_or(0., |argb| f32::from(argb[1]) / 255.), 0., 0.]
         }).collect()
-    } else if family == GMPD {
-        // [D] o8 = TEXCOORD1.xyz; [I] zero without the stream.
+    } else if family == GMPD || family == IGMD {
+        // [D] o8 = TEXCOORD1.xyz (GMPD; [I] IGMD, by its name's M); [I] zero
+        // without the stream.
         if m.texcoord1.len() == m.positions.len() { m.texcoord1.clone() } else { vec![[0.; 3]; m.positions.len()] }
     } else {
         glow_vector(m, bounds)
@@ -868,9 +871,9 @@ mod tests {
 
     #[test]
     fn families() {
-        let names = ["fe3d_generic.fx", "fe3d_genericGD.fx", "fe3d_genericGPD.fx", "fe3d_genericI.fx", "fe3d_genericGMPD.fx"];
+        let names = ["fe3d_generic.fx", "fe3d_genericGD.fx", "fe3d_genericGPD.fx", "fe3d_genericI.fx", "fe3d_genericGMPD.fx", "fe3d_genericIGMD.fx"];
         let got: Vec<_> = names.iter().map(|n| family(n)).collect();
-        assert_eq!(got, [Some(GENERIC), Some(GD), Some(GPD), Some(I), Some(GMPD)]);
+        assert_eq!(got, [Some(GENERIC), Some(GD), Some(GPD), Some(I), Some(GMPD), Some(IGMD)]);
         assert_eq!(family("feov_colour.fx"), None);
     }
 }

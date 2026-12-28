@@ -241,6 +241,11 @@ its own on a world joint to the car, the joint class ported in `grid_world::join
 - The mass cap (car +15A0 × 0.015), damping and air resistance are the detached part's. The body
   starts with the car's velocity at its place and the car's angular velocity.
 - A loose `bumper_bm` is sphericalised by 0.8 with half its width as the radius.
+- **The boot is counterweighted** (`m_boot_is_counterweighted`, +1C31, read by 9EFB30; 1 for all 44 cars [V]). While it
+  hangs (part state not 4 or 5), 9D9F80 at 0x9DAA4F puts its mass centre at 0.05 of the way from its node, the
+  hinge, to the middle of its bounds, gives it the inertia of the whole box about that point, and damps its turn by
+  0.1 instead of 0.2. So neither gravity nor the wind, which acts at the mass centre, turns it much. The flag
+  goes with `m_boot_counterweight_angle` (12, +1C64), which the loader reads; no other code that uses it was found.
 
 **Joint** (9AA960). A = the part, B = the car, no linear travel. The part turns about the x axis of
 the joint frame, which is the node's x axis turned by a5 about `axis`. The plane limit is half the
@@ -315,8 +320,8 @@ gives some hanging parts lines in the part node's space, from the hinge to the f
 part has a timer; the port gives one to the bonnet (AUTHORED, below). A loose part whose joint broke (joint +0x48) detaches. A part that detaches while
 loose starts as debris (density 600) at the pose its loose body had.
 
-Not explained: car +EE74 (door range 0.05), EDE9/EDEA (they negate the door axes), +1C31 (the
-boot's own inertia). The port uses the values these flags leave at zero.
+Not explained: car +EE74 (door range 0.05), EDE9/EDEA (they negate the door axes). The port
+uses the values these flags leave at zero.
 
 **Port** (F1751): `grid_tools::loose_hinge` holds the table and builds the joint
 descriptor; `PropWorld::add_parts` adds body and joint, turns a loose body into debris in place, moves
@@ -338,6 +343,12 @@ its body, and replays record that frame.
   The rear bumper corners reach 0.23 instead of 0.14 and sag 5 cm: their node lies on the car's
   centre line, 0.75 m from the part, and the solver's passes do not carry that lever fully. The
   original shows the same: 0.10 to 0.25 rad in the capture above.
+
+- **A part at its stop.** In the original it lies about 0.01 rad past the stop and hardly moves [V]: the loose bonnet of
+  the Lacetti, pressed shut by the wind at 32 to 47 m/s, two recordings of 24 December 2026, turns by 0.0002 rad a step
+  (root mean square) and back 3 times a second, by 0.0012 rad. The port's bonnets and doors are as calm. Its boot
+  trembled until F1979, because its mass sat in its middle; now
+  `loose_panel::balance` places it as above. A loose boot of the original was never recorded.
 
 **Latching again** [D] (F1738). 9FF4F0 adds the tick to each part record's
 timer (+0x5C). For parts 0x16..0x19 (the four doors) in state 2 with a body it compares the

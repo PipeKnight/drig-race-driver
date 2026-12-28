@@ -564,19 +564,37 @@ pub fn objective_text(
     star: usize,
 ) -> String {
     use grid_tools::career::data::OfferObjective as O;
+    let text = |key: &str, fallback: &str| {
+        let text = labels.get(key);
+        if text == key { fallback.to_owned() } else { text.to_owned() }
+    };
+    let place = || {
+        let place = usize::try_from(offer.objective_finishing_place).unwrap_or(0);
+        crate::post_race::ordinal(place, &|key| text(key, match key {
+            "ordinalsuffix_1l" => "st",
+            "ordinalsuffix_2l" => "nd",
+            "ordinalsuffix_3l" => "rd",
+            _ => "th",
+        }))
+    };
     match offer.objective {
-        O::FinishingPlace | O::FinishingPlaceLeMans => {
-            format!("Finish no lower than {}", offer.objective_finishing_place)
+        O::FinishingPlace => {
+            text("db_race_offer_finishing_place", "Finish no lower than [POSITION]").replace("[POSITION]", &place())
         }
-        O::BeatRival => format!("Finish ahead of {}", team_name(cat, offer.objective_team_id, labels)),
-        O::NoDamage => "Finish the race with no damage".into(),
-        O::TimeTrial => format!(
-            "Lap faster than {}",
-            offer.target_times.get(star).map_or("?".into(), |t| lap_text(f64::from(*t)))
+        O::FinishingPlaceLeMans => {
+            text("db_race_offer_finishing_place_le_mans", "Finish no lower than [POSITION] in your class")
+                .replace("[POSITION]", &place())
+        }
+        O::BeatRival => text("db_race_offer_beat_rival", "Finish ahead of [RIVAL]")
+            .replace("[RIVAL]", &team_name(cat, offer.objective_team_id, labels)),
+        O::NoDamage => text("db_race_offer_no_damage", "Finish without damage"),
+        O::TimeTrial => text("db_test_offer_time_trial", "Lap faster than [TIME]").replace(
+            "[TIME]",
+            &offer.target_times.get(star).map_or("?".into(), |t| lap_text(f64::from(*t))),
         ),
-        O::SpeedTest => format!(
-            "Exceed {} mph",
-            offer.target_speeds_mph.get(star).map_or("?".into(), |v| format!("{v:.0}"))
+        O::SpeedTest => text("db_test_offer_speed_test", "Exceed [SPEED]").replace(
+            "[SPEED]",
+            &offer.target_speeds_mph.get(star).map_or("?".into(), |v| format!("{v:.0} mph")),
         ),
     }
 }
@@ -2504,7 +2522,8 @@ impl Screen {
             return Sheet::question(self.title(), text.join("\n"), answers, self.cursor, &self.labels);
         }
         let mut prompts = Vec::new();
-        if let Some((_, action)) = rows.get(self.cursor) {
+        // The original's Driving Assists have no hint for changing a value.
+        if let Some((_, action)) = rows.get(self.cursor).filter(|_| !matches!(self.page, Page::Aids(_))) {
             prompts.push(match action.steps() {
                 true => Prompt::new(Key::Change, "Change"),
                 false => Prompt::new(Key::Select, self.text("default_buttontext_select", "Select")),
@@ -2717,6 +2736,7 @@ impl Screen {
     /// The page the garage shows with the original's own glyph.
     fn glyph_page(&self) -> Option<crate::garage_menu::pages::View> {
         let end = match self.page {
+            Page::DriverOffers => return self.offers_page(),
             Page::SeasonEnd => true,
             Page::SeasonStart => false,
             _ => return None,
@@ -2740,8 +2760,47 @@ impl Screen {
             glyph: crate::garage_menu::pages::SEASON,
             page: u8::from(end),
             texts,
-            hidden: Vec::new(),
+            ..Default::default()
         })
+    }
+
+    /// Driver Offers' boards; `None` without an offer the port can run.
+    fn offers_page(&self) -> Option<crate::garage_menu::pages::View> {
+        use crate::garage_menu::pages::{BOARDS, OFFERS, View};
+        if self.driver_offers.is_empty() {
+            return None;
+        }
+        let settings = options::race_settings(self.career.race_options, &self.aids.values());
+        let star = self.career.race_options.star_level;
+        let mut view = View {
+            glyph: OFFERS,
+            choices: Some((&BOARDS, self.cursor)),
+            // The chosen offer's panes, and the classes of Le Mans.
+            hidden: ["pane_0", "pane_1", "class"].map(str::to_owned).to_vec(),
+            ..View::default()
+        };
+        view.texts.insert("title".into(), self.text("driver_offers_screen_title", "Driver Offers"));
+        for (i, board) in BOARDS.iter().enumerate() {
+            let run = self.driver_offers.get(i);
+            let Some((run, offer)) = run.and_then(|r| Some((r, self.cat.driver_offers.get(&r.offer_id)?))) else {
+                view.hidden.push((*board).to_owned());
+                continue;
+            };
+            let fee = self.cat.money(grid_tools::career::rules::appearance_fee(offer));
+            for (item, text) in [
+                ("header", team_name(&self.cat, offer.team_id, &self.labels)),
+                ("subheader", self.names.car(&run.car)),
+                ("details", self.text("driver_offers_summary_1", "Appearance Fee: [FEE]").replace("[FEE]", &fee)),
+                ("details2", self.text("driver_offers_summary_2", "[OBJECTIVE]: [REWARD]")
+                    .replace("[OBJECTIVE]", &objective_text(&self.cat, offer, &self.labels, star))
+                    .replace("[REWARD]", &self.cat.money(offer.objective_money_bonus))),
+                ("icon_rp/rp_points", thousands(grid_tools::career::rules::offer_reputation(&self.cat, offer, &settings))),
+            ] {
+                view.texts.insert(format!("{board}/pill/{item}"), text);
+            }
+            view.cars.insert((*board).to_owned(), offer.livery.clone());
+        }
+        Some(view)
     }
 
     /// `After N Events`, the season's.
@@ -5335,7 +5394,10 @@ fn update(
     mut garage: Option<ResMut<crate::garage_menu::Menu>>,
     updates: Option<Res<crate::update::Config>>,
     mut options: Option<ResMut<crate::front_end::FrontEnd>>,
-    mut rankings: Option<ResMut<crate::garage_menu::rankings::Rankings>>,
+    (mut rankings, mut pages): (
+        Option<ResMut<crate::garage_menu::rankings::Rankings>>,
+        Option<ResMut<crate::garage_menu::pages::Pages>>,
+    ),
 ) {
     let mut pointed = pointer.read(Owner::Page);
     // In-app update (docs/UPDATES.md), as on Race Day: the health report of
@@ -5523,6 +5585,14 @@ fn update(
     let popup_before = screen.page.popup();
     if let Some(line) = pointed.line {
         screen.cursor = line;
+    }
+    // A press on another board chooses it, on the chosen one opens it.
+    if let Some(board) = pages.as_deref_mut().and_then(|pages| pages.pointed())
+        && screen.page == Page::DriverOffers
+        && board < n
+    {
+        nav.select = screen.cursor == board;
+        screen.cursor = board;
     }
     if nav.up {
         screen.cursor = (screen.cursor + n - 1) % n;
@@ -6255,7 +6325,7 @@ fn present(
     let main = camera.as_ref().is_some_and(|c| c.zone() == 1);
     let options = camera.as_ref().is_some_and(|c| c.zone() == OPTIONS_ZONE);
     let table = rankings.is_some() && !main && !options && matches!(screen.page, Page::Rankings { .. });
-    let glyphs = pages.is_some() && !main && !options && matches!(screen.page, Page::SeasonEnd | Page::SeasonStart);
+    let glyphs = pages.is_some() && !main && !options && screen.glyph_page().is_some();
     let words = table || glyphs || camera.is_some() && menu.is_some_and(|m| m.visible) && !screen.page.saved_event_prompt();
     let device = actions.map(|a| a.menu_device()).unwrap_or_default();
     // Under the garage's words: the button hints, and in the main menu what a
@@ -6267,12 +6337,15 @@ fn present(
         let mut prompts = vec![Prompt::new(Key::Select, screen.text("default_buttontext_select", "Select"))];
         if !main {
             let (key, fallback) = match screen.page {
-                Page::Home if !options => ("career_menu_buttontext_back", "Main Menu"),
+                // Options opens over whichever career page waits behind it.
+                _ if options => ("default_buttontext_back", "Back"),
+                Page::Home => ("career_menu_buttontext_back", "Main Menu"),
+                Page::DriverOffers if screen.parent().is_none() => ("career_menu_buttontext_back", "Main Menu"),
                 _ => ("default_buttontext_back", "Back"),
             };
             prompts.push(Prompt::new(Key::Back, screen.text(key, fallback)));
         }
-        if glyphs {
+        if glyphs && screen.page != Page::DriverOffers {
             prompts.truncate(1);
             prompts[0].text = screen.text("default_buttontext_continue", "Continue");
         }

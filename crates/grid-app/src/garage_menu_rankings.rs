@@ -310,11 +310,11 @@ pub(super) fn flags<'a>(bundle: &'a pssg::Tree<'_>) -> Vec<&'a [u8]> {
         .collect()
 }
 
-type Viewer<'w, 's> = Single<
+pub(super) type Viewer<'w, 's> = Single<
     'w,
     's,
     (&'static Camera, &'static Transform),
-    (With<crate::ViewerCamera>, Without<Drawn>),
+    (With<crate::ViewerCamera>, Without<Mesh3d>),
 >;
 
 #[derive(Component)]
@@ -474,6 +474,19 @@ fn handle(table: &Table) -> Option<(f32, f32)> {
 }
 
 #[allow(clippy::type_complexity)]
+/// Where the front of a box stands in the window (0 to 1).
+pub(super) fn area(bounds: &[f32; 6], world: Mat4, viewer: &Viewer<'_, '_>) -> Option<Rect> {
+    let screen = viewer.0.logical_viewport_rect()?;
+    let eye = GlobalTransform::from(*viewer.1);
+    let [x0, y0, _, x1, y1, z] = *bounds;
+    [Vec3::new(x0, y0, z), Vec3::new(x0, y1, z), Vec3::new(x1, y0, z), Vec3::new(x1, y1, z)]
+        .into_iter()
+        .filter_map(|corner| viewer.0.world_to_viewport(&eye, world.transform_point3(corner)).ok())
+        .map(|p| (p - screen.min) / screen.size())
+        .map(|p| Rect::from_corners(p, p))
+        .reduce(|a, b| a.union(b))
+}
+
 fn draw(
     time: Res<Time>,
     covered: Res<crate::text_layers::Covered>,
@@ -516,7 +529,6 @@ fn draw(
     };
     let slide = Vec3::from_array(std::array::from_fn(|k| r.slide.components[k].sample(frame)));
     let page = r.mount * Mat4::from_translation(slide);
-    let view = viewer.as_ref().and_then(|v| Some((v.0.logical_viewport_rect()?, v)));
     for (mut piece, mut transform, mut shown, mut mesh, mut material) in &mut pieces {
         let piece = &mut *piece;
         let entry = piece.row.map(|row| (row, table.rows.get(row)));
@@ -564,16 +576,9 @@ fn draw(
         if piece.part == Part::Pill
             && visible
             && !r.leaving
-            && let (Some(row), Some((bounds, viewer))) = (piece.row, &view)
+            && let (Some(row), Some(viewer)) = (piece.row, &viewer)
         {
-            let eye = GlobalTransform::from(*viewer.1);
-            let [x0, y0, _, x1, y1, z] = piece.bounds;
-            r.areas[row] = [Vec3::new(x0, y0, z), Vec3::new(x0, y1, z), Vec3::new(x1, y0, z), Vec3::new(x1, y1, z)]
-                .into_iter()
-                .filter_map(|corner| viewer.0.world_to_viewport(&eye, world.transform_point3(corner)).ok())
-                .map(|p| (p - bounds.min) / bounds.size())
-                .map(|p| Rect::from_corners(p, p))
-                .reduce(|a, b| a.union(b));
+            r.areas[row] = area(&piece.bounds, world, viewer);
         }
         visible &= text.as_ref().is_none_or(|t| !t.is_empty());
         shown.set_if_neq(if visible { Visibility::Visible } else { Visibility::Hidden });

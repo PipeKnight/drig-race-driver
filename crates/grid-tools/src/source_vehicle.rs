@@ -1596,17 +1596,26 @@ impl Runtime {
         (self.parts.pending.iter())
             .filter_map(|&part| {
                 let props = props?;
+                let f = |o: usize| f32::from_bits(self.state.car.owner.vehicle[o / 4]);
+                let offset = [f(0x1630), f(0x1634) - f(0x1564), f(0x1638)];
+                let (lo, hi) = self.panel_nodes.as_ref()?.bounds.get(part)?;
+                // The middle of the part's box at rest in the car's frame.
+                let middle: [f32; 3] = std::array::from_fn(|k| (hi[k] + lo[k]) * 0.5 + offset[k]);
                 if let Some(own) = props.hanging(index, part) {
-                    return Some((part, crate::dynamic_props::body_pose(bodies.get(own.body)?)));
+                    let mut pose = crate::dynamic_props::body_pose(bodies.get(own.body)?);
+                    // A counterweighted part's body lies elsewhere.
+                    let from = std::array::from_fn(|k| middle[k] - own.local[k]);
+                    if from != [0.; 3] {
+                        pose[3] = std::array::from_fn(|c| {
+                            pose[3][c] + (0..3).map(|k| from[k] * pose[k][c]).sum::<f32>()
+                        });
+                    }
+                    return Some((part, pose));
                 }
                 let carrier = self.loose_parts.carrier(part, |p| props.hanging(index, p).is_some())?;
                 let mut pose = props.hanging(index, carrier)?.frame(bodies)?;
-                let (lo, hi) = self.panel_nodes.as_ref()?.bounds.get(part)?;
-                let f = |o: usize| f32::from_bits(self.state.car.owner.vehicle[o / 4]);
-                let offset = [f(0x1630), f(0x1634) - f(0x1564), f(0x1638)];
                 pose[3] = std::array::from_fn(|c| {
-                    pose[3][c]
-                        + (0..3).map(|k| ((lo[k] + hi[k]) * 0.5 + offset[k]) * pose[k][c]).sum::<f32>()
+                    pose[3][c] + (0..3).map(|k| middle[k] * pose[k][c]).sum::<f32>()
                 });
                 Some((part, pose))
             })

@@ -206,6 +206,14 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F1981](log/F1981.md) | 2026-12-28 | Bathurst has its map in the menu, and the original also falls back to default AI data |
+| [F1980](log/F1980.md) | 2026-12-28 | Garages are drawn at twice the size up to 1080 rows |
+| [F1979](log/F1979.md) | 2026-12-27 | A loose boot lid balances at its hinge and no longer trembles |
+| [F1978](log/F1978.md) | 2026-12-27 | The 911's rear wheel stands where the original's does; the test camera was too high |
+| [F1977](log/F1977.md) | 2026-12-28 | Row 902: the phone also finishes its prepass while the main draws are recorded, 5% more FPS |
+| [F1976](log/F1976.md) | 2026-12-28 | The original's rivals are light and mostly rigid |
+| [F1975](log/F1975.md) | 2026-12-28 | How often and in how many bits the original sends a car |
+| [F1974](log/F1974.md) | 2026-12-27 | Driver Offers stands in the garage as the original's boards |
 | [F1973](log/F1973.md) | 2026-12-28 | Rows 903 and 904: rare day freezes counted in turn, and the tree card shaders on a desktop card |
 | [F1972](log/F1972.md) | 2026-12-27 | Phone freezes: the one-call tree card shader hangs the Adreno 740; only Mali keeps it |
 | [F1971](log/F1971.md) | 2026-12-27 | The main view's commands are finished in two parts on Linux too |
@@ -258,14 +266,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1924](log/F1924.md) | 2026-12-27 | Walking spectators and marshals have their own sizes |
 | [F1923](log/F1923.md) | 2026-12-27 | Derby and Touge races follow the race manager's own rules for their format |
 | [F1922](log/F1922.md) | 2026-12-27 | Smoke counts living particles and hides while nobody smokes |
-| [F1921](log/F1921.md) | 2026-12-27 | Career money in the player's currency: dollars show twice the stored amount |
-| [F1920](log/F1920.md) | 2026-12-27 | Phone night of 27 December: no single change causes the freezes, the road saves half a millisecond |
-| [F1919](log/F1919.md) | 2026-12-27 | Sky fix confirmed on six tracks; road registers and lamp passes closed |
-| [F1918](log/F1918.md) | 2026-12-27 | The phone's main thread looks for changes in whole columns, and the Le Mans clock steps ten times a second |
-| [F1917](log/F1917.md) | 2026-12-27 | The garages' people: own sizes, glass visors, reflections |
-| [F1916](log/F1916.md) | 2026-12-27 | The engine's volume glides as in the original |
-| [F1915](log/F1915.md) | 2026-12-27 | Derby and Midnight Touge rivals no longer brake for the car ahead |
-| [F1914](log/F1914.md) | 2026-12-27 | The rev counter and four effects blend as the original's |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

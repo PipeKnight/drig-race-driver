@@ -80,14 +80,14 @@ Details that a loader needs:
 - [O] The rows of one pack are spread over several files. Seven cars of pack 2 are in `a9`. **Bathurst's `track` row is in pack 3's file `a3`**, while its `track_model` row is in `a2`. All files therefore have to be merged together.
 - [O] The Ferraris' sound banks are listed in `DLC2/CMSamples.dic`, but the files `eng_430`, `mec_430`, `eng_550` and `mec_550` are only in the base game's `audio/` folder. The Ferraris' set-up is only in the base game's `carsetup.bin`.
 - [O] The Jaguar has no engine bank of its own; `carsetup_2.xml` gives it those of the base car `c65`.
-- [O] `ai_vehicle_statistics1.xml` adds the eight cars of pack 1, files 2 and 3 add both V8 cars. **Eight cars of pack 2 have no entry of their own in any file**: `lgt`, `l56`, `slr`, `bug`, `fur`, `teg`, `lot` and `xkr`. Every file has a `default` entry, which the original probably uses for them [I].
+- [O] `ai_vehicle_statistics1.xml` adds the eight cars of pack 1, files 2 and 3 add both V8 cars. **Eight cars of pack 2 have no entry of their own in any file**: `lgt`, `l56`, `slr`, `bug`, `fur`, `teg`, `lot` and `xkr`. Every file has a `default` entry, which the original loads for them (section 3).
 
 ## 3. How the original loads them
 
 - [D] `StateEnumerateDLC` (0x580670) looks for files that match `*.id` in the game folder and only then goes on; 0x580760 passes the name `win_dlc` to the content system.
 - [O] `system/dlc_data.xml` of patch 1.3 lists the databases for packs 0 to 9: first `dlc-database-aN.bin` as "DLCN", then `dlc-database-pN.bin` as "PATCH". `frontend/fe_DLC_data.xml` lists the menu packages of packs 1 to 3 and names the third "V8 pack".
 - [O] `audio/DLC%i/` (0x42A3E0) and `audio/carsetup_%i.xml` (0x42A5A0) are built from the pack's number.
-- [D] The statistics loader (0x7A2560) walks the `vehicle_type` entries and loads those asked for (0x7A2260). When it found fewer than asked, it asks once more for a type of a fixed name (0x7813C0). That name is empty in the program file, so it is open whether it means `default`. The row of the Ferrari 575 GTC asks for `default` by name [O].
+- [D] The statistics loader (0x7A2560) walks the `vehicle_type` entries and loads those asked for (0x7A2260). When it found fewer than asked, it loads one more, `default`: 0x7813C0 hands out the name at 0xE4D088, and an initialiser (0xC79E50) writes the text `default` there when the program starts. A car whose row leaves the type empty gets the same name (0x7A5700). So a car without an entry falls back to `default` in the original; that the driver code then reads that entry for the car is [I]. The row of the Ferrari 575 GTC asks for `default` by name [O].
 - [O] A patch file starts with `PBDN` and the number 1, followed by records of a length, an offset into `database.bin` and the bytes to write. All records were decoded: they switch cars on and off for online play, exclude two cars from an achievement, repair one voice name, and, in pack 3, take the right to enter Le Mans from vehicle 31. DRIG needs none of them.
 - [O] The base installation has pack 0 (`dlc_info/dlc0.xml`, "PATCH DATA"): 13 online event rows and a patch of the same kind.
 
@@ -102,8 +102,9 @@ Put the pack's content (the folders `database`, `cars`, `tracks`, …) into one 
 | Database | `read_database` adds the rows of every `dlc-database-aN.bin`, except events, drivers and teams (row 869). A car or route whose folder is missing is left out with its rows, because a series with a missing car would disappear from Race Day |
 | Prices, career | AUTHORED: every car that counts as a model, has its folder and is not for sale gets the mean price of the cars on sale in its Race Day class, and joins the career events that take most of them and at least two. The Porsche 911 GT3 of the base game is such a car: 277,500 to buy, 167,500 to sell, with a place in Race Day GT2 and in the two GT2 events. Of the packs' 18 cars, 14 join career events; the F430, the Gallardo GT, the Jaguar and the Lotus do not (row 866) |
 | Texts, pictures | `language_eng_dlc_N.lng` and the car pictures of `b_DLC_N.pssg` |
+| Track maps | the Race Day page takes the maps that the game's own menu file lacks from the `track_library` of `fe_DLC_N.pssg`, whichever track they show |
 | Sounds | a car that is not in the base `carsetup.bin` takes its set-up from `carsetup_N.xml`, and a bank that is not in the base list comes from `audio/DLCN/`. The Volvo's bank names one recording `up_exh` instead of `up_ex`; the one recording left over takes the one missing name [I: the original probably leaves it silent]. The Bugatti, the Lotus and the TVR have extra recordings (`dn_mx`, `up_mx`), which stay unused, and are two samples longer than their set-up says |
-| AI | a car without an entry in the base statistics takes the pack's, else `default` [I: what the original does is open, row 865] |
+| AI | a car without an entry in the base statistics takes the pack's, else `default`, as the original (section 3) |
 | Tuning | cells after the 360th are dropped when they are empty or 0; any other text there is still refused |
 | Trees | triangles that use a vertex whose position is not a number are left out |
 | Cameras | a number is read up to the first character that does not belong to it, as the C runtime does: the Lotus has `-1.8280.` in its `cameras.xml` |

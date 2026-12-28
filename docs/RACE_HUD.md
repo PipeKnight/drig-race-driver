@@ -781,8 +781,9 @@ Blockers for a port [V/D]:
 Glyph trees [V, dumped with the reader: `GRID_OSD_DUMP=1` on the ignored test
 `front_end_scenes_read_their_vertex_colours`; private copy `local/postrace/glyph-trees.txt`]:
 - A glyph is defined once under a root node `<glyph>_root`; a node `kind/glyph=instance` (kinds
-  `screen`, `gadget`, `object`, `component`, `kitpart`, …; e.g. `gadget/list_items=0`) instances it
-  and has no children in the file. Drawing a screen means grafting the glyph's `_root` subtree under
+  `screen`, `gadget`, `object`, `component`, `kitpart`, …; e.g. `gadget/list_items=0`) instances it.
+  Most have no children in the file; 8 instances of the two front-end databases have some beside
+  their glyph (texts on a plate, cases on a slate), and none repeats a node of the glyph [D]. Drawing a screen means grafting the glyph's `_root` subtree under
   each instance, recursively [I: the grafting is inferred from the names and the empty instance
   nodes; the original's instancing code is not traced].
 - `leaderboards_root` (the results screen; the same tree in fe_DLC_0): 19 nodes, 7 meshes, effects
@@ -798,8 +799,8 @@ Glyph trees [V, dumped with the reader: `GRID_OSD_DUMP=1` on the ignored test
   (`helper=anim!3`), the pause menu's tree.
 
 Grafting, ported (`grid_formats::osd_glyph`, F787): `expand(scenes, scene, root)` walks the tree
-below `root` and, at every childless instance, walks its glyph's definition under the instance's
-world matrix. The definition is looked up in the instancing package first, then in the other loaded
+below `root` and, at every instance, walks its glyph's definition under the instance's world
+matrix, after the instance's own children if it has any (F1974). The definition is looked up in the instancing package first, then in the other loaded
 packages; the definition root's own transform is not applied (identity in every traced glyph [I]);
 an instance whose glyph is undefined, or that would graft a glyph into itself, stays a leaf; at
 most `MAX_DEPTH` = 16 nested instances. Each placed node carries its package, index, world matrix
