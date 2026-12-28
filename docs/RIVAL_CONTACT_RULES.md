@@ -22,13 +22,18 @@ race is loaded:
 | Set | Switch | behind | ahead | away |
 |---|---|---|---|---|
 | normal race | none | 0.40 | 0.75 | 0.75 |
-| B | +0x45: event kind (+0x38, +0x10) 5 or 6, or head to head (0x637930) | 0.40 | 2.00 | 1.00 |
-| C | +0x46: event kind 1 | 0.40 | 0.60 | 0.60 |
-| D | +0x44: argument 3 of 0x60BEF0 | 0.50 | 2.00 | 1.00 |
+| B: Touge, head to head | +0x45: event kind (+0x38, +0x10) 5 or 6, or head to head (0x637930) | 0.40 | 2.00 | 1.00 |
+| C: Demolition Derby | +0x46: event kind 1 | 0.40 | 0.60 | 0.60 |
+| D: online | +0x44: argument 3 of 0x60BEF0 | 0.50 | 2.00 | 1.00 |
 | C and D | both | 2.00 | 0.50 | 0.50 |
 
 With B or D the 0.5 m margin is 0. With D the rival's and the player's speeds (+0x1648) must also differ by more than
-+0x28 = 0. Which disciplines the event kinds stand for is open.
++0x28 = 0.
+
+The event kind is the competition format of [DISCIPLINES.md](DISCIPLINES.md), 1.1: 1 the Demolition Derby, 5 Pro Touge,
+6 Midnight Touge [I: the same field, compared with 3, singles out the Drift Grand Prix, which is format 3]. Argument 3 is
+an online session [D] ([RACE_HUD.md](RACE_HUD.md), M's writer), which the port does not have. So a circuit race of any car
+class uses the normal set.
 
 Recorded: rivals of 1285, 1450 and 1200 kg have bodies of 963.75, 1087.5 and 900 kg, and of 514, 580 and 480 kg while they
 are beside or behind the player. The changes lie at 12.2 to 13.3 m, and all light rivals go back to 0.75 in the moment the
@@ -67,3 +72,20 @@ destroyed engine by the numbers, and kept status 4.
 - Mass scale: `vehicle_sync` applies +0x1560, but `standard_car` sets it to 1 for every car and nothing changes it.
 - Deformation: every car keeps its callbacks at any distance. The project's rule is that every car shows its dents and loses
   its parts, near or far, so rule 2 can only be taken over for the mechanical side.
+
+The owner decided on 28 December 2026 to take both rules for the release of 7 January 2027 ([OWNER_QUEUE.md](OWNER_QUEUE.md),
+Q87). A trial version exists: rivals get their mass scale, and a car that is not among the nearest four takes the push as a
+rigid body, keeps its dents and loose parts, and gets no bent wheel from them.
+
+12 cars, San Francisco route 1, 3 laps, the player's car last on the grid; a hit is a loss of speed within 0.35 s:
+
+| | Original | Port today | Trial |
+|---|---|---|---|
+| Races | 20 | 18 | 18 |
+| Rivals out right after a hit | 13 | 2 | 10 |
+| Rivals out before the player's finish | 19 | 10 | 14 |
+| Hits of 12 m/s or more per race | 8.15 | 7.17 | 9.89 |
+| Hits of 18 m/s or more per race | 3.00 | 1.28 | 2.67 |
+| Hits of 25 m/s or more per race | 1.00 | 0.22 | 1.06 |
+
+Open before it lands: other routes and event kinds, the CPU cost and the identity races on Windows.
