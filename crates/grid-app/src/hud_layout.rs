@@ -364,7 +364,7 @@ impl Taken {
 }
 
 /// What the last places are for; the `f32` is the screen's aspect.
-type Arranged = (HudLayout, Shown, f32, Option<Vec<Button>>, Vec2, bool);
+type Arranged = (HudLayout, Shown, f32, Option<Vec<Button>>, Vec2, bool, Option<Button>);
 
 /// Sets [`Places`] for the options, the window and the touch buttons.
 #[allow(clippy::too_many_arguments)]
@@ -381,7 +381,9 @@ pub fn arrange(
     let Some(aspect) = osd.and_then(|osd| osd.aspect()) else {
         return;
     };
-    let buttons = mobile.filter(|m| !m.pad).map(|m| m.buttons(aspect));
+    let mobile = mobile.filter(|m| !m.pad);
+    let buttons = mobile.as_ref().map(|m| m.buttons(aspect));
+    let handbrake = mobile.and_then(|m| m.handbrake(aspect));
     use crate::race_osd::LapFormat;
     let shown = Shown {
         middle: match view.stack.format {
@@ -395,14 +397,20 @@ pub fn arrange(
     let keep = safe.map_or(Vec2::ZERO, |safe| safe.keep(aspect));
     // The middle of the lower edge is free from the bumper and the bonnet only.
     let aside = view.drift_meter_all && shown.middle == Middle::Drift && !cameras.is_some_and(|c| c.mounted());
-    let wanted = Some((view.layout, shown, aspect, buttons, keep, aside));
+    let wanted = Some((view.layout, shown, aspect, buttons, keep, aside, handbrake));
     if *last == wanted {
         return;
     }
     *last = wanted;
     let buttons = last.as_ref().and_then(|l| l.3.as_deref());
     now.0 = places_within(view.layout, shown, aspect, side_shift(aspect), buttons, keep);
-    if aside && let Some(place) = meter_aside(&now.0, shown, aspect, side_shift(aspect), buttons, keep) {
+    let side = side_shift(aspect);
+    let opposite = handbrake
+        .zip(buttons)
+        .filter(|_| shown.middle == Middle::Drift)
+        .and_then(|(h, buttons)| meter_opposite(&now.0, view.layout, shown, aspect, side, buttons, &h, keep));
+    let place = opposite.or_else(|| if aside { meter_aside(&now.0, shown, aspect, side, buttons, keep) } else { None });
+    if let Some(place) = place {
         now.0[Group::Bottom as usize] = place;
     }
     *taken = Taken::new(&now.0, shown, aspect, side_shift(aspect), buttons, keep);
@@ -419,10 +427,9 @@ const CENTRE: f32 = 0.36;
 /// groups keep `places`, so that a change of view moves nothing else.
 fn meter_aside(places: &[Place; GROUPS], shown: Shown, aspect: f32, side: f32, buttons: Option<&[Button]>, keep: Vec2) -> Option<Place> {
     let at = |group: Group, b: Box4| on_screen(places[group as usize], group, b, aspect, side);
-    let mut taken: Vec<Box4> = boxes(shown).into_iter().filter(|b| b.0 != Group::Bottom).map(|(g, b)| at(g, b)).collect();
-    if let Some(buttons) = buttons {
-        taken.push(at(Group::Damage, damage(aspect)));
-        taken.extend(buttons.iter().chain(&THUMBS).map(|b| on_layout(b, aspect)));
+    let mut taken = beside_meter(places, shown, aspect, side, buttons);
+    if buttons.is_some() {
+        taken.extend(THUMBS.iter().map(|b| on_layout(b, aspect)));
     }
     let map = at(Group::Minimap, MINIMAP);
     let (left, low) = (map[2] + 2. * GAP, map[1]);
@@ -442,6 +449,50 @@ fn meter_aside(places: &[Place; GROUPS], shown: Shown, aspect: f32, side: f32, b
             .min_by(|b, c| far(b).total_cmp(&far(c)));
         if let Some(b) = found {
             return Some(Place { scale, shift: Vec2::new((b[0] - BOTTOM[0] * scale) / aspect, b[1] - BOTTOM[1] * scale) });
+        }
+        if scale <= LEAST {
+            return None;
+        }
+        scale = (scale - 0.01).max(LEAST);
+    }
+}
+
+/// What the drift meter must leave free: the other groups and the buttons.
+fn beside_meter(places: &[Place; GROUPS], shown: Shown, aspect: f32, side: f32, buttons: Option<&[Button]>) -> Vec<Box4> {
+    let damage = buttons.is_some().then(|| (Group::Damage, damage(aspect)));
+    let groups = boxes(shown).into_iter().chain(damage).filter(|b| b.0 != Group::Bottom);
+    let groups = groups.map(|(g, b)| on_screen(places[g as usize], g, b, aspect, side));
+    groups.chain(buttons.unwrap_or_default().iter().map(|b| on_layout(b, aspect))).collect()
+}
+
+/// The drift meter opposite `handbrake`: its mirror image about the middle of
+/// the screen, at the same height (owner, 28 December 2026). At the size of
+/// the options or the largest that fits there; `None` where something else
+/// stands on that place, such as the gear buttons of the tilt steering.
+#[allow(clippy::too_many_arguments)]
+fn meter_opposite(
+    places: &[Place; GROUPS],
+    layout: HudLayout,
+    shown: Shown,
+    aspect: f32,
+    side: f32,
+    buttons: &[Button],
+    handbrake: &Button,
+    keep: Vec2,
+) -> Option<Place> {
+    let taken = beside_meter(places, shown, aspect, side, Some(buttons));
+    let h = on_layout(handbrake, aspect);
+    let middle = Vec2::new(-(h[0] + h[2]) / 2., (h[1] + h[3]) / 2.);
+    let own = Vec2::new(BOTTOM[0] + BOTTOM[2], BOTTOM[1] + BOTTOM[3]) / 2.;
+    let half = Vec2::new(BOTTOM[2] - BOTTOM[0], BOTTOM[3] - BOTTOM[1]) / 2.;
+    let mut scale = f32::from(layout.scale) / 100.;
+    loop {
+        let (low, high) = (middle - half * scale, middle + half * scale);
+        let b = [low.x, low.y, high.x, high.y];
+        let inside = b[0] >= keep.x - aspect && b[1] >= keep.y - 1. && b[2] <= aspect - keep.x && b[3] <= 1. - keep.y;
+        if inside && !taken.iter().any(|c| meet(&b, c)) {
+            let shift = middle - own * scale;
+            return Some(Place { scale, shift: Vec2::new(shift.x / aspect, shift.y) });
         }
         if scale <= LEAST {
             return None;
@@ -1060,6 +1111,51 @@ mod tests {
         let shown = Shown { middle: Middle::Drift, long_laps: false };
         let b = on_screen(meter_aside(&still, shown, 16. / 9., 0., None, Vec2::ZERO).unwrap(), Group::Bottom, BOTTOM, 16. / 9., 0.);
         assert!((b[0] - MINIMAP[2] - 2. * GAP).abs() < 1e-4 && (b[1] - MINIMAP[1]).abs() < 1e-4, "{b:?}");
+    }
+
+    /// Owner, 28 December 2026: with touch buttons the drift meter is the
+    /// mirror image of the handbrake button, on no other group and no button,
+    /// at every size and margin, wherever the player's layout has the button.
+    /// The gear buttons of the tilt steering stand on that place.
+    #[test]
+    fn with_touch_buttons_the_drift_meter_stands_opposite_the_handbrake() {
+        use crate::touch_controls::{Mobile, Setup, Steering};
+        let tilt = crate::tilt::Settings { max_angle: 30., neutral: None, smoothing: 0.05 };
+        let shown = Shown { middle: Middle::Drift, long_laps: true };
+        for steering in [Steering::Tilt(tilt), Steering::Drag, Steering::Buttons, Steering::Stick] {
+            for (mirrored, manual) in [(false, false), (true, false), (false, true), (true, true)] {
+                let mut mobile = Mobile::new(Setup { mirrored, ..steering.into() });
+                mobile.manual = manual;
+                for aspect in ASPECTS.into_iter().filter(|a| *a > 1.3) {
+                    let (side, buttons) = (side_shift(aspect), mobile.buttons(aspect));
+                    let h = mobile.handbrake(aspect).unwrap();
+                    assert!(buttons.contains(&h));
+                    let what = |l: HudLayout| format!("{} {aspect:.2} mirrored {mirrored} manual {manual} {l:?}", format!("{steering:?}").split('(').next().unwrap());
+                    let (mut least, mut sizes) = (f32::MAX, Vec::new());
+                    let some = [100, 150].map(|scale| HudLayout { scale, ..HudLayout::default() });
+                    for layout in some.into_iter().chain(all().step_by(37)) {
+                        let p = places(layout, shown, aspect, side, Some(&buttons));
+                        let place = meter_opposite(&p, layout, shown, aspect, side, &buttons, &h, Vec2::ZERO);
+                        let gears = matches!(steering, Steering::Tilt(_)) && manual;
+                        assert_eq!(place.is_none(), gears, "{}", what(layout));
+                        let Some(place) = place else { continue };
+                        let b = on_screen(place, Group::Bottom, BOTTOM, aspect, side);
+                        let c = on_layout(&h, aspect);
+                        assert!((b[0] + b[2] + c[0] + c[2]).abs() < 1e-4 && (b[1] + b[3] - c[1] - c[3]).abs() < 1e-4, "{b:?} {}", what(layout));
+                        for o in beside_meter(&p, shown, aspect, side, Some(&buttons)) {
+                            assert!(b[2] <= o[0] || o[2] <= b[0] || b[3] <= o[1] || o[3] <= b[1], "{b:?} on {o:?} {}", what(layout));
+                        }
+                        least = least.min(place.scale * 100. / f32::from(layout.scale));
+                        if sizes.len() < 2 {
+                            sizes.push(place.scale);
+                        }
+                    }
+                    if !sizes.is_empty() {
+                        println!("opposite {} at 100 and 150 %: {sizes:.2?}, least share {least:.2}", what(HudLayout::default()).split(" HudLayout").next().unwrap());
+                    }
+                }
+            }
+        }
     }
 
     /// Row 647: neither the HUD nor a button lies under the camera or in a

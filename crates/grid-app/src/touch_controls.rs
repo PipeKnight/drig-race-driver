@@ -299,6 +299,13 @@ impl Mobile {
         self.placed.iter().filter(driving).map(drawn).chain(bar).collect()
     }
 
+    /// The handbrake button as it is drawn, as in [`Self::buttons`]; the drift
+    /// meter stands opposite it.
+    pub fn handbrake(&self, window: f32) -> Option<Rect> {
+        let zone = self.placed.iter().map(|p| &p.zone).find(|z| z.button == Button::Handbrake).filter(|_| !self.pad)?;
+        Some(touch_art::place(zone.button, &zone.rect, window))
+    }
+
     /// The left and right end of the room between the menus' touch buttons, in
     /// shares of the window's width; `None` while none is on the screen.
     pub fn menu_room(&self) -> Option<(f32, f32)> {

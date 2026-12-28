@@ -1583,6 +1583,13 @@ compute on the stored (sRGB) values, without decoding:
   (`meter_aside`). Where buttons, other groups or a narrow screen take that place, it takes the
   nearest free one left of the middle, smaller if need be. The other groups do not move or change
   their size when the view changes.
+- With touch buttons on the screen the drift meter stands opposite the handbrake button (F2022, owner's
+  wish), in every view that shows it and with both values of `drift_meter`: its middle is the mirror image of the
+  button's as drawn, about the middle of the screen, at the same height (`meter_opposite`). It follows the size and
+  the margins of the buttons, a moved or mirrored layout and the camera cutout. It has the HUD's size, or the largest
+  that touches nothing there. If something stands on that place, the meter stays where it is without this rule. In the
+  layouts as delivered that is so with the tilt steering and the manual gearbox, whose gear buttons lie there. The place
+  is worked out when the options, the layout, the gearbox or the screen change, not every frame.
 - With touch controls the HUD gives way to the buttons as they are drawn (`Mobile::buttons`), also to
   the ones the player moved. The upper groups shrink until no button lies on them. The minimap stands
   under the lap times and the dial under the names, both above the highest button under them, and the
