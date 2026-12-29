@@ -837,7 +837,7 @@ Detroit: an ordinary race and a derby].
   Port: `race_postprocess::intro_effects`, chosen by `Presentation::intro_picture` ([F2025](../log/F2025.md)). [M] Milan, the title shot against
   the original's back buffer: median error 1.3 to 1.8 of 255 levels, 9 to 29 before.
 - **Smoke of the standing cars** (row 616). 0x64FCF0 holds the particle system `V_Exhaust_Smoke` for every car of the
-  race [D]. Port: `exhaust_smoke.rs`, on while `Presentation::cars_smoke` ([Fnew-the-cars-that-stand-in-the-race-20d9](../log/new-the-cars-that-stand-in-the-race-20d9.md)).
+  race [D]. Port: `exhaust_smoke.rs`, on while `Presentation::cars_smoke` ([F2129](../log/F2129.md)).
   - **When.** On every grid intro but Shibuya's from the end of its setup (0x59E3EA), and of the staged intros in the
     derby's only (0x59D11A asks for discipline 2). The intro's exit sets the birth rate to 0 (0x644E10 from 0x58BAF0 and
     0x598180); 0x584DF0 stops the systems later. What is in the air lives on.
@@ -852,6 +852,12 @@ Detroit: an ordinary race and a derby].
     countdown the haze lies over the left half of the picture and the player's boot is clear.
   - `smoke_emitter_rate` (0x57DB47) is read and never used [D]. `fake_car_speed` arrives as the system's upward velocity,
     which only emitters with `inheritemitter` take on; these two have none [D].
+  - **Through the black.** The start comes 0.8 s sooner than the original's (next point). The smoke lives those 0.8 s in one
+    frame while the picture is black (`BLACK_LEFT_OUT`), so the haze is as thin at the lights as in the original.
+- **Black between the intro and the start** (row 963). In the original the picture is black for 1.2 s, of which the ends of the two
+  fades are 0.4 s [M]. The port fades out over 1 s after every intro and in again over the flight, and is black for the 0.4 s only:
+  a deliberate difference, the owner's decision of 30 December 2026. Grid, derby and duel intros share it; a restart has no
+  intro and no black. The bars leave under the black, as in the original.
 - **Lens.** The last step of the chain 0x4AF060 is the front end's lens 0x48F080 (vtable 0xCB85A0): the
   intro and the staged results show 0.954 of the authored view, and beyond 14:9 still less (0.835 at 16:9)
   [D]. [M] On the recorded derby (1280x1024) the skyline is 1.05 times as large as the authored lens gives,

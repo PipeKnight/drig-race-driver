@@ -700,7 +700,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004761A0	fe_set_text_by_string_id	func	not ported	docs/DISCIPLINES.md		[D]		sets a text node from a string id (drift_results_winner / drift_results_loser)
 0x004766F0	noise3_reset	func	not ported	docs/FRONT_END_FLOW.md		[D]		noise generator reset: calls each octave +8
 0x00476720	noise3_evaluate	func	crates/grid-app/src/camera_noise.rs:114 grid-app::camera_noise::Generator	docs/FRONT_END_FLOW.md:199	F812	[D]	Generator	0x487D00, update 0x47ECB0) holds two three-octave generators (0x476720).
-0x00476890	fade_request	func	not ported	docs/RACE_HUD.md:1055	F1379	[I]		Called by the detach camera update with (1, 0); a fade request [I]
+0x00476890	fade_request	func	not ported	docs/FIRST_CORNER_LIVE.md		[D]		screen manager: +0x60 = fade id (1 to_black, 2 quick, 3 quickest, 4 half, 5 to_clear, 6, 7; names at 0xDAA8B4), +0x64 = its flag
 0x00476970	language_code	func	crates/grid-tools/src/voices.rs grid-tools::voices::Voices::code	docs/SPEECH_AUDIO_RESEARCH.md	F2016	[O]		eng, use, fre, ger, ita, spa of the language number
 0x00477940		func	not ported	docs/GARAGE_WORLD.md:26		[V]		[V] 0x4CC8E0 checks `targetzone_01..99` for `magnets` and populates the corresponding magnet lists with matching items from `dynamic_screen_list`. It checks ...
 0x00477A60	read_screen_placement_camera	func	not ported	docs/GARAGE_WORLD.md:65		[V]		[V, F1055/F1056] `set_garage_screen_camera` (0x510630) resolves the `camera` suffix from `screen_placement` using the active screen's glyph (0x477A60), then ...
@@ -826,6 +826,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0049E220	fe_counter_ctor	func	crates/grid-app/src/career_screen/panel_sound.rs	docs/DISCIPLINES.md		[D]		0x18C-byte animated number counter bound to a text path; +0x160 start, +0x164 current, +0x118/+0x11C command queue, +0x170 format mode, +0x120 loop sound, +0x140 finish sound
 0x0049E2F0	fe_counter_tick	func	crates/grid-app/src/career_screen/panel_sound.rs	docs/DISCIPLINES.md		[D]		type 0 + rate flag: current += (int)(rate*dt) clamped to the target (frame-rate dependent truncation); type 0 linear over the duration; type 1 eased 2t^2-t^3; loop mode starts the loop sound once when the value moves
 0x0049E510	fe_counter_finish	func	crates/grid-app/src/career_screen/panel_sound.rs	docs/DISCIPLINES.md		[D]		pops the command, start = current; when the queue empties and the loop started, stops it (0x429570(loop,0)), plays the finish sound once, sets +0x16C
+0x0049EC50	fade_dispatch	func	not ported	docs/FIRST_CORNER_LIVE.md		[D]		sends a new +0x60 as an event to overlay_fade and copies it to +0x5C; a state is complete once both are 0 (0x57DB70)
 0x0049FC60		func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:49				| 0x0049FC60 | `broadcaster_teardown` | Teardown that meets the missing sound output and faults (RVA 0x801796). |
 0x0049FD2D		label	not ported	docs/PHASE0.md:76 ; docs/TOOLCHAIN.md:1104				inside 0x0049FC60; 2. **Pre-initialized debugger, PID 34196:** attached earlier at `EIP=0x76fa8ae9`, then set a hardware execution breakpoint at `0x0049fd2d`. The target did no...
 0x004A0680	flow_node_state	func	not ported	docs/OPTIONS_MENUS.md	F1895	[I]		thiscall(flow, node): the state object of a node (+4 context, +8 id)

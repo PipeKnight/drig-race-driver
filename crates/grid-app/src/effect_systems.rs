@@ -574,6 +574,18 @@ impl EffectSystems {
         });
     }
 
+    /// Lets the systems of one user live for `seconds` at once, for a cut that no
+    /// picture shows.
+    pub(crate) fn age(&mut self, user: User, seconds: f32) {
+        let steps = (seconds / grid_tools::source_vehicle::DELTA).round() as usize;
+        let Self { systems, running, random, .. } = self;
+        running.retain_mut(|r| {
+            r.user != user || systems.get(&r.effect).is_some_and(|specs| {
+                (0..steps).all(|_| r.step(specs, seconds / steps as f32, None, &mut 0, random))
+            })
+        });
+    }
+
     /// The particles of one sheet.
     fn bits(&self, slot: usize) -> impl Iterator<Item = (&Spec, &Particle)> {
         self.sourced(slot).map(|(_, spec, p)| (spec, p))

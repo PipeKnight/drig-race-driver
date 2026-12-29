@@ -8,7 +8,7 @@ use std::path::Path;
 
 use crate::{
     effect_systems::{self, EffectSystems, Frame, Start, User},
-    race_start::Presentation,
+    race_start::{BLACK_LEFT_OUT, Presentation},
     scene_load::{Field, LowLod},
 };
 
@@ -23,6 +23,8 @@ struct ExhaustSmoke {
     cars: usize,
     held: Vec<u64>,
     on: bool,
+    /// The smoke has lived through the black that the start leaves out.
+    aged: bool,
 }
 
 pub(crate) fn install(
@@ -36,7 +38,7 @@ pub(crate) fn install(
         .and_then(|&model| lods.get(model)?.smoke_nodes.iter().find(|(name, _)| *name == EXHAUST))
         .map(|(_, node)| *node);
     println!("exhaust_smoke enabled=true cars={} player_exhaust={}", field.car_model.len(), exhaust.is_some());
-    app.insert_resource(ExhaustSmoke { exhaust, cars: field.car_model.len(), held: Vec::new(), on: false })
+    app.insert_resource(ExhaustSmoke { exhaust, cars: field.car_model.len(), held: Vec::new(), on: false, aged: false })
         .add_systems(
             Update,
             update
@@ -63,6 +65,7 @@ impl ExhaustSmoke {
             return;
         }
         self.on = on;
+        self.aged = false;
         for id in self.held.drain(..) {
             effects.stop(id);
         }
@@ -88,6 +91,16 @@ impl ExhaustSmoke {
             }));
         }
     }
+
+    /// The start comes [`BLACK_LEFT_OUT`] sooner than in the original (owner's
+    /// decision). The smoke lives that time in one frame, which is black, so the
+    /// haze is as thin at the lights as the original's.
+    fn live_through(&mut self, black: bool, effects: &mut EffectSystems) {
+        if black && !self.on && !self.aged {
+            self.aged = true;
+            effects.age(User::Intro, BLACK_LEFT_OUT);
+        }
+    }
 }
 
 fn update(
@@ -96,7 +109,7 @@ fn update(
     driving: Res<super::Driving>,
     presentation: Option<Res<Presentation>>,
 ) {
-    let on = presentation.is_some_and(|p| p.cars_smoke());
+    let on = presentation.as_ref().is_some_and(|p| p.cars_smoke());
     let exhaust = smoke.exhaust;
     smoke.switch(on, &mut effects, |car| {
         let runtime = match car {
@@ -106,6 +119,7 @@ fn update(
         let anchors = wheel_anchors(&runtime.state.car.owner.vehicle);
         Some(driving.shown_pose(car)? * source(exhaust.filter(|_| car == 0), anchors))
     });
+    smoke.live_through(presentation.is_some_and(|p| p.behind_black()), &mut effects);
 }
 
 #[cfg(test)]
@@ -126,7 +140,7 @@ mod tests {
     fn standing_cars_smoke_until_the_intro_ends() {
         let root: std::path::PathBuf = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required").into();
         let mut effects = EffectSystems::of(&root, &[SYSTEM]);
-        let mut smoke = ExhaustSmoke { exhaust: None, cars: 3, held: Vec::new(), on: false };
+        let mut smoke = ExhaustSmoke { exhaust: None, cars: 3, held: Vec::new(), on: false, aged: false };
         // Two cars on a grid that heads along +X; the third is not there.
         let heading = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
         let pose = |car: usize| {
@@ -168,6 +182,17 @@ mod tests {
         run(&mut smoke, &mut effects, false, 60);
         let left = effects.particles().count();
         assert!(left > 20 && left < count, "{left}");
+        // The black ages it once, like 0.8 s of the race; nothing new is born.
+        let lived: Vec<(f32, Vec3)> = effects.particles().map(|p| (p.age, p.position)).collect();
+        smoke.live_through(false, &mut effects);
+        assert_eq!(effects.particles().count(), left);
+        smoke.live_through(true, &mut effects);
+        smoke.live_through(true, &mut effects);
+        let aged: Vec<(f32, Vec3)> = effects.particles().map(|p| (p.age, p.position)).collect();
+        assert!(!aged.is_empty() && aged.len() < left, "{} of {left}", aged.len());
+        for (age, at) in aged {
+            assert!(lived.iter().any(|(was, from)| (age - was - BLACK_LEFT_OUT).abs() < 0.001 && at.distance(*from) < 3.));
+        }
         run(&mut smoke, &mut effects, false, 600);
         assert!(effects.is_empty() && smoke.held.is_empty());
     }

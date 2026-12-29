@@ -8,6 +8,15 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2131](F2131.md) | 2026-12-29 | The final crash in slow motion |
+| [F2130](F2130.md) | 2026-12-29 | The drift meter fills as fast as the original's |
+| [F2129](F2129.md) | 2026-12-29 | The cars that stand in the race intro smoke |
+| [F2128](F2128.md) | 2026-12-29 | Replay views from the car move between samples |
+| [F2127](F2127.md) | 2026-12-29 | Race Day's Midnight Touge ends like the original |
+| [F2126](F2126.md) | 2026-12-30 | Names at a Haruna night stand in its dark light |
+| [F2125](F2125.md) | 2026-12-29 | Closing scenes keep their black bars |
+| [F2124](F2124.md) | 2026-12-30 | Every race intro goes through a short black to the start |
+| [F2123](F2123.md) | 2026-12-30 | A career Midnight Touge runs as one |
 | [F2122](F2122.md) | 2026-12-29 | Extra content: five more routes, regional points and a reward for Realistic Damage |
 | [F2121](F2121.md) | 2026-12-28 | A won head-to-head gives the car the original never handed over |
 | [F2120](F2120.md) | 2026-12-31 | The scene behind the results is cut as in the original and sways slowly |

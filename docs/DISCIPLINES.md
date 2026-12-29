@@ -924,7 +924,7 @@ pre-results scene, or on the grid) was not traced.
     scene with both times (01:27.38 and 01:29.47) and then WINNER and LOSER in their place, the
     replay, the knockout tree and the event's standings; no results table.
     The port does the same in the career and in Race Day (the career runs format 7 as a Midnight
-    Touge since [Fnew-a-career-midnight-touge-runs-as-1533](../log/new-a-career-midnight-touge-runs-as-1533.md)). Its statistics are
+    Touge since [F2123](../log/F2123.md)). Its statistics are
     `post_race_stats_touge`: the place and the time difference. The `midnight` link also stands
     behind a retirement and a race without a replay, so a Midnight has no results table at all [D].
   - Results timing [D 0x59D220, 0x599A30]. After `pre_score_count_delay` (1 s) the player's
