@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2056](F2056.md) | 2026-12-29 | The blinking grass in a filmed replay was the wrong camera |
 | [F2055](F2055.md) | 2026-12-29 | Spectators: skinning by matrix rows, seats beyond a body's reach settled at once |
 | [F2054](F2054.md) | 2026-12-29 | Grass turns to the camera that a replay draws |
 | [F2053](F2053.md) | 2026-12-29 | Row 903: limited cutout coordinates do not make the phone's freezes rarer |

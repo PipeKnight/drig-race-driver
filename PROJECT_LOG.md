@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2056](log/F2056.md) | 2026-12-29 | The blinking grass in a filmed replay was the wrong camera |
 | [F2055](log/F2055.md) | 2026-12-29 | Spectators: skinning by matrix rows, seats beyond a body's reach settled at once |
 | [F2054](log/F2054.md) | 2026-12-29 | Grass turns to the camera that a replay draws |
 | [F2053](log/F2053.md) | 2026-12-29 | Row 903: limited cutout coordinates do not make the phone's freezes rarer |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1999](log/F1999.md) | 2026-12-28 | Friction in the hinge keeps every loose boot lid calm |
 | [F1998](log/F1998.md) | 2026-12-28 | The race numbers' digits were missing on every phone; a test compares the import list with the sources |
 | [F1997](log/F1997.md) | 2026-12-28 | A hard crash destroys the engine and ends the car's race |
-| [F1996](log/F1996.md) | 2026-12-28 | One driver offer opens below its board, with its event and its car |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
