@@ -935,6 +935,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004CC8E0	garage_fill_target_zones	func	not ported	docs/GARAGE_WORLD.md:18	F809	[V]		It runs 0x4CC8E0.
 0x004CCA61		label	not ported	docs/GARAGE_WORLD.md:62	F1064	[V]		inside 0x004CC8E0; [V] `garage_fill_target_zones` (0x4CC8E0) builds the magnet aliases for those paths. For each `dynamic_screen_list` item, use an existing raw-name magnet if ...
 0x004CCD80	garage_load_bundle	func	not ported	docs/GARAGE_WORLD.md:23	F810 F809	[V]		[V] 0x4CCD80 loads the garage bundle `frontend/b_garage_%02d.pssg` once, when its flags allow it (+4/+5/+6 clear, +7 set), and then clears +7.
+0x004CCFB0	fe_submit_shadow_casters	func	not ported	docs/SUN_SHADOWS.md ; docs/FRONT_END_FLOW.md		[D]		adds every open front-end world (garage +0x6D, pause +0x6E/+0x70, loading +0x79) to the shadow cascades 1 and 2
+0x004CD060	fe_shadow_light	func	not ported	docs/SUN_SHADOWS.md		[D]		place and direction of the light for shadow mode 3, from the light library node +0x2288 (rows +0x90, +0xA0); called by 0x5DABC0 only in mode 3
 0x004CD100	garage_world_set_active	func	not ported	docs/GARAGE_WORLD.md:16 ; docs/SUN_SHADOWS.md:45	F1055 F809	[V]		[V] The world for garage N loads in 0x4CD100 (it switches on the "garage on" byte +0x6D):
 0x004CD3B0		func	not ported	docs/FRONT_END_FLOW.md:220				The wiring to the loading camera goes through component tables (0x490410 from 0x4CD3B0,
 0x004CD600		func	not ported	docs/FRONT_END_FLOW.md	F2023	[V]		opens or closes the front-end world `loading` (scale 0.01, through 0x4A7B70)
@@ -2551,6 +2553,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0070D316		label	not ported	docs/MECHANICAL_DAMAGE.md:203				inside 0x0070D0E0; +7BF1 is set only by game-mode code (70558E, 70574E, 70D316) and cleared by repair 9FF170, so it stays 0.
 0x00710C50	net_damage_sync_read	func	not ported	docs/ONLINE_REVIVAL_RESEARCH.md	F1936	[D]		reads up to 0x32C bytes of deformation and 0x20 bytes of part states
 0x007157D0		func	not ported	docs/AI_OVERTAKING_RESEARCH.md:169 ; docs/RACE_HUD.md:691				Points roll-up [D: vtable 0xCECBF0 group {0x7157D0, update 0x6B8C50, reset 0x6B8CE0}]: the
+0x00726620	fe_render_plugin_submit_shadow_casters	func	not ported	docs/SUN_SHADOWS.md		[D]		FERenderPlugin (shadow system +0xE34): passes on to 0x4CCFB0
 0x00726A50	lighting_xml_control_defaults	func	crates/grid-app/src/graphics.rs:262 grid-app::graphics::SAO_SCALE_DEFAULT	docs/ROAD_MATERIAL_RESPONSE.md:87	F738	[O]	SAO_SCALE_DEFAULT	The loader initializes missing `sao_scale` to 0.9 (0x726A50).
 0x00726CE0	nightlights_pair_shape_test	func	not ported	docs/NIGHT_LIGHTS.md:63	F1440	[D]		Separating-axis style test of two light footprints at given scales via 0x741F40; centre axis, beam axes, side points; 0 when separated
 0x00727320	nightlights_pair_overlap_scale	func	not ported	docs/NIGHT_LIGHTS.md:63	F1440	[D]		Common range scale at which two lights stop overlapping: 1 if exempt pair, zero range, discs miss or 0x726CE0 <= 0; else 6-step bisection

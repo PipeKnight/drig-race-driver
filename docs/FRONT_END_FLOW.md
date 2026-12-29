@@ -189,9 +189,21 @@ position), `zone_03`, `zone_04`, `tree_cam`. Anchors for the FE panels that appe
   - The rest of the difference near the camera is the shadow mask that the programs read
     (`TShadowMask`): dark, it takes away the overhead light and half of the surfaces' spotlight, and
     the letters' whole spotlight. The pictures fit a mask of 0.25 to 0.55 up to 8 m from the eye and
-    of 1 from the gantry on (14 m) [M]. How the original fills it in this world is not known. The
+    of 1 from the gantry on (14 m) [M]. The
     port has a stand-in by distance, `front_end_mask`: up to 8 m 0.4, or 0.55 on what faces the
     overhead light (kerb and road), 1 from 14 m [M].
+  - **How the original fills the mask here** [O: a recording of the original, three loading scenes of one
+    session, the same constants in each]. The loading world draws shadows of its own, in the shadow
+    system's mode 3 (docs/SUN_SHADOWS.md 2.5). The light is the world's spotlight, taken as a parallel light
+    along its axis (0.498, -0.562, -0.661). All six meshes of the world, the sky too, and every letter and
+    board on the page go into two maps, reaching 2.5 m and 18 m from the eye. A place reads four points on
+    a disc of 0.1 m (near map) or 0.2 m (far map) and is dark where the map is more than about 0.06 m
+    nearer to the light. With `d` the distance to the eye in metres: up to 2.5 m the near map, blended into
+    the far one from 2.35 m on; then `V + (1 - V) * sat(0.00314 d² - 0.0173)`; past 18 m the mask is 1. So a
+    shadow fades with the square of the distance.
+  - Computed so with the world's meshes alone, road and kerb have a mask of 0.8 to 0.9 and the gantry 0.6 to 1
+    [V]. The rest of the measured darkness near the camera must be the shadows of the letters and boards
+    [I]. The port draws none yet (row 935).
   - The strips above and below the picture (`scroller_bg`, 85 % black) keep 15 % of the picture's
     display value [M: 12.4 of 98 above, 4.4 of 29 below]. The port blends light, so
     `transition::STRIP_COLOUR` is fitted to both.

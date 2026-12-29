@@ -3230,6 +3230,14 @@ The split distances are not XML values: they come from a table of four 0x90-byte
 
 - Defaults for all four entries: 0x5B4990 (called four times from the plugin init, loop at 0x5CC951). Then 0x5B4620 rewrites mode 1, 0x5B4720 mode 2, 0x5B4860 mode 3.
 - The mode: `camera_model_visibility_policy` (0x607BC0) sets 1 while the cockpit interior is shown (`VehicleInteriorPlugin` +0x50) and 0 otherwise; 0x4CD100 sets 2 (front end [I]); 3 skips the cascade passes (0x5C02D0).
+- Mode 3 is the front end's loading world [O, a recording of the original]. The track's casters are left
+  out, but the front end sends its own: 0x5CCDC0 calls 0x726620 → 0x4CCFB0 for cascades 1 and 2 in every
+  mode, and that adds each open front-end world (garage +0x6D, pause +0x6E/+0x70, loading +0x79). The split
+  setup 0x5DABC0 takes place and direction of the light from the front end's light library (0x4CD060: node
+  +0x2288, rows +0x90 and +0xA0) [D]; in the recording it is the loading world's spotlight. Its table
+  (0x5B4860): cascade 1 2.5 m, cascade 2 18 m with a fade over the whole range, disc 0.1 and 0.2 m, depth offsets
+  0.015 and 0.06 m, no car map. The writer that sets 3 was not found: the direct stores to +0xDD8 write 0, 1
+  and 2. The menu world between two loading scenes used mode 2 (12 and 36 m) in the same recording.
 - An entry holds the near distance (+0x20, 0.4 m), cascade 0's far distance (+0x1C, 1600 m) and one 0x1C-byte block per cascade at +0x38, +0x54, +0x70: [0] range, [1] disc inset, [2] far extension, [3] and [4] depth offsets in metres (2.5, below), [5] fade fraction, [6] three flag bytes [?].
 
 | mode 0 (outside views) | block [0], [2], [5] | near | far | fade |

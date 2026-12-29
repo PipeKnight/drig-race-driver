@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2035](log/F2035.md) | 2026-12-29 | The lights of the screens after a race need no change; the loading world casts shadows in the original |
 | [F2034](log/F2034.md) | 2026-12-29 | How the car cards fold: the original's pane control |
 | [F2033](log/F2033.md) | 2026-12-29 | The standings on the loading screen show what the original's show |
 | [F2032](log/F2032.md) | 2026-12-29 | The garage's cars stand on the floor; an offer's car is headed by its maker |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1978](log/F1978.md) | 2026-12-27 | The 911's rear wheel stands where the original's does; the test camera was too high |
 | [F1977](log/F1977.md) | 2026-12-28 | Row 902: the phone also finishes its prepass while the main draws are recorded, 5% more FPS |
 | [F1976](log/F1976.md) | 2026-12-28 | The original's rivals are light and mostly rigid |
-| [F1975](log/F1975.md) | 2026-12-28 | How often and in how many bits the original sends a car |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

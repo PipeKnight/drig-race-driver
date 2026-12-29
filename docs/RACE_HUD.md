@@ -1158,6 +1158,12 @@ the others (0x82C550).
   first zone is set at once [I]. [I] The port blends the ambient colour too, which 0x4D0100 leaves;
   no `ingame` zone sets it. Tests: `material_cue_reads_zone_and_timing`,
   `zone_blend_waits_eases_and_lands`, game data `screens_enter_their_lighting_zones`.
+- The locked lights turn with the glyph a cue names, not with the camera (FRONT_END_FLOW.md section 2).
+  On these screens that is the same [V fePersistentDatabase.pssg]: `post_race_stats`, `titles`,
+  `title_01` and `terminal_damage` stand unturned in the pause world (`title_01` is turned by 90° inside
+  its `titles`, which is turned back by 90°), every rotation track of `Anim!96` on the screens is zero, and
+  the camera at the frames used (0 s, 1.333 s, 6.333 s) stands at (0, 0 or -0.296, 0) and looks at
+  (0, 0, -64.0 or -48.8): 0.35° at most. The port may therefore give them the camera's matrix.
 - Not ported: +0x1A4 = 30.0 set by the enter (meaning not traced); the ghost-car details and the
   pages of the other stat ids.
 
