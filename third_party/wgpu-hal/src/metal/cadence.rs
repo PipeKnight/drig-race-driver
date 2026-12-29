@@ -66,7 +66,31 @@ impl History {
             self.offset.active = true;
             self.offset.direct = true;
         }
+        // A compositor can delay two timed presents, then return two
+        // drawables early. A full-pair restart repeats the long interval.
+        if !self.offset.active
+            && !pending
+            && self.offset.pending & 0x0f == 0x03
+            && self.offset.votes >= 2
+            && target.is_some_and(|t| t - now >= 0.023)
+            && self.composited_restart(id)
+        {
+            self.offset.active = true;
+        }
         self.offset.schedule(id, now, target, pending)
+    }
+
+    fn composited_restart(&self, id: usize) -> bool {
+        if id < 5 {
+            return false;
+        }
+        let [Some(a), Some(b), Some(c), Some(d)] = [5, 4, 3, 2].map(|n| self.timestamp(id - n))
+        else {
+            return false;
+        };
+        const STEP: f64 = 1.0 / 120.0;
+        let close = |gap: f64, steps: f64| (gap - steps * STEP).abs() < 0.0007;
+        (close(b - a, 3.0) || close(b - a, 4.0)) && close(c - b, 2.0) && close(d - c, 1.0)
     }
 
     fn five_refresh_pairs(&self, id: usize) -> bool {
@@ -247,6 +271,60 @@ impl Immediate {
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc::TryRecvError;
+
+    #[test]
+    fn two_delayed_requests_and_two_pending_callbacks_can_restart_early() {
+        let step = 1.0 / 120.0;
+        for (now, advance) in [(0.057, true), (0.062, false)] {
+            let mut h = super::History::default();
+            // The first two requests each land one refresh late. Neither
+            // of the next two submissions has the k-2 callback yet.
+            h.record(8, 1.0 - 4.0 * step);
+            h.record(9, 1.0 - 2.0 * step);
+            assert!(h.deadline(11, 0.991).is_some());
+            h.record(10, 1.0);
+            assert!(h.deadline(12, 1.007).is_some());
+            assert_eq!(h.deadline(13, 1.023), None);
+            h.record(11, 1.0 + 3.0 * step);
+            assert_eq!(h.deadline(14, 1.039), None);
+            h.record(12, 1.0 + 5.0 * step);
+            h.record(13, 1.0 + 6.0 * step);
+            let sent = h.deadline(15, 1.0 + now).unwrap();
+            let pair = 1.0 + 10.0 * step - 0.0007;
+            let expected = if advance { pair - step } else { pair };
+            assert!((sent - expected).abs() < 1e-10);
+            assert_eq!(h.offset.active, advance);
+            assert!((h.requested.unwrap().1 - pair).abs() < 1e-10);
+        }
+    }
+
+    #[test]
+    fn only_a_confirmed_compositor_restart_can_advance_a_pair() {
+        for (long, middle, short, votes, bits, arm) in [
+            (3., 2., 1., 2, 3, true),
+            (4., 2., 1., 2, 3, true),
+            (2., 2., 1., 2, 3, false),
+            (3., 1., 1., 2, 3, false),
+            (3., 2., 2., 2, 3, false),
+            (3., 2., 1., 1, 3, false),
+            (3., 2., 1., 2, 1, false),
+            (3., 2., 1., 2, 7, false),
+        ] {
+            let mut h = super::History::default();
+            let step = 1.0 / 120.0;
+            h.record(10, 1.0 - (long + middle + short) * step);
+            h.record(11, 1.0 - (middle + short) * step);
+            h.record(12, 1.0 - short * step);
+            h.record(13, 1.0);
+            h.offset.votes = votes;
+            h.offset.pending = bits;
+            let sent = h.deadline(15, 1.006).unwrap();
+            let expected = 1.0 + 4.0 * step - 0.0007;
+            assert_eq!(h.offset.active, arm);
+            assert!((sent - (expected - if arm { step } else { 0.0 })).abs() < 1e-8);
+            assert!((h.requested.unwrap().1 - expected).abs() < 1e-8);
+        }
+    }
 
     #[test]
     fn offset_needs_both_a_deep_queue_and_sustained_late_presentations() {
