@@ -672,6 +672,11 @@ pub(crate) fn car_names(root: &Path, labels: &Labels) -> CarNames {
         .collect()
 }
 
+/// The flag of each driver's nationality, for the loading screen's tables.
+pub(crate) fn flags(root: &Path) -> BTreeMap<i32, String> {
+    grid_tools::read_database(root).map_or_else(|_| BTreeMap::new(), |db| driver_flags(&db))
+}
+
 /// The cars' and layouts' names on the career pages, in the player's language.
 #[derive(Default)]
 struct Names {
@@ -4473,7 +4478,7 @@ impl Screen {
         let standings = match event_points(&self.cat, &e).filter(|_| !retired) {
             Some(points) => {
                 let boards = LoadingStandings { event: e.clone(), career: self.career.clone(), won_now: true };
-                let rest = boards.pages(&self.cat, &self.labels, &self.player, &CarNames::new());
+                let rest = boards.pages(&self.cat, &self.labels, &self.player, &CarNames::new(), &BTreeMap::new());
                 let mate = self
                     .career
                     .team_mate
@@ -4876,12 +4881,14 @@ impl LoadingStandings {
     }
 
     /// Original `can_show_loading_standings` (0x4CA6A0). Bracket events
-    /// require the populated-stage prefix, which the career save does not keep.
+    /// require the populated-stage prefix, which the career save does not keep:
+    /// Drift GP, Pro Touge and Midnight Touge, `competition_format.id` 4, 6
+    /// and 7 (3, 5 and 6 in the code, which counts from 0) [D 0x4EF3B0].
     fn points<'a>(&self, cat: &'a Catalogue) -> Option<&'a [i32]> {
         let event = cat.event(self.event.event_id)?;
         // [I] The first race has no event standings: it belongs to no tier of
         // the career and pays nothing.
-        if self.event.offer.is_some() || event.head_to_head || matches!(event.competition_format_id, 3 | 5 | 6)
+        if self.event.offer.is_some() || event.head_to_head || matches!(event.competition_format_id, 4 | 6 | 7)
             || options::is_first_race(cat, &self.event)
         {
             return None;
@@ -4894,9 +4901,9 @@ impl LoadingStandings {
     /// in it, then what the sponsors made of the last race, for the player and
     /// for a team mate in the standings. The last three follow only the
     /// standings (flow.xml `select_loading_screen`) [D].
-    pub(crate) fn pages(&self, cat: &Catalogue, labels: &Labels, player: &str, cars: &CarNames) -> Vec<crate::results_art::LoadingBoard> {
+    pub(crate) fn pages(&self, cat: &Catalogue, labels: &Labels, player: &str, cars: &CarNames, flags: &BTreeMap<i32, String>) -> Vec<crate::results_art::LoadingBoard> {
         use crate::results_art::LoadingBoard;
-        let Some([drivers, teams]) = self.boards(cat, labels, player, cars) else {
+        let Some([drivers, teams]) = self.boards(cat, labels, player, cars, flags) else {
             return Vec::new();
         };
         let mate = self.team_mate_raced().then(|| self.team_mate_name(cat)).flatten();
@@ -5007,7 +5014,10 @@ impl LoadingStandings {
         if self.career.team_name.is_empty() { labels.get("default_player_team_name").to_owned() } else { self.career.team_name.clone() }
     }
 
-    fn boards(&self, cat: &Catalogue, labels: &Labels, player: &str, cars: &CarNames) -> Option<[crate::post_race::View; 2]> {
+    /// The tables count their rows: equal points stand on places of their
+    /// own, and places and points have two digits [M]. The player's flag is
+    /// the globe [M].
+    fn boards(&self, cat: &Catalogue, labels: &Labels, player: &str, cars: &CarNames, flags: &BTreeMap<i32, String>) -> Option<[crate::post_race::View; 2]> {
         use crate::post_race::View;
         let points = self.points(cat)?;
         let e = &self.event;
@@ -5052,7 +5062,10 @@ impl LoadingStandings {
                 standings.push(grid_tools::career::rules::Standing { entrant, points: 0, wins: 0, races: 0, rank });
             }
         }
-        let mut team_points = std::collections::BTreeMap::<i32, i32>::new();
+        // On equal points the player stands first, the others as they first
+        // came in [D 0x4F9CE0].
+        standings.sort_by_key(|row| (std::cmp::Reverse(row.points), row.entrant != Entrant::Player));
+        let mut team_points = Vec::<(i32, i32)>::new();
         for row in standings {
             let field = e.field.iter().find(|f| f.entrant == row.entrant);
             let (fallback_name, team) = match row.entrant {
@@ -5077,25 +5090,39 @@ impl LoadingStandings {
             let car = cars.get(stem).cloned().unwrap_or_else(|| {
                 grid_tools::car::Car::new(stem).map_or_else(|_| stem.to_owned(), |car| car.label().to_owned())
             });
+            let nation = match row.entrant {
+                Entrant::Player => None,
+                Entrant::TeamMate => self.career.team_mate.as_ref().and_then(|mate| flags.get(&mate.driver_id)),
+                Entrant::Ai { driver, .. } => flags.get(&driver),
+            };
+            drivers.identities.push(crate::post_race::ResultIdentity {
+                flag: Some(format!("image_flag_{}", nation.map_or("f_earth", String::as_str))),
+                ..Default::default()
+            });
             drivers.table.push([
-                (row.rank + 1).to_string(),
+                format!("{:02}", drivers.table.len()),
                 // The event file's own name for the player is a placeholder.
                 field.filter(|_| row.entrant != Entrant::Player).map_or(fallback_name, |f| f.name.clone()),
                 team_text(team),
                 car,
-                row.points.to_string(),
+                format!("{:02}", row.points),
                 String::new(),
             ]);
-            *team_points.entry(team).or_default() += row.points;
+            match team_points.iter_mut().find(|t| t.0 == team) {
+                Some(line) => line.1 += row.points,
+                None => team_points.push((team, row.points)),
+            }
         }
-        let mut ranked: Vec<_> = team_points.into_iter().collect();
-        // Matches the payout tiebreak: team 0 first on equal points.
-        ranked.sort_by_key(|&(team, points)| (std::cmp::Reverse(points), team));
-        for (i, (team, points)) in ranked.into_iter().enumerate() {
+        // On equal points the player's team stands first, the others as
+        // their drivers do [D 0x4EC220, 0x4F8230].
+        let mut ranked = team_points;
+        ranked.sort_by_key(|&(team, points)| (std::cmp::Reverse(points), team != 0));
+        for (team, points) in ranked {
             if team == 0 {
                 teams.player_row = Some(teams.table.len());
             }
-            teams.table.push([(i + 1).to_string(), String::new(), team_text(team), String::new(), points.to_string(), String::new()]);
+            let place = format!("{:02}", teams.table.len());
+            teams.table.push([place, String::new(), team_text(team), String::new(), format!("{points:02}"), String::new()]);
         }
         Some([drivers, teams])
     }
@@ -5145,21 +5172,26 @@ fn loading_standings_snapshot_uses_latest_classification_without_consuming_it() 
     std::fs::remove_dir(dir).unwrap();
 
     let labels = Labels::load(&root);
-    let [exit_drivers, exit_teams] = exit.boards(&cat, &labels, "Jo Bloggs", &CarNames::new()).unwrap();
+    let [exit_drivers, exit_teams] = exit.boards(&cat, &labels, "Jo Bloggs", &CarNames::new(), &BTreeMap::new()).unwrap();
     assert_eq!(exit_drivers.table[1][1], "Rival");
     assert_eq!(exit_drivers.table[2][1], "Jo Bloggs");
     assert_eq!(exit_drivers.player_row, Some(2));
     assert_eq!(exit_teams.player_row, Some(2));
     assert!(exit_drivers.table[1][4].parse::<i32>().unwrap() > 0);
 
-    assert_eq!(entry.boards(&cat, &labels, "Jo Bloggs", &CarNames::new()).unwrap(), [exit_drivers, exit_teams]);
+    assert_eq!(entry.boards(&cat, &labels, "Jo Bloggs", &CarNames::new(), &BTreeMap::new()).unwrap(), [exit_drivers, exit_teams]);
     event.offer = Some(2);
-    assert!(LoadingStandings { event, career: Career::new(), won_now: false }.boards(&cat, &labels, "You", &CarNames::new()).is_none());
+    assert!(LoadingStandings { event, career: Career::new(), won_now: false }.boards(&cat, &labels, "You", &CarNames::new(), &BTreeMap::new()).is_none());
     cat.events.get_mut(&id).unwrap().head_to_head = true;
-    assert!(entry.pages(&cat, &labels, "You", &CarNames::new()).is_empty());
+    assert!(entry.pages(&cat, &labels, "You", &CarNames::new(), &BTreeMap::new()).is_empty());
     cat.events.get_mut(&id).unwrap().head_to_head = false;
-    cat.events.get_mut(&id).unwrap().competition_format_id = 3;
-    assert!(entry.pages(&cat, &labels, "You", &CarNames::new()).is_empty());
+    // Only the bracket events go without; a Drift Battle (3) and a Freestyle
+    // Drift (5) are ordinary series.
+    for format in 1..=7 {
+        cat.events.get_mut(&id).unwrap().competition_format_id = format;
+        let none = entry.pages(&cat, &labels, "You", &CarNames::new(), &BTreeMap::new()).is_empty();
+        assert_eq!(none, matches!(format, 4 | 6 | 7), "{format}");
+    }
 }
 
 /// The reputation page counts what the event pays, in the career's own
@@ -5250,9 +5282,9 @@ fn loading_pages_follow_the_standings() {
     career.minor_sponsors[2] = Some(minor.id);
     career.team_mate = Some(grid_tools::career::state::HiredTeamMate { driver_id: 43, winnings_percentage: 10 });
     let mut standings = LoadingStandings { event, career, won_now: true };
-    let names = |s: &LoadingStandings| s.pages(&cat, &labels, "Jo Bloggs", &CarNames::new()).iter().map(LoadingBoard::name).collect::<Vec<_>>();
+    let names = |s: &LoadingStandings| s.pages(&cat, &labels, "Jo Bloggs", &CarNames::new(), &BTreeMap::new()).iter().map(LoadingBoard::name).collect::<Vec<_>>();
     assert_eq!(names(&standings), ["drivers", "teams", "hall_of_fame", "sponsors", "teammate_sponsors"]);
-    let pages = standings.pages(&cat, &labels, "Jo Bloggs", &car_names(&root, &labels));
+    let pages = standings.pages(&cat, &labels, "Jo Bloggs", &car_names(&root, &labels), &flags(&root));
     // The Car pane of an offer: the maker over the model, as the original's.
     let db = grid_tools::read_database(&root).unwrap();
     let (_, cards, _) = offer_cards(&db, &BTreeMap::new(), &labels);
@@ -5265,6 +5297,23 @@ fn loading_pages_follow_the_standings() {
     }
     let LoadingBoard::Drivers(drivers) = &pages[0] else { panic!("{pages:?}") };
     assert!(drivers.table[1][3].contains("320si"), "{:?}", drivers.table);
+    let places: Vec<_> = drivers.table[1..].iter().map(|row| row[0].as_str()).collect();
+    assert_eq!(places[..2], ["01", "02"], "each row its own place");
+    // Nobody with the player's points stands before the player.
+    let own = drivers.player_row.unwrap();
+    assert!(own == 1 || drivers.table[own - 1][4] != drivers.table[own][4], "{:?}", drivers.table);
+    // Teams with equal points stand as their first drivers do.
+    let LoadingBoard::Teams(teams) = &pages[1] else { panic!("{pages:?}") };
+    let first = |team: &str| drivers.table[1..].iter().position(|row| row[2] == team);
+    for (i, pair) in teams.table[1..].windows(2).enumerate() {
+        if pair[0][4] == pair[1][4] {
+            assert!(teams.player_row == Some(i + 1) || first(&pair[0][2]) < first(&pair[1][2]), "{:?}", teams.table);
+        }
+    }
+    let flags: Vec<_> = drivers.identities.iter().map(|i| i.flag.as_deref().unwrap()).collect();
+    assert_eq!(flags.len(), places.len());
+    assert_eq!(flags[drivers.player_row.unwrap() - 1], "image_flag_f_earth");
+    assert!(flags.iter().any(|flag| *flag != "image_flag_f_earth"), "{flags:?}");
     let [_, _, LoadingBoard::HallOfFame(fame), LoadingBoard::Sponsors(own), LoadingBoard::Sponsors(mate)] = &pages[..] else {
         panic!("{pages:?}")
     };
@@ -5280,7 +5329,7 @@ fn loading_pages_follow_the_standings() {
     // Enough wins to lead the table: the next one changes nothing.
     let most = cat.legends[&id].iter().map(|l| l.wins).max().unwrap();
     standings.career.event_wins.insert(id, most - 1);
-    let pages = standings.pages(&cat, &labels, "Jo Bloggs", &CarNames::new());
+    let pages = standings.pages(&cat, &labels, "Jo Bloggs", &CarNames::new(), &BTreeMap::new());
     let LoadingBoard::HallOfFame(fame) = &pages[2] else { panic!("{pages:?}") };
     assert_eq!((fame.player_row, fame.table[1][1].as_str()), (Some(1), "Jo Bloggs"));
     standings.career.event_wins.insert(id, most);

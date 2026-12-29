@@ -1742,6 +1742,17 @@ fn tint_of(line: &Line) -> Color {
     }
 }
 
+/// A screen that shows only a foot line of prompts: what [`Painter`] needs,
+/// and [`spawn_foot`] with the screen's camera.
+pub(crate) fn install_foot(app: &mut App) {
+    crate::text_layers::install(app);
+    app.init_resource::<Panels>();
+}
+
+pub(crate) fn spawn_foot(commands: &mut Commands, camera: Entity) {
+    spawn(commands, camera, Owner::Page, crate::transition::BARS_Z + 1, Handle::default());
+}
+
 /// Spawns `owner`'s panel once the viewer camera exists.
 pub fn install(app: &mut App, owner: Owner) {
     crate::text_layers::install(app);

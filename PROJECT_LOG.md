@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2033](log/F2033.md) | 2026-12-29 | The standings on the loading screen show what the original's show |
 | [F2032](log/F2032.md) | 2026-12-29 | The garage's cars stand on the floor; an offer's car is headed by its maker |
 | [F2031](log/F2031.md) | 2026-12-29 | Phone: today's main drives Donington at 55 FPS where v0.1.4 gave 33; the day freezes come far more often with the raw scenery drawn |
 | [F2030](log/F2030.md) | 2026-12-29 | Row 884 closed: two pass merges measured without a gain |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1976](log/F1976.md) | 2026-12-28 | The original's rivals are light and mostly rigid |
 | [F1975](log/F1975.md) | 2026-12-28 | How often and in how many bits the original sends a car |
 | [F1974](log/F1974.md) | 2026-12-27 | Driver Offers stands in the garage as the original's boards |
-| [F1973](log/F1973.md) | 2026-12-28 | Rows 903 and 904: rare day freezes counted in turn, and the tree card shaders on a desktop card |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

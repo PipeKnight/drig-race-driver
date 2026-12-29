@@ -1239,6 +1239,32 @@ The sponsor pages use the authored gadgets, enter and exit events, reveal order 
 shake, sounds and counting are row 574. `career_loading page=` in the
 log names each page.
 
+What the tables show (`LoadingStandings::boards`, `results_art`) follows pictures of the original after
+career races [M] and its sorts [D] (F2033):
+
+- Every row has its own place, and places and points have two digits ("01", "00"), also at equal points.
+- At equal points the player stands first and the others keep the order in which they first came in:
+  0x66FF70 sorts with 0x4FDB10, which for up to 32 rows is the stable insertion sort 0x4F9CE0. Driver
+  type 2 (+0x1C) is the player (0x649C60, 0x649E90, 0x585B20), 1 the hired team mate. The prize goes by
+  the shared rank of 0x6478E0, not by the place on show.
+- Teams: 0x4EC220 makes the rows in the drivers' order and sorts with 0x4FD9C0 / 0x4F8230: the player's
+  team first at equal points, the others as their drivers stand.
+- A flag before every driver's name; the player's is the globe (`image_flag_f_earth`).
+- Every row has the bar of the cursor in its dark state (`deactivate`), the player's row the light one.
+- The panel is as high as its rows. With more than twelve a scroll bar stands at the right edge, and the
+  panel is `component/leaderboard_scroll`, else `component/leaderboard_noscroll`. The bar's
+  length is the share of the rows in view, and a row moves it by its share of the track [I]: no picture
+  shows an original table scrolled down.
+- The title and table keep their middle: each missing row moves the title down by half a row. The hidden
+  line above the title lifts nothing here, unlike on the results after a race.
+- [M] The loading world's camera sways here in the original too: between six pictures of the tables the
+  background moved by up to 36 pixels at 1920x1080, while the title stood still within 1. So the
+  camera swings around its target, which is at the table.
+- The pages wait for Select: its key and "Continue" stand at the lower left in the strip, and LOADING,
+  PLEASE WAIT is not there.
+- The bracket events have no tables: `competition_format.id` 4, 6 and 7 (Drift GP, Pro Touge, Midnight
+  Touge), which the code numbers 3, 5 and 6 from 0 (0x4EF3B0).
+
 Non-final ordinary events offer both **Retire from Race** and **Retire from
 Event**. The first classifies the current round as a DNF, and Results Continue
 accepts it before building the successor. The second tags the current event

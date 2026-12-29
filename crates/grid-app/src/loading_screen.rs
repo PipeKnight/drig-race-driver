@@ -92,6 +92,12 @@ impl Progress {
 
     pub(crate) fn selected(&self) -> bool { self.selected }
 
+    /// Whether the page is in and Select does something on it.
+    fn answers(&self) -> bool {
+        let page = self.boards.get(self.index);
+        page.is_some_and(|(_, timing)| self.elapsed >= timing.enter.max(FADE_UP)) && !self.leaving && !self.blocked
+    }
+
     /// Whether Select does nothing on the page now, or does not leave it.
     pub(crate) fn block(&mut self, blocked: bool, held: bool) {
         (self.blocked, self.held) = (blocked, held);
@@ -188,6 +194,91 @@ mod tests {
         assert_eq!(camera.contains::<DepthBlur>(), !crate::mobile::enabled());
     }
 
+    /// Every page the loading screen can show around a career event, built from
+    /// the installation and walked to its end with Select pressed all the time:
+    /// no system may stumble over a page that is not its own (F2024 did).
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn every_page_around_a_career_event_runs_to_its_end() {
+        use crate::{fe3d::Fe3dMaterial, post_race::{ResultIdentity, View}, results_art::{LoadingBoard, SponsorLine, SponsorUpdate}};
+        use grid_tools::career::{Region, reputation::{Gain, Licence}};
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let labels = Labels::load(&root);
+        let view = |rows: usize| {
+            let line = |k: usize| ["01", "Driver", "Team", "Car", "00", ""].map(|cell| format!("{cell}{k}"));
+            View {
+                title: "Event".into(),
+                body: "Drivers".into(),
+                table: (0..=rows).map(line).collect(),
+                player_row: Some(2),
+                identities: vec![ResultIdentity { flag: Some("image_flag_f_earth".into()), ..default() }; rows],
+                ..View::default()
+            }
+        };
+        let sponsors = |team_mate| LoadingBoard::Sponsors(SponsorUpdate {
+            team_mate,
+            title: "Sponsors".into(),
+            name: "Driver".into(),
+            total: "Total: ".into(),
+            lines: [true, false].map(|met| SponsorLine {
+                logo: "sponsor_logo_LUCAS_0".into(), major: String::new(), met, money: 100, reward: "100".into(),
+            }).into(),
+            ..default()
+        });
+        // Fewer rows than the table shows, as many, and more.
+        let boards = [
+            LoadingBoard::Drivers(view(20)), LoadingBoard::Teams(view(7)), LoadingBoard::HallOfFame(view(6)),
+            sponsors(false), sponsors(true),
+        ];
+        let licence = Licence { region: Region::Europe, rank: 1, limit: 80_000 };
+        let mut before = [0; 5];
+        before[Region::Europe as usize] = 79_500;
+        let gain = |won| Gain { points: 18_000, region: Region::Europe, before, won, next: Some(licence) };
+        let tables: Vec<_> = boards.iter().map(LoadingBoard::name).collect();
+        for (exit, shown, gain) in [
+            (true, &boards[..], Some(gain(None))),
+            (true, &boards[..], Some(gain(Some(licence)))),
+            (true, &boards[..0], Some(gain(None))),
+            (false, &boards[..], None),
+        ] {
+            let mut expected = tables[..shown.len()].to_vec();
+            expected.extend(gain.is_some().then_some(REPUTATION));
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+                .init_asset::<Image>()
+                .init_asset::<Mesh>()
+                .init_asset::<bevy::shader::Shader>();
+            let (camera, pages) = install_world(&mut app, &root, &labels, exit, shown, gain, false).unwrap();
+            assert_eq!(pages.iter().map(|page| page.0).collect::<Vec<_>>(), expected, "a page is missing");
+            app.world_mut().entity_mut(camera).insert(SavedLens(1.));
+            app.insert_resource(Progress::new(exit, pages));
+            let (mut seen, mut drawn) = (Vec::new(), Vec::new());
+            let delta = std::time::Duration::from_millis(100);
+            for _ in 0..1200 {
+                let world = app.world_mut();
+                world.resource_mut::<Time<Real>>().update_with_duration(delta);
+                world.resource_mut::<Time>().advance_by(delta);
+                world.resource_mut::<Progress>().step(0.1, true, false, false);
+                world.run_schedule(Update);
+                let progress = world.resource::<Progress>();
+                if progress.board().is_none() {
+                    break;
+                }
+                let page = progress.page();
+                if seen.last() != Some(&page) {
+                    seen.push(page);
+                }
+                let mut pieces = world.query_filtered::<&Visibility, With<MeshMaterial3d<Fe3dMaterial>>>();
+                if drawn.last() != Some(&page) && pieces.iter(world).any(|v| *v != Visibility::Hidden) {
+                    drawn.push(page);
+                }
+            }
+            assert_eq!(seen, expected, "the pages do not end");
+            assert_eq!(drawn, expected, "a page shows nothing");
+            app.world_mut().run_schedule(Update);
+        }
+    }
+
     #[test]
     fn career_loading_waits_for_every_page_then_uses_its_direction() {
         let timing = BoardTiming { enter: 0.4, exit: 0.4, max_scroll: 2, blocked: false };
@@ -232,12 +323,15 @@ mod tests {
         let own = BoardTiming { blocked: true, ..plain };
         let mut app = App::new();
         let mut p = Progress::new(true, vec![("drivers", plain), (REPUTATION, own)]);
+        assert!(!p.answers(), "the page is not in yet");
+        p.step(0.6, false, false, false);
+        assert!(p.answers());
         p.step(0.6, true, false, false);
         p.step(0.5, false, false, false);
         assert_eq!((p.page(), p.selected()), (REPUTATION, false));
         for _ in 0..10 {
             p.step(1., true, false, false);
-            assert!(p.selected() && !p.leaving());
+            assert!(p.selected() && !p.leaving() && !p.answers());
         }
         p.block(false, false);
         p.step(0.1, true, false, false);
@@ -263,7 +357,7 @@ pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Bo
     let (boards, gain) = career.as_ref().and_then(|c| c.standings.as_ref())
         .map_or_else(Default::default, |snapshot| match crate::career_screen::catalogue(&root, &labels) {
             Ok(catalogue) => (
-                snapshot.pages(&catalogue, &labels, profile.player_label(), &crate::career_screen::car_names(&root, &labels)),
+                snapshot.pages(&catalogue, &labels, profile.player_label(), &crate::career_screen::car_names(&root, &labels), &crate::career_screen::flags(&root)),
                 snapshot.reputation(&catalogue),
             ),
             Err(error) => {
@@ -293,7 +387,15 @@ pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Bo
     ));
     crate::hud_sound::install_loading_screen(&mut app, &root, crate::pause_menu::initial_options(&profile, None).effects);
     crate::ui_font::install(&mut app);
-    crate::front_font::install_plain(&mut app, &root);
+    if boards.is_empty() && gain.is_none() {
+        crate::front_font::install_plain(&mut app, &root);
+    } else {
+        // The pages wait for a key: its picture and word stand in the strip.
+        crate::front_font::install_faces(&mut app, &root);
+        crate::button_art::install(&mut app, &root);
+        crate::menu_panel::install_foot(&mut app);
+        app.add_systems(Update, hint.after(ProgressUpdate));
+    }
     app.insert_resource(ClearColor(Color::BLACK))
         .insert_resource(Text2Show(text))
         .add_systems(Startup, spawn)
@@ -502,10 +604,7 @@ struct WorldCamera(Option<Entity>);
 #[derive(Resource)]
 struct ContinueHint(String);
 
-#[derive(Component)]
-struct StandingsHint;
-
-fn spawn(mut commands: Commands, text: Res<Text2Show>, world: Res<WorldCamera>, hint: Res<ContinueHint>, mut images: ResMut<Assets<Image>>) {
+fn spawn(mut commands: Commands, text: Res<Text2Show>, world: Res<WorldCamera>, foot: Option<Res<crate::menu_panel::Panels>>, mut images: ResMut<Assets<Image>>) {
     let camera = world.0.unwrap_or_else(|| commands.spawn(Camera2d).id());
     let ring = ring_image(&mut images);
     crate::transition::spawn_bars_with_strips(&mut commands, camera);
@@ -521,12 +620,9 @@ fn spawn(mut commands: Commands, text: Res<Text2Show>, world: Res<WorldCamera>, 
             UiTargetCamera(camera),
         ))
         .with_children(|screen| loading_row(screen, text.0.clone(), Some(ring), ()));
-    commands.spawn((
-        StandingsHint, crate::text_layers::TextLayer::Over, Text::new(hint.0.clone()), TextColor(Color::WHITE),
-        Node { position_type: PositionType::Absolute, right: percent(2.), bottom: percent(6.), ..default() },
-        GlobalZIndex(crate::transition::BARS_Z + 1),
-        UiTargetCamera(camera), Visibility::Hidden,
-    ));
+    if foot.is_some() {
+        crate::menu_panel::spawn_foot(&mut commands, camera);
+    }
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -546,19 +642,29 @@ fn advance(
     actions: Option<Res<crate::input::Actions>>,
     mut progress: ResMut<Progress>,
     mut repeat: Local<crate::pause_menu::Repeat>,
-    mut hint: Query<&mut Visibility, With<StandingsHint>>,
+    mut loading: Query<&mut Visibility, With<crate::transition::LoadingRow>>,
 ) {
     let dt = time.delta_secs();
     let nav = actions.as_ref().map(|actions| crate::pause_menu::nav(actions, &mut repeat, dt)).unwrap_or_default();
     let auto = progress.board().is_some() && progress.elapsed >= 3. && crate::career_screen::loading_auto();
     progress.step(dt, nav.select || auto, nav.up, nav.down);
-    for mut visibility in &mut hint {
-        visibility.set_if_neq(if progress.board().is_some() && !progress.leaving && !progress.blocked {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        });
+    // The pages wait for the player, not for the load [M: the tables].
+    for mut visibility in &mut loading {
+        visibility.set_if_neq(if progress.board().is_some() { Visibility::Hidden } else { Visibility::Inherited });
     }
+}
+
+/// The key that leaves a table, in the strip under the picture as in the menus.
+fn hint(
+    progress: Res<Progress>,
+    text: Res<ContinueHint>,
+    actions: Option<Res<crate::input::Actions>>,
+    mut painter: crate::menu_panel::Painter,
+) {
+    use crate::menu_panel::{Key, Owner, Page, Prompt};
+    let shown = progress.answers();
+    let page = shown.then(|| Page { prompts: vec![Prompt::new(Key::Select, text.0.clone())], foot: true, ..Page::default() });
+    painter.show(Owner::Page, page, actions.map_or_else(Default::default, |a| a.menu_device()));
 }
 
 /// The fade up and the circle, by the app's own clock (each loading screen

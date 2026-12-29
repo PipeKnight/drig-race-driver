@@ -1038,8 +1038,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004E9B80	race_day_car_list	func	not ported	docs/EVENT_MENU.md		[V]		free_race_restrictions rows of a discipline, gated by 0x4D50B0 and count_towards_achievement
 0x004EA3B0	race_day_player_liveries	func	crates/grid-app/src/event_menu.rs	docs/EVENT_MENU.md	F1281	[D]		Builds the player combo in resident vehicle_livery order, with vehicle/discipline and custom-team gates.
 0x004EA770	fact_slots_init	func	crates/grid-app/src/loading_stats.rs:40 grid-app::loading_stats::Slot	docs/FRONT_END_FLOW.md:283	F821	[V]	SLOTS Slot loading_stats_Slot	Which facts [D 0x4EA770, 0x4EF1A0, 0x4E4ED0, 0x4D6D40]: the 38 slots of
-0x004EC080	fill_loading_driver_standings	func	not ported	docs/FRONT_END_FLOW.md	F1442	[D]		driver standings for the loading page; ORs is_team_mate (0x4D6300) into loading-event +0x10
-0x004EC220	fill_loading_team_standings	func	not ported	docs/FRONT_END_FLOW.md	F1442	[D]		team standings for the loading page; only when 0x4CA6A0 holds
+0x004EC080	fill_loading_driver_standings	func	crates/grid-app/src/career_screen.rs grid-app::career_screen::boards	docs/FRONT_END_FLOW.md	F1442	[D]		driver standings for the loading page; ORs is_team_mate (0x4D6300) into loading-event +0x10
+0x004EC220	fill_loading_team_standings	func	crates/grid-app/src/career_screen.rs grid-app::career_screen::boards	docs/FRONT_END_FLOW.md	F1442	[D]		team standings for the loading page; only when 0x4CA6A0 holds
 0x004EC4C0	collect_loading_bracket	func	not ported	docs/FRONT_END_FLOW.md:536		[V]		5 and 6 (Drift GP, pro touge, midnight touge); `collect_loading_bracket` (0x4EC4C0) assigns 3/4
 0x004EC820	lemans_results_order	func	crates/grid-tools/src/race.rs:562 grid-tools::race::lemans_results_order ; crates/grid-app/src/le_mans_event.rs:11 grid-app::le_mans_event	docs/LE_MANS.md:106	F429 G130	[V]		Le Mans results order [V 0x4EC820]: every car by progress, times its
 0x004EC9A0	last_race_sponsor_report	func	crates/grid-app/src/career_screen.rs LoadingStandings::sponsors	docs/FRONT_END_FLOW.md	F1705	[D]		per placed sponsor: major, player met, team mate met, reward
@@ -1062,8 +1062,12 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004F25D0	speed_text_value	func	crates/grid-app/src/post_race.rs grid-app::post_race::PostRace::wreck_view	docs/RACE_HUD.md	F1872	[D]		float and "%.2f" text for 0x4C8360
 0x004F41D0	fe_register_trigger	func	not ported	docs/RACE_HUD.md:1066	F1379	[D]		Registers a front-end trigger name with its handler (name, this, fn); 0x4E2750 registers cameraspring, noisedampen, material, camera_shake
 0x004F4510	random_shuffle_facts	func	crates/grid-app/src/loading_stats.rs:180 grid-app::loading_stats::shuffle	docs/FRONT_END_FLOW.md:301	F821	[D]	random_shuffle shuffle	shuffled once with MSVC `random_shuffle` ([`Rand`], 0x4F4510) and shown
+0x004F8230	sort_team_standings_insertion	func	crates/grid-app/src/career_screen.rs grid-app::career_screen::boards	docs/FRONT_END_FLOW.md	F2033	[D]		insertion sort of the team rows: points, then the player's team first, else stable
 0x004F8930	vehicle_history_find	func	not ported	docs/CAREER_DAMAGE_CARRY.md:69		[D]		when the vehicle history item (`vehicle_history_find` 0x4F8930) and
 0x004F8B30		func	crates/grid-tools/src/career/state.rs:147 grid-tools::career::state					Races driven per `track_model` (the per-layout record 0x4F8B30 +8,
+0x004F9CE0	sort_driver_standings_insertion	func	crates/grid-app/src/career_screen.rs grid-app::career_screen::boards	docs/FRONT_END_FLOW.md	F2033	[D]		insertion sort of the standings: points, then driver type 2 (the player) first, else stable
+0x004FD9C0	sort_team_standings	func	crates/grid-app/src/career_screen.rs grid-app::career_screen::boards	docs/FRONT_END_FLOW.md	F2033	[D]		std::sort of the loading page's team rows; up to 32 rows only 0x4F8230
+0x004FDB10	sort_driver_standings	func	crates/grid-app/src/career_screen.rs grid-app::career_screen::boards	docs/FRONT_END_FLOW.md	F2033	[D]		std::sort of the event standings (0x66FF70); up to 32 rows only 0x4F9CE0
 0x004FF470		func	not ported	docs/FRONT_END_FLOW.md:283		[V]		[V] FUN_004EA770 (one caller, FUN_004FF470) fills a table of 38 fact slots of 0xC4 bytes, three
 0x004FF7B0		func	not ported	docs/PHASE0.md:78				The nearby function releases objects and clears pointers; an upstream routine at `0x004ff7b0` has a deleting-destructor pattern. **Interpretation, medium con...
 0x005000A0	main_menu_career_subtitle	func	not ported	docs/CAREER_SCREEN.md	F1868	[D]		main_menu_career_button_subtitle_race until the first race is done
