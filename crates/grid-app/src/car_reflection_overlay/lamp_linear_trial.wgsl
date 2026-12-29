@@ -249,6 +249,17 @@ fn cabin_visibility(in: VertexOutput) -> f32 {
 }
 #endif
 
+#ifdef GRID_LENS_CENTRE_DEPTH
+// Centre depth of a blended lens. The sampled resolve supplies all colour.
+// Keep the same visibility test as the regular centre pass.
+@fragment
+fn centre_depth(in: VertexOutput) -> @location(0) vec4f {
+#ifdef VISIBILITY_RANGE_DITHER
+    pbr_functions::visibility_range_dither(in.position, in.visibility_range_dither);
+#endif
+    return vec4f(0.0);
+}
+#else
 @fragment
 fn fragment(
     in: VertexOutput,
@@ -535,3 +546,4 @@ fn fragment(
 #endif
 #endif
 }
+#endif
