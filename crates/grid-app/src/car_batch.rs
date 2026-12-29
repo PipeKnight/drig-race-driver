@@ -235,11 +235,10 @@ struct Member {
     id: AssetId<Mesh>,
     vertices: usize,
     batched: bool,
-    /// In place this frame.
-    placed: bool,
-    /// Still spawned this frame.
-    alive: bool,
-    /// Consecutive frames in place.
+    /// The last frame it was in place ([`CarBatches::frames`] + 1).
+    placed: u32,
+    /// Consecutive frames in place. Not counted on in a settled group
+    /// ([`Group::settled`]), where every member is batched and needs no count.
     stable: u32,
     /// Its vertices in the batch may differ from a rebuild's: its mesh
     /// changed, or it left or joined the batch since the last rebuild.
@@ -278,11 +277,27 @@ struct Group {
     shadow_body: bool,
     /// Level of detail: 0, or a low level 2..5.
     level: u8,
+    /// Members still spawned and members in place this frame, and members
+    /// in the batch.
+    spawned: usize,
+    in_place: usize,
+    batched: usize,
+    /// A member's mesh changed this frame.
+    deformed: bool,
+}
+
+impl Group {
+    /// Every member is in place, batched and as it was: nothing to decide.
+    fn settled(&self) -> bool {
+        self.in_place == self.members.len() && self.batched == self.members.len() && !self.deformed
+    }
 }
 
 #[derive(Resource, Default)]
 struct CarBatches {
     groups: Vec<Group>,
+    /// Per mesh of a member, the groups that hold it.
+    users: std::collections::HashMap<AssetId<Mesh>, Vec<usize>>,
     /// Per car: the (group, member) whose placement gives the car's pose.
     anchors: Vec<(usize, usize)>,
     /// Per car (slot): the level shown, and the level whose loose parts are
@@ -435,6 +450,17 @@ fn refresh(
     if let Some(mut specimens) = specimens.filter(|s| s.open()) {
         warm_specimens(state, groups_before, known, &added, &meshes, &mut specimens);
     }
+    if stop {
+        state.users.clear();
+        for (g, group) in state.groups.iter().enumerate() {
+            for member in &group.members {
+                let users = state.users.entry(member.id).or_default();
+                if users.last() != Some(&g) {
+                    users.push(g);
+                }
+            }
+        }
+    }
     if stop || state.groups.is_empty() {
         return;
     }
@@ -462,10 +488,13 @@ fn refresh(
             (*visibility != Visibility::Hidden).then(|| transform.to_matrix() * member.rest_inverse)
         })
         .collect();
-    for member in state.groups.iter_mut().flat_map(|g| &mut g.members) {
-        member.placed = false;
-        member.alive = false;
+    for group in &mut state.groups {
+        (group.spawned, group.in_place, group.deformed) = (0, 0, false);
     }
+    for &group in modified.iter().filter_map(|id| state.users.get(id)).flatten() {
+        state.groups[group].deformed = true;
+    }
+    let now = state.frames as u32 + 1;
     let tracing = crate::settings::diagnostics().present_trace;
     let mut why = vec![[0usize; 8]; if tracing { anchors.len() } else { 0 }];
     // Per car, its shown LOD0 parts off and at their rest place by the pose.
@@ -474,7 +503,7 @@ fn refresh(
         let group = &mut state.groups[slot.group as usize];
         let pose = poses[group.slot];
         let member = &mut group.members[slot.member as usize];
-        member.alive = true;
+        group.spawned += 1;
         let ours = layers.is_some_and(|l| *l == hidden);
         let shown = *visibility != Visibility::Hidden;
         // A merged low-detail part is already on its car. For LOD0 use one
@@ -509,20 +538,23 @@ fn refresh(
         if group.level == 0 && shown && pose.is_some() {
             agree[group.slot][usize::from(at_rest)] += 1;
         }
-        member.placed = Some(group.slot) != loose_slot
+        let placed = Some(group.slot) != loose_slot
             && at_rest
             && (ours || crate::car_reflections::default_layers(layers))
             && (!shadowless || ours || group.shadow_body)
             && !ranged
             && same(&material.0, &group.material)
             && same(&mesh.0, &member.mesh);
+        if placed {
+            member.placed = now;
+            group.in_place += 1;
+        }
     }
     // Placement votes count the LOD0 parts (the low levels always follow).
     let mut votes = vec![[0usize; 2]; anchors.len()];
     for group in state.groups.iter().filter(|g| g.level == 0) {
-        for member in &group.members {
-            votes[group.slot][usize::from(member.placed)] += 1;
-        }
+        votes[group.slot][0] += group.members.len() - group.in_place;
+        votes[group.slot][1] += group.in_place;
     }
     let held: Vec<bool> = poses
         .iter()
@@ -669,17 +701,18 @@ fn refresh(
         stats[0] += group.members.len();
         if held[group.slot] {
             // A car whose parts are all gone (its scene ended) drops its batches.
-            if group.members.iter().all(|m| !m.alive) {
+            if group.spawned == 0 {
                 for batch in group.batches.drain(..) {
                     commands.entity(batch).despawn();
                 }
                 group.members.clear();
+                group.batched = 0;
                 group.built = None;
                 continue;
             }
-            stats[1] += group.members.iter().filter(|m| m.batched).count();
+            stats[1] += group.batched;
             // A deformed member rebuilds once the car is placed again.
-            for member in &mut group.members {
+            for member in group.members.iter_mut().filter(|_| group.deformed) {
                 if modified.contains(&member.id) {
                     member.stale = true;
                     group.dirty |= member.batched;
@@ -689,17 +722,20 @@ fn refresh(
             continue;
         }
         let mut reshaped = false;
-        for member in &mut group.members {
-            member.stable = if member.placed {
+        let settled = group.settled();
+        for member in group.members.iter_mut().filter(|_| !settled) {
+            let placed = member.placed == now;
+            member.stable = if placed {
                 member.stable.saturating_add(1)
             } else {
                 0
             };
-            let batched = member.placed && (member.batched || member.stable >= REJOIN_FRAMES);
-            let deformed = modified.contains(&member.id);
+            let batched = placed && (member.batched || member.stable >= REJOIN_FRAMES);
+            let deformed = group.deformed && modified.contains(&member.id);
             member.stale |= deformed || batched != member.batched;
             if batched != member.batched {
                 member.batched = batched;
+                group.batched = if batched { group.batched + 1 } else { group.batched - 1 };
                 group.dirty = true;
                 if batched {
                     commands
@@ -721,8 +757,8 @@ fn refresh(
                 reshaped |= !group.dirty;
                 group.dirty = true;
             }
-            stats[1] += usize::from(member.batched);
         }
+        stats[1] += group.batched;
         let pose = poses[group.slot];
         let fading = state.fades.get(group.slot).copied().flatten().is_some_and(|f| f.from == group.level);
         let wanted = drawn_soon(group, &state.shown, &state.posed, fading);
@@ -744,7 +780,7 @@ fn refresh(
     state.why = why;
     // Shadow bodies follow their car while any of its parts is in place.
     for (body, mut transform, mut visibility) in &mut bodies {
-        let Some(slot) = state.groups.iter().find(|g| g.car == body.car).map(|g| g.slot) else {
+        let Some(slot) = anchors.iter().position(|&(g, _)| state.groups[g].car == body.car) else {
             continue;
         };
         if let Some(pose) = poses[slot] {
@@ -1064,8 +1100,7 @@ fn register(
             id: mesh.0.id(),
             vertices,
             batched: false,
-            placed: false,
-            alive: true,
+            placed: 0,
             stable: REJOIN_FRAMES,
             stale: false,
         };
@@ -1103,6 +1138,10 @@ fn register(
                     built: None,
                     shadow_body,
                     level,
+                    spawned: 0,
+                    in_place: 0,
+                    batched: 0,
+                    deformed: false,
                 });
             }
         }
@@ -1174,17 +1213,18 @@ fn select_levels(
     let side = half * lens.aspect_ratio;
     let mut requests = Vec::new();
     let mut slots = Vec::new();
-    for slot in 0..cars {
-        let (mut finest, mut coarsest) = (u8::MAX, 0);
-        let mut intact = true;
-        for group in groups.iter().filter(|g| g.slot == slot) {
-            if group.level > 0 {
-                finest = finest.min(group.level);
-                coarsest = coarsest.max(group.level);
-            } else if group.shadow_body {
-                intact &= group.members.iter().all(|m| m.batched);
-            }
+    // Per car its finest and coarsest low level, and whether its LOD0 is whole.
+    let mut sets = vec![(u8::MAX, 0, true); cars];
+    for group in groups {
+        let (finest, coarsest, intact) = &mut sets[group.slot];
+        if group.level > 0 {
+            *finest = group.level.min(*finest);
+            *coarsest = group.level.max(*coarsest);
+        } else if group.shadow_body {
+            *intact &= group.batched == group.members.len();
         }
+    }
+    for (slot, (finest, coarsest, intact)) in sets.into_iter().enumerate() {
         if held[slot] {
             continue;
         }
@@ -1776,6 +1816,10 @@ mod tests {
             built: None,
             shadow_body: false,
             level,
+            spawned: 0,
+            in_place: 0,
+            batched: 0,
+            deformed: false,
         };
         // Level 0 shown, 3 hidden: only the shown level rebuilds on a dent.
         assert!(drawn_soon(&group(0, true), &[0], &[0], false));
@@ -1943,6 +1987,116 @@ mod tests {
         assert_eq!(drawn(&app), Vec3::X * 31.);
         drive(&mut app, 33., true);
         assert_eq!(drawn(&app), Vec3::X * 33.);
+    }
+
+    /// The counts per group and the skipped settled groups decide as a look
+    /// at every member in every frame does, while parts turn ranged, leave
+    /// their place, dent and despawn at random.
+    #[test]
+    fn counted_groups_decide_like_single_members() {
+        #[derive(Default, Clone)]
+        struct Old {
+            batched: bool,
+            stable: u32,
+        }
+        let (mut app, mesh, material) = batch_fixture();
+        app.add_systems(PostUpdate, refresh);
+        let shape = app.world().resource::<Assets<Mesh>>().get(&mesh).unwrap().clone();
+        let other = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        let parts: Vec<(Entity, Mat4, Handle<Mesh>)> = (0..12)
+            .map(|k| {
+                let rest = Mat4::from_translation(Vec3::X * k as f32);
+                let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(shape.clone());
+                let material = if k % 3 == 0 { other.clone() } else { material.clone() };
+                let part = app.world_mut().spawn((
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(material),
+                    Transform::from_matrix(rest),
+                    Visibility::Inherited,
+                    Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
+                    crate::OpponentPart { car: 1, rest, wheel: None, lost_with_wheel: false },
+                ));
+                (part.id(), rest, mesh)
+            })
+            .collect();
+        app.update();
+        let mut seed = 7u32;
+        let mut chance = |n: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16).is_multiple_of(n)
+        };
+        let mut old = vec![Old { batched: false, stable: REJOIN_FRAMES }; parts.len()];
+        let (mut dirty, mut reshaped) = ([true; 2], 0);
+        let (mut ranged, mut off, mut gone) = ([false; 12], [false; 12], [false; 12]);
+        let (mut left, mut joined, mut held_frames) = (0, 0, 0);
+        for frame in 0..1500 {
+            let mut dented = [false; 12];
+            // The first part, the anchor, stays whole.
+            for (k, (part, rest, mesh)) in parts.iter().enumerate().skip(1) {
+                if gone[k] {
+                    continue;
+                }
+                if frame > 1000 && chance(700) {
+                    app.world_mut().despawn(*part);
+                    gone[k] = true;
+                    continue;
+                }
+                if chance(if ranged[k] { 9 } else { 150 }) {
+                    ranged[k] ^= true;
+                    let mut entity = app.world_mut().entity_mut(*part);
+                    if ranged[k] {
+                        entity.insert(crate::ornament_lod::fade_range(false, 0));
+                    } else {
+                        entity.remove::<VisibilityRange>();
+                    }
+                }
+                off[k] ^= chance(if off[k] { 9 } else { 150 });
+                let lift = Mat4::from_translation(Vec3::Y * if off[k] { 0.5 } else { 0. });
+                *app.world_mut().get_mut::<Transform>(*part).unwrap() = Transform::from_matrix(lift * *rest);
+                if chance(60) {
+                    dented[k] = true;
+                    app.world_mut().write_message(AssetEvent::Modified { id: mesh.id() });
+                }
+            }
+            app.update();
+            // The rule for each member on its own.
+            let placed: Vec<bool> = (0..12).map(|k| !gone[k] && !ranged[k] && !off[k]).collect();
+            let at = placed.iter().filter(|p| **p).count();
+            let held = 12 - at > at;
+            held_frames += usize::from(held);
+            let state = app.world().resource::<CarBatches>();
+            for (g, group) in state.groups.iter().enumerate() {
+                let mut changed = false;
+                for member in &group.members {
+                    let k = parts.iter().position(|p| p.0 == member.entity).unwrap();
+                    let old = &mut old[k];
+                    if held {
+                        dirty[g] |= dented[k] && old.batched;
+                    } else {
+                        old.stable = if placed[k] { old.stable.saturating_add(1) } else { 0 };
+                        let batched = placed[k] && (old.batched || old.stable >= REJOIN_FRAMES);
+                        if batched != old.batched {
+                            (left, joined) = (left + usize::from(!batched), joined + usize::from(batched));
+                            old.batched = batched;
+                            dirty[g] = true;
+                        } else if batched && dented[k] {
+                            changed |= !dirty[g];
+                            dirty[g] = true;
+                        }
+                    }
+                    assert_eq!(member.batched, old.batched, "frame {frame} part {k} held {held}");
+                }
+                if !held {
+                    reshaped += u64::from(changed && std::mem::take(&mut dirty[g]));
+                    dirty[g] = false;
+                }
+                assert_eq!(group.batched, group.members.iter().filter(|m| m.batched).count());
+                assert_eq!(group.dirty, dirty[g], "frame {frame} group {g}");
+            }
+            assert_eq!(state.votes[0], [12 - at, at], "frame {frame}");
+            assert_eq!(state.reshaped, reshaped, "frame {frame}");
+        }
+        assert!(left > 50 && joined > 50 && reshaped > 100 && held_frames > 0, "{left} {joined} {reshaped} {held_frames}");
     }
 
     #[test]
