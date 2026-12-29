@@ -3712,6 +3712,29 @@ mod tests {
         );
     }
 
+    /// The pool keeps the contacts of a crash for the next tick. More than 64
+    /// of them stopped a car that drives alone.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
+    fn a_lone_car_drives_on_after_a_crash_with_many_contacts() {
+        let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
+        let root = Path::new(&root);
+        let mut car = Runtime::lacetti(root, "slot_00", 200679).unwrap();
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let ned = read(root, "cars/lac/lac.ned", 16 * 1024 * 1024).unwrap();
+        let offset = std::array::from_fn(|j| f32::from_bits(car.state.car.owner.vehicle[0x1630 / 4 + j]));
+        let geometry = crate::body_geometry::BodyGeometry::read(&ned, offset, &table).unwrap();
+        let mut lowered = car.state.car.owner.physical;
+        lowered[0x1c4 / 4] = (f32::from_bits(lowered[0x1c4 / 4]) - 0.5).to_bits();
+        let one = geometry.contacts(&car.track, &car.surfaces, &[lowered], 1).unwrap()[0];
+        car.reserve_geometry_pool(20).unwrap();
+        for count in [70, 0, 0] {
+            car.tick_with_geometry(Controls::default(), |_, _| Ok(vec![one; count]))
+                .unwrap_or_else(|e| panic!("{count} contacts: {e:?}"));
+        }
+        assert!(car.velocity().iter().all(|v| v.is_finite()));
+    }
+
     #[test]
     #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
     fn source_driving_geometry_provider() {

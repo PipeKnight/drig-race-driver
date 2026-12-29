@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2049](log/F2049.md) | 2026-12-29 | A hard crash no longer stops a car that drives alone |
 | [F2048](log/F2048.md) | 2026-12-29 | The phone's race screen stands on one grid |
 | [F2047](log/F2047.md) | 2026-12-29 | Race titles stand in the scene's shadow |
 | [F2046](log/F2046.md) | 2026-12-29 | Phone: the main of 29 December is as fast as that of the 28th at Donington and Washington; the night light is not tested there yet |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1992](log/F1992.md) | 2026-12-28 | Archive the cold soak, playtest and phone logs of local/ to the HSE cloud |
 | [F1991](log/F1991.md) | 2026-12-28 | The push gate fails on compiler warnings, and runs one large compiler at a time when memory is short |
 | [F1990](log/F1990.md) | 2026-12-28 | The start watch on Windows: dumps, second attempt and the first loops |
-| [F1989](log/F1989.md) | 2026-12-28 | A start that hangs ends after a deadline, and graphics devices are made one at a time |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2049](F2049.md) | 2026-12-29 | A hard crash no longer stops a car that drives alone |
 | [F2048](F2048.md) | 2026-12-29 | The phone's race screen stands on one grid |
 | [F2047](F2047.md) | 2026-12-29 | Race titles stand in the scene's shadow |
 | [F2046](F2046.md) | 2026-12-29 | Phone: the main of 29 December is as fast as that of the 28th at Donington and Washington; the night light is not tested there yet |
