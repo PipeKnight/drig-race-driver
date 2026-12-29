@@ -170,6 +170,9 @@ impl MaterialExtension for RawPass {
         }
         if shared_timeline && let Some(fragment) = d.fragment.as_mut().filter(|f| f.shader == SHADER) {
             fragment.shader_defs.push("GRID_SHARED_TIMELINE".into());
+            if crate::hide_materials::raw_trial() {
+                fragment.shader_defs.push("GRID_RAW_TRIAL".into());
+            }
         }
         Ok(())
     }

@@ -3,6 +3,10 @@
 //! parted by `;` take turns every `GRID_HIDE_SECONDS` (15), an empty one hides nothing: `;crowd;;mapped`
 //! compares them within one drive, from the same place. A build without the developer switches installs
 //! nothing.
+//!
+//! Words for parts of the raw scenery's shader (row 903), in the same lists: `raw_safe` samples the cutout
+//! with limited coordinates and gradients, `raw_flat` skips its lighting, `raw_solid` skips the cutout,
+//! `raw_mark` paints where `raw_safe` differs, `raw_half` hides every second raw mesh.
 use crate::*;
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::ecs::{entity::EntityHashSet, query::QueryFilter};
@@ -17,6 +21,32 @@ struct Turns {
     now: usize,
 }
 
+const RAW_PARTS: [(&str, u8); 4] = [("raw_safe", 1), ("raw_flat", 2), ("raw_solid", 4), ("raw_mark", 8)];
+
+/// Whether this run tries parts of the raw scenery's shader; without it the shader is the player's.
+pub(crate) fn raw_trial() -> bool {
+    static TRIAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TRIAL.get_or_init(|| dev::var("GRID_HIDE_MATERIALS").is_ok_and(|words| RAW_PARTS.iter().any(|(name, _)| words.contains(name))))
+}
+
+fn raw_bits(list: &[String]) -> u8 {
+    RAW_PARTS.iter().filter(|(name, _)| list.iter().any(|n| n == name)).map(|(_, bit)| bit).sum()
+}
+
+fn raw_parts(
+    turns: Res<Turns>,
+    shared: Option<ResMut<mapped_ornament::SharedTimeline>>,
+    buffers: Option<ResMut<Assets<bevy::render::storage::ShaderBuffer>>>,
+    mut said: Local<Option<u8>>,
+) {
+    let bits = raw_bits(&turns.lists[turns.now]);
+    let (Some(mut shared), Some(mut buffers)) = (shared, buffers) else { return };
+    if said.replace(bits) != Some(bits) {
+        println!("raw_parts bits={bits} shared_buffer={}", shared.supported());
+    }
+    mapped_ornament::set_raw_trial(bits, &mut shared, &mut buffers);
+}
+
 fn turn(mut turns: ResMut<Turns>) {
     let now = (turns.since.elapsed().as_secs_f64() / turns.seconds) as usize % turns.lists.len();
     if now != turns.now {
@@ -29,10 +59,14 @@ fn turn(mut turns: ResMut<Turns>) {
 /// `Visibility` the game writes: merged track batches and ornament levels write theirs every frame, which
 /// used to bring them back. When the turn ends, each mesh gets what the game says by then (a frame later).
 fn add<F: QueryFilter + 'static>(app: &mut App, name: &'static str) {
+    add_some::<F>(app, name, |_| true);
+}
+
+fn add_some<F: QueryFilter + 'static>(app: &mut App, name: &'static str, one: fn(Entity) -> bool) {
     let hide = move |turns: Res<Turns>, mut meshes: Query<(Entity, &mut InheritedVisibility, &mut Visibility), F>, mut had: Local<EntityHashSet>| {
         if turns.lists[turns.now].iter().any(|n| n == name) {
             for (entity, mut shown, _) in &mut meshes {
-                if shown.get() {
+                if shown.get() && one(entity) {
                     *shown = InheritedVisibility::HIDDEN;
                     had.insert(entity);
                 }
@@ -59,6 +93,8 @@ fn kind(app: &mut App, name: &str) -> bool {
         "crowd" => add::<Of<crowd_preview::CrowdMaterial>>(app, "crowd"),
         "mapped" => add::<Or<(Of<mapped_ornament::MappedMaterial>, Of<mapped_ornament::ambient_main::AmbientMaterial>)>>(app, "mapped"),
         "raw" => add::<Of<foundation_backing::RawMaterial>>(app, "raw"),
+        "raw_half" => add_some::<Of<foundation_backing::RawMaterial>>(app, "raw_half", |entity| entity.index_u32() % 2 == 0),
+        "raw_safe" | "raw_flat" | "raw_solid" | "raw_mark" => {}
         "front" => add::<Of<foundation_front::FrontMaterial>>(app, "front"),
         "track" => add::<Of<track_surface::SurfaceMaterial>>(app, "track"),
         "decal" => add::<Of<track_decals::source_light::DecalMaterial>>(app, "decal"),
@@ -80,8 +116,12 @@ fn plan(app: &mut App, words: &str, seconds: f64) {
     for name in names {
         println!("hide_materials name={name} known={}", kind(app, &name));
     }
+    let lists_raw = lists.iter().any(|list| raw_bits(list) != 0);
     app.insert_resource(Turns { lists, seconds: seconds.max(0.01), since: Instant::now(), now: usize::MAX });
     app.add_systems(First, turn);
+    if lists_raw {
+        app.add_systems(Update, raw_parts);
+    }
 }
 
 pub fn install(app: &mut App) {
@@ -94,6 +134,32 @@ pub fn install(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Row 903: the words for the raw scenery's shader set their bits together, hide nothing, and every
+    /// second raw mesh goes with `raw_half`.
+    #[test]
+    fn the_parts_of_the_raw_scenery_take_turns() {
+        let list = |words: &str| words.split(',').map(String::from).collect::<Vec<_>>();
+        assert_eq!(raw_bits(&list("raw_safe,raw_solid,raw_half,crowd")), 5);
+        assert_eq!(raw_bits(&list("raw,raw_half")), 0);
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::asset::AssetPlugin::default(),
+            TransformPlugin,
+            bevy::camera::visibility::VisibilityPlugin,
+        ))
+        .init_asset::<Mesh>()
+        .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
+        plan(&mut app, "raw_half,raw_safe", 1000.);
+        let raw: Vec<_> = (0..4)
+            .map(|_| app.world_mut().spawn((MeshMaterial3d::<foundation_backing::RawMaterial>::default(), Visibility::Inherited)).id())
+            .collect();
+        app.update();
+        app.update();
+        let shown = raw.iter().filter(|&&e| app.world().get::<InheritedVisibility>(e).unwrap().get()).count();
+        assert_eq!(shown, 2);
+    }
 
     /// What the views see of a standard mesh, one the game hides, a crowd card and a standard mesh whose
     /// visibility the game writes every frame, as the merged track batches do.

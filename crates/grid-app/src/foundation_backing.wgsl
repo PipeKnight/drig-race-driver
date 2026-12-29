@@ -4,6 +4,9 @@
 #ifdef OBJECT_COVERAGE_QUARTER
 #import bevy_pbr::pbr_bindings::material
 #import grid::object_cutout::{camera_mesh_alpha, CAMERA_CUTOUT}
+#ifdef GRID_RAW_TRIAL
+#import grid::object_cutout::{camera_mesh_alpha_safe, camera_mesh_extremes}
+#endif
 #endif
 #ifdef GRID_OBJECT_SAMPLE_RAIL
 #import grid::object_samples::{ObjectSampleOutput, object_sample_output}
@@ -134,7 +137,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool)
 #else
     let source_uv = in.uv;
 #endif
+#ifdef GRID_RAW_TRIAL
+    // Row 903: parts of this shader in turn (hide_materials.rs raw_safe, raw_flat, raw_solid, raw_mark).
+    let trial = u32(timeline.extra.w);
+    if (trial & 1u) != 0u {
+        raw_alpha = material.base_color.a * camera_mesh_alpha_safe(source_uv, in.position.w);
+    } else {
+        raw_alpha = material.base_color.a * camera_mesh_alpha(source_uv, in.position.w);
+    }
+    if (trial & 4u) != 0u { raw_alpha = max(raw_alpha, 1.0); }
+#else
     raw_alpha = material.base_color.a * camera_mesh_alpha(source_uv, in.position.w);
+#endif
 #ifdef VERTEX_COLORS
     raw_alpha *= in.color.a;
 #endif
@@ -154,6 +168,29 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool)
     // At full authored weight the mix below replaces all of the standard
     // lighting. Coverage still comes from raw_alpha, even on fogged rails.
     need_standard = unlit || light.direction.w != 1.0;
+#endif
+#endif
+#ifdef GRID_RAW_TRIAL
+#ifdef OBJECT_COVERAGE_QUARTER
+#ifdef VERTEX_UVS_A
+    if (trial & 10u) != 0u {
+        out.color = vec4f(0.3 * pbr.material.base_color.rgb, raw_alpha);
+        if (trial & 8u) != 0u {
+            let far = camera_mesh_extremes(source_uv, in.position.w);
+            var mark = vec3f(0.0);
+            if far.y > 1.0 { mark = vec3f(0.0, 0.0, 4.0); }
+            if far.x < 0.25 { mark = vec3f(0.0, 4.0, 0.0); }
+            if far.x < 0.01 && far.x > 0.0 { mark = vec3f(4.0, 0.0, 4.0); }
+            if far.x <= 0.0 { mark = vec3f(4.0, 0.0, 0.0); }
+            out.color = vec4f(mark, 1.0);
+        }
+#ifdef GRID_OBJECT_SAMPLE_RAIL
+        return object_sample_output(out.color);
+#else
+        return out;
+#endif
+    }
+#endif
 #endif
 #endif
     if need_standard {

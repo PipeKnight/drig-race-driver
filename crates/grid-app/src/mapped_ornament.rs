@@ -1894,6 +1894,18 @@ impl SharedTimeline {
     }
 }
 
+/// Row 903: the parts of the raw scenery's shader on trial (`hide_materials.rs`), in the free `extra.w`.
+pub(crate) fn set_raw_trial(bits: u8, shared: &mut SharedTimeline, buffers: &mut Assets<ShaderBuffer>) {
+    let mut value = shared.value;
+    value.extra.w = f32::from(bits);
+    if value != shared.value
+        && let Some(mut buffer) = buffers.get_mut(&TIMELINE_LIGHT)
+    {
+        buffer.set_data(value);
+        shared.value = value;
+    }
+}
+
 /// Every material that binds TIMELINE_LIGHT needs the buffer, applied or
 /// not: the mapped ornaments and the authored raw scenery materials.
 pub(crate) fn insert_timeline_buffer(app: &mut App) -> Result<(), bevy::asset::InvalidGenerationError> {
