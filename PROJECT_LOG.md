@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2055](log/F2055.md) | 2026-12-29 | Spectators: skinning by matrix rows, seats beyond a body's reach settled at once |
 | [F2054](log/F2054.md) | 2026-12-29 | Grass turns to the camera that a replay draws |
 | [F2053](log/F2053.md) | 2026-12-29 | Row 903: limited cutout coordinates do not make the phone's freezes rarer |
 | [F2052](log/F2052.md) | 2026-12-29 | Phones: Haruna's night routes lose their glow; the original's night light stays off there because it hangs the GPU |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1998](log/F1998.md) | 2026-12-28 | The race numbers' digits were missing on every phone; a test compares the import list with the sources |
 | [F1997](log/F1997.md) | 2026-12-28 | A hard crash destroys the engine and ends the car's race |
 | [F1996](log/F1996.md) | 2026-12-28 | One driver offer opens below its board, with its event and its car |
-| [F1995](log/F1995.md) | 2026-12-28 | The Team Mate page in the original's artwork |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

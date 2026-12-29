@@ -5,6 +5,8 @@ use super::{Element, Prepared, Template, attr, one};
 const DETAILS: usize = 5;
 const GAPS: [usize; 13] = [8191, 4095, 2047, 1023, 511, 255, 127, 63, 31, 15, 7, 3, 1];
 pub(crate) const RANGE: f32 = 250.;
+/// The card fades out over these last metres of [`RANGE`].
+const CARD_FADE: f32 = 40.;
 pub(crate) const TRAVERSAL_LIMIT: usize = 1000;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -178,7 +180,7 @@ impl Coverage {
 }
 
 pub(crate) fn far_fade(distance: f32) -> f32 {
-    ((RANGE - distance) / 40.).clamp(0., 1.)
+    ((RANGE - distance) / CARD_FADE).clamp(0., 1.)
 }
 
 impl Profile {
@@ -200,6 +202,13 @@ impl Profile {
         let biased = (distance - offset).max(0.) / reach;
         let mesh = ((p.mesh_out - biased) / (p.mesh_out - p.mesh_full)).clamp(0., 1.);
         Coverage { mesh: (mesh * 255.) as u8, far: far_fade(distance) }
+    }
+
+    /// Whether [`Self::coverage_with`] is a whole card without a body: past
+    /// the distance at which the body ends, before the card starts to fade.
+    pub(crate) fn whole_card(&self, distance: f32, offset: f32, reach: f32) -> bool {
+        let p = &self.fade;
+        distance <= RANGE - CARD_FADE && p.mesh_out > p.mesh_full && (distance - offset).max(0.) / reach >= p.mesh_out
     }
 
     fn row(&self, speed: f32) -> Row {
@@ -308,6 +317,30 @@ mod tests {
                 assert!(body != card, "mesh {mesh} threshold {threshold}");
             }
         }
+    }
+
+    /// `whole_card` holds only where the coverage is a whole card alone, and
+    /// it misses none of those by more than the last step of the body's fade.
+    #[test]
+    fn a_whole_card_is_known_without_the_fades() {
+        let profile = profile();
+        let mut whole = 0;
+        for offset in [0., 3., 50., 100.] {
+            for reach in [0.5, 1., 1.7, 4.] {
+                for step in 0..5200 {
+                    let distance = step as f32 / 20.;
+                    let coverage = profile.coverage_with(distance, offset, reach);
+                    if profile.whole_card(distance, offset, reach) {
+                        assert_eq!((coverage.mesh, coverage.card_alone()), (0, 255), "{distance} {offset} {reach}");
+                        whole += 1;
+                    } else {
+                        let ends = offset + profile.fade.mesh_out * reach;
+                        assert!(distance < ends + 0.01 || distance > RANGE - CARD_FADE, "{distance} {offset} {reach}");
+                    }
+                }
+            }
+        }
+        assert!(whole > 20_000, "{whole}");
     }
 
     #[test]
