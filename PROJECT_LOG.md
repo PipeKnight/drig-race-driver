@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2030](log/F2030.md) | 2026-12-29 | Row 884 closed: two pass merges measured without a gain |
 | [F2029](log/F2029.md) | 2026-12-29 | The reputation page after a career event no longer stops the game |
 | [F2028](log/F2028.md) | 2026-12-28 | Sponsors and Team Branding stand in the garage |
 | [F2027](log/F2027.md) | 2026-12-28 | Career pages: the corner's squeezed letters and dark text on gold |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1973](log/F1973.md) | 2026-12-28 | Rows 903 and 904: rare day freezes counted in turn, and the tree card shaders on a desktop card |
 | [F1972](log/F1972.md) | 2026-12-27 | Phone freezes: the one-call tree card shader hangs the Adreno 740; only Mali keeps it |
 | [F1971](log/F1971.md) | 2026-12-27 | The main view's commands are finished in two parts on Linux too |
-| [F1970](log/F1970.md) | 2026-12-27 | The two V8 Supercars race: a series of their own from the player's pack |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

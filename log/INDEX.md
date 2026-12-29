@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2030](F2030.md) | 2026-12-29 | Row 884 closed: two pass merges measured without a gain |
 | [F2029](F2029.md) | 2026-12-29 | The reputation page after a career event no longer stops the game |
 | [F2028](F2028.md) | 2026-12-28 | Sponsors and Team Branding stand in the garage |
 | [F2027](F2027.md) | 2026-12-28 | Career pages: the corner's squeezed letters and dark text on gold |
