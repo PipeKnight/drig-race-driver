@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2050](F2050.md) | 2026-12-29 | Row 941 trial rejected: extracting the shadow-winding marker once saves nothing measurable |
 | [F2049](F2049.md) | 2026-12-29 | A hard crash no longer stops a car that drives alone |
 | [F2048](F2048.md) | 2026-12-29 | The phone's race screen stands on one grid |
 | [F2047](F2047.md) | 2026-12-29 | Race titles stand in the scene's shadow |
