@@ -350,7 +350,7 @@ fn install_picture(app: &mut App, root: &Path, camera: Entity, postprocess: crat
     if let Some(Projection::Perspective(lens)) = world.get::<Projection>(camera) {
         let saved = SavedLens(lens.fov);
         world.entity_mut(camera).insert(saved);
-        app.add_systems(Update, narrow);
+        app.add_systems(Update, narrow.after(crate::fe_world::follow));
     }
     match crate::track_grade::load_loading(root) {
         Ok(effects) => {
@@ -412,7 +412,7 @@ fn install_world(
     use crate::fe_world::{self, WorldAssets};
     use grid_formats::{osd, pssg};
 
-    let spec = &fe_world::LOADING;
+    let spec = fe_world::LOADING;
     let read = |path: &str| grid_formats::game_fs::read(root.join(path)).map_err(|e| format!("{path}: {e}"));
     let database_bytes = read(spec.package)?;
     let tree = pssg::read_tree(&database_bytes).map_err(|e| format!("{}: {e}", spec.package))?;
@@ -422,17 +422,35 @@ fn install_world(
     let params_bytes = read("frontend/fe_paramcontrol.xml")?;
     let params = String::from_utf8_lossy(&params_bytes);
     let assets = WorldAssets { scene, bundle, params: &params };
-    let camera = fe_world::install(app, root, spec, &assets, &tree)?;
+    // The pages' zones; the facts' own follows the boards on the way to a race.
+    let mut zones: Vec<u8> = boards.iter().map(crate::results_art::LoadingBoard::zone).collect();
+    if !exit && !boards.is_empty() {
+        zones.push(9);
+    }
+    let mut views = fe_world::zone_views(root, &assets.scene, &tree, spec.root, &zones)?;
+    let first = views.first_mut().and_then(Option::take);
+    let spec = match &first {
+        Some(view) => fe_world::Spec { camera: &view.camera, zone: Some(&view.light.zone), ..spec },
+        None => spec,
+    };
+    let camera = fe_world::install(app, root, &spec, &assets, &tree)?;
     let mut timings: NamedBoards = if boards.is_empty() {
         Vec::new()
     } else {
-        match crate::results_art::install_loading_boards(app, root, &assets, boards) {
+        let light = |view: &Option<fe_world::ZoneView>| view.as_ref().map(|v| v.light.clone());
+        let mut cues: Vec<_> = views.iter().take(boards.len()).map(light).collect();
+        cues[0] = light(&first);
+        let installed = match crate::results_art::install_loading_boards(app, root, &assets, boards, cues) {
             Ok(timings) => boards.iter().map(crate::results_art::LoadingBoard::name).zip(timings).collect(),
             Err(error) => {
                 eprintln!("loading screen: no standings artwork ({error})");
+                // Only the facts are left: their view comes first.
+                views = views.pop().into_iter().collect();
                 Vec::new()
             }
-        }
+        };
+        app.insert_resource(PageViews { views, at: usize::MAX }).add_systems(Update, change_view.after(ProgressUpdate));
+        installed
     };
     // The last page before the rewards (flow.xml `c_exit_rep_reward`) [D].
     if let Some(gain) = gain {
@@ -447,6 +465,31 @@ fn install_world(
         eprintln!("loading screen: no stat panel ({e})");
     }
     Ok((camera, timings))
+}
+
+/// The camera moves between the pages' zones, by page.
+#[derive(Resource)]
+struct PageViews {
+    views: Vec<Option<crate::fe_world::ZoneView>>,
+    at: usize,
+}
+
+/// Sends the world's camera to the zone of a new page. [I] The page comes in
+/// while the camera moves; whether the original waits for it is not traced.
+fn change_view(
+    progress: Res<Progress>,
+    time: Res<Time>,
+    mut pages: ResMut<PageViews>,
+    mut cameras: Query<&mut crate::fe_world::WorldCamera>,
+) {
+    if pages.at == progress.index {
+        return;
+    }
+    pages.at = progress.index;
+    let view = pages.views.get_mut(progress.index).and_then(Option::take);
+    if let (Some(view), Ok(mut camera)) = (view, cameras.single_mut()) {
+        camera.go(view, time.elapsed_secs());
+    }
 }
 
 #[derive(Resource)]

@@ -110,7 +110,7 @@ impl CameraPath {
 }
 
 /// Camera style duration markup (0x47F0A0): braces flatten the end tangents.
-fn styles(xml: &str) -> Result<HashMap<String, osd::Clock>, Box<dyn Error>> {
+pub(crate) fn styles(xml: &str) -> Result<HashMap<String, osd::Clock>, Box<dyn Error>> {
     let block = xml
         .split_once("<camera>")
         .and_then(|(_, tail)| tail.split_once("</camera>"))

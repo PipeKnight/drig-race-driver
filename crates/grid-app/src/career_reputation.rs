@@ -17,7 +17,7 @@ use crate::{
     fe3d,
     garage_world::{Shake, vibrations},
     hud_sound::{HudSink, Message},
-    loading_screen::{BoardTiming, Progress, ProgressUpdate},
+    loading_screen::{BoardTiming, Progress, ProgressUpdate, SavedLens},
     osd_scene,
     pause_menu::Labels,
 };
@@ -482,7 +482,7 @@ struct ReputationPage {
     numbers: Numbers,
     /// The words on show.
     shown: HashMap<usize, String>,
-    /// Where the camera came from: its place, target and lens.
+    /// Where the camera came from: its place, target and saved lens.
     from: Option<([Vec3; 2], f32)>,
     glide: f32,
 }
@@ -587,7 +587,7 @@ fn draw(
     mut progress: ResMut<Progress>,
     mut page: ResMut<ReputationPage>,
     sink: Option<Res<HudSink>>,
-    mut cameras: Query<(&mut WorldCamera, &Transform, &mut Projection), Without<Drawn>>,
+    mut cameras: Query<(&mut WorldCamera, &Transform, &mut SavedLens), Without<Drawn>>,
     mut pieces: Query<(&Drawn, &mut Transform, &mut Visibility, &mut Mesh3d, &MeshMaterial3d<fe3d::Fe3dMaterial>)>,
     mut materials: ResMut<Assets<fe3d::Fe3dMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -613,17 +613,12 @@ fn draw(
     }
     let [mut eye, mut target] = page.course.view(delta);
     let mut seen_from = None;
-    if let Ok((mut camera, transform, mut projection)) = cameras.get_mut(page.camera) {
-        if let Projection::Perspective(lens) = &mut *projection {
-            let ([from_eye, from_target], from_fov) = *page.from.get_or_insert_with(|| (camera.looks(clock.elapsed_secs()), lens.fov));
-            page.glide = (page.glide + delta / GLIDE).min(1.);
-            let share = page.glide * page.glide * (3. - 2. * page.glide);
-            (eye, target) = (from_eye.lerp(eye, share), from_target.lerp(target, share));
-            let fov = from_fov + (page.course.fov - from_fov) * share;
-            if lens.fov != fov {
-                lens.fov = fov;
-            }
-        }
+    if let Ok((mut camera, transform, mut lens)) = cameras.get_mut(page.camera) {
+        let ([from_eye, from_target], from_fov) = *page.from.get_or_insert_with(|| (camera.looks(clock.elapsed_secs()), lens.0));
+        page.glide = (page.glide + delta / GLIDE).min(1.);
+        let share = page.glide * page.glide * (3. - 2. * page.glide);
+        (eye, target) = (from_eye.lerp(eye, share), from_target.lerp(target, share));
+        lens.0 = from_fov + (page.course.fov - from_fov) * share;
         camera.aim = Some([eye, target]);
         seen_from = Some(transform.to_matrix());
     }

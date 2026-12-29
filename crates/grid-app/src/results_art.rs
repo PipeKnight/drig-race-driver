@@ -271,6 +271,15 @@ impl LoadingBoard {
         }
     }
 
+    /// The lighting zone the page's state sits in: `l_zone_straight_view` 4,
+    /// `l_zone_screen` 2 [D flow.bin, states.bin].
+    pub(crate) fn zone(&self) -> u8 {
+        match self {
+            Self::Drivers(_) | Self::Teams(_) | Self::HallOfFame(_) => 4,
+            Self::Sponsors(_) => 2,
+        }
+    }
+
     fn def(&self) -> Def {
         match self {
             Self::Drivers(_) => loading_def("screen/leaderboards=driver_standings", &[("null=event_standings", Variant::Any)]),
@@ -2172,12 +2181,14 @@ fn loading_tables_bind_shipped_columns_and_assets() {
 }
 
 /// Mount the career pages in the loading world, seen by its camera, with its
-/// textures and reflection. No separate post-race camera or render target.
+/// textures and reflection; `cues` are the light changes of their zones.
+/// No separate post-race camera or render target.
 pub(crate) fn install_loading_boards(
     app: &mut App,
     root: &Path,
     assets: &crate::fe_world::WorldAssets<'_>,
     boards: &[LoadingBoard],
+    cues: Vec<Option<fe3d::ZoneCue>>,
 ) -> Result<Vec<crate::loading_screen::BoardTiming>, String> {
     let layouts = loading_layouts(&assets.scene, boards)?;
     let images = layout_textures(&layouts, &assets.bundle)?;
@@ -2188,7 +2199,15 @@ pub(crate) fn install_loading_boards(
     let cube = cubes.iter().find(|c| c.id == spec.reflection).ok_or("loading reflection missing")?;
     let mut cube = osd_scene::cube(cube);
     cube.texture_descriptor.format = TextureFormat::Rgba8Unorm;
-    let lights = crate::fe_world::lights(&assets.scene, assets.params, spec).unwrap_or_default();
+    let zones: Vec<_> = cues
+        .into_iter()
+        .map(|cue| {
+            let cue = cue?;
+            let spec = crate::fe_world::Spec { zone: Some(&cue.zone), ..crate::fe_world::LOADING };
+            let lights = crate::fe_world::lights(&assets.scene, assets.params, &spec)?;
+            Some((cue, lights))
+        })
+        .collect();
     fe3d::plugin(app);
     let world = app.world_mut();
     let mut image_assets = world.resource_mut::<Assets<Image>>();
@@ -2197,7 +2216,7 @@ pub(crate) fn install_loading_boards(
     let named: HashMap<_, _> = images.into_iter().map(|(name, image)| (name, image_assets.add(image))).collect();
     let sponsor_named: HashMap<_, _> = sponsor_images.into_iter().map(|(name, image)| (name, image_assets.add(image))).collect();
     let texture = |name: &Option<String>| name.as_ref().and_then(|n| named.get(n)).cloned().unwrap_or_else(|| white.clone());
-    let constants = lights.constants(None, None, 0.);
+    let constants = zones.first().and_then(Option::as_ref).map_or_else(fe3d::Constants::default, |(_, l)| l.constants(None, None, 0.));
     let mut board_materials = Vec::new();
     let mut timings = Vec::new();
     let mut kept = Vec::new();
@@ -2313,7 +2332,7 @@ pub(crate) fn install_loading_boards(
         });
     }
     app.insert_resource(LoadingLayouts {
-        layouts: kept, materials: board_materials, lights, pulse: fe3d::Pulse::default(),
+        layouts: kept, materials: board_materials, zones, lit: None, blend: fe3d::ZoneBlend::default(), pulse: fe3d::Pulse::default(),
     }).add_systems(
         Update, update_loading_boards.after(crate::loading_screen::ProgressUpdate),
     );
@@ -2352,7 +2371,11 @@ struct LoadingItem {
 struct LoadingLayouts {
     layouts: Vec<LoadingLayout>,
     materials: Vec<Handle<Fe3dMaterial>>,
-    lights: fe3d::Lights,
+    /// The zone each board changes the light to, where it changes it.
+    zones: Vec<Option<(fe3d::ZoneCue, fe3d::Lights)>>,
+    /// The board whose zone was asked for last.
+    lit: Option<usize>,
+    blend: fe3d::ZoneBlend,
     pulse: fe3d::Pulse,
 }
 
@@ -2395,11 +2418,17 @@ fn update_loading_boards(
     mut items: Query<(&LoadingItem, &mut Visibility, &mut Transform)>,
 ) {
     let current = progress.board();
-    if current.is_some() {
+    if let Some(board) = current {
         let boards = &mut *boards;
-        boards.pulse.advance(time.delta_secs(), boards.lights.g_rate);
+        if boards.lit.replace(board) != Some(board)
+            && let Some((cue, lights)) = &boards.zones[board]
+        {
+            boards.blend.start(&cue.zone, *lights, cue.delay, cue.duration);
+        }
+        let lights = boards.blend.advance(time.delta_secs()).unwrap_or_default();
+        boards.pulse.advance(time.delta_secs(), lights.g_rate);
         // The locked lights hang on `loading_root`, which is not turned.
-        let constants = boards.lights.constants(None, None, boards.pulse.value(boards.lights.g_swing));
+        let constants = lights.constants(None, None, boards.pulse.value(lights.g_swing));
         for handle in &boards.materials {
             if let Some(mut material) = materials.get_mut(handle) && material.constants != constants {
                 material.constants = constants;

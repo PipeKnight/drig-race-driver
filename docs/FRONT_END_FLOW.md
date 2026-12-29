@@ -161,6 +161,15 @@ position), `zone_03`, `zone_04`, `tree_cam`. Anchors for the FE panels that appe
     the glyph that plays the cue. Here that is `loading_root` (`enter_09`, zone 9, `glyph` empty),
     which is not turned, so both lights stand still in the world. In the garages they stand in the
     room as well (F1912 [M]).
+  - **Each page has a zone, and the zone sets the light and the camera** [D flow.bin, states.bin,
+    pssg]. The facts sit in `l_zone_loading_stats` (zone 9); the driver and team standings and the
+    Hall of Fame in `l_zone_straight_view` (4); the two sponsor pages in `l_zone_screen` (2). The
+    states' entry 0x586CF0 plays `enter_NN` for the first zone and `zone_AA_BB` from one zone to the
+    next. Zone 4 has a still camera of its own, `camera=zone_04`, that sees the tables straight on;
+    2 and 9 use `load_cam`. A change moves the camera by the style `zone` (0.5 s, eased) and the
+    light after 0.25 s over 0.5 s (the `material` cue's defaults). Port: `fe_world::zone_views`,
+    `LoadingBoard::zone`. [I] A page comes in while the camera still moves. The world's own
+    surfaces keep the first page's light: the zones differ for them only by 2 % of a highlight.
   - Picture effect `fe_loading_world` [D effects.xml]: Type2 with the colours of `fenoblur`, and
     a depth blur around the camera's target (`useSystemFocusDistance`, falloff 10.4, amount 0.9).
   - The camera's lens is the garage's (0x48F080, docs/GARAGE_WORLD.md). The strips of the menus

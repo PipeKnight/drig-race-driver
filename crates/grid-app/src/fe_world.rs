@@ -68,7 +68,8 @@ pub struct Spec<'a> {
 
 /// The loading screen's world [D fePersistentDatabase.pssg, b_persistent.pssg,
 /// fe_paramcontrol.xml]. Its stats screen sits in `l_zone_loading_stats`,
-/// zone 9 [D flow.xml]. The cube is the renderer's default one,
+/// zone 9 [D flow.bin, states.bin]; the career pages before it have zones of
+/// their own ([`zone_views`]). The cube is the renderer's default one,
 /// `reflection_load.dds` (loaded by 0x4E2750, chosen by 0x4DCFA0 outside the
 /// garage and track modes) [D].
 pub const LOADING: Spec<'static> = Spec {
@@ -81,6 +82,9 @@ pub const LOADING: Spec<'static> = Spec {
     reflection: "reflection_load.dds",
     tweaks: "loading",
 };
+
+/// The front end's camera styles and tweaks.
+const RENDER: &str = "frontend/persistentdatarender.xml";
 
 const SHADER: Handle<Shader> = uuid_handle!("3d1c6f0a-8b52-4e7d-9a41-5f2e0c7b9d18");
 
@@ -174,17 +178,34 @@ pub struct WorldCamera {
     spring: Option<crate::camera_spring::CameraSpring>,
     /// A page's own view in place of the world's: the eye and the target.
     pub(crate) aim: Option<[Vec3; 2]>,
+    /// The moves to other zones' cameras, and when each began.
+    moves: Vec<(ZoneView, f32)>,
 }
 
 impl WorldCamera {
     /// Where the camera is and what it looks at now, without its noise.
     pub(crate) fn looks(&self, t: f32) -> [Vec3; 2] {
-        self.aim.unwrap_or_else(|| [self.eye.at(t), self.target.at(t)])
+        self.aim.unwrap_or_else(|| self.place(t))
     }
 
     /// The camera's transform `t` seconds into the world.
     pub fn transform(&self, t: f32) -> Transform {
-        Transform::from_translation(self.eye.at(t)).looking_at(self.target.at(t), Vec3::Y)
+        let [eye, target] = self.place(t);
+        Transform::from_translation(eye).looking_at(target, Vec3::Y)
+    }
+
+    /// Starts the move to another zone's camera, `t` seconds in.
+    pub(crate) fn go(&mut self, view: ZoneView, t: f32) {
+        self.moves.push((view, t));
+    }
+
+    /// Where the camera stands and looks `t` seconds in: each move blends
+    /// from the place before it, eased by its style's clock.
+    fn place(&self, t: f32) -> [Vec3; 2] {
+        self.moves.iter().fold([self.eye.at(t), self.target.at(t)], |[eye, target], (to, started)| {
+            let weight = if to.clock.duration == 0. { 1. } else { to.clock.progress((t - started) / to.clock.duration) };
+            [eye.lerp(to.eye.at(t), weight), target.lerp(to.target.at(t), weight)]
+        })
     }
 
     /// The transform `t` seconds in, `dt` after the last call, with the
@@ -203,6 +224,62 @@ impl WorldCamera {
         }
         Transform::from_translation(eye).looking_at(target, Vec3::Y)
     }
+}
+
+/// What a front-end zone's event does to its world: the camera it goes to
+/// and the light it asks for.
+pub(crate) struct ZoneView {
+    pub(crate) camera: String,
+    eye: Path3,
+    target: Path3,
+    /// The clock of the `setcamera` cue's style.
+    clock: osd::Clock,
+    pub(crate) light: crate::fe3d::ZoneCue,
+}
+
+/// The views of the pages a front-end world shows one after another, by
+/// their zones; `None` where a page keeps the zone of the one before. The
+/// first zone's event is `enter_NN`, a change's `zone_AA_BB` (the zone
+/// states' entry 0x586CF0) [D].
+pub(crate) fn zone_views(
+    install_root: &Path,
+    scene: &osd::Scene<'_>,
+    database: &grid_formats::pssg::Tree<'_>,
+    root: &str,
+    zones: &[u8],
+) -> Result<Vec<Option<ZoneView>>, String> {
+    if zones.is_empty() {
+        return Ok(Vec::new());
+    }
+    let render = grid_formats::game_fs::read(install_root.join(RENDER)).map_err(|e| format!("{RENDER}: {e}"))?;
+    let styles = crate::garage_world::styles(&String::from_utf8_lossy(&render)).map_err(|e| format!("{RENDER}: {e}"))?;
+    let root = scene.node(root).ok_or(format!("no {root}"))?;
+    let animations = scene.root_animations(database, root).map_err(|error| error.to_string())?;
+    let view = |name: String| -> Result<ZoneView, String> {
+        let event = animations.iter().find_map(|a| a.event(&name)).ok_or(format!("no event {name}"))?;
+        let light = crate::fe3d::ZoneCue::of_event(event).pop().ok_or(format!("{name}: no material zone"))?;
+        let (_, cues, _) = event.sample(0., f32::INFINITY);
+        let cue = cues.into_iter().find(|c| c.name == "setcamera").ok_or(format!("{name}: no setcamera"))?;
+        let camera = cue.attribute("camera").ok_or(format!("{name}: no camera"))?;
+        let style = cue.attribute("style").unwrap_or("default");
+        let node = |kind| scene.node_in(root, &format!("{kind}={camera}")).ok_or(format!("{name}: no {kind}={camera}"));
+        Ok(ZoneView {
+            camera: camera.to_owned(),
+            eye: path(scene, &animations, node("camera")?),
+            target: path(scene, &animations, node("target")?),
+            clock: *styles.get(style).ok_or(format!("{name}: no camera style {style}"))?,
+            light,
+        })
+    };
+    let mut from = None;
+    zones
+        .iter()
+        .map(|&zone| match from.replace(zone) {
+            Some(from) if from == zone => Ok(None),
+            Some(from) => view(format!("zone_{from:02}_{zone:02}")).map(Some),
+            None => view(format!("enter_{zone:02}")).map(Some),
+        })
+        .collect()
 }
 
 /// The matrix of a saved row-vector array.
@@ -311,9 +388,7 @@ pub fn install(
     let target = scene
         .node_in(root, &format!("target={}", spec.camera))
         .ok_or(format!("no target={} in {}", spec.camera, spec.root))?;
-    let render_path = "frontend/persistentdatarender.xml";
-    let render_bytes = grid_formats::game_fs::read(install_root.join(render_path))
-        .map_err(|e| format!("{render_path}: {e}"))?;
+    let render_bytes = grid_formats::game_fs::read(install_root.join(RENDER)).map_err(|e| format!("{RENDER}: {e}"))?;
     let render = String::from_utf8_lossy(&render_bytes);
     let tweaks = crate::camera_noise::Tweaks::read(&render, spec.tweaks).ok_or(format!("no {} camera tweaks", spec.tweaks))?;
     let spring = crate::camera_spring::Tweaks::read(&render, spec.tweaks).ok_or(format!("no {} spring tweaks", spec.tweaks))?;
@@ -323,6 +398,7 @@ pub fn install(
         noise: Some(crate::camera_noise::CameraNoise::new(tweaks)),
         spring: Some(crate::camera_spring::CameraSpring::new(spring)),
         aim: None,
+        moves: Vec::new(),
     };
     let start = world_camera.transform(0.);
     let projection = Projection::Perspective(PerspectiveProjection {
@@ -538,6 +614,7 @@ mod tests {
             noise: None,
             spring: Some(crate::camera_spring::CameraSpring::new(loading)),
             aim: None,
+            moves: Vec::new(),
         };
         let entity = app.world_mut().spawn((camera, Transform::default())).id();
         let run = |app: &mut App, held: bool, frames: usize| {
@@ -586,6 +663,7 @@ mod tests {
             noise: None,
             spring: None,
             aim: None,
+            moves: Vec::new(),
         };
         // Before its first key (1 s) the camera holds its saved place; its
         // forward axis matches the saved matrix's -Z.
@@ -624,6 +702,19 @@ mod tests {
         // halved, clamped input times final_scale 0.25.
         let spring = crate::camera_spring::Tweaks::read(&render, LOADING.tweaks).unwrap();
         assert_eq!((spring.user_tension, spring.limit, spring.final_scale, spring.dampen), (5., [0.35; 2], [0.25; 2], 0.5));
+        // The tables are seen straight on (zone 4), the sponsors and the
+        // facts from the loading camera: the pages' own events say so.
+        let views = zone_views(Path::new(&root), &scene, &tree, LOADING.root, &[4, 4, 2, 9]).unwrap();
+        let seen: Vec<_> = views.iter().map(|v| v.as_ref().map(|v| (v.camera.as_str(), v.light.zone.as_str(), v.clock.duration))).collect();
+        assert_eq!(seen, [Some(("zone_04", "zone_04", 0.)), None, Some(("load_cam", "zone_02", 0.5)), Some(("load_cam", "zone_09", 0.5))]);
+        let [straight, _, back, _] = <[_; 4]>::try_from(views).ok().unwrap();
+        let mut camera = WorldCamera { noise: None, moves: vec![(straight.unwrap(), 0.)], ..camera };
+        let level = camera.transform(5.);
+        camera.go(back.unwrap(), 5.);
+        assert_eq!(camera.transform(5.), level);
+        let [half, end] = [5.25, 6.].map(|t| camera.transform(t).translation);
+        assert!(end.distance(camera.eye.at(6.)) < 1e-3);
+        assert!(half.distance((level.translation + camera.eye.at(5.25)) / 2.) < 1e-2, "{half:?}");
         // The reflection: the bundle's one cube, and zone 9's gamma and
         // scale over the group's box.
         let cubes = grid_formats::osd::read_cubemaps(&bundle).unwrap();
