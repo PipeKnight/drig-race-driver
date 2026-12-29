@@ -645,7 +645,7 @@ pub(crate) fn pause_sponsors(dir: &Path, root: &Path) -> Option<Vec<crate::pause
     }
     let career = save::load(&dir.join(SAVE)).ok()?;
     let labels = Labels::load(root);
-    let cat = catalogue(root, &labels).inspect_err(|e| eprintln!("pause menu: no sponsor objectives ({e})")).ok()?;
+    let cat = catalogue(root, &labels, crate::nationality::chosen()).inspect_err(|e| eprintln!("pause menu: no sponsor objectives ({e})")).ok()?;
     Some(sponsor_rows(&cat, &career, &labels))
 }
 
@@ -808,9 +808,15 @@ fn driver_flags(db: &grid_formats::database::Database) -> BTreeMap<i32, String> 
     drivers.rows().filter_map(|d| Some((d.int("id")?, nations.get(&d.int("nationality_id")?)?.clone()))).collect()
 }
 
-/// The catalogue with the drivers' names in the player's language.
-pub(crate) fn catalogue(root: &Path, labels: &Labels) -> Result<Catalogue, Box<dyn std::error::Error>> {
+/// The catalogue with the drivers' names in the player's language and the
+/// money of the player's `nationality` (`[game] nationality`).
+pub(crate) fn catalogue(root: &Path, labels: &Labels, nationality: Option<&str>) -> Result<Catalogue, Box<dyn std::error::Error>> {
     let mut cat = Catalogue::load(root)?;
+    if let Some(name) = nationality
+        && !cat.set_nationality(name)
+    {
+        eprintln!("settings: [game] nationality: the game knows no `{name}`");
+    }
     cat.localize_names(|key| labels.0.as_ref().and_then(|l| l.get(key)).map(str::to_owned));
     Ok(cat)
 }
@@ -1797,15 +1803,7 @@ fn listing_state(state: grid_tools::career::ebay::ListingState) -> &'static str 
 }
 
 fn thousands(v: i64) -> String {
-    let digits = v.unsigned_abs().to_string();
-    let mut out = String::new();
-    for (i, ch) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    if v < 0 { format!("-{out}") } else { out }
+    crate::drift_event::grouped(v)
 }
 
 /// Money, reputations, licences and season (the screen's status lines).
@@ -2204,7 +2202,7 @@ pub(crate) fn prepare_next_round(dir: &Path, args: &[String]) -> Result<(), Box<
     let profile = crate::settings::load(args)?;
     let root = crate::game_root(profile.root)?;
     let labels = Labels::load(&root);
-    let cat = catalogue(&root, &labels)?;
+    let cat = catalogue(&root, &labels, profile.nationality.as_deref())?;
     if event.offer.is_some()
         || event.results.len() + 1 >= event.races.len()
         || !cat.event(event.event_id).is_some_and(|row| !row.head_to_head)
@@ -2491,6 +2489,10 @@ struct Screen {
     extra_liveries: BTreeMap<String, Vec<(usize, String)>>,
     /// Driver Assists as the options page shows them.
     aids: crate::front_end::DriverAids,
+    /// `[game] nationality`, which the catalogue's money follows, and
+    /// whether lengths are in miles (`[osd] speed_units`).
+    nationality: Option<&'static str>,
+    imperial: bool,
     /// The test drive's layouts and the one chosen.
     test_layouts: Vec<options::TestLayout>,
     names: Names,
@@ -2577,6 +2579,8 @@ impl Screen {
             panel_sound: Default::default(),
             extra_liveries: BTreeMap::new(),
             aids: crate::front_end::DriverAids::new(Default::default()),
+            nationality: None,
+            imperial: false,
             test_layouts: Vec::new(),
             names: Names::default(),
             rewarded: None,
@@ -2890,7 +2894,10 @@ impl Screen {
                 },
                 value: thousands(i64::from(e.value)),
                 // [M] The player without a nationality has the Earth.
-                flag: Some(self.names.flags.get(&e.id).cloned().unwrap_or_else(|| "f_earth".into())),
+                flag: Some(match self.names.flags.get(&e.id) {
+                    _ if e.id == PLAYER => self.cat.player_flag.clone(),
+                    flag => flag.cloned(),
+                }.unwrap_or_else(|| "f_earth".into())),
                 change: Some(e.change),
             },
             // [M] No places before the first event, and no mark of a change.
@@ -3017,6 +3024,20 @@ impl Screen {
         Some(view)
     }
 
+    /// Takes the player's nationality and units from the options, which the
+    /// player can change while this screen is up.
+    fn follow(&mut self, options: &crate::pause_menu::Options) {
+        self.imperial = options.mph;
+        if self.nationality == options.nationality {
+            return;
+        }
+        self.nationality = options.nationality;
+        if !options.nationality.is_some_and(|name| self.cat.set_nationality(name)) {
+            self.cat.clear_nationality();
+        }
+        crate::nationality::choose(options.nationality);
+    }
+
     /// The panes of the chosen offer: its event and its car
     /// (`driver_offers_tracks`, `driver_offers_car_detail` [D]).
     fn offer_panes(
@@ -3025,7 +3046,6 @@ impl Screen {
         car: &str,
         offer: &grid_tools::career::data::DriverOffer,
     ) {
-        const MILES: f32 = 0.621_371;
         let mut text = |key: &str, text: String| {
             view.texts.insert(key.to_owned(), text);
         };
@@ -3046,7 +3066,7 @@ impl Screen {
         }
         if let Some(track) = offer.races.first().and_then(|race| self.names.tracks.get(&race.track_model_id)) {
             text("pane_0/info/header", track.title.clone());
-            text("pane_0/info/content", format!("{:.2} {}", track.kilometres * MILES, self.text("miles_short", "miles")));
+            text("pane_0/info/content", crate::nationality::length(track.kilometres, self.imperial, 2, |key, english| self.text(key, english)));
             view.pictures.insert("flag".to_owned(), format!("image_flag_{}", track.flag));
             view.pictures.insert("grid".to_owned(), crate::garage_menu::pages::ROUTE_GRID.to_owned());
             view.route = Some(track.route.clone());
@@ -5337,7 +5357,7 @@ fn loading_standings_snapshot_uses_latest_classification_without_consuming_it() 
 #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
 fn the_reputation_page_counts_what_the_event_pays() {
     let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
-    let cat = catalogue(&root, &Labels::load(&root)).unwrap();
+    let cat = catalogue(&root, &Labels::load(&root), None).unwrap();
     for region in [Region::Europe, Region::UnitedStates, Region::Japan] {
         let of = |e: &&grid_tools::career::data::Event| !e.head_to_head && cat.tier(e.tier_id).is_some_and(|t| t.region == region);
         let id = cat.events.values().filter(of).map(|e| e.id).min().unwrap();
@@ -5384,7 +5404,7 @@ fn loading_pages_follow_the_standings() {
     use crate::results_art::LoadingBoard;
     let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
     let labels = Labels::load(&root);
-    let cat = catalogue(&root, &labels).unwrap();
+    let cat = catalogue(&root, &labels, None).unwrap();
     for d in cat.legends.values().flatten().filter_map(|l| cat.drivers.get(&l.driver_id)) {
         assert!(!d.first_name.starts_with("leg_") && !d.surname.starts_with("leg_"), "{d:?}");
     }
@@ -5536,7 +5556,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     let labels = Labels::load(&root);
     let db = grid_tools::read_database(&root)?;
     let routes = track_routes(&db);
-    let cat = catalogue(&root, &labels)?;
+    let cat = catalogue(&root, &labels, profile.nationality.as_deref())?;
     let dir = crate::settings::data_dir().to_path_buf();
     std::fs::create_dir_all(&dir)?;
     let test_drive = options::take_test_drive(&dir.join(PROFILE));
@@ -5577,6 +5597,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     screen.current = current;
     screen.saved_unfinished = saved_unfinished;
     screen.aids = crate::front_end::DriverAids::new(profile.assists().unwrap_or_default());
+    screen.follow(&crate::pause_menu::initial_options(&profile, None));
     screen.test_layouts = options::test_layouts(&db, &labels);
     screen.names = Names::load(&root, &db, &routes, &labels);
     screen.player = profile.player_label().to_owned();
@@ -5917,7 +5938,7 @@ fn update(
     mut camera: Option<ResMut<crate::garage_world::GarageCamera>>,
     mut garage: Option<ResMut<crate::garage_menu::Menu>>,
     updates: Option<Res<crate::update::Config>>,
-    mut options: Option<ResMut<crate::front_end::FrontEnd>>,
+    (mut options, chosen): (Option<ResMut<crate::front_end::FrontEnd>>, Option<Res<crate::pause_menu::PauseMenu>>),
     (mut rankings, mut pages, mut designer, mut cards): (
         Option<ResMut<crate::garage_menu::rankings::Rankings>>,
         Option<ResMut<crate::garage_menu::pages::Pages>>,
@@ -5938,6 +5959,9 @@ fn update(
     if options.as_deref().is_some_and(|o| o.busy()) {
         keys.clear();
         return;
+    }
+    if let Some(menu) = chosen.as_deref() {
+        screen.follow(&menu.values);
     }
     if let Some(config) = updates.as_deref()
         && screen.on_front()

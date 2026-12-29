@@ -588,6 +588,11 @@ pub struct Catalogue {
     pub currency_rates: Vec<f64>,
     /// What the pages show money in.
     pub currency: super::currency::Currency,
+    /// The nationalities the player can choose from.
+    pub nations: Vec<super::currency::Nation>,
+    /// The flag of the player's nationality (`nationality.file_string`), once
+    /// chosen.
+    pub player_flag: Option<String>,
     /// `gameconfig/ebay.xml` (the shipped values when absent).
     pub ebay: super::ebay::Settings,
     pub livery_choices: LiveryChoices,
@@ -615,6 +620,9 @@ impl Catalogue {
     /// name under `db_<key>` [D]. `text` looks a language key up.
     pub fn localize_names(&mut self, text: impl Fn(&str) -> Option<String>) {
         self.currency.localize(&text);
+        for nation in &mut self.nations {
+            nation.currency.localize(&text);
+        }
         let names = self
             .drivers
             .values_mut()
@@ -634,6 +642,25 @@ impl Catalogue {
                 driver.surname.clear();
             }
         }
+    }
+
+    /// Gives the player the nationality of that name
+    /// (`nationality.name_string_id`): the money and the flag follow it. An
+    /// unknown one changes nothing and returns false.
+    pub fn set_nationality(&mut self, key: &str) -> bool {
+        let Some(nation) = self.nations.iter().find(|n| n.key.eq_ignore_ascii_case(key)) else { return false };
+        self.currency = nation.currency.clone();
+        self.player_flag = Some(nation.flag.clone());
+        true
+    }
+
+    /// Takes the choice back: the money of
+    /// [`super::currency::PLAYER_NATIONALITY`], and no flag.
+    pub fn clear_nationality(&mut self) {
+        if let Some(nation) = self.nations.iter().find(|n| n.id == super::currency::PLAYER_NATIONALITY) {
+            self.currency = nation.currency.clone();
+        }
+        self.player_flag = None;
     }
 
     /// Stored money as the pages write it (`FEMoney`, 0x4DF4A0) [V].
@@ -1202,6 +1229,8 @@ impl Catalogue {
                 .map(|r| float(&r, "conversion_rate").map(f64::from))
                 .collect::<Result<_>>()?,
             currency: super::currency::Currency::of_nationality(db, super::currency::PLAYER_NATIONALITY)?,
+            nations: super::currency::nations(db)?,
+            player_flag: None,
             ebay: super::ebay::Settings::default(),
             livery_choices: LiveryChoices::from_database(db)?,
             default_livery: None,

@@ -900,12 +900,14 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004C72C0		func	not ported	docs/FRONT_END_FLOW.md:599	F1121	[V]		[V] The native setter `0x4C72C0` stores 1 in `done_first_career_race`.
 0x004C7390	localize_database_name	func	crates/grid-app/src/race_start/letters.rs grid-app::race_start::letters	docs/FRONT_END_FLOW.md		[D]		Language string db_<name>, else <name> in angle brackets.
 0x004C7870	own_car_ground	func	crates/grid-tools/src/career/ebay.rs own_ground	docs/CAREER_SCREEN.md	F2086	[V]		ground bg_%02u behind one's own car: series_Mt(vehicle id), int(1, 8)
+0x004C7C60	set_player_nationality	func	crates/grid-tools/src/career/currency.rs nations	docs/CAREER_RESEARCH.md		[D]		writes player_nationality_id, then imperialunits from the nationality's units row (not "metric")
 0x004C7E10	toggle_bonus	func	not ported	docs/BONUS_CODES.md	F1686	[V]		sets an unlocked bonus to state 2 (on) or 1 (off) through 657060; called from the bonus menu method 560630
 0x004C7EA0	unlock_bonus_by_number	func	not ported	docs/BONUS_CODES.md	F1686	[V]		n 1..15 -> slot n-1 (628C40/628D00); sets state 2 unless already unlocked; returns 0 done, 1 invalid n, 2 already unlocked
 0x004C7F50		func	not ported	docs/RACE_HUD.md:122		[I]		`.points` = Points, only when 0x4C7F50 holds (career [I]);
 0x004C8200	format_lemans_time	func	crates/grid-app/src/post_race.rs:1031 grid-app::post_race (in time_text)	docs/RACE_HUD.md:484	F763	[D]		(0x4C8200 -> 0x908860 [D], the Le Mans results' format).
 0x004C8280	results_gap	func	crates/grid-app/src/post_race.rs:1013 grid-app::post_race::results_gap	docs/RACE_HUD.md:486	F763	[D]		The results list's difference text (0x4C8280, written into
 0x004C8360	speed_text_units	func	crates/grid-app/src/post_race.rs grid-app::post_race::PostRace::wreck_view	docs/RACE_HUD.md	F1872	[D]		"%d %s" of value + 0.5 in mph or kph by imperialunits
+0x004C8430	length_text_units	func	crates/grid-app/src/nationality.rs length	docs/CAREER_RESEARCH.md		[D]		"%.<n>f %s" of a length: feet or miles, metres or kilometres
 0x004C8500	discipline_name_string_id	func	crates/grid-app/src/race_start/letters.rs grid-app::race_start::letters	docs/FRONT_END_FLOW.md		[D]		discipline.name_string_id.
 0x004C8590	discipline_name	func	crates/grid-app/src/race_start/letters.rs grid-app::race_start::letters	docs/FRONT_END_FLOW.md		[D]		Localized discipline name (db_<name_string_id>).
 0x004C88A7		label	not ported	docs/FRONT_END_FLOW.md:642		[D]		inside 0x004C8750; the discipline is not Stock Car (`0x4C88A7` returns discipline value 2).
@@ -996,7 +998,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004D5C20	test_offer_target_time	func	crates/grid-app/src/race_start/test_offer.rs grid-app::race_start::test_offer::TestTarget::of	docs/FRONT_END_FLOW.md		[D]		driver_offer.target_time_secs at the difficulty, objective kind 6
 0x004D5DB0	test_offer_target_speed	func	crates/grid-app/src/race_start/test_offer.rs grid-app::race_start::test_offer::TestTarget::of	docs/FRONT_END_FLOW.md		[D]		driver_offer.target_speed_mph at the difficulty, objective kind 5
 0x004D6300	is_team_mate	func	crates/grid-tools/src/career/state.rs:759 grid-tools::career::state::leaderboard_hire	docs/CAREER_RESEARCH.md:499	F1134	[V]		mate (0x4D6300) and before the team takes a team mate (0x4DBE90;
-0x004D65B0	player_nationality_row	func	not ported	docs/CAREER_RESEARCH.md		[V]		the profile's player_nationality_id, or a driver's nationality_id
+0x004D65B0	player_nationality_row	func	crates/grid-tools/src/career/data.rs Catalogue::set_nationality	docs/CAREER_RESEARCH.md		[V]		the profile's player_nationality_id, or a driver's nationality_id
 0x004D6860	results_car_cell_text	func	not ported	docs/RACE_HUD.md	F1442	[D]		vehicle_livery row by vehicle_id, joins two localized names via 0x6014A0; default "NOT INITIALISED!"
 0x004D6D40	fact_mode_mask	func	crates/grid-app/src/loading_stats.rs:110 grid-app::loading_stats::mask	docs/FRONT_END_FLOW.md:291	F821	[D]	loading_stats_mask mask	Which facts [D 0x4EA770, 0x4EF1A0, 0x4E4ED0, 0x4D6D40]: the 38 slots of
 0x004D6EE0	FeMaterialLibrary_ReadValues	func	crates/grid-app/src/fe3d.rs:8 grid-app::fe3d	docs/RACE_HUD.md:813				not a function entry in the master analysis; read as `FE::MaterialLibrary` does (0x4D04B0 zones, 0x4D6EE0 values,

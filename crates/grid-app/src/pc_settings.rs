@@ -49,7 +49,7 @@ pub const CATEGORIES: [(Category, &str, &str); 7] = [
     (Category::Audio, "Audio", "Volumes, speakers and headphones."),
     (Category::Controls, "Controls", "Driver aids, the input device, force feedback and dead zones."),
     (Category::Keys, "Buttons and keys", "Your own keys and buttons for driving, for each device."),
-    (Category::System, "System", "Your packs and extra content, what the race shows, the units, the game version, and reset to default."),
+    (Category::System, "System", "Your packs and extra content, what the race shows, the units, your nationality, the game version, and reset to default."),
 ];
 
 /// The hub row of a category.
@@ -266,6 +266,8 @@ pub fn entries(category: Category) -> Vec<Entry> {
             vec![Header("Shown in the race")],
             fields(&crate::pause_menu::SCREEN),
             fields(&crate::pause_menu::HUD),
+            vec![Header("Player")],
+            fields(&crate::pause_menu::PLAYER),
             vec![Header("This game"), Row(S::Version), Row(S::File)],
         ]
         .concat(),

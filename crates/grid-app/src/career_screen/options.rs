@@ -872,7 +872,7 @@ mod tests {
     fn game() -> (Catalogue, BTreeMap<i32, String>, PathBuf, grid_formats::database::Database) {
         let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"));
         let db = grid_tools::read_database(&root).unwrap();
-        (catalogue(&root, &Labels::default()).unwrap(), track_routes(&db), root, db)
+        (catalogue(&root, &Labels::default(), None).unwrap(), track_routes(&db), root, db)
     }
 
     fn data_dir(name: &str) -> PathBuf {

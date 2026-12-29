@@ -190,6 +190,8 @@ pub struct Options {
     pub position: bool,
     /// `imperialunits`: mph instead of km/h.
     pub mph: bool,
+    /// `[game] nationality` (nationality.rs), in PC Settings only.
+    pub nationality: Option<&'static str>,
     /// `osd_minimap`: the HUD's minimap.
     pub minimap: bool,
     /// `osd_dials`: the HUD's dial (speed, gear, revs).
@@ -236,6 +238,7 @@ impl Default for Options {
             lap_timer: true,
             position: true,
             mph: false,
+            nationality: None,
             minimap: true,
             dials: true,
             hud: HudLayout::default(),
@@ -333,6 +336,7 @@ pub(crate) enum Field {
     ExtraContent,
     Voices,
     AudioName,
+    Nationality,
 }
 
 pub(crate) const SOUND: [(&str, Field); 3] = [
@@ -361,6 +365,8 @@ pub(crate) const CONTENT: [(&str, Field); 1] = [("Extra content", Field::ExtraCo
 /// voices and asks for the audio name on its profile page.
 pub(crate) const VOICES: [(&str, Field); 2] =
     [("Voices", Field::Voices), ("edit_profile_commentary_button_title", Field::AudioName)];
+/// PC Settings > System: the original asks for it with the profile.
+pub(crate) const PLAYER: [(&str, Field); 1] = [("Nationality", Field::Nationality)];
 const ADVANCED: [(&str, Field); 8] = [
     ("controllerSetup_steerDeadzone", Field::Tune(0, 0)),
     ("controllerSetup_steerSaturation", Field::Tune(0, 1)),
@@ -840,13 +846,14 @@ pub(crate) fn copy(to: &mut Options, field: Field, from: &Options) {
         Field::ExtraContent => to.extra_content = from.extra_content,
         Field::Voices => to.voices = from.voices,
         Field::AudioName => to.audio_name = from.audio_name,
+        Field::Nationality => to.nationality = from.nationality,
         Field::MultiTurn => {}
     }
 }
 
 /// `field`'s language id, or the port's own label.
 pub(crate) fn label(field: Field) -> &'static str {
-    let rows = SOUND_ROWS.iter().chain(&SCREEN).chain(&HUD).chain(&CONTENT).chain(&VOICES).chain(&ADVANCED);
+    let rows = SOUND_ROWS.iter().chain(&SCREEN).chain(&HUD).chain(&CONTENT).chain(&VOICES).chain(&PLAYER).chain(&ADVANCED);
     rows.into_iter().find(|r| r.1 == field).map_or("", |r| r.0)
 }
 
@@ -875,6 +882,9 @@ pub(crate) fn help(field: Field) -> &'static str {
         }
         Field::Voices => "The language of the race engineer, the announcer and the career's guide. Auto: the language of your game.",
         Field::AudioName => "What the engineer and the guide call you. Auto: your own name if they can say it, else Jack in English.",
+        Field::Nationality => {
+            "Your flag, and the career's money in pounds, dollars or euros. A new choice also sets the speed unit."
+        }
         Field::LapTimer => "The lap and its times.",
         Field::Position => "Your place in the race.",
         Field::MiniMap => "The small map of the track.",
@@ -925,6 +935,14 @@ pub(crate) fn value(values: &Options, field: Field, labels: &Labels) -> String {
         },
         Field::Voices => crate::voice_choice::voices_label(values.voices),
         Field::AudioName => crate::voice_choice::name_label(values.voices, values.audio_name, labels.get("on_off_off")),
+        Field::Nationality => values.nationality.map_or_else(
+            || "Not chosen".into(),
+            |name| {
+                let key = format!("db_{name}");
+                let text = labels.get(&key);
+                if text == key { name.to_owned() } else { text.trim().to_owned() }
+            },
+        ),
         Field::MultiTurn => "--".into(),
     }
 }
@@ -1053,6 +1071,14 @@ pub(crate) fn change(values: &mut Options, field: Field, up: bool) {
         }
         Field::Voices => values.voices = crate::voice_choice::step_voices(values.voices, up),
         Field::AudioName => values.audio_name = crate::voice_choice::step_name(values.voices, values.audio_name, up),
+        Field::Nationality => {
+            let nation = crate::nationality::step(values.nationality, up);
+            values.nationality = nation.map(|n| n.key.as_str());
+            // As the original's setter (0x4C7C60) [D].
+            if let Some(nation) = nation {
+                values.mph = nation.imperial;
+            }
+        }
         Field::Speakers => values.speakers = values.speakers.step(up),
         Field::MultiTurn => {}
     }
@@ -1396,6 +1422,7 @@ pub fn initial_options(settings: &crate::settings::Settings, actions: Option<&Ac
         extra_content: settings.extra_content.unwrap_or(base.extra_content),
         voices: settings.speech_language,
         audio_name: settings.audio_name,
+        nationality: settings.nationality.as_deref().map(crate::nationality::name),
         speakers: settings
             .sound_speakers
             .as_deref()

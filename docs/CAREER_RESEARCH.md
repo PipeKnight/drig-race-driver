@@ -926,7 +926,14 @@ An American profile; the bank read from memory at each step, the page photograph
 - `career::currency::Currency` (rate, symbol, separator, pattern) sits in the catalogue; `Catalogue::money` is the only
   way the career pages, the pause menu, the reward pages and the sponsor update write money. Saves, prices and rules
   are unchanged.
-- AUTHORED: the port has no nationality choice yet; `PLAYER_NATIONALITY` is American, so amounts are in dollars.
+- The player's nationality is `[game] nationality` (`Catalogue::set_nationality`). AUTHORED: without one the amounts are
+  in dollars, as for an American (`PLAYER_NATIONALITY`), and the rankings show the Earth as the player's flag.
+- The original's setter (0x4C7C60) writes `player_nationality_id` and then `imperialunits`: the unit row of the
+  nationality (`units_id`) is anything but `metric` [D]. Both stay separate options after that.
+  PC Settings does the same (`pause_menu::change`).
+- Every other number is grouped with the currency's separator too (0x4E3660, 0x4DF2F0) [D]: `nationality::separator`.
+- A length is miles or kilometres by the units option (0x4C8430) [D]: `nationality::length`. The offers' page used miles
+  for everyone before.
 
 ### 15.4 Corrections and addresses from the same runs [V]
 - Career profile (0x61C810): the five reputations are at +0x15FC to +0x160C and the thresholds from +0x1610, not

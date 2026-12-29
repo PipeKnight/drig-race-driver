@@ -724,6 +724,10 @@ pub struct Settings {
     /// shown on the results, the standings and the race HUD. Empty or absent
     /// shows "You".
     pub player_name: Option<String>,
+    /// `[game] nationality`: the player's, by the database's name for it
+    /// (`english`, `german`, `south_african`): the career's money and the
+    /// player's flag follow it. Without one the money is in dollars.
+    pub nationality: Option<String>,
     /// The career race's speech values, written by the career screen
     /// (docs/SPEECH_AUDIO_RESEARCH.md §19): `[game] speech_final_race`,
     /// `speech_final_event`, `speech_head_to_head`, `speech_one_two`, `speech_no_damage` (on/off),
@@ -1217,6 +1221,10 @@ impl Settings {
                         return Err(at(format!("[game] player_name needs at most {PLAYER_NAME_MAX} characters")));
                     }
                     self.player_name = (!name.is_empty()).then_some(name);
+                }
+                ("game", "nationality") => {
+                    let name = value.split_whitespace().collect::<Vec<_>>().join(" ");
+                    self.nationality = (!name.is_empty()).then_some(name);
                 }
                 ("game", "audio_name") => {
                     let (language, name) = value.trim().rsplit_once(' ').unwrap_or(("english", value.trim()));
@@ -1894,7 +1902,7 @@ pub fn save_input(path: &Path, input: &crate::input::Settings) -> Result<(), Str
 /// (`<data dir>/settings.ini`), as the original autosaves its profile when
 /// a settings screen is left (`*_st_*_autosave`, docs/PAUSE_MENU.md):
 /// `[sound] effects / speech / music / race_music / speakers / hrtf / extra_damage` (`speakers` only when not `auto`),
-/// `[game] extra_content` (only when not the default), `speech_language` and `audio_name` (only when chosen), `[osd] lap_timer / position / minimap / dials /
+/// `[game] extra_content` (only when not the default), `speech_language`, `audio_name` and `nationality` (only when chosen), `[osd] lap_timer / position / minimap / dials /
 /// speed_units` and, with `tunes`, the `[input]` dead zones and saturations.
 pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) -> Result<(), String> {
     let old = match grid_formats::game_fs::read_to_string(path) {
@@ -1944,6 +1952,7 @@ pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) ->
             ("extra_content", (o.extra_content != Content::default()).then(|| o.extra_content.name().to_owned())),
             ("speech_language", o.voices.map(|v| v.name().to_owned())),
             ("audio_name", crate::voice_choice::name_text(o.audio_name)),
+            ("nationality", o.nationality.map(str::to_owned)),
         ],
     );
     if tunes {
@@ -2129,6 +2138,7 @@ fn install_paths(args: &[String], settings: &Settings) {
     // the original; the races that this program starts take it over.
     let asked = std::env::var("GRID_EXTRA_CONTENT").ok().and_then(|v| Content::parse(&v));
     let _ = EXTRA_CONTENT.set(asked.or(settings.extra_content).unwrap_or_default());
+    crate::nationality::choose(settings.nationality.as_deref().map(crate::nationality::name));
     crate::achievements::launcher::start(data_dir());
 }
 
@@ -2736,6 +2746,7 @@ display_mode_hz = 30
             extra_content: Content::Packs,
             voices: Some(Voices::German),
             audio_name: Some(Some((Voices::German, NameId::parse("F_07").unwrap()))),
+            nationality: Some("rest of world"),
             speakers: crate::voice_out::Speakers::Mono,
             hud: crate::hud_layout::HudLayout { scale: 70, margin_x: Margin::Percent(4), ..Default::default() },
             ..Default::default()
@@ -2779,6 +2790,10 @@ display_mode_hz = 30
             assert_eq!(crate::pause_menu::initial_options(&read(&text), None).extra_content, content);
         }
         assert_eq!(read("[game]\nextra_content = on\n").extra_content, Some(Content::All));
+        assert_eq!((s.nationality.as_deref(), back.nationality), (Some("rest of world"), o.nationality));
+        // Without a choice the line goes away.
+        save_options(&file, &crate::pause_menu::Options { nationality: None, ..o }, false).unwrap();
+        assert!(!grid_formats::game_fs::read_to_string(&file).unwrap().contains("nationality"));
         std::fs::write(&file, &text).unwrap();
         assert_eq!((s.sound_speakers.as_deref(), back.speakers), (Some("mono"), crate::voice_out::Speakers::Mono));
         // Linearity belongs to the Advanced screen: still the default.
@@ -2930,6 +2945,16 @@ mod player_flag_tests {
     }
 
     /// Settings from a settings file, then the flags, as `load` applies them.
+    #[test]
+    fn the_nationality_is_optional() {
+        let read = |text: &str| {
+            let mut s = Settings::default();
+            s.apply(text, Path::new(".")).map(|()| s)
+        };
+        assert_eq!(read("[game]\nnationality =  rest  of world \n").unwrap().nationality.as_deref(), Some("rest of world"));
+        assert_eq!(read("[game]\nnationality =\n").unwrap().nationality, None);
+    }
+
     #[test]
     fn player_name_is_trimmed_and_falls_back_to_you() {
         let read = |text: &str| {

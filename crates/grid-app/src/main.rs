@@ -232,6 +232,7 @@ mod temporal_upscale;
 #[cfg(feature = "dlaa")]
 mod thin_motion;
 mod name_tag;
+mod nationality;
 #[cfg(feature = "dlaa")]
 mod native_dlaa;
 #[cfg(feature = "dlaa")]

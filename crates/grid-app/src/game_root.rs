@@ -18,6 +18,7 @@ pub(crate) fn game_root(root: Option<PathBuf>) -> Result<PathBuf, Box<dyn std::e
         None => grid_tools::install::discover_desktop().map_err(GameInstallNotFound::Nowhere)?,
     };
     install_mods(&root);
+    crate::nationality::install(&root);
     static EXTRA: std::sync::Once = std::sync::Once::new();
     EXTRA.call_once(|| println!("{}", grid_tools::extra_content::install(&root, settings::extra_content())));
     Ok(root)
