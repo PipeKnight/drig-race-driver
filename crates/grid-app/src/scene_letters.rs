@@ -5,7 +5,7 @@
 //! where each panel stands.
 
 use crate::{fe3d, osd_scene, results_art};
-use bevy::{asset::RenderAssetUsages, ecs::system::SystemParam, prelude::*};
+use bevy::{asset::RenderAssetUsages, ecs::system::SystemParam, mesh::MeshTag, prelude::*};
 use grid_formats::{game_fs, osd, osd_glyph, pssg, texture};
 use std::{collections::{HashMap, HashSet}, error::Error, path::Path};
 
@@ -38,6 +38,11 @@ impl Field {
             _ => return None,
         })
     }
+
+    /// The lines beside a car but for the big grid number.
+    fn of_a_driver(self) -> bool {
+        matches!(self, Self::Name | Self::Car | Self::Team)
+    }
 }
 
 struct Glyph {
@@ -62,6 +67,25 @@ impl Glyph {
         };
         anchor * Mat4::from_scale(Vec3::splat(0.01)) * self.parent * Mat4::from_cols_array(&local)
     }
+
+    /// The corners of the box round the letters of `text`, in the world.
+    fn corners(&self, font: &osd_scene::Font, text: &str, anchor: Mat4, frame: f32) -> [Vec3; 8] {
+        let mesh = osd_scene::text_mesh_by_letter(font, text, &self.layout, &self.bounds);
+        let all = || mesh.positions.iter().map(|&p| Vec3::from(p));
+        let (low, high) = (all().fold(Vec3::INFINITY, Vec3::min), all().fold(Vec3::NEG_INFINITY, Vec3::max));
+        let place = self.transform(anchor, frame);
+        std::array::from_fn(|n| {
+            let pick = |bit: usize, axis: usize| if n >> bit & 1 == 0 { low[axis] } else { high[axis] };
+            place.transform_point3(Vec3::new(pick(0, 0), pick(1, 1), pick(2, 2)))
+        })
+    }
+}
+
+fn read_font(root: &Path, name: &str) -> Result<osd_scene::Font, Box<dyn Error>> {
+    let file = ["PSSG", "pssg"].into_iter().map(|ext| format!("frontend/fonts/{name}.{ext}"))
+        .find(|file| game_fs::is_file(root.join(file))).ok_or("scene lettering font missing")?;
+    let bytes = game_fs::read(root.join(&file)).map_err(|error| format!("{file}: {error}"))?;
+    Ok(osd_scene::font(osd::read_font(&pssg::read_tree(&bytes)?)?))
 }
 
 /// The text glyphs of one authored panel instance.
@@ -93,6 +117,16 @@ impl Panel {
             return Err(format!("{} has {} text glyphs, not {fields}", scene.nodes[root].name(), glyphs.len()).into());
         }
         Ok(Self { glyphs })
+    }
+
+    /// The driver's lines on the panel at `anchor`.
+    #[cfg(test)]
+    pub(crate) fn names<'a>(
+        &self, root: &Path, anchor: Mat4, frame: f32, text_for: impl Fn(Field) -> &'a str,
+    ) -> Option<Names> {
+        let fonts: HashMap<_, _> = self.glyphs.iter()
+            .map(|glyph| (glyph.layout.font.clone(), read_font(root, &glyph.layout.font).unwrap())).collect();
+        Names::read(self.glyphs.iter(), |font| &fonts[font], anchor, frame, text_for)
     }
 
     #[cfg(test)]
@@ -179,11 +213,7 @@ impl Design {
             if fonts.contains_key(name) {
                 continue;
             }
-            let file = ["PSSG", "pssg"].into_iter().map(|ext| format!("frontend/fonts/{name}.{ext}"))
-                .find(|file| game_fs::is_file(root.join(file))).ok_or("scene lettering font missing")?;
-            let bytes = read(&file)?;
-            let font = osd_scene::font(osd::read_font(&pssg::read_tree(&bytes)?)?);
-            fonts.insert(name.clone(), font);
+            fonts.insert(name.clone(), read_font(root, name)?);
         }
         fe3d::plugin(app);
         let world = app.world_mut();
@@ -215,11 +245,12 @@ impl Design {
                     Visibility::Hidden,
                     Mesh3d::default(),
                     MeshMaterial3d(material.clone()),
+                    MeshTag(0),
                     bevy::camera::visibility::NoFrustumCulling,
                 )).id();
                 DrawGlyph { glyph, entity, family: *family, text: String::new() }
             }).collect();
-            LivePanel { glyphs, anchor }
+            LivePanel { glyphs, anchor, names: None }
         }).collect();
         Ok(Letters {
             panels, fonts, lights, lock, materials: materials.into_values().map(|(material, _)| material).collect(),
@@ -260,6 +291,39 @@ struct DrawGlyph {
 struct LivePanel {
     glyphs: Vec<DrawGlyph>,
     anchor: Mat4,
+    /// What [`Letters::move_names`] does to a driver's lines.
+    names: Option<[Mat4; 2]>,
+}
+
+/// A driver's lines as they stand on a panel.
+#[derive(Clone, Debug)]
+pub(crate) struct Names {
+    /// The corners of the boxes round the letters.
+    pub(crate) corners: Vec<Vec3>,
+    /// The panel's sideways axis.
+    pub(crate) across: Vec3,
+    /// The corners of the big grid number's box below them, if there is one.
+    pub(crate) number: Vec<Vec3>,
+}
+
+impl Names {
+    /// The lines of `glyphs` with the texts of `text_for`; none if all are empty.
+    fn read<'a, 'g>(
+        glyphs: impl Iterator<Item = &'g Glyph> + Clone, font: impl Fn(&str) -> &'g osd_scene::Font,
+        anchor: Mat4, frame: f32, text_for: impl Fn(Field) -> &'a str,
+    ) -> Option<Self> {
+        let boxes = |wanted: fn(Field) -> bool| {
+            glyphs.clone().filter(move |glyph| wanted(glyph.field)).filter(|glyph| !text_for(glyph.field).is_empty())
+                .flat_map(|glyph| glyph.corners(font(&glyph.layout.font), text_for(glyph.field), anchor, frame))
+                .collect::<Vec<_>>()
+        };
+        let corners = boxes(Field::of_a_driver);
+        (!corners.is_empty()).then(|| Self {
+            corners,
+            across: anchor.x_axis.truncate().normalize_or_zero(),
+            number: boxes(|field| field == Field::Grid),
+        })
+    }
 }
 
 /// Spawned panels, drawn by [`Letters::draw`] and lit by [`Letters::light`].
@@ -273,7 +337,11 @@ pub(crate) struct Letters {
     materials: Vec<Handle<fe3d::Fe3dMaterial>>,
 }
 
-pub(crate) type GlyphParts<'w, 's> = Query<'w, 's, (&'static mut Mesh3d, &'static mut Visibility, &'static mut Transform)>;
+/// Lines that were moved are drawn in front of the car beside them
+/// (`vertex` of `fe3d.wgsl`).
+const IN_FRONT: MeshTag = MeshTag(1);
+
+pub(crate) type GlyphParts<'w, 's> = Query<'w, 's, (&'static mut Mesh3d, &'static mut MeshTag, &'static mut Visibility, &'static mut Transform)>;
 
 impl Letters {
     pub(crate) fn light(
@@ -298,6 +366,18 @@ impl Letters {
         }
     }
 
+    /// The driver's lines of `panel` with the texts of `text_for`, where the
+    /// original puts them.
+    pub(crate) fn names<'a>(&self, panel: usize, frame: f32, text_for: impl Fn(Field) -> &'a str) -> Option<Names> {
+        let LivePanel { glyphs, anchor, .. } = &self.panels[panel];
+        Names::read(glyphs.iter().map(|part| &part.glyph), |font| &self.fonts[font], *anchor, frame, text_for)
+    }
+
+    /// Moves the lines and the grid number of `panel`, or puts them back.
+    pub(crate) fn move_names(&mut self, panel: usize, by: Option<[Mat4; 2]>) {
+        self.panels[panel].names = by;
+    }
+
     /// Shows `panel` at `frame` with the texts of `text_for`; an empty text
     /// hides its glyph.
     pub(crate) fn draw<'a>(
@@ -308,9 +388,9 @@ impl Letters {
         glyphs: &mut GlyphParts,
         meshes: &mut Assets<Mesh>,
     ) {
-        let LivePanel { glyphs: parts, anchor } = &mut self.panels[panel];
+        let LivePanel { glyphs: parts, anchor, names } = &mut self.panels[panel];
         for part in parts {
-            let Ok((mut mesh, mut visibility, mut transform)) = glyphs.get_mut(part.entity) else {
+            let Ok((mut mesh, mut tag, mut visibility, mut transform)) = glyphs.get_mut(part.entity) else {
                 continue;
             };
             let text = text_for(part.glyph.field);
@@ -325,7 +405,18 @@ impl Letters {
                 part.text.clear();
                 part.text.push_str(text);
             }
-            transform.set_if_neq(Transform::from_matrix(part.glyph.transform(*anchor, frame)));
+            let mut place = part.glyph.transform(*anchor, frame);
+            let mut depth = MeshTag(0);
+            if let Some([lines, number]) = names {
+                if part.glyph.field == Field::Grid {
+                    place = *number * place;
+                } else {
+                    place = *lines * place;
+                    depth = IN_FRONT;
+                }
+            }
+            tag.set_if_neq(depth);
+            transform.set_if_neq(Transform::from_matrix(place));
         }
     }
 }

@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2058](log/F2058.md) | 2026-12-29 | The driver's name stays whole in a race intro |
 | [F2057](log/F2057.md) | 2026-12-30 | Car batches: parts counted while they are tested, settled groups skipped |
 | [F2056](log/F2056.md) | 2026-12-29 | The blinking grass in a filmed replay was the wrong camera |
 | [F2055](log/F2055.md) | 2026-12-29 | Spectators: skinning by matrix rows, seats beyond a body's reach settled at once |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2001](log/F2001.md) | 2026-12-28 | The owner takes the original's two contact rules for rivals; the mass set of each kind of event |
 | [F2000](log/F2000.md) | 2026-12-28 | The name tag of the nearer car covers the others |
 | [F1999](log/F1999.md) | 2026-12-28 | Friction in the hinge keeps every loose boot lid calm |
-| [F1998](log/F1998.md) | 2026-12-28 | The race numbers' digits were missing on every phone; a test compares the import list with the sources |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

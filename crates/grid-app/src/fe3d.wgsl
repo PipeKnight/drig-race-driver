@@ -118,7 +118,14 @@ fn vertex(v: Vertex) -> Out {
         length(vec3(model[0].z, model[1].z, model[2].z)),
     );
     let scaled = rows * dirt_place(k.letters, v.position, v.uv);
-    return Out(position_world_to_clip(world.xyz), world.xyz, linear * v.normal, v.normal, scaled, v.bounds, v.uv);
+    // Lines that were moved into the picture may reach into the car beside
+    // them (scene_letters.rs, `IN_FRONT`): their depth counts as nearer, the
+    // picture stays. Depth is reversed.
+    var clip = position_world_to_clip(world.xyz);
+    if mesh_functions::get_tag(v.instance_index) == 1u {
+        clip.z = min(clip.z * 1.6, clip.w);
+    }
+    return Out(clip, world.xyz, linear * v.normal, v.normal, scaled, v.bounds, v.uv);
 }
 
 fn spec(dir: vec3<f32>, r: vec3<f32>) -> f32 {

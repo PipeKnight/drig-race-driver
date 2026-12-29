@@ -82,7 +82,8 @@ pub(crate) struct Reveal {
     /// The slow sway of the view (`in_game_cameras`) and what the clip's
     /// `noisedampen` cue leaves of it.
     sway: (CameraNoise, f32),
-    zoom: zoom::Source,
+    /// The narrowing and the seed its targets come from.
+    zoom: (zoom::Source, u16),
     /// Approach time of the `race_intro`/`drift_intro` `end` cue.
     end_time: f32,
     pub(super) introduces: Option<(usize, Reason)>,
@@ -384,7 +385,7 @@ impl Reveal {
             near: lens.near,
             motion,
             sway: sway(root, dampen)?,
-            zoom: if scripted { zoom::Source::default() } else { zoom::Source::load(intro, layout)? },
+            zoom: (if scripted { zoom::Source::default() } else { zoom::Source::load(intro, layout)? }, zoom::clock_seed()),
             end_time,
             introduces: grid.introduces,
             whoosh_fade_ms: super::seconds(attribute(intro, "audio_woosh_fade_time"))
@@ -528,7 +529,7 @@ impl Reveal {
 
     pub(super) fn begin_approach(&self, playback: &mut Playback, track: &Track) {
         // `reveal_end` sends the zoom with the dolly (0x59BE60).
-        playback.zoom = self.zoom.start(zoom::clock_seed());
+        playback.zoom = self.zoom.0.start(self.zoom.1);
         if self.lock_height {
             let opening_end = self.camera(self.approach_start, self.eye, self.target);
             playback.height = HeightLock::capture(opening_end, track);
@@ -572,6 +573,46 @@ impl Reveal {
         pose.target = focus.aim(&mut playback.focus, pose, target);
         playback.pose = Some(pose);
         complete
+    }
+
+    /// Another start of the sway and the narrowing.
+    #[cfg(test)]
+    pub(super) fn set_start(&mut self, seed: u16) {
+        self.sway.0 = self.sway.0.restarted(seed.into());
+        self.zoom.1 = seed;
+    }
+
+    /// The views in which the names beside the cars are read, in steps of
+    /// `dt`: those of a grid intro from the turn to its car (`start_look_at`)
+    /// to the end, those of a staged one from `reveal_end`. The intro's line
+    /// lasts `voice` seconds; `body` is the introduced car's place.
+    pub(super) fn reading(&self, voice: f32, track: &Track, body: Option<Vec3>, dt: f32) -> Vec<Shot> {
+        let mut playback = Playback::default();
+        self.begin_approach(&mut playback, track);
+        let (mut shots, mut spoken) = (Vec::new(), 0.);
+        for _ in 0..(60. / dt) as usize {
+            let speaks = match &self.motion {
+                Motion::Focus(_) => playback.looking(),
+                Motion::Scripted { .. } => true,
+            };
+            let reads = match &self.motion {
+                Motion::Focus(focus) => focus.looks_at(&playback.focus),
+                Motion::Scripted { .. } => true,
+            };
+            if reads {
+                shots.push(self.approach_shot(&playback));
+            }
+            let holds = speaks && spoken < voice;
+            let over = self.advance_approach(&mut playback, dt, body, Some(track), holds);
+            if speaks {
+                spoken += dt;
+            }
+            if over && !(holds && matches!(self.motion, Motion::Scripted { .. })) {
+                shots.push(self.approach_shot(&playback));
+                break;
+            }
+        }
+        shots
     }
 }
 

@@ -782,6 +782,17 @@ Detroit: an ordinary race and a derby].
   name, `name` the surname, `car` the team, `grid` the place on the grid. The panel takes the axes of the
   car's body, stands `info_glyph_height` (1.1725 m) above the ground under the slot and an eighth of the
   slot's front edge to its side.
+- **The names are always whole** [AUTHORED, owner's decision of 29 December 2026: "better show the driver's
+  name whole"]. A deliberate difference: in the original the camera's sway, and on some tracks the shot
+  itself, cut the lines beside the cars at the upper bar or at a side. The port knows the camera's whole way
+  before it starts, so `race_start/name_fit.rs` finds one place for the first name, surname and team for the
+  whole intro: down and sideways by the least that keeps them between the bars with 1.2 per cent of the
+  height to spare, and smaller only where no place is large enough. Nothing moves during the shot. A pair of
+  drivers keeps one height and one size, and neither name crosses the middle between them. The big grid number stands on the
+  ground, so it shrinks where the lines need its room. Moved lines are drawn in front of the car beside
+  them: their depth counts as nearer, their picture and light stay (`MeshTag` 1 in `fe3d.wgsl`). The camera
+  and lines that already fit stay as in the original. The staged results follow the same rule. It holds for
+  every track, grid slot, kind of intro and window shape.
 - **Light.** A race's letters mirror the track's own environment map (reflection mode 3 of `0x4DCFA0`). In
   zones with `d3_locked=false` (`race_intro`, `race_intro_shibuya`, `race_intro_drift`) the third light follows
   the race's sun: `0x4DFC00` reads the track lighting's height (+0x278) and rotation (+0x27C), each divided by

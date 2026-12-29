@@ -314,6 +314,11 @@ pub fn bar_fit(aspect: f32) -> BarFit {
     bar_fit_at(aspect, 0.)
 }
 
+/// The slimmer bars over a scene on the track ([`Borders::over_scene`]).
+pub(crate) fn scene_bars(aspect: f32) -> BarFit {
+    bar_fit_at(aspect, BARS_OVER_SCENE)
+}
+
 /// [`bar_fit`] while the bars slide, at their clip's `frame`.
 fn bar_fit_at(aspect: f32, frame: f32) -> BarFit {
     let full = 2. * VIEW_HALF_HEIGHT;

@@ -12,7 +12,7 @@
 //! its letters. The boxes already share both edges, so nothing moves and the
 //! centred lines stay centred [V, original recorded on Detroit].
 
-use super::reveal::Reveal;
+use super::{name_fit, reveal::Reveal};
 use crate::{
     fe3d,
     pause_menu::Labels,
@@ -97,6 +97,14 @@ impl Design {
     pub(super) fn introduced(&self) -> Option<(&Panel, Introduced)> {
         self.places.iter().enumerate().find_map(|(index, place)| match place {
             Place::Introduced(shown) => Some((self.letters.panel(index), *shown)),
+            _ => None,
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn pair_panels(&self) -> Option<([&Panel; 2], panels::Stand, [f32; 2])> {
+        self.places.iter().enumerate().find_map(|(index, place)| match place {
+            Place::Pair { stand, frames } => Some(([self.letters.panel(index), self.letters.panel(index + 1)], *stand, *frames)),
             _ => None,
         })
     }
@@ -283,7 +291,7 @@ pub(super) fn install(
     // derby's names the title's own node.
     let lock = anchors.get(1).unwrap_or(&anchors[0]).0;
     let letters = design.letters.spawn(app, root, zone, lock, &anchors)?;
-    app.insert_resource(Live { letters, texts, paired }).add_systems(Update, draw);
+    app.insert_resource(Live { letters, texts, paired, fitted: None }).add_systems(Update, draw);
     Ok(())
 }
 
@@ -293,20 +301,51 @@ struct Live {
     /// Each panel's texts and animation frame.
     texts: Vec<(Texts, f32)>,
     paired: bool,
+    /// The window shape the drivers' lines are placed for.
+    fitted: Option<f32>,
 }
 
+impl Live {
+    /// Keeps the drivers' lines whole in the picture ([`name_fit`]). Their
+    /// place holds for the whole intro; only a window of another shape asks
+    /// for a new one.
+    fn fit_names(&mut self, aspect: f32, views: &[crate::camera::Shot]) {
+        let panels: Vec<_> = self.texts.iter().enumerate().skip(1).filter_map(|(panel, (texts, frame))| {
+            let names = self.letters.names(panel, *frame, |field| texts.get(&field).map_or("", String::as_str))?;
+            Some((panel, names))
+        }).collect();
+        name_fit::keep_whole(&mut self.letters, panels, views, aspect);
+        self.fitted = Some(aspect);
+    }
+}
+
+/// What the intro's pictures depend on besides the presentation itself.
+type Shown<'w, 's> = (
+    Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
+    Option<Res<'w, crate::Driving>>,
+    Option<Res<'w, crate::speech_sound::IntroVoice>>,
+);
+
+#[allow(clippy::too_many_arguments)]
 fn draw(
     mut live: ResMut<Live>,
     presentation: Res<super::Presentation>,
+    (windows, driving, voice): Shown,
     around: scene_letters::Surroundings,
     mut was_visible: Local<bool>,
     mut glyphs: GlyphParts,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<fe3d::Fe3dMaterial>>,
 ) {
-    let Live { letters, texts, paired } = &mut *live;
     let active = presentation.letters_frame();
     let visible = active.is_some();
+    let aspect = windows.single().map_or(16. / 9., |window| window.width() / window.height().max(1.));
+    if visible && live.texts.len() > 1 && live.fitted != Some(aspect) && let Some(driving) = &driving {
+        // The line starts a moment after its cue.
+        let voice = voice.map_or(0., |voice| voice.seconds + 0.2);
+        live.fit_names(aspect, &presentation.reading(aspect, voice, driving));
+    }
+    let Live { letters, texts, paired, .. } = &mut *live;
     if *was_visible != visible {
         let event = if visible { "visible" } else { "hidden" };
         log_line!("race_intro_title event={event}");

@@ -46,6 +46,17 @@ pub(crate) fn read_pair(
     ])
 }
 
+impl super::Kind {
+    /// A counter's text: a time in hundredths of a second, or points.
+    fn counted(self, shown: i64) -> String {
+        if self == super::Kind::Touge {
+            format!("{:02}:{:02}.{:02}", shown / 6000, shown / 100 % 60, shown % 100)
+        } else {
+            crate::drift_event::grouped(shown)
+        }
+    }
+}
+
 /// Where the panels stand beside their cars, in metres.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Stand {
@@ -87,6 +98,16 @@ impl Design {
         Ok(Self { letters, winner_reveals, default_frames, stand })
     }
 
+    /// Both panels' lines beside the results' cars.
+    #[cfg(test)]
+    pub(crate) fn names<'a>(
+        &self, root: &Path, placement: Placement<'_>, text_for: impl Fn(Field) -> &'a str + Copy,
+    ) -> [scene_letters::Names; 2] {
+        let (track, corners, bodies) = placement;
+        let anchors = self.stand.pair(track, corners, bodies).unwrap();
+        [0, 1].map(|side| self.letters.panel(side).names(root, anchors[side], self.default_frames[side], text_for).unwrap())
+    }
+
     pub(super) fn install_results(
         self, app: &mut App, root: &Path, zone: &str, placement: Placement<'_>, drivers: [Driver; 2],
     ) -> Result<(), Box<dyn Error>> {
@@ -97,7 +118,7 @@ impl Design {
         log_line!("paired_results_panels event=ready zone={zone} drivers={:?}",
             drivers.each_ref().map(|driver| [&driver.name, &driver.team]));
         app.insert_resource(Live {
-            letters, drivers, winner_reveals: self.winner_reveals, default_frames: self.default_frames,
+            letters, drivers, winner_reveals: self.winner_reveals, default_frames: self.default_frames, fitted: None,
         }).add_systems(Update, draw_results.after(super::advance));
         Ok(())
     }
@@ -109,6 +130,32 @@ struct Live {
     drivers: [Driver; 2],
     winner_reveals: [osd::Event; 2],
     default_frames: [f32; 2],
+    /// The window shape the lines are placed for.
+    fitted: Option<f32>,
+}
+
+/// The views the results' lines are placed for: longer than anyone reads them.
+const READ_SECONDS: usize = 90;
+
+impl Live {
+    /// Keeps the drivers' lines whole in the picture
+    /// ([`crate::race_start::name_fit`]); the results' texts go along.
+    fn fit_names(&mut self, scene: &DriftScene, aspect: f32) {
+        let Some(score) = &scene.score else { return };
+        let views: Vec<_> = (0..READ_SECONDS * 5)
+            .map(|step| crate::camera::front_end_scene(scene.reveal.results_shot(step as f32 * 0.2), aspect)).collect();
+        let panels = self.drivers.iter().enumerate().filter_map(|(side, driver)| {
+            let count = score.standing.as_ref().map_or_else(|| scene.kind.counted(score.counters[side].target as i64), |standing| standing[side].clone());
+            Some((side, self.letters.names(side, self.default_frames[side], |field| match field {
+                Field::Team => &driver.name,
+                Field::Car => &driver.team,
+                Field::Name => &count,
+                _ => "",
+            })?))
+        }).collect();
+        crate::race_start::name_fit::keep_whole(&mut self.letters, panels, &views, aspect);
+        self.fitted = Some(aspect);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -117,6 +164,7 @@ fn draw_results(
     scene: Res<DriftScene>,
     post: Res<super::PostRace>,
     labels: Res<Labels>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     around: scene_letters::Surroundings,
     mut glyphs: GlyphParts,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -125,8 +173,12 @@ fn draw_results(
     let shot = scene.shot(&post);
     if shot.is_some() {
         live.letters.light(scene.clock.elapsed, &around, &mut materials);
+        let aspect = windows.single().map_or(16. / 9., |window| window.width() / window.height().max(1.));
+        if live.fitted != Some(aspect) {
+            live.fit_names(&scene, aspect);
+        }
     }
-    let Live { letters, drivers, winner_reveals, default_frames } = &mut *live;
+    let Live { letters, drivers, winner_reveals, default_frames, .. } = &mut *live;
     let score = scene.score.as_ref().filter(|_| shot.is_some());
     let beat = scene.clock.beat();
     for (side, driver) in drivers.iter().enumerate() {
@@ -137,12 +189,10 @@ fn draw_results(
                     Beat::Opening => String::new(),
                     _ => standing[side].clone(),
                 }
-            } else if scene.kind == super::Kind::Touge {
-                format!("{:02}:{:02}.{:02}", shown / 6000, shown / 100 % 60, shown % 100)
-            } else if beat == Beat::Opening {
+            } else if beat == Beat::Opening && scene.kind != super::Kind::Touge {
                 String::new()
             } else {
-                crate::drift_event::grouped(shown)
+                scene.kind.counted(shown)
             };
             (count, score.player_wins == (side == 0), score.result_at)
         });

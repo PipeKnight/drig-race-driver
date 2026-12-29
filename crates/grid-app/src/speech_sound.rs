@@ -384,6 +384,8 @@ fn start(mut commands: Commands, mut pending: ResMut<PendingSource>, mut assets:
 /// It shares the Codriver output and trim, independently of conditional radio.
 #[derive(Resource)]
 pub(crate) struct IntroVoice {
+    /// How long the line can hold the intro.
+    pub(crate) seconds: f32,
     line: Line,
     samples: Option<Arc<[i16]>>,
     commands: Sender<Command>,
@@ -414,7 +416,7 @@ pub(crate) fn install_intro(
     if !tail.is_empty() || samples.len() < 2 {
         return Err(format!("invalid intro speech PCM: {}", path.display()));
     }
-    let samples = samples.iter().map(|b| i16::from_le_bytes(*b)).collect();
+    let samples: Arc<[i16]> = samples.iter().map(|b| i16::from_le_bytes(*b)).collect();
     let (commands, receiver) = channel();
     let group_db = Arc::new([AtomicU32::new(audio_mix::SILENT.to_bits()), AtomicU32::new(audio_mix::SILENT.to_bits())]);
     let playback = Arc::new(AtomicU32::new(0));
@@ -424,6 +426,7 @@ pub(crate) fn install_intro(
         playback: Some(playback.clone()),
     });
     app.insert_resource(IntroVoice {
+        seconds: (samples.len() as f32 / speech::LINE_RATE as f32).min(INTRO_BUSY_LIMIT),
         line, samples: Some(samples), commands, group_db, playback, table,
         elapsed: 0., requested: false, talking: false,
     });

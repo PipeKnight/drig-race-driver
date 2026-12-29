@@ -161,6 +161,12 @@ impl CameraNoise {
         CameraNoise { tweaks, pitch, yaw }
     }
 
+    /// The same noise from another start.
+    #[cfg(test)]
+    pub(crate) fn restarted(&self, seed: u32) -> CameraNoise {
+        CameraNoise::seeded(self.tweaks, seed)
+    }
+
     /// The (pitch, yaw) angles in radians after `dt` more seconds.
     pub fn angles(&mut self, dt: f32) -> (f32, f32) {
         let step = self.tweaks.rate * dt;

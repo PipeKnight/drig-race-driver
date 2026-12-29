@@ -1,6 +1,7 @@
 //! The grid presentation before the route's start-light countdown.
 
 mod letters;
+pub(crate) mod name_fit;
 mod reveal;
 pub(crate) mod drift_stage;
 pub(crate) use reveal::{rival_intro_cue, Grid, Intro, Reveal};
@@ -453,6 +454,17 @@ impl Presentation {
         Some(crate::camera::front_end_scene(self.reveal_shot()?, aspect))
     }
 
+    /// The views in which the names beside the cars are read
+    /// ([`reveal::Reveal::reading`]), as a window of `aspect` shows them.
+    fn reading(&self, aspect: f32, voice: f32, driving: &crate::Driving) -> Vec<crate::camera::Shot> {
+        let Some(reveal) = &self.source.reveal else { return Vec::new() };
+        let body = reveal.introduces.and_then(|(car, _)| place_of(driving, car));
+        // Steps as fine as the game's; every third view is enough to place lines.
+        let views = reveal.reading(voice, driving.runtime.track(), body, 1. / 60.);
+        views.iter().step_by(3).chain(views.last()).copied()
+            .map(|shot| crate::camera::front_end_scene(shot, aspect)).collect()
+    }
+
     /// The time of the intro's lettering, which stands in the
     /// scene from its first frame until the camera leaves the grid.
     fn letters_frame(&self) -> Option<f32> {
@@ -666,6 +678,12 @@ pub(crate) fn install_letters(
     installed
 }
 
+/// Where the body of a car on the grid stands.
+fn place_of(driving: &crate::Driving, car: usize) -> Option<Vec3> {
+    let runtime = if car == 0 { &driving.runtime } else { driving.opponents.as_ref()?.multi.cars.get(car)? };
+    Some(Vec3::from_slice(&runtime.pose()[12..15]))
+}
+
 type IntroScene<'w, 's> = (
     Option<Res<'w, crate::camera::Cameras>>,
     Option<ResMut<'w, crate::transition::Fade>>,
@@ -723,14 +741,7 @@ fn advance(
     // Keep a stalled frame from consuming the visible camera pass.
     let focus_car = presentation.source.reveal.as_ref().and_then(|reveal| reveal.introduces).map(|(car, _)| car);
     let focus = if ready && before == Phase::Approach {
-        focus_car.and_then(|car| {
-            let runtime = if car == 0 {
-                &driving.runtime
-            } else {
-                driving.opponents.as_ref()?.multi.cars.get(car)?
-            };
-            Some(Vec3::from_slice(&runtime.pose()[12..15]))
-        })
+        focus_car.and_then(|car| place_of(&driving, car))
     } else {
         None
     };
