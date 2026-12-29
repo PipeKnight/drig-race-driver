@@ -267,6 +267,8 @@ pub struct Pacer {
     block_len: [u32; 9],
     /// Focused MetalFX Temporal window with paired presentation available.
     protect_pair: bool,
+    /// Consecutive healthy seconds after a paired clock dropped to vsync.
+    pair_recovery: u32,
 }
 
 impl Pacer {
@@ -305,8 +307,20 @@ impl Pacer {
         // Losing a half-refresh target also stops scheduling Metal
         // drawables for the entire backoff. Keep the existing clock
         // through a marginal GPU stretch when CPU work still fits.
-        let keep_pair = self.protect_pair && refresh_hz == 120. && n == 2
-            && mean_ms < 20. && work_ms < 15.;
+        let pair_fits = self.protect_pair && refresh_hz == 120. && mean_ms < 20. && work_ms < 15.;
+        let keep_pair = pair_fits && n == 2;
+        // A short overload can disable scheduled presentation for 20–160 s.
+        // Retry only after sustained headroom on plain vsync. Keep at least
+        // a quarter of the growing backoff if previous retries failed.
+        if pair_fits && n == 1 && !self.open(2) && !self.fits(1, mean_ms / KEEPS_UP) {
+            self.pair_recovery += 1;
+            if self.pair_recovery >= UP_SECONDS && self.blocked[2] <= self.block_len[2] * 3 / 4 {
+                self.blocked[2] = 0;
+                self.pair_recovery = 0;
+            }
+        } else {
+            self.pair_recovery = 0;
+        }
         let holds = keep_pair || (self.fits(n, mean_ms / KEEPS_UP) && (n == 1 || self.fits(n, work_ms / OVERRUN)));
         if !holds {
             self.early = 0;
@@ -934,6 +948,32 @@ mod tests {
         p.n = 1;
         for _ in 0..4 {
             assert_eq!(p.second(120., 22., 10.), 1);
+        }
+    }
+
+    #[test]
+    fn paired_retry_needs_sustained_headroom_and_respects_repeated_overloads() {
+        let mut p = Pacer { refresh_hz: 120., n: 2, protect_pair: true, ..default() };
+        for delay in [5, 10, 20, 40, 40] {
+            assert_eq!(run(&mut p, 120., 2, 19., 22.), 120.);
+            assert_eq!(run(&mut p, 120., delay, 18., 12.), 120.);
+            assert_eq!(p.second(120., 18., 12.), 2);
+            assert!(!p.open(1));
+        }
+    }
+
+    #[test]
+    fn pair_recovery_does_not_count_busy_or_unprotected_seconds() {
+        let mut p = Pacer { refresh_hz: 120., n: 2, protect_pair: true, ..default() };
+        assert_eq!(run(&mut p, 120., 2, 19., 22.), 120.);
+        for (mean, work, protect) in [(20., 12., true), (17., 15., true), (17., 10., false), (8., 7., true)] {
+            let mut other = p;
+            assert_eq!(run(&mut other, 120., 4, 17., 12.), 120.);
+            other.protect_pair = protect;
+            assert_eq!(other.second(120., mean, work), 1);
+            other.protect_pair = true;
+            assert_eq!(run(&mut other, 120., 5, 17., 12.), 120.);
+            assert_eq!(other.second(120., 17., 12.), 2);
         }
     }
 

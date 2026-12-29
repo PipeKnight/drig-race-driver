@@ -1880,6 +1880,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G532](G0532.md) | 2026-12-28 | Measure Metal submission variants and recurrent display gaps |
 | [G531](G0531.md) | 2026-12-28 | Recover the 60 Hz Metal clock when two frames take five refreshes |
 | [G530](G0530.md) | 2026-12-28 | Reuse vehicle strip masks in the macOS screen contact pass |
 | [G529](G0529.md) | 2026-12-28 | Recheck fullscreen presentation with Steam after a fresh macOS login |
