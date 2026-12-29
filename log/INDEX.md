@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2034](F2034.md) | 2026-12-29 | How the car cards fold: the original's pane control |
 | [F2033](F2033.md) | 2026-12-29 | The standings on the loading screen show what the original's show |
 | [F2032](F2032.md) | 2026-12-29 | The garage's cars stand on the floor; an offer's car is headed by its maker |
 | [F2031](F2031.md) | 2026-12-29 | Phone: today's main drives Donington at 55 FPS where v0.1.4 gave 33; the day freezes come far more often with the raw scenery drawn |

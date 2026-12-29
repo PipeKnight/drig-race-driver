@@ -370,6 +370,17 @@ Two home-page rows once the team exists: "Team mate: NAME" and "Sponsors: N rece
 
 **Per-race sponsor pay**: after each race of an own-team event, the event page lists each placed sponsor's objective for the player and the team mate, and the money that race earned (`Career::sponsor_pay`, [V 0x66DB80, 0x652010]: `money_reward × 2 in the major slot × (player met + team mate met)`). The money is paid with the event, as Sponsorship Money on the payout page. The no-damage objectives fail when a damage icon of the HUD is lit at the end of the race [D].
 
+## The car cards' fan (F2034)
+
+Read for backlog row 782; the port does not draw it yet. View Cars, Select Car and the Le Mans team entry show their cars as cards of glyph `car_sel_panes` (feNonPersistentDatabase): 21 `car_select_fob` and 21 magnets `m0` to `m20`. `ScreenVehicleSelect*` in `states.xml` names their events in `pane_control`.
+
+- [D] The cards are a ring. Card `i` hangs on magnet `(i - front) mod count` (0x492580); a list longer than `max_pane_num` (21) is cut (0x484DE0).
+- [D] A press sends every card one event and a fraction (0x4924C0, 0x492420). The new front card gets `next_activate` or `prev_activate` with fraction 0. A card that passes the front on the way gets `..._activate_deactivate` (0x484E80), every other `play_to_pack`.
+- [D] The fraction of the k-th card behind the front is `1 - (k - 1) / (max_pane_num - 2)`, kept within 0 to 1: the first behind it is folded most.
+- [O] The events turn the card's `animhelper` within 0.3 s; `PLAYTOFRAC` runs to a frame between 0.5333 and 0.7333. [I] The fraction picks the frame linearly between the two.
+- [O] The whole fan opens in 0.5 s and closes in 0.25 s (`car_sel_panes_root`, magnets' places and turns).
+- [D] `flow.xml`: View Cars asks for the region first (`vehicle_region_select`; an empty one answers `no_vehicles_in_region`). eBay offers are reached only from a car the event sells (`buy_vehicle_buttons`), up to three of that one model. `wait_garage_car_load` loads the selected car into the garage before `view_vehicle` shows it.
+
 ## Window and race hand-off
 
 - `grid-app --career` opens the [one-window host](FRONT_END_FLOW.md#5-port-state-machine-authored). GRID World fades out to Loading, then the race uses the same window. Back from the race opens Loading and returns to GRID World rather than Race Day. The host applies the same window preferences as Race Day.

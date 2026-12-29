@@ -751,6 +751,11 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00484640	noise_octave_ctor	func	crates/grid-app/src/camera_noise.rs:76 grid-app::camera_noise::lattice	docs/FRONT_END_FLOW.md:201	F812	[D]	Octave Rand lattice	of index `n`, in (−1, 1] [D 0x484640].
 0x00484714		label	not ported	docs/COMPATIBILITY_MEMORY_PATCHES.md:35				inside 0x00484640; VRAM-resolution XML only, PID 29472: still `0xc0000005`, but RVA changes to `0x484714`. This change affects execution and does not fix startup. Record: `vram...
 0x00484780	noise_octave_eval	func	crates/grid-app/src/camera_noise.rs:84 grid-app::camera_noise::Octave	docs/FRONT_END_FLOW.md:201		[D]		not a function entry in the master analysis; 0x484780].
+0x00484C00	pane_events_init	func	not ported	docs/CAREER_SCREEN.md "The car cards' fan"	F2034	[D]		the names of a pane's events: activate_next, _to_pack, activate_prev, _to_pack, move_to_pack; stride 0x20
+0x00484CC0	pane_on_trigger	func	not ported	docs/CAREER_SCREEN.md "The car cards' fan"	F2034	[D]		a pane's complete / next_activated / prev_activated: ends its move and notes the pane now shown at control +0x1DC
+0x00484DA0	pane_control_busy	func	not ported	docs/CAREER_SCREEN.md "The car cards' fan"	F2034	[D]		whether the fan opens, closes or any of its panes moves
+0x00484DE0	pane_control_set_count	func	not ported	docs/CAREER_SCREEN.md "The car cards' fan"	F2034	[D]		the number of panes, 1 to max_pane_num
+0x00484E80	pane_control_mark_passed	func	not ported	docs/CAREER_SCREEN.md "The car cards' fan"	F2034	[D]		marks the panes that pass the front on the way to the target (+0x41): they fold back at once
 0x004855F0	length	func	crates/grid-formats/src/osd.rs:263 grid-formats::osd::length	docs/GARAGE_WORLD.md:55 ; docs/RACE_HUD.md:896	F1055 F1033	[V]		(0x4855F0). A bare play step contributes its absolute key span.
 0x00485790	osd_at	func	crates/grid-formats/src/osd.rs:295 grid-formats::osd::at	docs/FRONT_END_FLOW.md:346 ; docs/GARAGE_WORLD.md:55 ; docs/RACE_HUD.md:895	F1033	[V]	at	(advance 0x485790: the eased budget runs the steps in order) [D/I].
 0x00485AF0	advance_fe_play_to_triggers	func	crates/grid-formats/src/osd.rs:332 grid-formats::osd (in sample_into)	docs/FRONT_END_FLOW.md:351	F1055	[V]		the target in key units (0x485AF0).
@@ -771,6 +776,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0048CEE0	fe_counter_target_by_duration	func	crates/grid-app/src/career_screen/panel_sound.rs	docs/AUDIO_RESEARCH.md §55	F1741	[D]		re-aims a counter so that it arrives after a given time (`bank_account_count_up` 1.5 s)
 0x0048CF30	fe_counter_target_by_rate	func	crates/grid-app/src/career_screen/panel_sound.rs	docs/AUDIO_RESEARCH.md §55	F1741	[D]		re-aims a counter at a rate per second (sponsor money 50,000)
 0x0048CFA0	fe_moneycounter_attributes	func	crates/grid-app/src/career_screen/panel_sound.rs	docs/AUDIO_RESEARCH.md §55	F1741	[D]		reads a counter's screen attributes: SFX_complete to +0x140, SFX_tick to +0x120
+0x0048D3D0	pane_events_read	func	not ported	docs/CAREER_SCREEN.md "The car cards' fan"	F2034	[D]		reads the event names of pane_control from the state's settings
+0x0048D4B0	pane_control_read	func	not ported	docs/CAREER_SCREEN.md "The car cards' fan"	F2034	[D]		reads pane_control: max_pane_num, pane_num, glyph, magnet and pane name bases
 0x0048E4C0	string_equals_case	func	crates/grid-app/src/race_start/reveal.rs grid-app::race_start::reveal::drift_reveal	docs/DISCIPLINES.md §7	F1398	[D]		Calls 0xA66720 (case-sensitive strcmp); used for the drift clip track tests.
 0x0048F080	apply_fe_camera_lens	func	crates/grid-app/src/camera.rs grid-app::camera::front_end_fov	docs/GARAGE_WORLD.md ; docs/FRONT_END_FLOW.md		[V]	front_end_fov	tan(fov/2) x 0.954 (0xCBAE3C) x 0.9/(1-DEAD_ZONE); past 14:9 (0xCBAE38) also x (14/9)/min(aspect,2)
 0x0048F380	intro_height_lock_message_receiver	func	not ported	docs/FRONT_END_FLOW.md:510	F1066	[D]		not a function entry in the master analysis; [D] `lock_camera_height` sends type `0xDAAE44`. `0x48F380` forwards it
@@ -785,6 +792,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00490F40	list_widget_input	func	crates/grid-app/src/career_screen.rs:4244 grid-app::career_screen::sounds ; crates/grid-app/src/hud_sound.rs:50 grid-app::hud_sound::menu_cue	docs/AUDIO_RESEARCH.md:2304	F772	[V]	sounds	not a function entry in the master analysis; `overlay_cue`; the list widget 0x490F40, the itemflow 0x49DA70, the
 0x004910DF		func	crates/grid-tools/src/hud_audio.rs:235 grid-tools::hud_audio	docs/AUDIO_RESEARCH.md:2304				not a function entry in the master analysis; move (0x4910DF), an itemflow value step (0x474100) or a step at its
 0x00491151		func	crates/grid-tools/src/hud_audio.rs:236 grid-tools::hud_audio	docs/AUDIO_RESEARCH.md:2305				not a function entry in the master analysis; end (0x474130), activate (0x491151) and the screen's back (0x479930).
+0x00492420	pane_move	func	not ported	docs/CAREER_SCREEN.md "The car cards' fan"	F2034	[D]		sends a pane its event with the fold fraction
+0x004924C0	pane_control_move	func	not ported	docs/CAREER_SCREEN.md "The car cards' fan"	F2034	[D]		moves every pane: fraction 1 - (k-1)/(max_pane_num-2), 0 to 1, for the k-th behind the front
+0x00492580	pane_control_attach	func	not ported	docs/CAREER_SCREEN.md "The car cards' fan"	F2034	[D]		hangs pane i on magnet (i - front) mod count
 0x004936A0	overlay_hide_sound	func	crates/grid-app/src/career_screen.rs:4245 grid-app::career_screen::sounds ; crates/grid-app/src/hud_sound.rs:71 grid-app::hud_sound::overlay_cue ; crates/grid-tools/src/hud_audio.rs:248 grid-tools::hud_audio	docs/AUDIO_RESEARCH.md:2312	F788 F772	[V]		screen back 0x479930, `ScreenOverlay` 0x49CFA0 / 0x4936A0), played now.
 0x004942F0	overlay_hide_sound_2	func	crates/grid-tools/src/hud_audio.rs:248 grid-tools::hud_audio	docs/AUDIO_RESEARCH.md:2312	F772	[V]		An overlay panel shown (0x49CFA0) or hidden (0x4936A0, 0x4942F0).
 0x00494D80	queue_fe_camera_target	func	not ported	docs/GARAGE_WORLD.md:53		[V]		[V, F1032/F1064] The camera manager registers `handle_fe_setcamera` (0x494EB0) under `setcamera` in 0x4AEF00. The callback resets only when `reset` is `true`...
@@ -796,6 +806,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00497E70	TextureNameSlot_FindOrCreate	func	not ported	docs/RACE_HUD.md:821		[I]		slots; 0x497E70 finds or creates a texture-name slot). The port uses `env_soft`/`env_sharp` of
 0x00498DC0	GlyphStacker_clear_gaps	func	not ported	docs/RACE_HUD.md:934	F825	[D]		not a function entry in the master analysis; Re-flow 0x498DF0 (vtable slot 14; slot 16 0x498DC0 clears the gaps): cursor = start; each visible
 0x00498DF0	GlyphStacker_reflow	func	crates/grid-app/src/results_art.rs:1167 grid-app::results_art	docs/RACE_HUD.md:934	F825	[D]		not a function entry in the master analysis; load (load 0x4AA580, re-flow 0x498DF0) [D].
+0x0049AA60	pane_control_update	func	not ported	docs/CAREER_SCREEN.md "The car cards' fan"	F2034	[D]		starts the move once the wanted pane differs from the front one
 0x0049CFA0	overlay_show_sound	func	crates/grid-app/src/hud_sound.rs:70 grid-app::hud_sound::overlay_cue ; crates/grid-app/src/career_screen.rs:4245 grid-app::career_screen::sounds ; crates/grid-tools/src/hud_audio.rs:248 grid-tools::hud_audio	docs/AUDIO_RESEARCH.md:2312	F788 F772	[V]	overlay_cue	screen back 0x479930, `ScreenOverlay` 0x49CFA0 / 0x4936A0), played now.
 0x0049D0F0		func	not ported	docs/FRONT_END_FLOW.md:300		[D]		`[VALUE]` is replaced by FUN_0049D0F0. The valid slots are shuffled with MSVC
 0x0049D760		func	not ported	docs/TOOLCHAIN.md:1063				| `0x0049d760` | Pseudocode calls that helper and traverses/removes a keyed object; generated types include artifacts and require review |
@@ -832,6 +843,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004AB6C0	glyph_connect_request_build	func	not ported	docs/FRONT_END_FLOW.md:401	F821	[D]		handler, then a check for message type 0xDAAC6C, the channel connect request built by 0x4AB6C0)
 0x004AC7AF		label	not ported	docs/MUSIC_RESEARCH.md:77				inside 0x004AC580; The default is registered as 1 (`push 1` at 0x4AC7AF), only when the profile has no value.
 0x004ACEB0	GlyphStacker_on_message	func	not ported	docs/RACE_HUD.md:936	F825	[D]		not a function entry in the master analysis; SetSize (message 0xDAAD44, vtable 0xCB97B4; handler 0x4ACEB0 → 0x4AA940): children 0..n−1 shown,
+0x004AD420	pane_control_init	func	not ported	docs/CAREER_SCREEN.md "The car cards' fan"	F2034	[D]		constructor of the pane control
 0x004ADAC0	flow_add_link	func	not ported	docs/RACE_HUD.md:1055	F1379	[D]		Adds a flow link
 0x004AEF00		func	not ported	docs/GARAGE_WORLD.md:53		[V]		[V, F1032/F1064] The camera manager registers `handle_fe_setcamera` (0x494EB0) under `setcamera` in 0x4AEF00. The callback resets only when `reset` is `true`...
 0x004AF060	race_intro_camera_effect_chain	func	not ported	docs/FRONT_END_FLOW.md:514	F1061	[D]		chain of the front end camera: height lock, look, noise, spring, zoom and last the lens 0x0048F080 (vtable 0xCB85A0)
