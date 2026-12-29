@@ -1880,6 +1880,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G535](G0535.md) | 2026-12-29 | Keep discarded lamp attachments in tile memory on Apple silicon |
 | [G534](G0534.md) | 2026-12-29 | Recognize repeated Metal delays when returning to scheduled presentation |
 | [G533](G0533.md) | 2026-12-29 | Share the Day shadow mask during road lighting transitions on Apple Silicon |
 | [G532](G0532.md) | 2026-12-28 | Measure Metal submission variants and recurrent display gaps |

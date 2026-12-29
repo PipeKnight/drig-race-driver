@@ -132,6 +132,7 @@ struct SampleScratch {
     depth_copy: Texture,
     depth_source: TextureView,
     depth_lanes: TextureView,
+    centre_discard: Option<[TextureView; 2]>,
     code: TextureView,
     mask: TextureView,
 }
@@ -1232,6 +1233,19 @@ fn lane_clears() -> bool {
     })
 }
 
+// A Load following Discard forces wgpu to initialize the whole target
+// before the pass. On Apple silicon keep discarded outputs in tile memory
+// and leave the reusable centre colour and mask untouched.
+fn transient_lanes() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = cfg!(all(target_os = "macos", target_arch = "aarch64"))
+            && crate::dev::var("GRID_METAL_LAMP_TRANSIENT").as_deref() != Ok("0");
+        println!("lamp_transient_lanes version=1 on={on}");
+        on
+    })
+}
+
 fn attachment(view: &TextureView, clear: bool) -> RenderPassColorAttachment<'_> {
     RenderPassColorAttachment {
         view,
@@ -1419,10 +1433,24 @@ fn sample_scratch(device: &RenderDevice, extent: Extent3d) -> SampleScratch {
     );
     let view = |label, format| scratch_texture(device, extent, label, format, 2, USAGE)
         .create_view(&TextureViewDescriptor::default());
+    let tile = |label, format, samples| {
+        scratch_texture(
+            device, extent, label, format, samples,
+            TextureUsages::RENDER_ATTACHMENT | TextureUsages::TRANSIENT,
+        ).create_view(&TextureViewDescriptor::default())
+    };
     SampleScratch {
         depth_source: depth_copy.create_view(&TextureViewDescriptor::default()),
         depth_copy,
-        depth_lanes: view("lamp depth lanes", DEPTH),
+        depth_lanes: if transient_lanes() {
+            tile("lamp depth lanes", DEPTH, 2)
+        } else {
+            view("lamp depth lanes", DEPTH)
+        },
+        centre_discard: transient_lanes().then(|| [
+            tile("lamp centre discard colour", CODE, 1),
+            tile("lamp centre discard mask", MASK, 1),
+        ]),
         code: view("lamp RGB10A2 lanes", CODE),
         mask: view("lamp touched lanes", MASK),
     }
@@ -1789,7 +1817,7 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                         depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                             view: &targets.depth_lanes,
                             depth_ops: Some(Operations {
-                                load: if lane_clears() { LoadOp::Clear(0.0) } else { LoadOp::Load },
+                                load: if lane_clears() || transient_lanes() { LoadOp::Clear(0.0) } else { LoadOp::Load },
                                 store: StoreOp::Discard,
                             }),
                             stencil_ops: None,
@@ -1826,8 +1854,11 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                 } else {
                     // With sample lanes the resolve reads their colour and mask.
                     // The centre pass contributes only depth in that case.
-                    let mut code = attachment(&scratch.code, lane_clears());
-                    let mut mask = attachment(&scratch.mask, lane_clears());
+                    let discard = sampled.and_then(|(_, (targets, ..))| targets.centre_discard.as_ref());
+                    let (mut code, mut mask) = match discard {
+                        Some([code, mask]) => (attachment(code, true), attachment(mask, true)),
+                        None => (attachment(&scratch.code, lane_clears()), attachment(&scratch.mask, lane_clears())),
+                    };
                     if sampled.is_some() {
                         code.ops.store = StoreOp::Discard;
                         mask.ops.store = StoreOp::Discard;
