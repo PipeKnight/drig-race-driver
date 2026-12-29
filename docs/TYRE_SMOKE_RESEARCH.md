@@ -100,7 +100,11 @@ frontWheelAi 0.75, maxParticlePeak 100 (meanings as documented in the file's com
 | 7 | Lower_Burnout | SM38 | 36 | 0.1 (40) | 0, 40, inherit .65 | 0.1→0.3 cubicDecel | .13/.46/0, –/.04 | .45 .49 .51 | grav −20, drag 100/1000 | 0.1–2 | 0 .1 −.2 |
 | 8 | Initial_cover | SM38 | 28 | 1 (20) | 2 (1), 79, inherit .34 | 0.3→0.6 cubicDecel | 0/.69/0, .1/.8 | .38 .40 .41 | grav 30, drag 100/2000 | 0.2–0.5 | −.2 .1 −.2 |
 
-Burnout_circles is `basicDepthAlphaBlendHalf`, `HorizonAligned` (flat on the ground).
+Burnout_circles is `basicDepthAlphaBlendHalf`, `HorizonAligned`. Its birth has `relOrientation`
+0 0 90 and its particles ride on the emitter, so its rings stand in the plane of the wheel (§4.3),
+not flat on the ground as this text said until 29 December 2026. From behind the car they are seen
+edge-on. The other births turn too: 1 and 3 by −10 0 0, 2 and 8 by −90 −60 0, 4 by 60 0 0, 5 by
+20 0 0, 7 by 0 90 45. In `K_Tarmac_open` the rings have no `relOrientation` and lie flat.
 `K_Tarmac_open` (open-wheel cars) is the same layout with lower alpha and rates and
 earlier birth starts; `K_Tarmac_Front` has only the two Initial_cover emitters (0.5–1
 and 0.2–0.5); `K_AI_Tarmac` has three cheaper emitters (Smoke 0.1–0.5 with inherit 0.78,
@@ -300,9 +304,12 @@ held `0x8A98B0` / `0x8A99C0` (80 slots), re-request `0x8A9AF0`, stop `0x882EC0`,
    With `loop` the frame wraps, without it the last frame stays (V_Exhaust, AUDIO_RESEARCH.md §58).
 10. `OrientationAligned` billboards take their height axis from the particle's world velocity and
     their width axis across it and the view direction.
-    Rendering: InverseView billboards from the camera basis, HorizonAligned flat on the
-    ground; corners at ±w, ±h, so the drawn edge is 2 × size (§4.3) [V]. Near-camera fade
-    between two unresolved distances; alpha < 0.001 dropped.
+    Rendering: InverseView billboards from the camera basis, HorizonAligned in the plane across
+    the world's up or the emitter's; corners at ±w, ±h, so the drawn edge is 2 × size (§4.3) [V].
+11. Near fade (`0x887507..0x88758B`) [V]: the alpha of every particle is multiplied by
+    clamp((view depth − 0.55) / (1.7 − 0.55), 0, 1), in metres. The two distances are manager
+    +0x1B0B78 (0.55, `0xCB0DC0`) and +0x1B0B74 (1.7, `0xCC16A4`), set by the constructor
+    `0x893CC0`. A particle with alpha < 0.001 (`0xCB2294`) is not drawn.
 
 ### 4.3 Quad extent (renderer 0x886BD0) [V]
 
@@ -340,8 +347,9 @@ full quad edge or the half extent. **It is the half extent: the drawn quad is 2 
     those rows from camera +0x90/+0xA0/+0xB0 (position +0xC0 → +0x19F130).
   - **CameraFacing** (`0x88AB37..0x88AC59`): d = normalise(camera position − particle),
     B = `4695B0`(d).
-  - **HorizonAligned** (table `0x886E5F`): B = `4695B0`(world up, optionally through the
-    node rotation `0x868940`).
+  - **HorizonAligned** (table `0x886E5F`): B = `4695B0`(world up). If the emitter's particles
+    ride on it (`emitterRelativeParticles`, emitter +0x149, parsed at `0x8A588D`), the up vector is
+    first turned by the emitter node's world rotation (`0x868940`, `0x886E9A..0x886F5B`) [V].
   - **VelocityAligned** (only `Wheel_Rim`): rows as OrientationAligned (width = to the eye × flight,
     height = flight), multiplied by diag(1, 1, speed). The speed falls on row 2, which the flat
     quad does not use, so both types look the same [D].
@@ -370,7 +378,7 @@ original) until F319.
 - car+0x65; drift object at mgr+0x90.
 - Exact renderer use of the lighting sample (TEXCOORD1 via
   mgr+0x3880), queue classification, selected reduced-target configuration, shader
-  sampling and near-fade distances. Section 7 narrows saved blend states, depth
+  sampling. Section 7 narrows saved blend states, depth
   substitution, resource creation and frame composition; live parity remains open.
 - Whether the inherit velocity is refreshed every frame for emitters already created
   (the driver writes it per frame).

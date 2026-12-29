@@ -28,8 +28,13 @@ Presentation only: it reads vehicle state and never feeds physics.
 - `grid-app/src/tyre_smoke.rs`:
   - Loads textures at runtime from the install; nothing is copied into the repository.
   - Advances the simulation once per successful physics tick (player and opponents).
-  - Draws one alpha-blended mesh per texture: camera-facing quads, or horizon-aligned for
-    Burnout_circles, sorted back to front, without shadows.
+  - Draws one alpha-blended mesh per texture: camera-facing quads, or quads in the plane of
+    the wheel for Burnout_circles, sorted back to front, without shadows.
+  - Fades every sprite near the camera as the original does (nothing at 0.55 m, all from 1.7 m;
+    TYRE_SMOKE_RESEARCH.md §4.2 point 11). `GRID_SMOKE_NEAR=0` turns it off for comparisons.
+  - Shows the smoke between two ticks where the cars and the camera are drawn (`Smoke::show`);
+    `GRID_SMOKE_BETWEEN=0` turns it off. A film above 60 frames a second shows it with
+    `GRID_CAPTURE_BETWEEN=1`.
 - `main.rs`: module registration, plus the validation flag `--handbrake FROM_TICK`
   (scripted handbrake from that tick on).
 
@@ -42,8 +47,7 @@ Presentation only: it reads vehicle state and never feeds physics.
   at white, before exposure and grade, without fog. In Le Mans they follow the race's clock
   (`daynight.xml`). Until row 769 one scalar per pixel fitted them to the scene's sun, ambient and
   environment map, which made smoke at night too bright. Point and spot lights no longer light the smoke, as in the original. The birth light
-  sample is always 1: the smoke does not read its grid, `route.clm`, yet. Not reproduced: the
-  near-camera fade. Until F644 the smoke was
+  sample is always 1: the smoke does not read its grid, `route.clm`, yet. Until F644 the smoke was
   scene-lit per pixel (roughness 1, reflectance 0); an earlier unlit trial with the data colours
   looked sooty (`handbrake-lock-250.png`).
 - **Reduced buffer** (since F645, `smoke_reduced.rs`, SMOKE_RENDER_COST.md "Reduced smoke

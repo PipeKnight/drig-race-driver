@@ -417,7 +417,7 @@ impl Spec {
             colour: [red, green, blue, p.alpha()],
             texture,
             frame: p.frame as u8,
-            horizon: false,
+            plane: None,
         }
     }
 }

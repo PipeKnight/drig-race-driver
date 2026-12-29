@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2051](log/F2051.md) | 2026-12-29 | Tyre smoke fades near the camera, moves between ticks, and its wheel ring stands upright |
 | [F2050](log/F2050.md) | 2026-12-29 | Row 941 trial rejected: extracting the shadow-winding marker once saves nothing measurable |
 | [F2049](log/F2049.md) | 2026-12-29 | A hard crash no longer stops a car that drives alone |
 | [F2048](log/F2048.md) | 2026-12-29 | The phone's race screen stands on one grid |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1994](log/F1994.md) | 2026-12-28 | The packs' online events are championships of the career |
 | [F1993](log/F1993.md) | 2026-12-28 | Windows functions shared by several modules are declared once |
 | [F1992](log/F1992.md) | 2026-12-28 | Archive the cold soak, playtest and phone logs of local/ to the HSE cloud |
-| [F1991](log/F1991.md) | 2026-12-28 | The push gate fails on compiler warnings, and runs one large compiler at a time when memory is short |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

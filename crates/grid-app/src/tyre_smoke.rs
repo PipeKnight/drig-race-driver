@@ -1,7 +1,7 @@
 //! Tyre smoke presentation (TYRE_SMOKE_RESEARCH.md): the source-data particle
 //! simulation in `grid_tools::tyre_smoke` advances once per successful physics
 //! tick for the player and every opponent; this module draws its sprites as
-//! camera-facing (or horizon-aligned) quads, one alpha-blended mesh per shipped
+//! camera-facing (or plane-aligned) quads, one alpha-blended mesh per shipped
 //! texture, sorted back to front, lit once per particle as the original's
 //! particle shaders do (`tyre_smoke.wgsl`). Presentation only, never feeds
 //! physics.
@@ -519,8 +519,43 @@ fn groups_shown(sprites: usize, frames: u64) -> bool {
     sprites > 0 || frames < WARM_FRAMES
 }
 
+/// The original's near fade of every particle (`0x887507..0x88758B`): the alpha
+/// goes from nothing 0.55 m before the camera (`0xCB0DC0`) to all of it at 1.7 m
+/// (`0xCC16A4`). Without it a sprite the camera flies through covers the picture
+/// and is gone in the next frame.
+fn near_fade(depth: f32) -> f32 {
+    ((depth - 0.55) / (1.7 - 0.55)).clamp(0., 1.)
+}
+
+/// `name=0` turns a part of the drawing off, for comparisons.
+fn part(name: &'static str, on: &std::sync::OnceLock<bool>) -> bool {
+    *on.get_or_init(|| crate::dev::var_os(name).is_none_or(|v| v != "0"))
+}
+
+/// The sprites as the camera sees them: between the last two ticks like the cars,
+/// and faded near the camera.
+fn seen(state: &mut TyreSmoke, camera: &GlobalTransform, driving: Option<&super::Driving>) -> Vec<Sprite> {
+    static BETWEEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static NEAR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if let Some(driving) = driving && part("GRID_SMOKE_BETWEEN", &BETWEEN) {
+        state.smoke.show(driving.shown.alpha);
+    }
+    let (eye, forward, near) = (camera.translation(), *camera.forward(), part("GRID_SMOKE_NEAR", &NEAR));
+    let sprites = state.smoke.sprites().iter().chain(&state.guests).copied();
+    if !near {
+        return sprites.collect();
+    }
+    sprites
+        .filter_map(|mut s| {
+            s.colour[3] *= near_fade((Vec3::from_array(s.position) - eye).dot(forward));
+            (s.colour[3] >= 0.001).then_some(s)
+        })
+        .collect()
+}
+
 fn draw(
     mut state: ResMut<TyreSmoke>,
+    driving: Option<Res<super::Driving>>,
     mut visibility: Query<&mut Visibility>,
     camera: Single<&GlobalTransform, With<crate::ViewerCamera>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -532,8 +567,9 @@ fn draw(
     let right = camera.right().as_vec3();
     let up = camera.up().as_vec3();
     let library = state.smoke.library().clone();
+    let sprites = seen(state, &camera, driving.as_deref());
     let mut groups: Vec<Vec<(f32, &Sprite)>> = vec![Vec::new(); state.meshes.len()];
-    for sprite in state.smoke.sprites().iter().chain(&state.guests) {
+    for sprite in &sprites {
         let p = Vec3::from_array(sprite.position);
         if let Some(group) = groups.get_mut(sprite.texture) {
             group.push((p.distance_squared(eye), sprite));
@@ -688,13 +724,17 @@ pub(crate) fn ball_normals(axis_x: Vec3, axis_y: Vec3, back: Vec3) -> [[f32; 3];
         .map(|(sx, sy)| ((axis_x * sx + axis_y * sy + back) / 3f32.sqrt()).to_array())
 }
 
+/// The first two rows of the original's look-at frame (`0x4695B0`): the axes of
+/// a sprite in the plane with this normal.
+fn plane_axes(normal: Vec3) -> (Vec3, Vec3) {
+    let up = if normal.y.abs() > 0.9 { Vec3::Z } else { Vec3::Y };
+    let x = normal.cross(up).normalize_or(Vec3::X);
+    (x, normal.cross(x).normalize_or(Vec3::Y))
+}
+
 fn sprite_quad(s: &Sprite, right: Vec3, up: Vec3, uv: [f32; 4]) -> Quad {
     let centre = Vec3::from_array(s.position);
-    let (axis_x, axis_y) = if s.horizon {
-        (Vec3::X, Vec3::Z)
-    } else {
-        (right, up)
-    };
+    let (axis_x, axis_y) = s.plane.map_or((right, up), |normal| plane_axes(Vec3::from_array(normal)));
     // The original puts the corners at ±size (886BD0, 0x88B3DB): the
     // stored size is the half extent, so the drawn edge is 2 × size.
     let (sin, cos) = s.rotation.sin_cos();
@@ -707,10 +747,9 @@ fn sprite_quad(s: &Sprite, right: Vec3, up: Vec3, uv: [f32; 4]) -> Quad {
         positions: [-hx - hy, hx - hy, hx + hy, -hx + hy]
             .map(|corner| (centre + corner).to_array()),
         // The horizon-aligned rings use the unlit fakelight shader: no normal is read.
-        normals: if s.horizon {
-            [[0., 1., 0.]; 4]
-        } else {
-            ball_normals(unit_x, unit_y, right.cross(up))
+        normals: match s.plane {
+            Some(normal) => [normal; 4],
+            None => ball_normals(unit_x, unit_y, right.cross(up)),
         },
         uvs: [[u0, v1], [u1, v1], [u1, v0], [u0, v0]],
         colour: [c.red, c.green, c.blue, c.alpha],
@@ -720,6 +759,7 @@ fn sprite_quad(s: &Sprite, right: Vec3, up: Vec3, uv: [f32; 4]) -> Quad {
 fn draw_sprites(
     mut commands: Commands,
     mut state: ResMut<TyreSmoke>,
+    driving: Option<Res<super::Driving>>,
     camera: Single<&GlobalTransform, With<crate::ViewerCamera>>,
     mut meshes: ResMut<Assets<Mesh>>,
     stream: Res<MeshStream>,
@@ -729,13 +769,11 @@ fn draw_sprites(
     state.eye = eye.to_array();
     let right = camera.right().as_vec3();
     let up = camera.up().as_vec3();
+    let sprites = seen(state, &camera, driving.as_deref());
     let library = state.smoke.library();
     let Some(pool) = &mut state.pool else { return };
-    let quads: Vec<_> = state
-        .smoke
-        .sprites()
+    let quads: Vec<_> = sprites
         .iter()
-        .chain(&state.guests)
         .filter(|sprite| sprite.texture < pool.materials.len())
         .map(|s| {
             (
@@ -763,6 +801,12 @@ fn draw_sprites(
 mod sprite_pool_tests {
     use super::*;
 
+    #[test]
+    fn particles_fade_near_the_camera() {
+        assert_eq!([-1., 0.55, 1.7, 30.].map(near_fade), [0., 0., 1., 1.]);
+        assert!((near_fade(1.125) - 0.5).abs() < 1e-6);
+    }
+
     #[derive(Resource, Default)]
     struct Frame(Vec<(usize, Quad)>);
 
@@ -776,7 +820,7 @@ mod sprite_pool_tests {
         pool.update(&frame.0, &mut commands, &mut meshes, &stream);
     }
 
-    fn quad(frame: u8, horizon: bool) -> Quad {
+    fn quad(frame: u8, flat: bool) -> Quad {
         sprite_quad(
             &Sprite {
                 position: [13., 2., -27.],
@@ -785,7 +829,7 @@ mod sprite_pool_tests {
                 colour: [0.8, 0.24, 0.03, 0.37],
                 texture: 0,
                 frame,
-                horizon,
+                plane: flat.then_some([0., 1., 0.]),
             },
             Vec3::X,
             Vec3::Y,
@@ -944,15 +988,28 @@ mod sprite_pool_tests {
     }
 
     #[test]
-    fn horizon_quad_has_literal_original_size_uv_colour_and_normal() {
+    fn a_level_quad_has_literal_original_size_uv_colour_and_normal() {
         let q = sprite_quad(&Sprite {
             position: [3., 4., 5.], size: [2., 3.], rotation: 0.,
-            colour: [1., 0., 1., 0.25], texture: 0, frame: 0, horizon: true,
+            colour: [1., 0., 1., 0.25], texture: 0, frame: 0, plane: Some([0., 1., 0.]),
         }, Vec3::Z, Vec3::Y, [0.125, 0.25, 0.5, 0.75]);
-        assert_eq!(q.positions, [[1., 4., 2.], [5., 4., 2.], [5., 4., 8.], [1., 4., 8.]]);
+        assert_eq!(q.positions, [[1., 4., 8.], [5., 4., 8.], [5., 4., 2.], [1., 4., 2.]]);
         assert_eq!(q.normals, [[0., 1., 0.]; 4]);
         assert_eq!(q.uvs, [[0.125, 0.75], [0.5, 0.75], [0.5, 0.25], [0.125, 0.25]]);
         assert_eq!(q.colour, [1., 0., 1., 0.25]);
+    }
+
+    /// Seen along the wheel's axis the ring is a full square, from behind the
+    /// car it is a line.
+    #[test]
+    fn a_ring_stands_in_the_plane_of_its_wheel() {
+        let q = sprite_quad(&Sprite {
+            position: [0.; 3], size: [0.4, 0.4], rotation: 0.5,
+            colour: [1.; 4], texture: 0, frame: 0, plane: Some([-1., 0., 0.]),
+        }, Vec3::X, Vec3::Y, [0., 0., 1., 1.]);
+        for p in q.positions.map(Vec3::from_array) {
+            assert!(p.x.abs() < 1e-6 && (p.length() - 0.4 * 2f32.sqrt()).abs() < 1e-5, "{p}");
+        }
     }
 
     #[test]
@@ -960,7 +1017,7 @@ mod sprite_pool_tests {
         // Camera right +X, up +Y, so the billboard faces +Z; no spin.
         let q = sprite_quad(&Sprite {
             position: [0., 1., -6.], size: [1., 2.], rotation: 0.,
-            colour: [1.; 4], texture: 0, frame: 0, horizon: false,
+            colour: [1.; 4], texture: 0, frame: 0, plane: None,
         }, Vec3::X, Vec3::Y, [0., 0., 1., 1.]);
         let k = 1. / 3f32.sqrt();
         assert_eq!(
@@ -974,7 +1031,7 @@ mod sprite_pool_tests {
         // A spun sprite keeps unit normals leaning to the spun corners.
         let spun = sprite_quad(&Sprite { rotation: 0.7, ..Sprite {
             position: [0.; 3], size: [1., 1.], rotation: 0.,
-            colour: [1.; 4], texture: 0, frame: 0, horizon: false,
+            colour: [1.; 4], texture: 0, frame: 0, plane: None,
         } }, Vec3::X, Vec3::Y, [0., 0., 1., 1.]);
         for (p, n) in spun.positions.iter().zip(spun.normals) {
             let (p, n) = (Vec3::from_array(*p), Vec3::from_array(n));
@@ -1173,6 +1230,11 @@ mod sprite_visibility_reset_regression {
                     "fixture must exercise an active pool"
                 );
                 let mut app = app();
+                // The camera looks down on the car: smoke behind or at it is not drawn.
+                let car = Vec3::from_slice(&smoke::CarInput::read(&runtime, false).pose[12..15]);
+                let camera = app.world_mut().query_filtered::<Entity, With<crate::ViewerCamera>>().single(app.world()).unwrap();
+                let above = Transform::from_translation(car + Vec3::Y * 60.).looking_at(car, Vec3::Z);
+                app.world_mut().entity_mut(camera).insert(above);
                 // Use the actual presenter draw and tick, not Input/synthetic reset.
                 let pool = app.world_mut().remove_resource::<SpritePool>().unwrap();
                 app.insert_resource(TyreSmoke {

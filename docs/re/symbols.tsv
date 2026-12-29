@@ -3640,7 +3640,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00868470	game_set_frame_delta	func	not ported	docs/FRAME_STEPPING.md		[V]		writes game +0x1000
 0x008684C0		func	not ported	docs/UTF8_CODEPAGE_STARTUP_CRASH.md:43				| 0x008684C0 | `signal_task_quit` | Signals a task's quit event. |
 0x008684E0	scheduler_set_state	func	not ported	docs/REPLAY.md §2.7		[D]		sets the scheduler state mask (+0x10): 2 race, 8 replay
-0x00868940		func	not ported	docs/TYRE_SMOKE_RESEARCH.md:309				node rotation `0x868940`).
+0x00868940	node_world_rotation	func	not ported	docs/TYRE_SMOKE_RESEARCH.md:309		[V]		world rotation rows of an emitter node (+0x8AC, rows at +0x90), identity without a node
 0x00868D50		func	not ported	docs/TYRE_SMOKE_RESEARCH.md:1174				not a function entry in the master analysis; `0x875AE0`, which stores it in `mgr+0x3880` (the other writers are `0x868D50`, no direct
 0x00868D60		func	not ported	docs/GROUND_EFFECTS_RESEARCH.md:337 ; docs/TYRE_SMOKE_RESEARCH.md:304	F319	[V]		+0x19F100/+0x19F110/+0x19F120, with zero translation. `setCamera 0x868D60` fills | note: merge retained theirs comment: InverseView uses the camera rows (`0x886FF9`, from `setCamera 0x868D60`);
 0x00869360	Random	func	crates/grid-tools/src/tyre_smoke.rs:964 grid-tools::tyre_smoke::Random	docs/TYRE_SMOKE_RESEARCH.md:219				Original particle LCG (0x869360).
@@ -3674,6 +3674,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0087EA50		func	not ported	docs/LAUNCH_AND_GRID_START.md:26				supplies the double to `5E7F30` was not located; a survey of `87EA50` reached OS version
 0x0087F460	PostprocessNamedEffectConstruct	func	not ported	docs/ORIGINAL_POSTPROCESS.md	G373	[D]		common effect constructor installs D0655C
 0x008807E0	profile_key_table	data	not ported	docs/RACE_HUD.md	F1442	[D]		profile key/value table: 0x40-byte keys, 0x128-byte entries
+0x00882940	particle_slot_alloc	func	not ported	docs/TYRE_SMOKE_RESEARCH.md		[V]		takes one of 160 emitter draw slots from a last-in first-out stack; the slot index is the draw order
 0x00882EC0	tyre_smoke_stop	func	crates/grid-tools/src/tyre_smoke.rs:1052 grid-tools::tyre_smoke::stop	docs/TYRE_SMOKE_RESEARCH.md:217			stop	Stop (0x882EC0 / release 0x886840): emission ends, particles live on.
 0x00882FA0	particle_system_find_emitter	func	crates/grid-tools/src/tyre_smoke.rs grid-tools::tyre_smoke::Pfx::update	docs/TYRE_SMOKE_RESEARCH.md 3.2		[V]		vtable 0xD09F40 +0x10: number of the first living emitter of that name (list +0x408..+0x40C, name +0x240), 0x57 when none; +0x0C counts them, +0x18 fetches one
 0x00883830	postprocess_link_input_to_output_port	func	not ported	docs/ORIGINAL_POSTPROCESS.md:170		[D]		`0x00883830` writes the consumer input's linked producer-output pointer and
@@ -3682,11 +3683,14 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00884710	settings_node_find_attribute	func	not ported	docs/COMPATIBILITY_MEMORY_PATCHES.md	F1789	[D]		reads [ecx+0x34] of the node; faults on a missing node (0x884714)
 0x00884790	settings_node_find_child	func	not ported	docs/COMPATIBILITY_MEMORY_PATCHES.md	F1789	[D]		first child with the name, or 0
 0x00886840		func	crates/grid-tools/src/tyre_smoke.rs:1052 grid-tools::tyre_smoke::stop	docs/TYRE_SMOKE_RESEARCH.md:199				Stop (0x882EC0 / release 0x886840): emission ends, particles live on.
+0x00886900	particle_slot_release	func	not ported	docs/TYRE_SMOKE_RESEARCH.md		[V]		returns an emitter draw slot to the stack
+0x00886AB0	particle_slots_clear	func	not ported	docs/TYRE_SMOKE_RESEARCH.md		[V]		clears the 160 emitter draw slots
 0x00886BD0	particle_render	func	crates/grid-app/src/tyre_smoke.rs:577 grid-app::tyre_smoke::ball_normals ; crates/grid-app/src/particles.rs:131 grid-app::particles (in build)	docs/TYRE_SMOKE_RESEARCH.md:216 ; docs/GROUND_EFFECTS_RESEARCH.md:335	F644 F319 F316	[V]	ball_normals	The original lit stream's corner normals (886BD0, normal stream branch
 0x00886C51		label	not ported	docs/TYRE_SMOKE_RESEARCH.md:303				inside 0x00886BD0; `0x886FF9`: B = the camera rows copied at entry (`0x886C51..0x886CD9`) from manager
-0x00886E5F		label	not ported	docs/TYRE_SMOKE_RESEARCH.md:308				inside 0x00886BD0; HorizonAligned** (table `0x886E5F`): B = `4695B0`(world up, optionally through the
+0x00886E5F	particle_horizon_basis	label	crates/grid-app/src/tyre_smoke.rs grid-app::tyre_smoke::plane_axes	docs/TYRE_SMOKE_RESEARCH.md:308		[V]		inside 0x00886BD0; HorizonAligned: B = 4695B0(world up), up turned by the emitter node (0x868940) when its particles ride on it (+0x149)
 0x00886FF9		label	not ported	docs/GROUND_EFFECTS_RESEARCH.md:337 ; docs/TYRE_SMOKE_RESEARCH.md:303	F319	[V]		inside 0x00886BD0; `0x886FF9`: B = the camera rows copied at entry (`0x886C51..0x886CD9`) from manager | note: merge retained theirs comment: inside 0x00886BD0; InverseView uses the camera rows (`0x886FF9`, from `setCamera 0x868D60`);
 0x008872C3		label	not ported	docs/TYRE_SMOKE_RESEARCH.md:282				inside 0x00886BD0; list at `0x8872C3`): angle +0x28 (`0x8875CB`), width/height +0x20/+0x24 at the corners.
+0x00887507	particle_near_fade	label	crates/grid-app/src/tyre_smoke.rs grid-app::tyre_smoke::near_fade	docs/TYRE_SMOKE_RESEARCH.md		[V]		inside 0x00886BD0; alpha x clamp((view depth - 0.55)/(1.7 - 0.55), 0, 1); below 0.001 the particle is not drawn
 0x008875CB		label	not ported	docs/TYRE_SMOKE_RESEARCH.md:282				inside 0x00886BD0; list at `0x8872C3`): angle +0x28 (`0x8875CB`), width/height +0x20/+0x24 at the corners.
 0x008875D4		label	not ported	docs/TYRE_SMOKE_RESEARCH.md:291				inside 0x00886BD0; |angle| < 1e-4 (`0x8875D4..0x8875FC`): identity (`0x887602..0x8876D8`).
 0x00887602		label	not ported	docs/TYRE_SMOKE_RESEARCH.md:291				inside 0x00886BD0; |angle| < 1e-4 (`0x8875D4..0x8875FC`): identity (`0x887602..0x8876D8`).
@@ -3705,6 +3709,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0088C221	render_lit_corner_normals	label	crates/grid-app/src/tyre_smoke.rs:578 grid-app::tyre_smoke::ball_normals	docs/TYRE_SMOKE_RESEARCH.md:1193	F644	[V]		inside 0x00886BD0; 0x88C221, constants 0x88C2AB..0x88C38C): (±1, ±1, 1)/√3 in the billboard
 0x0088C2AB		label	crates/grid-app/src/tyre_smoke.rs:578 grid-app::tyre_smoke::ball_normals	docs/TYRE_SMOKE_RESEARCH.md:1194				inside 0x00886BD0; 0x88C221, constants 0x88C2AB..0x88C38C): (±1, ±1, 1)/√3 in the billboard
 0x0088CC34		func	not ported	docs/TYRE_SMOKE_RESEARCH.md:299	F319			not a function entry in the master analysis; ZAxisAligned 6, VelocityFacing 7, VelocityFacingX 8). Dispatch: jump table `0x88CC34`
+0x0088CC50	particle_debug_overlay	func	not ported	docs/TYRE_SMOKE_RESEARCH.md		[V]		called from 0x8912B0; the screen-size and far fades (500/400 m) are used only here
 0x0088DC70		func	not ported	docs/RUNTIME_LIMITS_AUDIT.md:67		[V]		| Wheel debris 12 000 particles | `wheel_debris.rs:20` | 12000 is `effects/config.xml`, which the exe never reads. Real cap: **80 particle systems** per mana...
 0x0088EEE0		func	not ported	docs/ORIGINAL_POSTPROCESS.md:387				0x0088EEE0 and0x00883DF0 finds group setup/callbacks and a texture-status report,
 0x00890A10		func	crates/grid-app/src/wheel_debris.rs:397 grid-app::wheel_debris (in emit) ; crates/grid-tools/src/tyre_smoke.rs:861 grid-tools::tyre_smoke (in smoke_only)	docs/TYRE_SMOKE_RESEARCH.md:215 ; docs/GROUND_EFFECTS_RESEARCH.md:306 ; docs/RUNTIME_LIMITS_AUDIT.md:12	F644 F316	[V]		Spawn 890A10 draws a whole percent v in +-scaleVariance.
@@ -3716,12 +3721,14 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00892B40	PostprocessEffectGroupsRead	func	not ported	docs/ORIGINAL_POSTPROCESS.md	G373	[D]		named ParameterGroup iteration calls892AA0 then86AD10
 0x00892BC0	PostprocessEffectRead	func	not ported	docs/ORIGINAL_POSTPROCESS.md	G373	[D]		table-authenticated Effect entry delegates892B40; decompile MISS
 0x00892E90	postprocess_resolve_external_texture	func	not ported	docs/ORIGINAL_POSTPROCESS.md:224		[D]		inserts that wrapper into the builder's named map. Resolver `0x00892E90`
+0x00893CC0	particle_manager_ctor	func	not ported	docs/TYRE_SMOKE_RESEARCH.md		[V]		sets the near fade distances +0x1B0B74 = 1.7 and +0x1B0B78 = 0.55
 0x00893F40		label	not ported	docs/TYRE_SMOKE_RESEARCH.md:1175				inside 0x00893CC0; callers, and the manager constructor's clear at `0x893F40`).
 0x00895FB0	PostprocessGroupsCallbackByEffectId	func	not ported	docs/ORIGINAL_POSTPROCESS.md	G375	[D]		select effect+98 id then group virtual+8 argument
 0x00896030	PostprocessEffectAcquire	func	not ported	docs/GARAGE_WORLD.md		[V]		effect by id, adds a reference
 0x00896090	PostprocessEffectRelease	func	not ported	docs/GARAGE_WORLD.md		[V]		drops the reference; does not reset the effect
 0x008962A0	post_fx_effect_system_mix	func	not ported	docs/FLASHBACK.md:169	F780	[D]		not a function entry in the master analysis; (vtable 0xCF4938 slot 4, 0x8962A0) needs both effects on the same chain ("Effect chains not
 0x008981B0		func	not ported	docs/RUNTIME_LIMITS_AUDIT.md:12 ; docs/TYRE_SMOKE_RESEARCH.md:214		[V]		Evidence:** private, under `local/runtime-limits-audit/` (disassembly snippets for AD8480, AD8BA0, A74F00, A749A0, 5F5D00, B24EF0, B78530, AD9300, 7D4940, 7D... | note: merge retained theirs comment: Evidence:** private, under `local/runtime-limits-audit/` (disassembly snippets for AD8480, AD8BA0, A74F00, A749A0, 5F5D00, B24EF0, B78530, AD9300, 7D4940, 7D...
+0x00898650	particle_insert	func	not ported	docs/TYRE_SMOKE_RESEARCH.md		[V]		puts a new particle before the head of its emitter list; no sorting by distance
 0x00898AD0		func	crates/grid-tools/src/tyre_smoke.rs:860 grid-tools::tyre_smoke (in smoke_only)	docs/TYRE_SMOKE_RESEARCH.md:214		[V]		Particle runtime (0x898DC0 system update, 0x898AD0 births, 0x89F1B0
 0x00898B7D		label	not ported	docs/TYRE_SMOKE_RESEARCH.md:228				inside 0x00898AD0; by the system orientation, 0x898B7D–0x898C9A). Emitters emit along local +Z.
 0x00898C9A		label	not ported	docs/TYRE_SMOKE_RESEARCH.md:228				inside 0x00898AD0; by the system orientation, 0x898B7D–0x898C9A). Emitters emit along local +Z.

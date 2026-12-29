@@ -891,13 +891,15 @@ fn smoke_only(system: &mut System) {
 pub struct Sprite {
     pub position: [f32; 3],
     pub size: [f32; 2],
-    /// Radians about the view axis (or world up for horizon-aligned).
+    /// Radians about the view axis, or about `plane`.
     pub rotation: f32,
     /// Colour as stored in the data (display-referred) and alpha.
     pub colour: [f32; 4],
     pub texture: usize,
     pub frame: u8,
-    pub horizon: bool,
+    /// A horizon-aligned sprite does not turn to the camera: the unit normal of
+    /// the plane it lies in.
+    pub plane: Option<[f32; 3]>,
 }
 
 /// System placement: a frame in the parent (car) space plus the parent.
@@ -962,6 +964,8 @@ struct SystemInstance {
     drive: Drive,
     /// World emitter frames of the last update, per birth.
     emitter_frames: Vec<(Rows, [f32; 3])>,
+    /// Their origins one update earlier.
+    before: Vec<[f32; 3]>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1001,6 +1005,8 @@ impl Random {
 /// System slots of the particle manager.
 pub const SYSTEM_SLOTS: usize = 80;
 const GRAVITY: f32 = -9.81;
+/// Seconds between two updates.
+const UPDATE: f32 = crate::source_vehicle::DELTA;
 
 /// Generic held-system particle runtime.
 #[derive(Clone)]
@@ -1071,6 +1077,7 @@ impl Pfx {
             frame,
             drive,
             emitter_frames: Vec::new(),
+            before: Vec::new(),
         });
         true
     }
@@ -1140,6 +1147,7 @@ impl Pfx {
                 }
             }
             let f = s.frame;
+            s.before = s.emitter_frames.iter().map(|(_, origin)| *origin).collect();
             s.emitter_frames = system
                 .births
                 .iter()
@@ -1350,11 +1358,22 @@ impl Pfx {
         }
     }
 
-    /// Drawable sprites (alpha below 0.001 dropped, as the renderer does).
-    pub fn sprites(&self, out: &mut Vec<Sprite>) {
+    /// Drawable sprites (alpha below 0.001 dropped, as the renderer does),
+    /// `back` seconds before the last update: 0, or less than one update for a
+    /// picture between two ticks.
+    pub fn sprites(&self, back: f32, out: &mut Vec<Sprite>) {
         out.clear();
         for p in &self.particles {
             let def = &self.library.systems[p.system].emitters[p.emitter];
+            // A particle of the last update has no earlier place than its birth.
+            let since = back.min(p.age);
+            let p = Particle {
+                position: std::array::from_fn(|i| p.position[i] - p.velocity[i] * since),
+                age: p.age - since,
+                angle: p.angle - p.spin * since,
+                colour: std::array::from_fn(|i| p.colour[i] - p.colour_rate[i] * since),
+                ..*p
+            };
             let f = if p.life > 0. {
                 (p.age / p.life).clamp(0., 1.)
             } else {
@@ -1394,12 +1413,19 @@ impl Pfx {
             if alpha < 0.001 {
                 continue;
             }
+            // The world's up, turned with the emitter its particles ride on
+            // (0x886E9A..0x886F5B): the ring of a spinning tyre, whose emitter is
+            // turned a quarter, stands in the plane of the wheel.
+            let mut up = [0., 1., 0.];
             let position = match p.relative {
                 Some((serial, b)) => match self.instances.iter().find(|s| s.serial == serial) {
                     Some(s) => {
                         let (rows, origin) = s.emitter_frames[b];
+                        up = rows[1];
+                        let before = s.before.get(b).copied().unwrap_or(origin);
+                        let t = back / UPDATE;
                         let w = apply(p.position, &rows);
-                        std::array::from_fn(|i| w[i] + origin[i])
+                        std::array::from_fn(|i| w[i] + origin[i] + (before[i] - origin[i]) * t)
                     }
                     None => continue,
                 },
@@ -1412,7 +1438,7 @@ impl Pfx {
                 colour: [p.colour[0], p.colour[1], p.colour[2], alpha],
                 texture: self.library.texture_index(&def.texture),
                 frame: p.frame,
-                horizon: def.horizon,
+                plane: def.horizon.then_some(up),
             });
         }
     }
@@ -1529,6 +1555,8 @@ pub struct Smoke {
     wheels: Vec<[WheelState; 4]>,
     budget: f32,
     sprites: Vec<Sprite>,
+    /// The place between the last two updates the sprites are for (1 = the last).
+    shown: f32,
 }
 
 impl Smoke {
@@ -1538,6 +1566,7 @@ impl Smoke {
             wheels: Vec::new(),
             budget: 1.,
             sprites: Vec::new(),
+            shown: 1.,
         }
     }
     pub fn library(&self) -> &std::sync::Arc<Library> {
@@ -1551,6 +1580,15 @@ impl Smoke {
     }
     pub fn sprites(&self) -> &[Sprite] {
         &self.sprites
+    }
+    /// Places the sprites between the last two updates, where the cars and the
+    /// camera are drawn (1 = the last update).
+    pub fn show(&mut self, alpha: f32) {
+        if alpha == self.shown {
+            return;
+        }
+        self.shown = alpha;
+        self.pfx.sprites((1. - alpha) * UPDATE, &mut self.sprites);
     }
     pub fn particle_count(&self) -> usize {
         self.pfx.particle_count()
@@ -1685,9 +1723,8 @@ impl Smoke {
         }
         self.wheels.truncate(cars.len());
         self.pfx.update(dt, tuning.particle_limit);
-        let mut sprites = std::mem::take(&mut self.sprites);
-        self.pfx.sprites(&mut sprites);
-        self.sprites = sprites;
+        self.shown = 1.;
+        self.pfx.sprites(0., &mut self.sprites);
     }
 }
 
@@ -1834,6 +1871,57 @@ mod tests {
         }
     }
 
+    /// The ring's emitter is turned a quarter in the data, so its sprites face
+    /// along the wheel's axis on both sides of the car.
+    #[test]
+    fn a_ring_faces_along_the_axis_of_its_wheel() {
+        let mut pfx = two_stage_pfx();
+        let library = std::sync::Arc::get_mut(&mut pfx.library).unwrap();
+        library.systems[0].births[0].orientation = [0., 0., 90.];
+        let emitter = &mut library.systems[0].emitters[0];
+        (emitter.horizon, emitter.parent_relative) = (true, true);
+        for side in [-1., 1.] {
+            let rows = [[side, 0., 0.], [0., 1., 0.], [0., 0., -1.]];
+            pfx.hold(1, 0, Frame { rows, ..Frame::WORLD }, Drive { rate: 1., fraction: 1., ..Drive::IDLE });
+            (0..3).for_each(|_| pfx.update(UPDATE, 1000));
+            let mut out = Vec::new();
+            pfx.sprites(0., &mut out);
+            assert!(!out.is_empty());
+            for plane in out.iter().map(|s| s.plane.unwrap()) {
+                assert!((plane[0].abs() - 1.).abs() < 1e-6, "{plane:?}");
+            }
+        }
+    }
+
+    /// Above 60 pictures a second the car is drawn between two ticks. The smoke
+    /// goes with it: a free particle back along its way, one that rides on the
+    /// wheel at the same place of the wheel's way.
+    #[test]
+    fn sprites_stand_between_two_updates() {
+        for rides in [false, true] {
+            let mut pfx = two_stage_pfx();
+            let library = std::sync::Arc::get_mut(&mut pfx.library).unwrap();
+            library.systems[0].emitters[0].parent_relative = rides;
+            library.systems[0].emitters[0].inherit = (!rides).then_some(1.);
+            let drive = Drive { rate: 1., speed: 1., fraction: 1., velocity: [30., 0., 0.] };
+            for tick in 0..4 {
+                let frame = Frame { parent_origin: [30. * UPDATE * tick as f32, 0., 0.], ..Frame::WORLD };
+                pfx.hold(1, 0, frame, drive);
+                pfx.update(UPDATE, 1000);
+            }
+            let at = |back: f32| {
+                let mut out = Vec::new();
+                pfx.sprites(back, &mut out);
+                out.iter().map(|s| s.position[0]).collect::<Vec<_>>()
+            };
+            let (now, half) = (at(0.), at(0.5 * UPDATE));
+            assert!(!now.is_empty() && now.len() == half.len());
+            for (now, half) in now.iter().zip(&half) {
+                assert!((now - half - 15. * UPDATE).abs() < 1e-3, "{rides} {now} {half}");
+            }
+        }
+    }
+
     #[test]
     fn the_drift_emitter_smokes_like_the_others() {
         let mut pfx = two_stage_pfx();
@@ -1968,6 +2056,7 @@ mod tests {
         assert_eq!(tarmac.births[0].start, Some(1.));
         assert_eq!(tarmac.emitters[2].atlas, Some((4, 2, 2)));
         assert!(tarmac.emitters[5].horizon && tarmac.emitters[5].parent_relative);
+        assert_eq!(tarmac.births[5].orientation, [0., 0., 90.]);
         let kickups =
             parse_kickups(&read_xml(&root.join("effects/particleMaterials.xml")).unwrap()).unwrap();
         let smooth = &kickups["SMOOTHDRYTAR"];

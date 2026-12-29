@@ -134,6 +134,11 @@ pub(crate) fn add_run_plugins(
                 Duration::from_secs_f64(1. / f64::from(fps)),
             ));
             println!("capture_render_clock virtual_fps={fps} measured_display_fps=false");
+            // A film above 60 frames a second shows the places between the ticks,
+            // as the window does.
+            if drive && dev::var_os("GRID_CAPTURE_BETWEEN").is_some_and(|v| v == "1") {
+                app.add_systems(RunFixedMainLoop, shown_alpha.in_set(RunFixedMainLoopSystems::AfterFixedMainLoop));
+            }
         }
     } else {
         // A race the front end's supervisor started opens the way the
