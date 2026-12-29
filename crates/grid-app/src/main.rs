@@ -282,6 +282,7 @@ mod sky_motion_projected;
 mod smaa_display;
 mod source_trees;
 mod tree_cards;
+mod tree_fog;
 mod speech_sound;
 mod reverb_sound;
 mod voice_choice;

@@ -18,6 +18,7 @@
     mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
     shadows::fetch_directional_shadow,
 }
+#import grid::tree_fog::faded
 #ifdef GRID_CARD_SHADOW_ONCE
 #import bevy_pbr::pbr_functions::{grid_sun_shadow_light, grid_sun_shadow}
 #endif
@@ -29,8 +30,15 @@
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var normals: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var normals_sampler: sampler;
-// LightWrap, InvFoliageDensity, card frame sign (+1 or -1), unused.
-@group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> lighting: vec4<f32>;
+struct Card {
+    // LightWrap, InvFoliageDensity, card frame sign (+1 or -1), alpha sharpening.
+    lighting: vec4<f32>,
+    // fogColour and fogParams.w, the cap; a display value.
+    fog: vec4<f32>,
+    // x: fogParams.z, one over the distance.
+    fog_range: vec4<f32>,
+}
+@group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> card: Card;
 
 // The next of the eight views: one eighth along U, wrapping as the
 // original's sampler does.
@@ -121,7 +129,7 @@ fn fragment(in: VertexOutput) {
 
 #else
 // The blended alpha is the coverage, raw as the original writes it or, with
-// lighting.w, sharpened around the depth pass's cut so an edge spans about one
+// card.lighting.w, sharpened around the depth pass's cut so an edge spans about one
 // pixel (`width` is its screen derivative); without samples, the depth pass's
 // texels are drawn solid.
 fn card_alpha(material: pbr_types::StandardMaterial, colour: vec4<f32>, width: f32) -> vec4<f32> {
@@ -134,7 +142,7 @@ fn card_alpha(material: pbr_types::StandardMaterial, colour: vec4<f32>, width: f
     }
     return vec4(colour.rgb, 1.0);
 #else
-    if lighting.w > 0.5 {
+    if card.lighting.w > 0.5 {
         return vec4(colour.rgb, saturate((colour.a - NO_SAMPLES_CUTOFF) / max(width, 1.0e-4) + 0.5));
     }
     // Zero alpha covers no sample, as the original's GREATER 0 test drops it.
@@ -150,6 +158,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var pbr = pbr_input_from_standard_material(in, is_front);
     let colour = blended_colour(in);
     pbr.material.base_color = card_alpha(pbr.material, colour, fwidth(colour.a));
+    let range = distance(pbr.world_position.xyz, view.world_position);
 
     // The sun: the brightest directional light.
     var sun = 0u;
@@ -165,7 +174,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // views' decoded normals are blended, as the original does.
     let toward = view.world_position - pbr.world_position.xyz;
     let A = normalize(vec3(toward.x, 0.0, toward.z) + vec3(0.0, 0.0, 1.0e-6));
-    let R = cross(A, vec3(0.0, 1.0, 0.0)) * lighting.z;
+    let R = cross(A, vec3(0.0, 1.0, 0.0)) * card.lighting.z;
     let ta = textureSampleBias(normals, normals_sampler, in.uv, view.mip_bias + ATLAS_BIAS).xyz * 2.0 - 1.0;
     let tb = textureSampleBias(normals, normals_sampler, next_view(in.uv), view.mip_bias + ATLAS_BIAS).xyz * 2.0 - 1.0;
     let t = mix(ta, tb, view_weight(in));
@@ -174,7 +183,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // One call of Bevy's lighting, and nothing around it depends on a branch.
     let lit = brightest > 0.0;
     let L = lights.directional_lights[sun].direction_to_light;
-    let N = normalize(n + L * lighting.x);
+    let N = normalize(n + L * card.lighting.x);
     pbr.N = select(pbr.N, N, lit);
     pbr.world_normal = select(pbr.world_normal, N, lit);
     pbr.material.reflectance = select(pbr.material.reflectance, vec3(0.0), lit);
@@ -197,18 +206,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr);
     let ndotl = dot(N, L);
-    let lift = saturate(ndotl + lighting.y) - saturate(ndotl);
+    let lift = saturate(ndotl + card.lighting.y) - saturate(ndotl);
     let added = pbr.material.base_color.rgb / 3.14159265 * lights.directional_lights[sun].color.rgb
         * lift * sun_shadow * view.exposure;
     out.color = vec4(out.color.rgb + select(vec3(0.0), added, lit), out.color.a);
-    out.color = main_pass_post_lighting_processing(pbr, out.color);
+    out.color = main_pass_post_lighting_processing(pbr, faded(out.color, range, card.fog, card.fog_range.x));
     return out;
 #else
 #ifdef GRID_CARD_ONE_LIGHTING
     // One call of Bevy's lighting for both cases (issue 102): the code, and so
     // the registers, of the whole lighting function exist once in the shader.
     let L = lights.directional_lights[sun].direction_to_light;
-    let N = normalize(n + L * lighting.x);
+    let N = normalize(n + L * card.lighting.x);
     if brightest > 0.0 {
         pbr.N = N;
         pbr.world_normal = N;
@@ -220,7 +229,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 #else
     if brightest > 0.0 {
         let L = lights.directional_lights[sun].direction_to_light;
-        let N = normalize(n + L * lighting.x);
+        let N = normalize(n + L * card.lighting.x);
         pbr.N = N;
         pbr.world_normal = N;
         pbr.material.reflectance = vec3(0.0);
@@ -229,7 +238,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 #endif
         // sat(N.L + density) in place of Bevy's sat(N.L), for the sun.
         let ndotl = dot(N, L);
-        let lift = saturate(ndotl + lighting.y) - saturate(ndotl);
+        let lift = saturate(ndotl + card.lighting.y) - saturate(ndotl);
         var shadow = 1.0;
         if (pbr.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u
                 && (lights.directional_lights[sun].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
@@ -245,7 +254,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             * lift * shadow * view.exposure;
         out.color = vec4(out.color.rgb + added, out.color.a);
 #ifndef GRID_CARD_ONE_LIGHTING
-        out.color = main_pass_post_lighting_processing(pbr, out.color);
+        out.color = main_pass_post_lighting_processing(pbr, faded(out.color, range, card.fog, card.fog_range.x));
         return out;
 #endif
     }
@@ -253,7 +262,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr);
 #endif
-    out.color = main_pass_post_lighting_processing(pbr, out.color);
+    out.color = main_pass_post_lighting_processing(pbr, faded(out.color, range, card.fog, card.fog_range.x));
     return out;
 #endif  // GRID_CARD_FLAT
 }

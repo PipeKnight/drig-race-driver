@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2039](F2039.md) | 2026-12-29 | Garages of the menus: warm sky, coloured light shafts, dark chrome |
+| [F2038](F2038.md) | 2026-12-29 | Trees fade into the route's haze |
 | [F2037](F2037.md) | 2026-12-29 | Camera and sun lists settle most objects from kept bounds, eight at a time |
 | [F2036](F2036.md) | 2026-12-29 | Race Licence follows the reputation count after every event |
 | [F2035](F2035.md) | 2026-12-29 | The lights of the screens after a race need no change; the loading world casts shadows in the original |

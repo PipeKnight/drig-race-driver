@@ -63,6 +63,7 @@ fn kind(app: &mut App, name: &str) -> bool {
         "track" => add::<Of<track_surface::SurfaceMaterial>>(app, "track"),
         "decal" => add::<Of<track_decals::source_light::DecalMaterial>>(app, "decal"),
         "cards" => add::<Of<tree_cards::CardMaterial>>(app, "cards"),
+        "trees" => add::<Of<tree_fog::TreeMaterial>>(app, "trees"),
         "smoke" => add::<Of<tyre_smoke::SmokeMaterial>>(app, "smoke"),
         "skids" => add::<Of<skid_marks::SkidMaterial>>(app, "skids"),
         "cloth" => add::<Of<route_cloth_cache::colour::Material>>(app, "cloth"),

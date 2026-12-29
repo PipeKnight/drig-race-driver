@@ -234,6 +234,9 @@ pub fn append(
     // Level types and instances, appended after the ornaments' (one type per
     // placed species; an instance's box is the species bounds placed).
     let attributes = tree_attributes(root, route)?;
+    tree_cards.fog = grid_tools::environment::Environment::for_route(root, route)
+        .ok()
+        .and_then(|environment| grid_formats::track_lighting::Fog::from_lighting(&environment.lighting).ok());
     tree_cards.wind = wind::Forest::prepare(root, &placements, &attributes, lod_quality);
     let (kind_base, instance_base) = (car.ornament_lods.types.len() as u32, car.ornament_lods.instances.len() as u32);
     let mut levels = super::ornament_lod::Levels::default();
@@ -1168,6 +1171,7 @@ fn shadow_twins(
         Option<&bevy::camera::primitives::Aabb>,
         Option<&MeshMaterial3d<StandardMaterial>>,
         Option<&MeshMaterial3d<super::tree_cards::CardMaterial>>,
+        Option<&crate::mapped_ornament::ShadowBase>,
         Option<&ShadowTwin>,
     )>,
     suns: Query<(&DirectionalLight, &GlobalTransform)>,
@@ -1177,7 +1181,11 @@ fn shadow_twins(
     unpaired: Query<&Facing, (
         Without<ShadowTwin>,
         With<Mesh3d>,
-        Or<(With<MeshMaterial3d<StandardMaterial>>, With<MeshMaterial3d<super::tree_cards::CardMaterial>>)>,
+        Or<(
+            With<MeshMaterial3d<StandardMaterial>>,
+            With<MeshMaterial3d<super::tree_cards::CardMaterial>>,
+            With<crate::mapped_ornament::ShadowBase>,
+        )>,
     )>,
 ) {
     let Some((_, sun)) = suns.iter().find(|(l, _)| l.shadow_maps_enabled) else {
@@ -1195,7 +1203,7 @@ fn shadow_twins(
         pending.parts.clear();
         pending.basis = (right, up, forward);
     }
-    for (part, facing, mesh, transform, aabb, standard, card, twin) in &parts {
+    for (part, facing, mesh, transform, aabb, standard, card, plain, twin) in &parts {
         if !facing.source.casts {
             continue;
         }
@@ -1212,6 +1220,8 @@ fn shadow_twins(
             }
             Some(_) => {}
             None => {
+                let plain = plain.map(|base| MeshMaterial3d(base.0.clone()));
+                let standard = standard.or(plain.as_ref());
                 if standard.is_none() && card.is_none() {
                     continue;
                 }

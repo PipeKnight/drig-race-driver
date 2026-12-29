@@ -245,6 +245,14 @@ All routes' distances: `local/r52/tree_attributes.tsv` (d0 10-30 m, d1 90-200 m 
   under 4x MSAA (L40, row 282). `GRID_CARD_ALPHA=mask50` or `mask35` draws a plain mask for review.
   Cards cast no shadow (the full tree casts), so the 0.1 shadow threshold has no user here.
   The full trees' leaves are still a 0.5 mask in the port [difference] (backlog row 310).
+- **Fog on trees** (rows 813, 693). [O] Every colour program of a tree ends in the fog of the other
+  surfaces, on display values: `mix(lit, fogColour * brightness, saturate((distance - 30) /
+  fogDistance) * fogDensityCap)`. `tree_foliage`, `tree_facing` and `tree_trunk` also exist without
+  it, but `tree_shader_select` (0x970C40) never binds those: it tests the address `this + 0x3b0`,
+  which is never null, and so always takes the `_x1` forms. `tree_sheet` and `tree_lowlod` have the
+  fog too. The port has it on the cards (`tree_cards.wgsl`), the full trees and the sheets
+  (`tree_fog.rs`, `tree_fogged.wgsl`); Le Mans changes it with the time of day. `GRID_TREE_FOG=0`
+  draws trees without it, for review.
 - Hidden facing entities are no longer rewritten each frame.
 - Since F838 the facing (sphere quads, sheets and cards: POSITION, NORMAL, and for cards UV0
   and UV1.x) runs in a compute pass at the start of the render graph

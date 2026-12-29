@@ -205,6 +205,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2039](log/F2039.md) | 2026-12-29 | Garages of the menus: warm sky, coloured light shafts, dark chrome |
+| [F2038](log/F2038.md) | 2026-12-29 | Trees fade into the route's haze |
 | [F2037](log/F2037.md) | 2026-12-29 | Camera and sun lists settle most objects from kept bounds, eight at a time |
 | [F2036](log/F2036.md) | 2026-12-29 | Race Licence follows the reputation count after every event |
 | [F2035](log/F2035.md) | 2026-12-29 | The lights of the screens after a race need no change; the loading world casts shadows in the original |
@@ -263,8 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1982](log/F1982.md) | 2026-12-28 | Every car wears its race number |
 | [F1981](log/F1981.md) | 2026-12-28 | Bathurst has its map in the menu, and the original also falls back to default AI data |
 | [F1980](log/F1980.md) | 2026-12-28 | Garages are drawn at twice the size up to 1080 rows |
-| [F1979](log/F1979.md) | 2026-12-27 | A loose boot lid balances at its hinge and no longer trembles |
-| [F1978](log/F1978.md) | 2026-12-27 | The 911's rear wheel stands where the original's does; the test camera was too high |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

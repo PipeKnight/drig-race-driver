@@ -207,6 +207,7 @@ fn follow(
     mut meshes: Option<ResMut<Assets<crate::foundation_backing::RawMaterial>>>,
     ambient_objects: Option<Res<Assets<crate::mapped_ornament::ambient_main::AmbientMaterial>>>,
     cloth: Option<Res<Assets<crate::route_cloth_cache::colour::Material>>>,
+    mut trees: crate::tree_fog::Foggy,
     mut buffers: ResMut<Assets<bevy::render::storage::ShaderBuffer>>,
     mut shared: Option<ResMut<crate::mapped_ornament::SharedTimeline>>,
     mut shared_infield: Option<ResMut<track_surface::SharedInfield>>,
@@ -243,6 +244,9 @@ fn follow(
             }
             if let (Some(_), Some(fog)) = (ambient_objects.as_deref(), light.fog) {
                 crate::mapped_ornament::ambient_main::apply_fog(&mut buffers, fog);
+            }
+            if let Some(fog) = light.fog {
+                trees.follow(fog);
             }
             track_surface::set_infield_light(&mut materials, &mut buffers, shared_infield.as_deref_mut(), light);
             if light.weight > 0. || previous_infield.is_some_and(|old| old.weight > 0.) {

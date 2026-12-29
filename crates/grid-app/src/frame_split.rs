@@ -545,7 +545,7 @@ fn count_transparent(
 /// Short name of a material type for [`dump_transparent`].
 fn material_name(t: TypeId) -> &'static str {
     use crate::*;
-    let names: [(TypeId, &str); 16] = [
+    let names: [(TypeId, &str); 17] = [
         (TypeId::of::<StandardMaterial>(), "std"),
         (TypeId::of::<car_reflection_overlay::Overlay>(), "overlay"),
         (TypeId::of::<pane_slab::Pane>(), "pane"),
@@ -553,6 +553,7 @@ fn material_name(t: TypeId) -> &'static str {
         (TypeId::of::<tyre_smoke::SmokeMaterial>(), "smoke"),
         (TypeId::of::<skid_marks::SkidMaterial>(), "skid"),
         (TypeId::of::<tree_cards::CardMaterial>(), "card"),
+        (TypeId::of::<tree_fog::TreeMaterial>(), "tree"),
         (TypeId::of::<crowd_preview::CrowdMaterial>(), "crowd"),
         (TypeId::of::<track_surface::SurfaceMaterial>(), "surface"),
         (TypeId::of::<light_shafts::ShaftMaterial>(), "shaft"),
