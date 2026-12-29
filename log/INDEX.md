@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2044](F2044.md) | 2026-12-29 | Replay cameras by the track stay on the car between recorded frames |
 | [F2043](F2043.md) | 2026-12-29 | Opaque draws are finished while the transparent ones are recorded, on Windows and Linux too |
 | [F2042](F2042.md) | 2026-12-29 | The start camera flies over the car from ahead |
 | [F2041](F2041.md) | 2026-12-29 | Self reflections of the car without ray tracing: a trial, not taken |

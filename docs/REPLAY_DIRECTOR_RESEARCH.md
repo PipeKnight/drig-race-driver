@@ -138,6 +138,11 @@ The zoom camera is a replay `Recordable`. 0x7F7810 serialises its record:
 0x81BCA0 and 0x81A110 interpolate the record between frames. So the original does not re-run the
 camera on playback: it replays the recorded 30 Hz state.
 
+The record holds no direction, so between two frames the direction comes from the interpolated
+points [I]. The port does the same (`director::Shot::aim`,
+[F2044](../log/F2044.md)).
+An even turn between the two directions makes a car that passes close by tremble in the picture.
+
 ### 2.6 Zones and cuts
 
 The zone and activation flow is as F360 found it [D]: `ActivationZone` → `EventHandler entry` →
@@ -188,7 +193,7 @@ no cut-timing rule was found in the camera code. A cut happens at the zone cross
 | Percentage curves | ignored | linear / Bézier [D, Bézier timing I] | ported |
 | Zoom turn | always snaps | `turnEnabled` → angular dynamics [D] | ported |
 | Static turn | turns when `turnEnabled` | never turns [D] | ported |
-| Camera state over seeks | per-frame state | recorded 30 Hz state, interpolated [D] | stepped at each replay sample from the activation and interpolated; deterministic on seek |
+| Camera state over seeks | per-frame state | recorded 30 Hz state, interpolated [D] | stepped at each replay sample from the activation and interpolated, with the view on the interpolated target; deterministic on seek |
 | Shake | none | only with the context flag [D] | not ported (when the flag is set was not found) |
 | Lookahead | target + lookahead × velocity (AUTHORED) | smoothed vector record [D, use not decoded] | AUTHORED kept |
 | Near plane | default | +0.8 × clamp((15° − fov)/13°) [D] | not ported (base near plane unknown) |

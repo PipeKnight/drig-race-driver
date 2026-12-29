@@ -235,16 +235,26 @@ pub struct Shot {
     pub rotation: Quat,
     /// Vertical field of view, radians [I].
     pub fov: f32,
+    /// The point the camera follows, which moves with the car, and the roll.
+    pub aim: Option<(Vec3, f32)>,
 }
 
 impl Shot {
-    /// The original interpolates the recorded camera state (0x81A110).
+    /// The original interpolates the recorded camera state (0x81A110), which
+    /// holds points and the lens but no direction (0x7F7810). So the view turns
+    /// with the interpolated target. An even turn between two samples leaves a
+    /// car that passes close by and catches up with it, once per sample.
     pub fn lerp(self, other: Self, t: f32) -> Self {
-        Self {
-            eye: self.eye.lerp(other.eye, t),
-            rotation: self.rotation.slerp(other.rotation, t),
-            fov: self.fov + (other.fov - self.fov) * t,
-        }
+        let eye = self.eye.lerp(other.eye, t);
+        let rotation = match (self.aim, other.aim) {
+            (Some((from, roll)), Some((to, _))) => {
+                // How far a turning camera lags behind its target.
+                let lag = |s: Self, target| look(s.eye, target, roll).inverse() * s.rotation;
+                look(eye, from.lerp(to, t), roll) * lag(self, from).slerp(lag(other, to), t)
+            }
+            _ => self.rotation.slerp(other.rotation, t),
+        };
+        Self { eye, rotation, fov: self.fov + (other.fov - self.fov) * t, aim: other.aim }
     }
 }
 
@@ -520,6 +530,7 @@ impl TrackCamera {
                 eye,
                 rotation: state.rotation,
                 fov: state.fov,
+                aim: Some((target, self.roll)),
             },
         )
     }
@@ -531,6 +542,7 @@ impl TrackCamera {
             // camera's local up, keeping its pitch and bank.
             rotation: self.orientation * Quat::from_rotation_y(std::f32::consts::PI),
             fov: self.default_fov * DEG,
+            aim: None,
         }
     }
 
@@ -552,6 +564,7 @@ impl TrackCamera {
             eye,
             rotation: state.rotation,
             fov: state.fov,
+            aim: Some((target, self.roll)),
         }
     }
 
@@ -707,6 +720,41 @@ mod tests {
         odd.zoom_per_second = -6.;
         let (mut state, _) = odd.start(&car, Vec3::ZERO);
         assert!(odd.step(&mut state, &car, Vec3::ZERO, 0.1).fov < 10. * DEG);
+    }
+
+    /// A car at 60 m/s passes 4 m from the camera, seen ten times between two samples.
+    #[test]
+    fn between_samples_the_camera_stays_on_the_car() {
+        let mut d = Director::from_config(&config());
+        for turn in [false, true] {
+            let camera = &mut d.cameras[0];
+            camera.turn = turn;
+            (camera.turn_acceleration, camera.turn_damping, camera.max_turn_speed) = (20., 1., 100.);
+            let velocity = Vec3::X * 60.;
+            let (dt, car) = (0.032, |k: f32| at(-20. + 60. * 0.032 * k, -4.));
+            let (mut state, mut before) = camera.start(&car(0.), velocity);
+            let mut places = Vec::new();
+            let same = |a: Quat, b: Quat| [Vec3::NEG_Z, Vec3::Y].iter().all(|v| (a * *v).distance(b * *v) < 1e-4);
+            for k in 0..20 {
+                let after = camera.step(&mut state, &car(k as f32 + 1.), velocity, dt);
+                assert!(same(before.lerp(after, 0.).rotation, before.rotation));
+                assert!(same(before.lerp(after, 1.).rotation, after.rotation));
+                for i in 0..10 {
+                    let t = i as f32 / 10.;
+                    let shot = before.lerp(after, t);
+                    let local = shot.rotation.inverse() * (car(k as f32).translation().lerp(car(k as f32 + 1.).translation(), t) - shot.eye);
+                    places.push(local.x / -local.z);
+                }
+                before = after;
+            }
+            // How much its speed on the screen changes from picture to picture.
+            let jerk = places.windows(3).map(|w| (w[2] - 2. * w[1] + w[0]).abs()).fold(0., f32::max);
+            if turn {
+                assert!(jerk < 0.01, "{jerk}");
+            } else {
+                assert!(places.iter().all(|x| x.abs() < 1e-3), "{places:?}");
+            }
+        }
     }
 
     #[test]
