@@ -991,8 +991,8 @@ mod tests {
         slice.map_async(wgpu::MapMode::Read, |status| status.unwrap());
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let read = slice.get_mapped_range();
-        let read: Vec<f32> = read.chunks_exact(4).map(|b| f32::from_ne_bytes(b.try_into().unwrap())).collect();
-        for ((name, _, expected), got) in cases.iter().zip(read.chunks_exact(4)) {
+        let read: Vec<f32> = read.as_chunks::<4>().0.iter().map(|&b| f32::from_ne_bytes(b)).collect();
+        for ((name, _, expected), got) in cases.iter().zip(read.as_chunks::<4>().0) {
             assert_eq!(&got[..3], expected, "{name}");
         }
     }
