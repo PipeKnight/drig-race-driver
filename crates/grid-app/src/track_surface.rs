@@ -450,8 +450,9 @@ impl InfieldLight {
 
 /// The infield terms of one lighting sample; WGSL `SharedInfield`. Every
 /// material writes the same values except its own specular scale
-/// (`specular.w`, left 0 here). `flags.x` marks an applied sample. The
-/// source lobe colour and direction (`phong_*`, w = 1 once set) serve every
+/// (`specular.w`, left 0 here). `flags.x` marks an applied sample.
+/// `flags.y` blends the residual ordinary shadow towards Day visibility.
+/// The source lobe colour and direction (`phong_*`, w = 1 once set) serve every
 /// sourcePhong material, so a moving sun writes no material.
 #[derive(Clone, Copy, Debug, Default, PartialEq, bevy::render::render_resource::ShaderType)]
 pub(crate) struct SharedInfieldLight {
@@ -468,6 +469,13 @@ pub(crate) struct SharedInfieldLight {
 }
 
 impl SharedInfieldLight {
+    // Smoothly hand off to the existing Day mask before the ordinary lobe
+    // disappears. Only skip the second shadow lookup in the last eighth.
+    fn day_shadow_share(weight: f32) -> f32 {
+        let t = ((weight - 0.75) * 8.).clamp(0., 1.);
+        t * t * (3. - 2. * t)
+    }
+
     fn new(light: InfieldLight) -> Self {
         let density = light.fog.map_or(0., |fog| fog.density_cap);
         Self {
@@ -480,7 +488,7 @@ impl SharedInfieldLight {
                 light.phong.map_or(Vec4::ZERO, |p| Vec3::from_array(p.direction_to_light).extend(0.)),
             fog: light.fog.map_or(Vec4::ZERO, |fog|
                 (Vec3::from_array(fog.colour) * fog.brightness).extend(fog.distance.recip())),
-            flags: Vec4::X,
+            flags: Vec4::new(1., Self::day_shadow_share(light.weight), 0., 0.),
             phong_light: Vec4::ZERO,
             phong_direction: Vec4::ZERO,
         }
@@ -835,6 +843,8 @@ impl MaterialExtension for Surface {
         }
         if fragment.shader == SHADER && key.bind_group_data.2 {
             fragment.shader_defs.push(INFIELD_DEF.into());
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            fragment.shader_defs.push("GRID_SHARE_DAY_SHADOW".into());
         }
         if fragment.shader == SHADER && key.bind_group_data.3 && !def("PREPASS_PIPELINE") {
             fragment.shader_defs.push(SAVED_REFLECTION_DEF.into());
@@ -2232,6 +2242,21 @@ mod shared_infield_tests {
                 colour: [0.5, 0.6, 0.7], brightness: scale }),
             emissive_time: 0.,
             weight,
+        }
+    }
+
+    #[test]
+    fn day_shadow_share_only_changes_the_tail_of_the_ordinary_lobe() {
+        assert_eq!(SharedInfieldLight::default().flags.y, 0.);
+        for (weight, share) in [(0., 0.), (0.75, 0.), (0.8125, 0.5), (0.875, 1.), (1., 1.)] {
+            let light = SharedInfieldLight::new(sample(1., weight));
+            assert_eq!(light.flags.y, share);
+        }
+        for step in 0..=1024 {
+            let weight = step as f32 / 1024.;
+            let share = SharedInfieldLight::day_shadow_share(weight);
+            assert!((0.0..=1.0).contains(&share));
+            assert!((1. - weight) * share < 0.14);
         }
     }
 
