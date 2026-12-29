@@ -2469,6 +2469,20 @@ keeps Bevy's `check_visibility_cpu_culling` and `check_visibility_ranges`.
   object costs a look at its flag. 23-35 % fewer main-thread instructions for the cameras, about 30 % for the sun.
 - With the phone preset at Donington: 6.5-6.7 % of the main thread's instructions instead of 9.7-9.8 %.
 
+#### Bounds kept from frame to frame (F2037)
+
+`crates/grid-app/src/kept_bounds.rs` serves both passes. For each visible object it keeps the world-space centre and radius of its
+box, its drawing range and its layers, beside the entity and the change ticks of the components they came from. Eight rows of a
+table are compared at once; a row is worked out again only when its entity or a tick differs.
+
+- A code path that changes `GlobalTransform`, `Aabb`, `RenderLayers`, `VisibilityRange` or `VisibilityClass` must leave its change
+  tick (no `bypass_change_detection`), or the object is culled at its old place.
+- The kept values decide only what is clear by 5 cm. Objects nearer to a limit, sheared ones, those beyond 10 km or with a radius
+  above 1 km, and those with more than 64 layers take the exact test, so the lists stay Bevy's.
+- For the sun, a right-angled object's radius bounds its box in every direction; Bevy's test there has no sphere part.
+- Tests: `kept_bounds_follow_every_change` (cameras), `one_pass_equals_the_four_systems` (sun), both with moves, new boxes, ranges,
+  layers, hidden and removed objects between the frames.
+
 ### Moved objects by whole columns (F1918)
 
 `crates/grid-app/src/moved_things.rs` replaces Bevy's `mark_dirty_trees` and `sync_simple_transforms` in `PostUpdate`.

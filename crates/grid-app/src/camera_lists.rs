@@ -8,6 +8,9 @@
 //! tested where its components are at hand, and its centre is worked out once
 //! for all cameras. The lists and the visibility marks are Bevy's.
 //!
+//! Most objects are decided by values kept from the frame before, eight at a
+//! time (`kept_bounds`); only those near a limit take the exact test here.
+//!
 //! The map stays for point and spot lights with shadow maps, which read it.
 //! `GRID_CAMERA_LISTS=0` keeps Bevy's systems (comparisons).
 //!
@@ -16,11 +19,10 @@
 //! plain 3D meshes in its list and no sun cascades; otherwise its box of the
 //! world kept thousands of meshes marked visible that no view draws.
 //! `GRID_FLAT_VIEWS=1` fills both as Bevy does.
-use bevy::camera::primitives::{Aabb, Frustum, Sphere};
+use bevy::camera::primitives::{Aabb, Frustum};
 use bevy::camera::visibility::{
-    check_visibility_cpu_culling, check_visibility_ranges, NoCpuCulling, NoFrustumCulling,
-    RenderLayers, SetViewVisibility, VisibilityClass, VisibilityRange, VisibilitySystems,
-    VisibleEntities,
+    check_visibility_cpu_culling, check_visibility_ranges, NoCpuCulling, RenderLayers,
+    SetViewVisibility, VisibilityRange, VisibilitySystems, VisibleEntities,
 };
 use bevy::ecs::schedule::ScheduleCleanupPolicy;
 use bevy::light::{Cascades, SimulationLightSystems};
@@ -29,6 +31,8 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::utils::Parallel;
 use std::any::TypeId;
+
+use crate::kept_bounds::{self, Columns, Kept, Lens, Parts};
 
 fn enabled() -> bool {
     crate::dev::var("GRID_CAMERA_LISTS").map_or(true, |v| v != "0")
@@ -65,7 +69,8 @@ pub(crate) fn install(app: &mut App) {
     if !enabled() {
         return;
     }
-    app.add_systems(PostUpdate, collect.in_set(VisibilitySystems::CheckVisibility));
+    app.init_resource::<Kept>()
+        .add_systems(PostUpdate, collect.in_set(VisibilitySystems::CheckVisibility));
     crate::main_systems::remove_systems(app, |app| {
         let removed = [
             app.remove_systems_in_set(PostUpdate, check_visibility_cpu_culling, ScheduleCleanupPolicy::RemoveSystemsOnly),
@@ -98,6 +103,7 @@ pub(crate) fn in_range(range: &VisibilityRange, place: &GlobalTransform, aabb: O
 
 struct View {
     entity: Entity,
+    lens: Lens,
     layers: RenderLayers,
     /// Whether it draws entities without `RenderLayers`.
     default_layer: bool,
@@ -106,8 +112,6 @@ struct View {
     planes: [Vec4; 5],
     frustum: Frustum,
     culls: bool,
-    /// Draws no 3D mesh.
-    flat: bool,
 }
 
 impl View {
@@ -127,10 +131,37 @@ impl View {
     }
 }
 
+impl View {
+    /// Whether it sees the object in `row`, by Bevy's own tests.
+    fn sees(&self, table: &Columns, row: usize) -> bool {
+        let (_, _, _, layers, (aabb, sphere, place), unculled, range) = table;
+        let (place, aabb) = (&place[row], aabb.as_ref().map(|a| &a[row]));
+        if !layers.as_ref().map_or(self.default_layer, |l| self.layers.intersects(&l[row])) {
+            return false;
+        }
+        if range.as_ref().is_some_and(|range| !in_range(&range[row], place, aabb, self.position)) {
+            return false;
+        }
+        if *unculled || !self.culls {
+            return true;
+        }
+        match (aabb, sphere) {
+            (Some(aabb), _) => {
+                let affine = place.affine();
+                self.meets(aabb, &affine, affine.transform_point3a(aabb.center).extend(1.))
+            }
+            (None, Some(sphere)) => self.frustum.intersects_sphere(&sphere[row], false),
+            (None, None) => true,
+        }
+    }
+}
+
 /// What one thread found.
 #[derive(Default)]
 struct Found {
-    /// Per camera, by visibility class.
+    /// Per camera, what is a plain 3D mesh and nothing else.
+    solid: Vec<Vec<Entity>>,
+    /// Per camera, the others by visibility class.
     lists: Vec<HashMap<TypeId, Vec<Entity>>>,
     /// Entities some camera sees.
     seen: Vec<Entity>,
@@ -150,87 +181,66 @@ fn collect(
         Has<NoCpuCulling>,
         Has<Camera3d>,
     )>,
-    scene: Query<
-        (
-            Entity,
-            &InheritedVisibility,
-            Option<&VisibilityClass>,
-            Option<&RenderLayers>,
-            (Option<&Aabb>, Option<&Sphere>, &GlobalTransform),
-            Has<NoFrustumCulling>,
-            Option<&VisibilityRange>,
-        ),
-        (With<ViewVisibility>, Without<NoCpuCulling>),
-    >,
+    scene: Query<kept_bounds::Components, (With<ViewVisibility>, Without<NoCpuCulling>)>,
     mut marks: Query<&mut ViewVisibility, Without<NoCpuCulling>>,
     mut queues: Local<Parallel<Found>>,
+    mut kept: ResMut<Kept>,
 ) {
     let views: Vec<_> = cameras
         .iter()
         .filter(|(.., camera, _, _)| camera.is_active)
-        .map(|(entity, _, frustum, place, layers, _, unculled, solid)| View {
-            entity,
-            layers: layers.cloned().unwrap_or_default(),
-            default_layer: layers.is_none_or(|l| l.intersects(&RenderLayers::default())),
-            position: place.translation_vec3a(),
-            planes: std::array::from_fn(|i| frustum.half_spaces[i].normal_d()),
-            frustum: *frustum,
-            culls: !unculled,
-            flat: !solid && !flat_filled(),
+        .map(|(entity, _, frustum, place, layers, _, unculled, solid)| {
+            let layers = layers.cloned().unwrap_or_default();
+            let position = place.translation_vec3a();
+            let planes = std::array::from_fn(|i| frustum.half_spaces[i].normal_d());
+            View {
+                entity,
+                lens: Lens::new(&planes, position, &layers, !unculled, !solid && !flat_filled()),
+                default_layer: layers.intersects(&RenderLayers::default()),
+                layers,
+                position,
+                planes,
+                frustum: *frustum,
+                culls: !unculled,
+            }
         })
         .collect();
     if views.is_empty() {
         return;
     }
-    let tables: Vec<_> = scene.contiguous_iter().expect("components in columns").collect();
+    let tables: Vec<Columns> = scene.contiguous_iter().expect("components in columns").collect();
+    kept.retain(&tables);
+    let mut held = kept.take(&tables);
+    let parts = Parts::new(&mut held);
     crate::columns::each_block(
         &crate::columns::blocks(tables.iter().map(|table| table.0.len())),
         &queues,
         |queue| {
             let len = views.len().max(queue.lists.len());
             queue.lists.resize_with(len, default);
+            queue.solid.resize_with(len, default);
         },
-        |queue, table, rows| for row in rows {
-            let (entities, shown, classes, layers, (aabb, sphere, place), unculled, range) = tables[table];
-            if !shown[row].get() {
-                continue;
-            }
-            let (entity, place, layers) = (entities[row], &place[row], layers.map(|l| &l[row]));
-            let (classes, aabb, sphere) = (classes.map(|c| &c[row]), aabb.map(|a| &a[row]), sphere.map(|s| &s[row]));
-            let range = range.map(|r| &r[row]);
-            let solid = classes.is_some_and(|c| c.as_slice() == [TypeId::of::<Mesh3d>()]);
-            let mut moved = None;
-            let mut visible = false;
-            for (view, queue) in views.iter().zip(queue.lists.iter_mut()) {
-                if view.flat && solid || !layers.map_or(view.default_layer, |l| view.layers.intersects(l)) {
-                    continue;
-                }
-                if range.is_some_and(|range| !in_range(range, place, aabb, view.position)) {
-                    continue;
-                }
-                if !unculled && view.culls {
-                    if let Some(aabb) = aabb {
-                        let (affine, centre) = moved.get_or_insert_with(|| {
-                            let affine = place.affine();
-                            (affine, affine.transform_point3a(aabb.center).extend(1.))
-                        });
-                        if !view.meets(aabb, affine, *centre) {
-                            continue;
+        |queue, number, block| {
+            let table = &tables[number];
+            let Found { solid, lists, seen } = queue;
+            parts.each(number, block, |eight, first| {
+                let mut any = 0;
+                kept_bounds::test(eight, table, first, views.iter().map(|v| &v.lens), |view, verdict, plain| {
+                    let asked = kept_bounds::rows(verdict.ask).filter(|row| views[view].sees(table, first + row));
+                    let mask = verdict.sure | asked.fold(0, |all, row| all | 1 << row);
+                    any |= mask;
+                    solid[view].extend(kept_bounds::rows(mask & plain).map(|row| table.0[first + row]));
+                    for row in kept_bounds::rows(mask & !plain) {
+                        for class in table.2.iter().flat_map(|c| c[first + row].iter()) {
+                            lists[view].entry(*class).or_default().push(table.0[first + row]);
                         }
-                    } else if sphere.is_some_and(|s| !view.frustum.intersects_sphere(s, false)) {
-                        continue;
                     }
-                }
-                visible = true;
-                for class in classes.iter().flat_map(|c| c.iter()) {
-                    queue.entry(*class).or_default().push(entity);
-                }
-            }
-            if visible {
-                queue.seen.push(entity);
-            }
+                });
+                seen.extend(kept_bounds::rows(any).map(|row| table.0[first + row]));
+            });
         },
     );
+    kept.put(&tables, held);
     for entity in queues.iter_mut().flat_map(|queue| queue.seen.drain(..)) {
         if let Ok(mut seen) = marks.get_mut(entity) {
             seen.set_visible();
@@ -240,6 +250,9 @@ fn collect(
         let Ok((_, mut lists, ..)) = cameras.get_mut(view.entity) else { continue };
         lists.clear_all();
         for queue in queues.iter_mut() {
+            if let Some(found) = queue.solid.get_mut(i).filter(|found| !found.is_empty()) {
+                lists.get_mut(TypeId::of::<Mesh3d>()).append(found);
+            }
             for (class, found) in queue.lists.get_mut(i).into_iter().flatten() {
                 lists.get_mut(*class).append(found);
             }
@@ -254,7 +267,8 @@ fn collect(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::camera::visibility::VisibleEntityRanges;
+    use bevy::camera::primitives::Sphere;
+    use bevy::camera::visibility::{NoFrustumCulling, VisibilityClass, VisibleEntityRanges};
 
     /// What every second camera of a scene is.
     #[derive(Clone, Copy, PartialEq)]
@@ -274,7 +288,7 @@ mod tests {
         };
         bevy::tasks::ComputeTaskPool::get_or_init(Default::default);
         let mut app = App::new();
-        app.init_resource::<VisibleEntityRanges>();
+        app.init_resource::<VisibleEntityRanges>().init_resource::<Kept>();
         if one_pass {
             app.add_systems(Update, collect);
         } else {
@@ -382,6 +396,81 @@ mod tests {
             }
         }
         assert!(listed > 10_000, "{listed}");
+    }
+
+    /// The same change to both worlds of a scene: moves, new boxes, ranges,
+    /// layers and classes, hidden, new and removed objects, moved cameras.
+    fn change(app: &mut App, seed: u32) {
+        let mut state = seed.wrapping_mul(2654435761).wrapping_add(99);
+        let mut random = move |n: u32| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 8) % n
+        };
+        let world = app.world_mut();
+        let mut all: Vec<Entity> = world.query_filtered::<Entity, With<InheritedVisibility>>().iter(world).collect();
+        let mut cameras: Vec<Entity> = world.query_filtered::<Entity, With<Camera>>().iter(world).collect();
+        all.sort();
+        cameras.sort();
+        for camera in cameras {
+            if random(2) == 0 {
+                let place = Transform::from_xyz(random(100) as f32 - 50., 2., random(100) as f32 - 50.).looking_to(Vec3::X, Vec3::Y);
+                let projection = Mat4::perspective_infinite_reverse_rh(1.1, 1.6, 0.1);
+                let frustum = Frustum(bevy::math::primitives::ViewFrustum::from_clip_from_world(&(projection * place.to_matrix().inverse())));
+                world.entity_mut(camera).insert((frustum, GlobalTransform::from(place)));
+            }
+        }
+        for _ in 0..60 {
+            let id = all[random(all.len() as u32) as usize];
+            let Ok(mut entity) = world.get_entity_mut(id) else { continue };
+            let at = Vec3::new(random(90) as f32 - 45., random(9) as f32, random(90) as f32 - 45.);
+            match random(11) {
+                0..=2 => *entity.get_mut::<GlobalTransform>().unwrap() = Transform::from_translation(at).into(),
+                3 => _ = entity.insert(Aabb { center: Vec3A::ZERO, half_extents: Vec3A::splat(random(90) as f32 / 10.) }),
+                4 => _ = entity.remove::<Aabb>(),
+                5 => _ = entity.insert(RenderLayers::from_layers(&[random(4) as usize, random(90) as usize])),
+                6 => _ = entity.insert(InheritedVisibility::VISIBLE),
+                7 => _ = entity.insert(InheritedVisibility::HIDDEN),
+                8 => {
+                    let from = random(40) as f32;
+                    entity.insert(VisibilityRange { start_margin: from..from, end_margin: from + 20.0..from + 20., use_aabb: random(2) == 0 });
+                }
+                9 => {
+                    let mut classes = VisibilityClass::default();
+                    classes.push(if random(2) == 0 { TypeId::of::<Mesh3d>() } else { TypeId::of::<Mesh2d>() });
+                    entity.insert(classes);
+                }
+                _ => entity.despawn(),
+            }
+            if random(4) == 0 {
+                let mut solid = VisibilityClass::default();
+                solid.push(TypeId::of::<Mesh3d>());
+                let place = GlobalTransform::from_translation(at * [1., 1., 300.][random(3) as usize]);
+                world.spawn((place, solid, InheritedVisibility::VISIBLE, ViewVisibility::default(), Aabb { center: Vec3A::X, half_extents: Vec3A::ONE }));
+            }
+        }
+    }
+
+    /// What is kept from earlier frames never outlives a change: 60 scenes,
+    /// each for 12 frames with changes in between.
+    #[test]
+    fn kept_bounds_follow_every_change() {
+        let mut listed = 0;
+        for seed in 0..60 {
+            let (mut new, mut old) = (scene(seed, true, Second::Solid), scene(seed, false, Second::Solid));
+            for frame in 0..12 {
+                new.update();
+                old.update();
+                let (a, b) = (result(&mut new), result(&mut old));
+                assert_eq!(a, b, "scene {seed} frame {frame}");
+                listed += a.0.iter().flat_map(|(_, l)| l).map(|(_, l)| l.len()).sum::<usize>();
+                // Every third frame nothing changes.
+                if frame % 3 != 2 {
+                    change(&mut new, seed * 100 + frame);
+                    change(&mut old, seed * 100 + frame);
+                }
+            }
+        }
+        assert!(listed > 50_000, "{listed}");
     }
 
     /// A flat camera lists what Bevy lists for it without the plain 3D

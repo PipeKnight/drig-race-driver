@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2037](log/F2037.md) | 2026-12-29 | Camera and sun lists settle most objects from kept bounds, eight at a time |
 | [F2036](log/F2036.md) | 2026-12-29 | Race Licence follows the reputation count after every event |
 | [F2035](log/F2035.md) | 2026-12-29 | The lights of the screens after a race need no change; the loading world casts shadows in the original |
 | [F2034](log/F2034.md) | 2026-12-29 | How the car cards fold: the original's pane control |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1980](log/F1980.md) | 2026-12-28 | Garages are drawn at twice the size up to 1080 rows |
 | [F1979](log/F1979.md) | 2026-12-27 | A loose boot lid balances at its hinge and no longer trembles |
 | [F1978](log/F1978.md) | 2026-12-27 | The 911's rear wheel stands where the original's does; the test camera was too high |
-| [F1977](log/F1977.md) | 2026-12-28 | Row 902: the phone also finishes its prepass while the main draws are recorded, 5% more FPS |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Rows of one job of [`each_block`]: a table is cut into blocks of this many.
-const BLOCK: usize = 1024;
+pub(crate) const BLOCK: usize = 1024;
 
 /// Cuts tables, given by their numbers of rows, into blocks: the table and
 /// its rows.
