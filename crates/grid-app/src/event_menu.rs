@@ -283,6 +283,16 @@ pub(crate) fn vehicle_name(
     vehicle: &grid_formats::database::Row<'_>,
     labels: &Labels,
 ) -> Option<String> {
+    let (make, model) = make_and_model(db, vehicle, labels)?;
+    Some(make.map_or_else(|| model.clone(), |make| format!("{make} {model}")))
+}
+
+/// The two parts of [`vehicle_name`]; a few cars have no maker.
+pub(crate) fn make_and_model(
+    db: &grid_formats::database::Database,
+    vehicle: &grid_formats::database::Row<'_>,
+    labels: &Labels,
+) -> Option<(Option<String>, String)> {
     let model_id = vehicle.int("vehicle_model_id")?;
     let model = db.table("vehicle_model")?.rows().find(|row| row.int("id") == Some(model_id))?;
     let language = labels.0.as_ref()?;
@@ -297,7 +307,7 @@ pub(crate) fn vehicle_name(
         .and_then(|id| db.table("manufacturer")?.rows().find(|row| row.int("id") == Some(id)))
         .and_then(|row| row.text("name_string_id"))
         .and_then(localized);
-    Some(make.map_or_else(|| name.to_owned(), |make| format!("{make} {name}")))
+    Some((make.map(str::to_owned), name.to_owned()))
 }
 
 /// Names of route folders from `track_model` and `track` [D].

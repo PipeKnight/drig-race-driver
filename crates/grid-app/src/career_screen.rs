@@ -704,7 +704,10 @@ struct CarCard {
     /// Top speed, acceleration, grip, brakes, cornering: 1 to 10.
     ratings: [i32; 5],
     grade: String,
+    /// The file name of the maker's logo.
     maker: String,
+    /// The maker's and the model's name in the player's language.
+    names: Option<(String, String)>,
 }
 
 /// The tracks, cars and disciplines of the offers' panes.
@@ -744,6 +747,7 @@ fn offer_cards(
             grade: r.int("vehicle_grade_id").and_then(|g| grades.get(&g))
                 .map(|g| labels.get(&format!("db_{g}")).to_owned()).unwrap_or_default(),
             maker: r.int("vehicle_model_id").and_then(|m| makers.get(models.get(&m)?)).cloned().unwrap_or_default(),
+            names: crate::event_menu::make_and_model(db, &r, labels).and_then(|(make, model)| Some((make?, model))),
         })))
         .collect();
     let disciplines = column("discipline", "name_string_id").into_iter()
@@ -2982,7 +2986,11 @@ impl Screen {
         text("pane_0/tab/tab_header", event.clone());
         text("pane_0/header", event);
         text("pane_1/tab/tab_header", title.clone());
-        text("pane_1/header", title);
+        // The original heads the pane with the maker, over the model [O].
+        let (header, subheader) = self.names.ratings.get(car).and_then(|card| card.names.clone())
+            .unwrap_or_else(|| (title, self.names.car(car)));
+        text("pane_1/header", header);
+        text("pane_1/subheader", subheader);
         if let Some(event) = self.cat.event(offer.event_id) {
             let name = self.text(&format!("db_{}", event.name), &event.name);
             let line = self.names.disciplines.get(&event.discipline_id).map_or(name.clone(), |d| format!("{d} - {name}"));
@@ -2998,7 +3006,6 @@ impl Screen {
         let mut text = |key: String, text: String| {
             view.texts.insert(key, text);
         };
-        text("pane_1/subheader".to_owned(), self.names.car(car));
         let headers = [
             ("top_speed_rating_header", "Top Speed"),
             ("acceleration_rating_header", "Acceleration"),
@@ -5246,6 +5253,16 @@ fn loading_pages_follow_the_standings() {
     let names = |s: &LoadingStandings| s.pages(&cat, &labels, "Jo Bloggs", &CarNames::new()).iter().map(LoadingBoard::name).collect::<Vec<_>>();
     assert_eq!(names(&standings), ["drivers", "teams", "hall_of_fame", "sponsors", "teammate_sponsors"]);
     let pages = standings.pages(&cat, &labels, "Jo Bloggs", &car_names(&root, &labels));
+    // The Car pane of an offer: the maker over the model, as the original's.
+    let db = grid_tools::read_database(&root).unwrap();
+    let (_, cards, _) = offer_cards(&db, &BTreeMap::new(), &labels);
+    let full = car_names(&root, &labels);
+    let parted: Vec<_> = cards.iter().filter_map(|(stem, card)| Some((stem, card.names.as_ref()?))).collect();
+    assert!(parted.len() > 40, "{}", parted.len());
+    assert!(parted.iter().any(|(_, (maker, model))| maker == "FORD" && model == "DORAN JE4"), "{parted:?}");
+    for (stem, (maker, model)) in parted {
+        assert_eq!(full[stem], format!("{maker} {model}"));
+    }
     let LoadingBoard::Drivers(drivers) = &pages[0] else { panic!("{pages:?}") };
     assert!(drivers.table[1][3].contains("320si"), "{:?}", drivers.table);
     let [_, _, LoadingBoard::HallOfFame(fame), LoadingBoard::Sponsors(own), LoadingBoard::Sponsors(mate)] = &pages[..] else {

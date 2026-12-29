@@ -19,7 +19,7 @@ Since F771 the screen follows the original's GRID World page tree (`states.xml`/
 | event details | `career_podium_event_details` (Race Info tab) | Select Car; the info shows region, tier, prize for first, reputation pot, each race (route, laps) and the cars | the region |
 | Select Car | `event_vehicle_select`, `buy_vehicle_buttons` | each event car the team owns (starts the event with it), Buy New for each purchasable car it does not own, Buy On eBay | event details |
 | Driver Offers | `driver_offers_select` | the offers the port can run, with their car; the original's glyph `driver_offers` with its boards (`garage_menu_pages.rs`, F1974) | GRID World; the main menu until the team exists |
-| offer details | `driver_offers_details` | Enter accepts the offer. The camera goes to the chosen board; below it stands a pane with the tabs Event (series, track, length, route) and Car (maker, six ratings), changed with Left and Right (F1996) | Driver Offers |
+| offer details | `driver_offers_details` | Enter accepts the offer. The camera goes to the chosen board; below it stands a pane with the tabs Event (series, track, length, route) and Car (the maker as heading, the model under it, six ratings), changed with Left and Right (F1996) | Driver Offers |
 | My Team | `team_management` | Team Mate, Sponsors, Change Name, Branding, Team Rankings, Driver Rankings (own team only) | GRID World |
 | Team Mate, Sponsors | team mate search, sponsor designer | as before (F466); Sponsors: eight slots, a slot's Replace / Remove / Swap (F808) | My Team |
 | View Cars | `view_vehicles` | the team's cars; Buy On eBay | GRID World |
