@@ -251,7 +251,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             shadow = fetch_directional_shadow(sun, pbr.world_position, pbr.world_normal, view_z, pbr.frag_coord.xy);
         }
         let added = pbr.material.base_color.rgb / 3.14159265 * lights.directional_lights[sun].color.rgb
-            * lift * shadow * view.exposure;
+            * lift * shadow * view.exposure * (1.0 - lights.authored_night.sun.w);
         out.color = vec4(out.color.rgb + added, out.color.a);
 #ifndef GRID_CARD_ONE_LIGHTING
         out.color = main_pass_post_lighting_processing(pbr, faded(out.color, range, card.fog, card.fog_range.x));

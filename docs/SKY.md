@@ -131,7 +131,10 @@ distinct source semantics.
 `track_infield_wsm.cg.fp` [V]: with `s = 1/PScale` and `n` the interpolated normal, the A/B UV is
 `s·(x, z)` when |n.y| is the largest component (ties to y), else `s·(y, z)` when |n.x| is, else
 `s·(x, y)`. Its vertex program passes the object-space position (the track has identity
-transforms). Macro UV1 and the masks are as in the other groups.
+transforms). Macro UV1 and the masks are as in the other groups. Its normal map is read at UV1.
+Its light sum is that of `track_infield` [V]. Until [F2040](../log/F2040.md) this group and `track_infield_dxt5nm`
+fell back to the engine's own light: Haruna's rocks were two to three times too bright at night. A test on the
+game's files now refuses any terrain material without the original's light.
 
 None of the vertex programs reads `Macro_U_Scale`/`Macro_V_Scale` [V grep of the disassembly].
 Normal, reflection and environment-pass details are not reproduced (Bevy lighting, as on

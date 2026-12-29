@@ -63,6 +63,14 @@ struct RectLight {
     range: f32,
 };
 
+// DRIG patch: display values; sun.w is the share, 0 by day.
+struct AuthoredNightLight {
+    sun: vec4<f32>,
+    back: vec4<f32>,
+    ambient: vec4<f32>,
+    direction: vec4<f32>,
+};
+
 struct Lights {
     // NOTE: this array size must be kept in sync with the constants defined in bevy_pbr/src/render/light.rs
     directional_lights: array<DirectionalLight, #{MAX_DIRECTIONAL_LIGHTS}u>,
@@ -87,6 +95,7 @@ struct Lights {
     rect_lights: array<RectLight, #{MAX_RECT_LIGHTS}u>,
     projected_light_unit: f32,
     road_screen_owner: u32,
+    authored_night: AuthoredNightLight,
 };
 
 struct Fog {

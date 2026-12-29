@@ -212,9 +212,8 @@ pub fn append(
         }
     }
     // Unsaved constants read as 0 (Washington's `LOD!0`) [AUTHORED].
-    let card_constants: BTreeMap<_, _> = material::read_constants(&tree)?
+    let constants: BTreeMap<_, _> = material::read_constants(&tree)?
         .into_iter()
-        .filter(|c| cards.contains(c.shader))
         .map(|c| {
             let scalar = |name: &[u8]| c.values.get(name).and_then(|v| v.first().copied()).unwrap_or(0.);
             (c.shader, (scalar(b"LightWrap"), scalar(b"InvFoliageDensity")))
@@ -310,6 +309,9 @@ pub fn append(
         let key = format!("trees/{}", std::str::from_utf8(tex)?);
         bindings.insert(name.clone(), key);
         needed.insert(tex);
+        // The distant sheets have no lamp mask (tree_sheet_shadowed.cg.fp).
+        let density = constants.get(d.material).map_or(0., |c| c.1);
+        tree_cards.night.insert(name.clone(), (if sheets.contains(d.material) { 0. } else { 1. }, density));
         let source = &sources[d.source];
         let mut geometry = Mesh::new(
             PrimitiveTopology::TriangleList,
@@ -383,7 +385,7 @@ pub fn append(
                 id = std::str::from_utf8(d.id)?
             );
         if let Some(&normal) = card_normals.get(d.material) {
-            let (wrap, density) = card_constants.get(d.material).copied().unwrap_or((0., 0.));
+            let (wrap, density) = constants.get(d.material).copied().unwrap_or((0., 0.));
             tree_cards.parts.insert(part_name.clone(), (format!("trees/{}", std::str::from_utf8(normal)?), wrap, density));
             needed_normals.insert(normal);
         }

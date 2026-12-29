@@ -9,6 +9,9 @@
     view_transformations::position_world_to_clip,
 }
 #import bevy_render::color_operations::srgb_to_linear
+#ifdef GRID_SOURCE_NIGHT
+#import grid::night_lights_vehicle::view_projected_rgb
+#endif
 #ifdef BINDLESS
 #import bevy_render::bindless::{bindless_samplers_filtering, bindless_textures_2d}
 #endif
@@ -97,7 +100,10 @@ fn fragment(input: ClothVertex) -> @location(0) vec4f {
         let z = (view.view_from_world * input.world_position).z;
         visibility = fetch_directional_shadow(0u, input.world_position, normal, z, input.position.xy);
     }
-    let mask = vec4f(visibility, 0.0, 0.0, 0.0);
+    var mask = vec4f(visibility, 0.0, 0.0, 0.0);
+#ifdef GRID_SOURCE_NIGHT
+    mask = vec4f(visibility, view_projected_rgb(input.position.xy, input.world_position, normal));
+#endif
     let direct = light.sun.rgb * saturate(sun_dot) * mix(1.0, mask.r, light.sun.w);
     let back = light.back.rgb * ((1.0 - sun_dot) * 0.5);
     let irradiance = direct + mask.gba + back + light.ambient.rgb;

@@ -6,6 +6,8 @@ use std::{collections::BTreeSet, error::Error};
 
 pub(crate) fn has_colour_pass(group: &[u8]) -> bool {
     group == b"decal.fx"
+        // Haruna's markings: the ordinary program with stronger lamps.
+        || group == b"decal_catseyes.fx"
         || (group == b"decal_reflective.fx"
             && crate::dev::var("GRID_DIAGNOSTIC_REFLECTIVE_DECALS").as_deref() != Ok("legacy"))
 }

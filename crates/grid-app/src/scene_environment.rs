@@ -26,6 +26,7 @@ pub(crate) fn install_scene_environment(
         if !tree_cards.wind.parts.is_empty() {
             app.insert_resource(std::mem::take(&mut tree_cards.wind));
         }
+        app.insert_resource(night_lights::Foliage(std::mem::take(&mut tree_cards.night)));
         source_trees::install(app);
         if cfg!(all(target_os = "macos", target_arch = "aarch64"))
             && drive && track_light_mode == Some(grid_tools::time_of_day::Mode::Timeline)

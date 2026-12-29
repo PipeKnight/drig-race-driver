@@ -107,10 +107,10 @@ pub(crate) fn install(app: &mut App, root: &Path, route: &Route) -> Result<(), B
     };
     let strength = lighting.scalar("shadow_strength").unwrap_or(1.).clamp(0., 1.);
     let light = Light::new(rgb, sun, strength, Fog::from_lighting(lighting).ok());
-    app.world_mut().resource_mut::<Assets<Shader>>().insert(
-        SHADER.id(),
-        Shader::from_wgsl(include_str!("colour.wgsl"), "grid_route_cloth_colour.wgsl"),
+    let shader = crate::night_lights::receiver_shader(
+        app, include_str!("colour.wgsl"), "grid_route_cloth_colour.wgsl",
     )?;
+    app.world_mut().resource_mut::<Assets<Shader>>().insert(SHADER.id(), shader)?;
     app.world_mut()
         .resource_mut::<Assets<ShaderBuffer>>()
         .insert(LIGHT.id(), shared_uniform::buffer(&light))?;

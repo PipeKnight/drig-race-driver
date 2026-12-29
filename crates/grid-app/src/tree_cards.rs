@@ -149,6 +149,8 @@ pub struct Cards {
     pub(crate) wind: crate::source_trees::wind::Forest,
     /// Part name: (normal atlas key, LightWrap, InvFoliageDensity).
     pub parts: BTreeMap<String, (String, f32, f32)>,
+    /// Material name: the lamps' gain and InvFoliageDensity, for the night.
+    pub(crate) night: BTreeMap<String, (f32, f32)>,
     /// Normal atlases by key (DDS bytes, linear).
     pub normals: BTreeMap<String, Vec<u8>>,
     /// The route's saved fog, for every tree ([`crate::tree_fog`]).

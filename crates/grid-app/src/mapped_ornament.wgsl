@@ -1,6 +1,9 @@
 #ifdef GRID_PROJECTED_RECEIVER
 #import grid::night_lights_vehicle::projected_rgb
 #endif
+#ifdef GRID_SOURCE_NIGHT
+#import grid::night_lights_vehicle::view_projected_rgb
+#endif
 #import grid::static_scenery_cheap::LoadingLight
 #ifdef GRID_STATIC_SCENERY_CHEAP
 #ifdef BINDLESS
@@ -153,7 +156,10 @@ fn timeline_terms() -> Terms {
     var terms = material_terms();
 #ifdef GRID_SHARED_TIMELINE
     if timeline.flags.x > 0.5 {
-        terms.night.y = timeline.extra.y;
+        // A static emitter keeps its own constant there (cat's eyes).
+        if terms.night.w >= 0.0 {
+            terms.night.y = timeline.extra.y;
+        }
         terms.sun = timeline.sun;
         terms.back = timeline.back;
         terms.ambient = timeline.ambient;
@@ -446,6 +452,10 @@ fn fragment(
         screen_light = source_screen_light(receiver);
     } else {
         screen_light.r = sun_visibility(receiver);
+#ifdef GRID_SOURCE_NIGHT
+        screen_light = vec4f(screen_light.r, view_projected_rgb(
+            receiver.frag_coord.xy, receiver.world_position, receiver.world_normal));
+#endif
     }
 #endif
     let angle = dot(normal, terms.direction.xyz);
@@ -487,6 +497,18 @@ fn fragment(
     var irradiance = select(direct + fill * terms.controls.z,
         (direct + fill) * ao_weight, has_ao);
     var projected = screen_light.gba;
+#ifdef GRID_SOURCE_NIGHT
+    if !static_emissive && has_ao {
+        projected *= ao_weight;
+    }
+    if terms.night.w > 0.5 {
+        // Night emitters take the lamps through their map only.
+        projected *= emission * 15.0;
+    } else if static_emissive && terms.night.y > 0.0 {
+        // Cat's eyes: the map times CatseyesPower.
+        projected *= emission * terms.night.y;
+    }
+#endif
     if static_emissive && has_ao {
         // The near AO emitter weights the entire diffuse lobe, including
         // projected RGB, with AO plus the red lane of the emissive map.

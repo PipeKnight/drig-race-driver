@@ -210,7 +210,10 @@ fn follow(
     mut trees: crate::tree_fog::Foggy,
     mut buffers: ResMut<Assets<bevy::render::storage::ShaderBuffer>>,
     mut shared: Option<ResMut<crate::mapped_ornament::SharedTimeline>>,
-    mut shared_infield: Option<ResMut<track_surface::SharedInfield>>,
+    (mut shared_infield, mut source_night): (
+        Option<ResMut<track_surface::SharedInfield>>,
+        Option<ResMut<crate::night_lights::SourceNight>>,
+    ),
     mut previous_infield: Local<Option<track_surface::InfieldLight>>,
 ) {
     let t = event.as_ref().map_or_else(crate::sky::static_start, |e| e.time_of_day);
@@ -224,8 +227,12 @@ fn follow(
     if let Some(sun) = sample.sun_direction {
         let shadow = follower.timeline.value("shadow_strength", t)
             .filter(|value| value.is_finite()).unwrap_or(0.).clamp(0., 1.);
-        // Match the infield against the existing night lighting at dusk and dawn.
+        // The original keeps one formula through the day and the night. Where
+        // the materials cannot take the lamps, the engine's lighting takes over
+        // as the sun's shadow fades.
+        // Trees and ground cover still hand over that way, in both cases.
         let x = ((shadow - 0.1) / 0.5).clamp(0., 1.);
+        let day = x * x * (3. - 2. * x);
         let light = track_surface::InfieldLight {
             rgb,
             sun,
@@ -236,9 +243,12 @@ fn follow(
             shadow_strength: shadow,
             fog: follower.fog(t),
             emissive_time: crate::object_materials::emissive_time(Mode::Timeline, Some(&follower.timeline), t),
-            weight: x * x * (3. - 2. * x),
+            weight: if source_night.is_some() { 1. } else { day },
         };
         if *previous_infield != Some(light) {
+            if let Some(night) = source_night.as_deref_mut() {
+                night.light = Some((light, 1. - day));
+            }
             if cloth.is_some() {
                 crate::route_cloth_cache::colour::apply_timeline(&mut buffers, light);
             }

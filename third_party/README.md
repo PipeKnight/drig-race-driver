@@ -473,6 +473,13 @@ main camera's cascades. When upgrading, check for both the per-view
 flag and the later shadow pass that reads the frusta.
 [Camera checks](../docs/GRAPHICS_ARCHITECTURE.md#mirror-cascades-and-opponent-reflection-warm-up-on-macos)
 
+### Authored night light of a view
+
+The DRIG patch in `bevy_pbr/src/render/light.rs` and `mesh_view_types.wgsl` appends
+`AuthoredNightLight` (four vectors) to the per-view light uniform. It is zero unless the
+application inserts the resource. `night_lights.rs` reads it for trees and ground cover.
+[Night scenery](../docs/NIGHT_LIGHTS.md)
+
 ### Bindless fallback of extended materials
 
 Upstream `ExtendedMaterial` builds its layout and bind group in bindless form whenever both halves

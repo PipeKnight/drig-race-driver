@@ -56,6 +56,9 @@ low 0, medium 1, high 2; restrictions default 1; the shipped config holds 1). Th
 - quality 1 (medium, shipped default): +0x10B34 = 0, +0x10B37 = 0. 0x736E60 binds the first **6**
   headlight records (shader +0x88); street lights are not gathered. With fewer records it pads with
   neutral ones. [I] the record at the limit is blended at the cut; not decoded further.
+  [D] Its program `nightlights.psh.main` multiplies the sum by `clamp(w, 0, 1) x 2.5`, where the grid
+  program `nightlights_bsp.psh.main` uses 3. The facing term counts for the focus car's beams only
+  (`light_rightvectorN.w` = 1); the other cars' beams light a surface whatever its direction.
 - quality 2 (high): +0x10B37 = 1, the grid path below. Only this path draws street lights. The port
   always behaves like this path (row 374).
 
@@ -125,6 +128,9 @@ collision views, headless runs or the research projector pilots).
 
 ### Which scenery path receives the light?
 
+**Since row 716 the scenery, terrain, road, markings, fences and cloth keep the original's own
+programs at night** (next section); the rest of this section records the state before it.
+
 The shared-lighting candidate publishes the projector's colour unit per
 view, only for the current main viewer, subview zero, and positive fade.
 The renderer prepares the cascades before clearing the directional
@@ -163,6 +169,38 @@ carrier. Otherwise PBR can light a reflection view even when its authored
 materials receive no projector. Check the main view and a second view in
 the same frame before accepting that change. See the
 [clock and view checks](../log/F1504.md).
+
+### Scenery, terrain and road (rows 716 and 718)
+
+[D] The original has no separate night material. Every program adds the mask's GBA (the lamps' light) to
+its other lights and multiplies the sum by the albedo, all on display values:
+`albedo x (sun x R + back + ambient + lamps)`, with R = 1 at night. Bevy's material sums in linear light,
+which lifts weak light strongly (0.3 to about 0.58), so rocks and barriers glowed in the headlights.
+
+| Program | How it takes the lamps |
+|---|---|
+| `object_simple`, `object_barrier`, `object_lod`, `object_lod_emissive`, `object_projected`, `object_animated_*`, `cloth_front`, `cloth_back` | added to the other lights |
+| `object_simple_ao`, `object_simple_dxt5nm_ao`, `object_simple_emissive` | the same, all under the AO weight |
+| `object_simple_night_emissive`, `object_emissive_ripple` | only through the emissive map: `lamps x map x power x time / 3 x 15` |
+| `object_catseyes` | only through the map: `lamps x map x CatseyesPower` (3 on 36 of Haruna's 37 materials, 2 on one post) |
+| `decal`, `decal_reflective` | added to the other lights |
+| `decal_catseyes` (all of Haruna's markings) | `lamps x CatseyesPower` (2) |
+| `track_infield`, `track_infield_wsm`, `track_infield_dxt5nm`, `track_surface` and their variants | added to the other lights, under the macro AO |
+| `tree_foliage`, `tree_facing`, `tree_trunk`, `tree_lowlod` (`_shadowed`) | added to the other lights; the sun is `sat(sat(N.L) + InvFoliageDensity)` |
+| `ground_cover_billboard` | 0.3 of the lamps |
+| `tree_sheet_shadowed` (distant sheets) | not at all |
+| water, `object_simple_ambient`, `god_rays`, `track_surface_reflective` | not at all |
+
+Port: the resource `night_lights::SourceNight` (every night route except on phones, whose cost is not
+measured; `GRID_NIGHT_SCENERY=legacy` turns it off) sets the shader definition `GRID_SOURCE_NIGHT`. A forced
+night then has one fixed light, as a day route has, and the timeline materials of Le Mans keep the
+original's formula through the night instead of handing over to Bevy's. `view_projected_rgb` in
+`night_lights_vehicle.wgsl` supplies the lamps; it returns nothing in views without lamps.
+
+Trees, tree cards and ground cover stay on Bevy's material by day. `mark_foliage` marks them, and the
+patched `pbr_functions` replaces their result by `grid_night_foliage` at night. The sun, back and ambient
+light come with the view (`AuthoredNightLight`, a DRIG patch in `bevy_pbr`): fixed on a forced night, from
+the timeline at Le Mans, where the share grows as the sun's shadow fades.
 
 ### Trees and people (row 373)
 

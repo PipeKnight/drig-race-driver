@@ -101,7 +101,7 @@ fn fragment(
     if lights.projected_light_unit > 0.0 {
         let projected = projected_rgb(in.position.xy, in.world_position,
             normalize(in.world_normal), lights.projected_light_unit);
-        source += diffuse.rgb * projected * occlusion;
+        source += diffuse.rgb * projected * material_fresnel.w * occlusion;
     }
 #endif
 #ifdef GRID_DECAL_WET

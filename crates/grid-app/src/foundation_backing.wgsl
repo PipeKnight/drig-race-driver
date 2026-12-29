@@ -8,6 +8,9 @@
 #ifdef GRID_OBJECT_SAMPLE_RAIL
 #import grid::object_samples::{ObjectSampleOutput, object_sample_output}
 #endif
+#ifdef GRID_SOURCE_NIGHT
+#import grid::night_lights_vehicle::view_projected_rgb
+#endif
 
 // Forward raw4x / strict-quarter1x coverage adaptation. PBR RGB follows pinned Bevy0.19.1.
 #import bevy_pbr::{
@@ -175,7 +178,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool)
         let albedo = mesh_colour::linear_to_srgb(max(pbr.material.base_color.rgb, vec3(0.0)));
         let range = distance(pbr.world_position.xyz, view.world_position.xyz);
         let haze = saturate((range - 30.0) * light.controls.x) * light.fog.w;
-        let colour = mix(albedo * (direct + fill) + highlight, light.fog.rgb, haze);
+        var lit_by = direct + fill;
+#ifdef GRID_SOURCE_NIGHT
+        lit_by += view_projected_rgb(in.position.xy, in.world_position, in.world_normal);
+#endif
+        let colour = mix(albedo * lit_by + highlight, light.fog.rgb, haze);
         pbr.material.flags &= ~STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
         let lit = main_pass_post_lighting_processing(pbr, vec4(mesh_colour::srgb_to_linear(max(colour, vec3(0.0))), raw_alpha));
         out.color = mix(out.color, lit, light.direction.w);

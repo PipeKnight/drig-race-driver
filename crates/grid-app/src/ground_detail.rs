@@ -93,16 +93,19 @@ fn cover_material(
     } else {
         AlphaMode::AlphaToCoverage
     };
+    let mut base = StandardMaterial {
+        base_color_texture: Some(image),
+        alpha_mode,
+        perceptual_roughness: 1.,
+        reflectance: 0.,
+        double_sided: false,
+        cull_mode: None,
+        ..default()
+    };
+    // ground_cover_billboard.cg.fp takes 0.3 of the lamps' light.
+    crate::night_lights::mark_foliage(&mut base, 0.3, 0.);
     ExtendedMaterial {
-        base: StandardMaterial {
-            base_color_texture: Some(image),
-            alpha_mode,
-            perceptual_roughness: 1.,
-            reflectance: 0.,
-            double_sided: false,
-            cull_mode: None,
-            ..default()
-        },
+        base,
         extension: CoverFacing {
             view: CoverView {
                 fade: Vec4::new(fade_start, 0., 0., 0.),

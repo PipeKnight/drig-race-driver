@@ -44,7 +44,7 @@ Rules:
 | Q10 | 2026-10-20 | Career event 13 rerun (Le Mans 24 Hours payout), approved with the robustness series; never rerun after F530 | next free slot | done (2026-12-02: payout matches routine B; results after an autopilot removal fixed) | F1000; F1093 |
 | Q11 | 2026-11-09 | Owner look: Haruna waterfall and fog light-shaft cards (`god_rays.fx`) | owner (next prototype) | waiting (owner) | F758; row 107 |
 | Q12 | 2026-11-05 | Owner confirmation for rows 114 (tree 3D/2D switch) and 119 (Washington void): probably covered by "All the previous issues seem to be fixed" on b6eaecae, never asked one by one | owner | done (owner, 2026-12-01: "I think we can close these") | row 114; row 119 |
-| Q13 | 2026-10-26 | Ray-traced reflections and DLSS upscaling (owner's graphics ideas) | later | open | docs/ROADMAP.md |
+| Q13 | 2026-10-26 | Ray-traced reflections and DLSS upscaling (owner's graphics ideas); the car's reflections of its own parts wait for it (owner, 2026-12-29, [F2041](../log/F2041.md)) | later | open | docs/ROADMAP.md |
 | Q14 | 2026-11-24 | 40+ FPS without dips on the Mac, after the Android goal (the Mac checks still open are listed in FIDELITY_BACKLOG rows 97 and 98) | after the Android 40 FPS goal | open | row 97; row 98; Q31 |
 | Q15 | 2026-10-31 | Race music ("Do music last") | later (last) | open | docs/MUSIC_RESEARCH.md |
 | Q16 | 2026-11-09 | HUD stats pages: glyph slide-in per page and the grouped total score, left open by the hud series | next free slot | done (F1094: no slide in the original, total grouped; row 162 keeps the camera switch and stats lighting) | row 162 |

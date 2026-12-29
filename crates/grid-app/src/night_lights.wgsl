@@ -62,3 +62,17 @@ fn grid_night_term(light_id: u32, position: vec3<f32>, normal: vec3<f32>) -> vec
 #endif
     return cookie * (attenuation * facing * (*light).shadow_map_near_z);
 }
+// tree_*_shadowed.cg.fp and ground_cover_billboard.cg.fp: every light is added
+// on display values and multiplied by the albedo. `lamps` is already in those
+// units; the sun's mask is 1 at night.
+fn grid_night_foliage(base: vec3<f32>, normal: vec3<f32>, density: f32, lamps: vec3<f32>) -> vec3<f32> {
+    let night = view_bindings::lights.authored_night;
+    let cosine = dot(normal, night.direction.xyz);
+    let light = night.sun.rgb * saturate(saturate(cosine) + density)
+        + night.back.rgb * (0.5 * (1.0 - cosine)) + night.ambient.rgb + lamps;
+    let albedo = select(1.055 * pow(max(base, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055,
+        base * 12.92, base <= vec3<f32>(0.0031308));
+    let c = albedo * light;
+    return select(pow(max((c + 0.055) / 1.055, vec3<f32>(0.0)), vec3<f32>(2.4)), c / 12.92,
+        c <= vec3<f32>(0.04045));
+}
