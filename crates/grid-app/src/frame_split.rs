@@ -1544,7 +1544,15 @@ fn splits_before_opaque(type2: bool, order: isize) -> bool {
     type2 || (order == 0 && !cfg!(target_os = "macos"))
 }
 
-#[cfg(target_os = "macos")]
+/// Which views also finish their opaque draws while the transparent ones are
+/// recorded (row 689): the same views on Windows and Linux. macOS has its own
+/// rule; Android is not measured and keeps the one split.
+fn splits_before_transparency(type2: bool, order: isize) -> bool {
+    cfg!(any(windows, target_os = "linux")) && splits_before_opaque(type2, order)
+}
+
+/// `GRID_TRANSPARENT_OVERLAP=0` leaves the split around the transparent draws
+/// out, for review.
 fn overlap_transparency() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::dev::var("GRID_TRANSPARENT_OVERLAP").as_deref() != Ok("0"))
@@ -1575,6 +1583,13 @@ fn view_marker<const K: u8>(
         if overlap {
             ctx.split_view_encoder_with_overlap(true);
         }
+    }
+    if K == K_C3_TRANSPARENT
+        && splits_before_transparency(type2, camera.order)
+        && overlap_transparency()
+        && overlap_view_encoding()
+    {
+        ctx.split_view_encoder_with_overlap(true);
     }
     #[cfg(target_os = "macos")]
     if matches!(K, K_C3_MAIN | K_C3_TRANSPARENT | K_C3_POST)
@@ -2569,6 +2584,14 @@ mod tests {
         assert_eq!(splits_before_opaque(false, 0), !cfg!(target_os = "macos"));
         // A mirror and the first reflection face.
         assert!(!splits_before_opaque(false, -1) && !splits_before_opaque(false, -20));
+    }
+
+    #[test]
+    fn the_same_views_are_split_before_transparency_on_windows_and_linux() {
+        for (type2, order) in [(true, 0), (false, 0), (true, -1), (false, -1), (false, -20)] {
+            let desktop = cfg!(any(windows, target_os = "linux"));
+            assert_eq!(splits_before_transparency(type2, order), desktop && splits_before_opaque(type2, order));
+        }
     }
 
     #[cfg(target_os = "macos")]

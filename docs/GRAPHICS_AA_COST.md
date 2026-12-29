@@ -852,7 +852,9 @@ gives the prefix more time to finish on Donington and also helps native
 DLAA, where the optical replay is absent. For a sampled opaque backing,
 start both existing F1604 sections when closed. For a replay of two or more
 spans, close a section at the midpoint and another after the last span.
-Every split falls between complete spans, after history writes. A split
+Every split falls between complete spans, after history writes. On Windows
+and Linux the same views are split once more before the transparent draws
+(row 689; `GRID_TRANSPARENT_OVERLAP=0` leaves that out). A split
 changes neither draw order nor attachments. Submit once at the usual point,
 with completed tasks, deferred encoders and prefinished buffers in list order.
 
