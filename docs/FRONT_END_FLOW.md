@@ -789,7 +789,9 @@ Detroit: an ordinary race and a derby].
   of the clip's `material` cue (0x4DCCE0 finds it with 0x480800 and links it at the library's +0x124 with
   0x480BD0; `0x4CFE40` reads its world matrix with 0x472F80) [D]. The grid and staged clips name
   `pre_race_info_1`, the introduced car's or first driver's panel, the derby's `drift_gp_info`. So a front
-  face keeps its light while the camera moves. The map's texels hold the light divided by its peak (kept in
+  face keeps its light while the camera moves. The programs multiply the third light's diffuse part by the scene's shadow
+  mask (`TShadowMask`) [D]: a title in the shade, as in Milan, has dark edges [M]. Port: `scene_shadow` in
+  `fe3d.wgsl`. The map's texels hold the light divided by its peak (kept in
   alpha) where that passes 1; the cars and the water multiply it back, the letters' programs do not [D]. The
   dirt and the scratches are scaled in centimetres and lie on each letter for itself: the vertex program
   (`feig3d_genericGPD…vp_instanced`) takes the letter's own file coordinates times the lengths of its

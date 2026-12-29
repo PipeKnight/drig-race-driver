@@ -3,7 +3,13 @@
 // programs of shaderpack.pssg (docs/RACE_HUD.md §6.7). The arithmetic runs
 // on raw (gamma-space) texture values as the original's does; the result is
 // converted for the sRGB target at the end.
-#import bevy_pbr::{mesh_functions, view_transformations::position_world_to_clip, mesh_view_bindings::view}
+#import bevy_pbr::{
+    mesh_functions,
+    mesh_view_bindings::{view, lights},
+    mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
+    shadows::fetch_directional_shadow,
+    view_transformations::position_world_to_clip,
+}
 #import grid::display_blend::{display_blend, display_layer}
 
 struct Material {
@@ -38,8 +44,8 @@ struct Constants {
     grade_tint: vec4<f32>,
     // x: 1 for a reflection cube with linear light, 0 for one with raw
     // (gamma-space) texels. y: 1 for letters, which see only the corner
-    // of the dirt map, -1 for letters whose mesh brings each letter's own
-    // place on it. z: how many of the game's units one unit of the drawn
+    // of the dirt map, -1 for letters in the race's scene: their mesh brings
+    // each letter's own place on it, and the scene's shadows fall on them. z: how many of the game's units one unit of the drawn
     // world is, for the scale of dirt and pattern (0: one). w: 1 to
     // blend on display values, as the original does, 2 to do so for each
     // colour by itself where the device can (PER_COLOUR).
@@ -117,6 +123,20 @@ fn vertex(v: Vertex) -> Out {
 
 fn spec(dir: vec3<f32>, r: vec3<f32>) -> f32 {
     return pow(saturate(dot(dir, -r)), m.b.w);
+}
+
+// The share of the race's sun that reaches a letter in the race's scene. The
+// original's programs read the scene's shadow mask (`TShadowMask`) [D]: a title
+// in the shade of a grandstand has no sunlit edges.
+fn scene_shadow(i: Out, n: vec3<f32>) -> f32 {
+    let at = vec4(i.world, 1.0);
+    let depth = (view.view_from_world * at).z;
+    for (var k = 0u; k < lights.n_directional_lights; k += 1u) {
+        if (lights.directional_lights[k].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
+            return fetch_directional_shadow(k, at, n, depth, i.clip.xy);
+        }
+    }
+    return 1.0;
 }
 
 // The colour balance of the race's final merge, as in track_grade.wgsl;
@@ -202,9 +222,13 @@ fn shade(i: Out) -> vec4<f32> {
         + spec(k.d1dirds.xyz, r) * k.d1colss.rgb * m.a.w * k.d1colss.w
         + spec(k.d2dirds.xyz, r) * k.d2colss.rgb * m.a.w * k.d2colss.w
         + spec(k.d3dir.xyz, r) * k.d3col.rgb * m.a.w * k.d1colss.w;
-    // The screen-space shadow mask is 1, but for the stand-in in a world
-    // with a spotlight. d3dir.w: the least of it on this page (0: no limit).
-    let mask = max(k.d3dir.w, front_end_mask(distance(view.world_position, i.world), dot(k.d3dir.xyz, n), k.spot_light));
+    // The shadow mask: the scene's for letters in the race's, a stand-in in a
+    // world with a spotlight, else 1. d3dir.w: the least of it on this page
+    // (0: no limit).
+    var mask = max(k.d3dir.w, front_end_mask(distance(view.world_position, i.world), dot(k.d3dir.xyz, n), k.spot_light));
+    if k.letters.y < 0.0 {
+        mask = scene_shadow(i, n);
+    }
     var lit = k.ambient.rgb
         + saturate(dot(k.d1dirds.xyz, n)) * k.d1colss.rgb * k.d1dirds.w
         + saturate(dot(k.d2dirds.xyz, n)) * k.d2colss.rgb * k.d2dirds.w
