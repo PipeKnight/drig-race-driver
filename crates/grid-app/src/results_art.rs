@@ -2077,6 +2077,29 @@ fn sponsor_images(root: &Path, persistent: &pssg::Tree<'_>, boards: &[LoadingBoa
     Ok(images)
 }
 
+/// The reputation page is a page of the loading screen too, but no table: it
+/// has no zone here.
+#[cfg(test)]
+#[test]
+fn a_page_after_the_tables_leaves_their_light_alone() {
+    use bevy::ecs::system::RunSystemOnce;
+    let timing = crate::loading_screen::BoardTiming::default();
+    let mut app = App::new();
+    app.init_resource::<Time>()
+        .init_resource::<Assets<Fe3dMaterial>>()
+        .insert_resource(crate::loading_screen::Progress::new(true, vec![("reputation", timing)]))
+        .insert_resource(LoadingLayouts {
+            layouts: Vec::new(),
+            materials: Vec::new(),
+            zones: Vec::new(),
+            lit: None,
+            blend: fe3d::ZoneBlend::default(),
+            pulse: fe3d::Pulse::default(),
+        });
+    app.world_mut().run_system_once(update_loading_boards).unwrap();
+    assert_eq!(app.world().resource::<LoadingLayouts>().blend, fe3d::ZoneBlend::default());
+}
+
 #[cfg(test)]
 #[test]
 #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
@@ -2418,7 +2441,7 @@ fn update_loading_boards(
     if let Some(board) = current {
         let boards = &mut *boards;
         if boards.lit.replace(board) != Some(board)
-            && let Some((cue, lights)) = &boards.zones[board]
+            && let Some((cue, lights)) = boards.zones.get(board).and_then(Option::as_ref)
         {
             boards.blend.start(&cue.zone, *lights, cue.delay, cue.duration);
         }

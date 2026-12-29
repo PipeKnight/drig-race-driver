@@ -69,7 +69,7 @@ pub(crate) struct Progress {
 }
 
 impl Progress {
-    fn new(exit: bool, boards: NamedBoards) -> Self {
+    pub(crate) fn new(exit: bool, boards: Vec<(&'static str, BoardTiming)>) -> Self {
         let mut new = Self { exit, boards, index: 0, elapsed: 0., leaving: false, scroll: 0, blocked: false, held: false, selected: false };
         new.open();
         new
