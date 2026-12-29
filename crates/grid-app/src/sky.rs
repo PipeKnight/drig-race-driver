@@ -48,6 +48,7 @@ pub(crate) struct SkyMaterial {
     #[uniform(5)]
     // X is the authored cube gain; Y selects normalization for the
     // route's display-domain cube instead of the vehicle's HDR radiance.
+    // Without a gain (the scene's own sky) Y ends the colour at one.
     cube_radiance: Vec2,
 }
 
@@ -441,7 +442,8 @@ fn setup(
             first: slots[look.first].clone(),
             second: slots[look.second].clone(),
             tone: Vec4::new(look.scale, look.exponent, look.blend, transfer),
-            cube_radiance: Vec2::ZERO,
+            // `GRID_SKY_BOUND=0` leaves the sky brighter than one, for review.
+            cube_radiance: Vec2::new(0., f32::from(transfer > 0. && crate::dev::var("GRID_SKY_BOUND").as_deref() != Ok("0"))),
         })),
         Transform::from_rotation(Quat::from_rotation_y(look.yaw)),
     ));

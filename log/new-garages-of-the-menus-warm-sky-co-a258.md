@@ -1,0 +1,12 @@
+Fnew-garages-of-the-menus-warm-sky-co-a258 Garages of the menus: warm sky, coloured light shafts, dark chrome (2026-12-29, Claude Code).
+- Row 813, and the sky of row 693. Three differences from the original in the garages behind the menus, each found in its shaders:
+  - **Light shafts** kept one share of the background for all three colours, so a white sky stayed white behind a yellow shaft. The original blends each colour by itself on display values. The garages now do the same with dual-source blending where the device can; others keep the one share.
+  - **The sky** was brighter than one behind the shafts and hid their colour. The original's 8-bit frame ends at one; so does the scene's sky now.
+  - **Metal.** `Shiny Metal`, `Bare Metal` and `Chrome` drawn with `car.fx` had a generic material. They now use the original's program (`fp_dustSpecmapOcclusionReflectiveNormalScratches`, `SourceSurface::Metal`). The Mustang's bumper is dark with bright edges, as in the original. In races it changes the cars that have such parts (350, bos, mop, ply, spk); two of them were looked at in San Francisco.
+- **Pictures** against the original's main menu at 2560x1440, between its black bars: mean red 81 against 84, 88 against 88 and 97 against 99 of 255 in garages 1, 2 and 3. The brightness was already right before; the mean difference per pixel falls by 1 to 6 %.
+- **Row 813's cabinet was out of date.** On the Options page it measures (35, 39, 34) with and without this change, (32, 39, 34) in the original.
+- Developer builds: `GRID_SHAFT_BLEND=shared` and `GRID_SKY_BOUND=0` bring the old look back.
+- Not done: the light shafts of races still blend in linear light (row 815); the static reflection cube shows a floor below the car, the original's does not.
+- **Correction to [F2018](F2018.md)**: its times of the RTX 4000 SFF Ada were taken while that card could fall to a low clock under CPU load, so they are weak evidence. The RTX 4070 figures decide there.
+- Checked on Linux together with the haze of the trees (the next change): Clippy, 137 tests of the touched modules.
+- **The owner decided** on 29 December 2026 after a page with pictures of the original, before and after, which asked about this change and the haze of the trees separately: "Super!" (translated), a yes to both.

@@ -212,7 +212,7 @@ The saved controls of 1.5 are not the ones the original draws with [O, static: 0
 | Window Glass | 4.35 / 0.34 / 0.81 | 0.76 |
 | Head / Rear Lights Glass | 4.07 / 0.20 / 0.84, 4.07 / 0.41 / 0.80 | |
 | Head / Rear Lights Pod | 6.20 / 0.24 / 0.65, 4.57 / 0.45 / 0.67 | 0.46 (head) |
-| Shiny Metal, Bare Metal, Chrome | 4.16 / 0.65 / 0.81, 3.95 / 0.12 / 0.18, 4.07 / 0.81 / 0.80 | 1.09 (chrome) |
+| Shiny Metal, Bare Metal, Chrome (in `car.fx`: program `fp_dustSpecmapOcclusionReflectiveNormalScratches`, port `SourceSurface::Metal`) | 4.16 / 0.65 / 0.81, 3.95 / 0.12 / 0.18, 4.07 / 0.81 / 0.80 | 1.09 (chrome) |
 | Wheel | 3.24 / 0.29 / 0.40 | |
 | Suspension, Cabin, Grills, Tyre Wall | min = max = 0 (no reflection) | |
 | Grills Glass, matt clipping shader | never used: `Grills` and `Matt` come first and match the start of the name, so these materials take those records | |

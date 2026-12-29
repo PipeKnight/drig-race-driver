@@ -55,8 +55,11 @@ Material attachment precedes static batching, so the batcher cannot bake away th
 
 The original blends on display values. `display_blend.wgsl` (`grid::display_blend`) holds the shared
 functions for a linear target: `display_blend(rgb, alpha, dark)` is the premultiplied line that is
-exact over the display values `dark` and 0.9. The garages use it for these cards; race tracks still
-blend them in linear light and have not been compared with the original.
+exact over the display values `dark` and 0.9. One share of the background for all three colours
+leaves a white sky white behind a yellow shaft. The garages therefore give each colour its own
+share (`display_layer`, dual-source blending) where the graphics device can; others keep the one
+share (`GRID_SHAFT_BLEND=shared` for review). Race tracks still blend the cards in linear light
+and have not been compared with the original (backlog row 815).
 
 AUTHORED:
 - `timer` is seconds; the near-plane fade assumes a 0.5 m near plane;

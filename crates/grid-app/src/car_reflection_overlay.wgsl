@@ -564,9 +564,11 @@ fn fragment(
             let lr = max(saturate(dot(source_light.direction.xyz, r)), 1e-6);
             highlight = source_light.sun.rgb * gate * sun_terms.y * pow(lr, sun_terms.x);
             // Sidewall and matte have no environment lobe. Tread and the
-            // disc share the unscratchable reflective variant's gate.
-            weight = select(0.0, mix(fresnel.x, fresnel.y, t) * saturate(2.0 * m1.a) * dust_gate,
-                program == 4.0 || program == 5.0);
+            // disc share the unscratchable reflective variant's gate, a
+            // metal part has the scratched one's.
+            let unscratched = select(1.0, 1.0 - detail.a * controls.y, program == 7.0);
+            weight = select(0.0, mix(fresnel.x, fresnel.y, t) * saturate(2.0 * m1.a) * dust_gate * unscratched,
+                program == 4.0 || program == 5.0 || program == 7.0);
         } else if program > 0.0 {
             let metal = saturate((m1.a - 0.3) * 8.0);
             diffuse *= mix(1.0, saturate(dot(n, v) + sun_program.x), metal);

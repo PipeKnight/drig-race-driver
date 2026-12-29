@@ -131,7 +131,8 @@ The podium is the original's Race Events menu: a glass case for every licence, w
   - [V static] The trigger's handler (0x604DB0) looks the effect up by name; `$(last_effect)` returns to the previous one. A time of 0 sets it at once (0x5E8AB0), otherwise it blends (0x5F9960).
   - [V static] A track's effect file changes the global effect of the same id and name in place, group by group (0x8AC320: slots +0x44 and +0x48 only take and release a reference). Garages 2 and 3 name the groups `ToneMap` and `Bloom`, which no effect chain uses.
   - [O] The menu words are drawn before this effect: in the original's own frames their lit parts glow into the room. The black bars and the button hints ("SELECT") come after it.
-- [O] The frame is in display values, so the dust beams (`god_rays.fx`, [LIGHT_SHAFTS.md](LIGHT_SHAFTS.md)) blend there. The same opacity in a linear target is far too bright over a dark wall: a 20 % white beam over 0.1 gives 0.49 instead of 0.28. In garages the port therefore uses `display_blend` (`display_blend.wgsl`, exact over the display values 0.1 and 0.9).
+- [O] The frame is in display values, so the dust beams (`god_rays.fx`, [LIGHT_SHAFTS.md](LIGHT_SHAFTS.md)) blend there. The same opacity in a linear target is far too bright over a dark wall: a 20 % white beam over 0.1 gives 0.49 instead of 0.28. In garages the port therefore uses `display_blend` (`display_blend.wgsl`, exact over the display values 0.1 and 0.9), with a share of the background for each colour where the device can ([LIGHT_SHAFTS.md](LIGHT_SHAFTS.md)).
+- [O] The warm view out of the garages (row 693) comes from two things: yellow light shafts over the sky, which the frame cuts at one, and the fog on the trees (colour 2.64 on display, cap 0.4 or 0.25, over 100 m).
 
 ## The cars in the garage (F1806)
 

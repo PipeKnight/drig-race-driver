@@ -1,14 +1,24 @@
 // Independently expressed object_light_shafts arithmetic (docs/LIGHT_SHAFTS.md).
 // No vendor/game shader source is embedded.
 #import bevy_pbr::{
-    forward_io::{VertexOutput, FragmentOutput},
+    forward_io::VertexOutput,
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::main_pass_post_lighting_processing,
     pbr_bindings::{base_color_texture, base_color_sampler},
     mesh_functions::get_world_from_local,
     mesh_view_bindings as view_bindings,
 }
-#import grid::display_blend::display_blend
+#import grid::display_blend::{display_blend, display_layer}
+
+struct Painted {
+#ifdef PER_COLOUR
+    @location(0) @blend_src(0) light: vec4<f32>,
+    @location(0) @blend_src(1) kept: vec4<f32>,
+#else
+    @location(0) colour: vec4<f32>,
+#endif
+}
+
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> colour: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var<uniform> controls: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> motion: vec4<f32>;
@@ -22,7 +32,7 @@ fn raw(uv: vec2<f32>) -> vec4<f32> {
 }
 
 @fragment
-fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
+fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> Painted {
     var pbr = pbr_input_from_standard_material(in, front);
     let origin = get_world_from_local(in.instance_index)[3];
     let dust_time = view_bindings::globals.time + origin.x * origin.z / 11.0;
@@ -45,11 +55,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
     // Pixel program: half the D3D depth z/w (near plane 0.5 m, AUTHORED).
     let near = 0.5 * clamp(1.0 - 0.5 / distance, 0.0, 1.0);
     let alpha = clamp(body * controls.y * in.color.a * fade * facing * near, 0.0, 1.0);
-    var out: FragmentOutput;
+#ifdef PER_COLOUR
+    let layer = display_layer(rgb, alpha, 0.1);
+    let light = main_pass_post_lighting_processing(pbr, vec4<f32>(layer.light, alpha));
+    return Painted(vec4<f32>(light.rgb, alpha), vec4<f32>(layer.kept, 1.0 - alpha));
+#else
     var colour_out = vec4<f32>(rgb, alpha);
     if controls.w > 0.5 {
         colour_out = display_blend(rgb, alpha, 0.1);
     }
-    out.color = main_pass_post_lighting_processing(pbr, colour_out);
-    return out;
+    return Painted(main_pass_post_lighting_processing(pbr, colour_out));
+#endif
 }

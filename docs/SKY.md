@@ -83,6 +83,8 @@ track file being read, and no route probes for either name].
   without it the night presets (Shibuya 0.03, Haruna night 0) and the Le Mans night would show a
   bright sunset dome. `--sky-tone raw` restores the earlier untoned look. The tone is applied in our
   linear pipeline as before (a linear-space adaptation, SOURCE_SKY_LIGHTING.md).
+- The scene's own sky ends at one, as the original's 8-bit frame does. In a garage it had been
+  brighter than one behind the light shafts, which hid their colour (`GRID_SKY_BOUND=0`: as before).
 - `--ibl source` (enhanced, Donington only) bakes the start look's first slot; it is not re-baked
   as the Le Mans day turns.
 

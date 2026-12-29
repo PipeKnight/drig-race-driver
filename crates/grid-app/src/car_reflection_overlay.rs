@@ -101,6 +101,9 @@ enum SourceSurface {
     Tread,
     Disc,
     Matte,
+    /// Bright parts without the paint program: the chrome bumpers of the old
+    /// Mustang, some grilles and mirrors.
+    Metal,
 }
 
 impl SourceSurface {
@@ -110,6 +113,7 @@ impl SourceSurface {
             ("Tyre Tread", b"car.fx") => Some(Self::Tread),
             ("Discs", b"car_light_pod.fx") => Some(Self::Disc),
             ("Matt", b"car.fx") => Some(Self::Matte),
+            ("Shiny Metal" | "Bare Metal" | "Chrome", b"car.fx") => Some(Self::Metal),
             _ => None,
         }
     }
@@ -120,6 +124,7 @@ impl SourceSurface {
             Self::Tread => 4.,
             Self::Disc => 5.,
             Self::Matte => 6.,
+            Self::Metal => 7.,
         }
     }
 }
@@ -359,7 +364,7 @@ impl Controls {
             diffuse_sampler: match surface {
                 SourceSurface::Sidewall | SourceSurface::Tread | SourceSurface::Disc =>
                     DiffuseSampler::RepeatTrilinear,
-                SourceSurface::Matte => DiffuseSampler::Paint,
+                SourceSurface::Matte | SourceSurface::Metal => DiffuseSampler::Paint,
             },
         })
     }
@@ -535,6 +540,12 @@ fn wheel_programs_route_their_own_packed_maps() {
     assert_eq!(name(wall.low_general_diffuse()), None);
     assert_eq!(name(matte.general_packed_map("Matt")), None);
     assert_eq!(name(wall.general_normal_map(true)), None);
+    // A chrome bumper takes the body's own maps and the reflecting program.
+    let metal = Controls::for_material("Shiny Metal", b"car.fx", &values, Some(tuning)).unwrap();
+    assert_eq!((metal.source_surface, metal.paint), (Some(SourceSurface::Metal), Some(0.49)));
+    assert_eq!(name(metal.general_packed_map("Shiny Metal")), None);
+    assert!(paint_normal::body_atlas_role(b"Shiny Metal"));
+    assert!(include_str!("car_reflection_overlay.wgsl").contains("program == 5.0 || program == 7.0"));
     assert!(Controls::for_material("Tyre Tread", b"custom.fx", &values, Some(tuning)).is_none());
     assert!(tread.ordinary_source_finish("Tyre Tread"));
     assert!(matte.ordinary_source_finish("Matt"));
