@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2061](log/F2061.md) | 2026-12-30 | Open Wheel and Prototype races start on Shibuya's short sprint |
 | [F2060](log/F2060.md) | 2026-12-29 | The downloadable packs and the cut content are on by default, and the game says what it found |
 | [F2059](log/F2059.md) | 2026-12-30 | The intro's spoken line lasts as long as the name rule reckons |
 | [F2058](log/F2058.md) | 2026-12-29 | The driver's name stays whole in a race intro |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2004](log/F2004.md) | 2026-12-28 | The preview build of March 2008 compared with the final game |
 | [F2003](log/F2003.md) | 2026-12-28 | The minimap's brake light works for the V8 cars |
 | [F2002](log/F2002.md) | 2026-12-28 | Dev server dashboard lists other queues of the same machine |
-| [F2001](log/F2001.md) | 2026-12-28 | The owner takes the original's two contact rules for rivals; the mass set of each kind of event |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
