@@ -67,7 +67,9 @@ struct Pan {
     default_frame: f32,
     camera: osd::Channel,
     target: osd::Channel,
-    fov: osd::Curve,
+    /// Metres of one unit of the clip: centimetres under the scale of the
+    /// camera's parent (`helper=anim!3`, 4 in the shipped package).
+    unit: f32,
     duration: f32,
 }
 
@@ -112,10 +114,7 @@ impl Pan {
             target: channel(target, osd::Semantic::Translation, 3)
                 .ok_or("pan target translation missing")?
                 .clone(),
-            fov: channel(camera, osd::Semantic::Fov, 1)
-                .ok_or("pan camera FOV missing")?
-                .components[0]
-                .clone(),
+            unit: Vec3::from_slice(&scene.world(scene.nodes[camera].parent.unwrap_or(root))).length() * 0.01,
             duration,
         })
     }
@@ -130,22 +129,20 @@ impl Pan {
         let sample = |channel: &osd::Channel, frame| {
             Vec3::from_array(std::array::from_fn(|i| channel.components[i].sample(frame)))
         };
-        // The FE motion is in centimetres. Anchor its last key to the live
-        // driving rig; placement in the rig's view basis is inferred.
+        // The clip's last key is the live driving rig; its axes are the rig's.
         let eye = base.eye
-            + base.rotation * ((sample(&self.camera, frame) - sample(&self.camera, end)) * 0.01);
+            + base.rotation * ((sample(&self.camera, frame) - sample(&self.camera, end)) * self.unit);
         let target = base.eye
-            + base.rotation * ((sample(&self.target, frame) - sample(&self.camera, end)) * 0.01);
+            + base.rotation * ((sample(&self.target, frame) - sample(&self.camera, end)) * self.unit);
         let up = base.rotation * Vec3::Y;
-        // Match the selected rig's lens at the hand-off instead of popping.
-        let start = self.frame(0.);
-        let mix = ((frame - start) / (end - start)).clamp(0., 1.);
         crate::camera::Shot {
             eye,
             rotation: Transform::from_translation(eye)
                 .looking_at(target, up)
                 .rotation,
-            fov: self.fov.sample(frame).to_radians().lerp(base.fov, mix),
+            // The clip has a lens of its own (42.65 degrees), which the original's
+            // race camera does not take (0x4EDA90) and the recordings do not show.
+            fov: base.fov,
             near: base.near,
         }
     }
@@ -847,7 +844,10 @@ mod tests {
             near: Some(0.2),
         };
         let first = source.pan.shot(0., base);
-        assert!(first.eye.distance(base.eye) > 1.);
+        // 7.5 m ahead of the driving view and 1.6 m above it: over the road before the car.
+        let start = base.rotation.inverse() * (first.eye - base.eye);
+        assert!(start.abs_diff_eq(Vec3::new(0., 1.59, -7.48), 0.02), "{start}");
+        assert_eq!(first.fov, base.fov);
         let last = source.pan.shot(source.pan.duration, base);
         assert!(last.eye.abs_diff_eq(base.eye, 1e-5));
         assert!(last.rotation.abs_diff_eq(base.rotation, 1e-5));

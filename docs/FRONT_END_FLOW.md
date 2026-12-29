@@ -551,7 +551,9 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
 - [O] The persistent `pause_root` animation binds `pan_to_car` to a 2.5 s playback from
   13.333 s to 15.0 s ending with `pan_complete`. The eye and target share the `camera1`
   pair. The translation keys move the image. The eye goes
-  from roughly `(0,39.83,-187.12)` to zero; its authored FOV is 42.65°. The separate
+  from roughly `(0,39.83,-187.12)` to zero; its authored FOV is 42.65°. The pair hangs under
+  `helper=anim!3`, whose matrix scales by 4 [D]: a unit is 4 cm, so the flight starts 7.5 m ahead of the driving view
+  and 1.6 m above it [M: two recordings]. The race camera keeps its own lens (`0x4EDA90`). The separate
   `StateRaceIntro` (`0xCDB6E8`) loads speed, zoom and look parameters at `0x57D9B0`, and
   `0x59BE60` handles reveal/trigger-distance events and route overrides. The pan clip and
   the preceding slow-motion reveal are distinct.
@@ -1315,9 +1317,8 @@ unfinished round for Resume.
 route's own start-light timer (F1065). The HUD is hidden
 until the pan's authored OSD time, the bars slide off as the driving camera takes over, and
 the car remains on the grid with throttle-only input. Replay recording starts with the
-lights. The camera event supplies positions, easing and the starting FOV. Converting its
-offsets from centimetres and anchoring its last key to the live rig is inferred; the lens
-blends to the player's driving FOV by the hand-off. A saved bumper view uses chase during
+lights. The camera event supplies positions and easing, 4 cm a unit; its last key is the live
+rig. The lens is the driving view's from the start (F2042). A saved bumper view uses chase during
 the pan; a saved `head-cam` now stays in the cockpit, bypasses the pan and waits for the
 loading fade to finish before the full pre-light hold
 (F1070). Conventional desktop Career races

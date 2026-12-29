@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2042](log/F2042.md) | 2026-12-29 | The start camera flies over the car from ahead |
 | [F2041](log/F2041.md) | 2026-12-29 | Self reflections of the car without ray tracing: a trial, not taken |
 | [F2040](log/F2040.md) | 2026-12-28 | Scenery, terrain, trees and grass at night take the original's light |
 | [F2039](log/F2039.md) | 2026-12-29 | Garages of the menus: warm sky, coloured light shafts, dark chrome |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1985](log/F1985.md) | 2026-12-28 | Name tags over the cars of the team that a driver offer asks to beat |
 | [F1984](log/F1984.md) | 2026-12-28 | Playable version of 28 December, 8160d54ca |
 | [F1983](log/F1983.md) | 2026-12-27 | A new licence opens its box on the career podium |
-| [F1982](log/F1982.md) | 2026-12-28 | Every car wears its race number |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

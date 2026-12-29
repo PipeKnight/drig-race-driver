@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2042](F2042.md) | 2026-12-29 | The start camera flies over the car from ahead |
 | [F2041](F2041.md) | 2026-12-29 | Self reflections of the car without ray tracing: a trial, not taken |
 | [F2040](F2040.md) | 2026-12-28 | Scenery, terrain, trees and grass at night take the original's light |
 | [F2039](F2039.md) | 2026-12-29 | Garages of the menus: warm sky, coloured light shafts, dark chrome |
