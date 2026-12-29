@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2036](F2036.md) | 2026-12-29 | Race Licence follows the reputation count after every event |
 | [F2035](F2035.md) | 2026-12-29 | The lights of the screens after a race need no change; the loading world casts shadows in the original |
 | [F2034](F2034.md) | 2026-12-29 | How the car cards fold: the original's pane control |
 | [F2033](F2033.md) | 2026-12-29 | The standings on the loading screen show what the original's show |

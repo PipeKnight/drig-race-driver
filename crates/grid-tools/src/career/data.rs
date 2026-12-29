@@ -1174,6 +1174,15 @@ impl Catalogue {
         })
     }
 
+    /// The vehicle of the model `stem` that `event_id` allows. An event can
+    /// list a model more than once, among them rows that are not for sale; the
+    /// one on sale comes first, so that Buy New has it.
+    pub fn event_vehicle(&self, event_id: i32, stem: &str) -> Option<&Vehicle> {
+        let event = self.event(event_id)?;
+        let rows = event.vehicles.iter().filter_map(|id| self.vehicles.get(id)).filter(|v| v.stem == stem);
+        rows.min_by_key(|v| !v.purchasable)
+    }
+
     pub fn event(&self, id: i32) -> Option<&Event> {
         self.events.get(&id)
     }

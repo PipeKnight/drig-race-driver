@@ -169,6 +169,10 @@ impl Path3 {
     }
 }
 
+/// How long the noise takes to fade for a page's own view: as long as the
+/// camera's way there [V: half a second].
+const CALM: f32 = 0.5;
+
 /// The world's camera and its paths.
 #[derive(Component)]
 pub struct WorldCamera {
@@ -178,6 +182,8 @@ pub struct WorldCamera {
     spring: Option<crate::camera_spring::CameraSpring>,
     /// A page's own view in place of the world's: the eye and the target.
     pub(crate) aim: Option<[Vec3; 2]>,
+    /// How far the noise is faded out for a page's own view, 0 to 1.
+    calm: f32,
     /// The moves to other zones' cameras, and when each began.
     moves: Vec<(ZoneView, f32)>,
 }
@@ -214,8 +220,13 @@ impl WorldCamera {
     pub fn advance(&mut self, t: f32, dt: f32, stick: [f32; 2]) -> Transform {
         let [mut eye, target] = self.looks(t);
         if let Some(noise) = &mut self.noise {
+            // A page's own camera stands still: three recordings of the
+            // reputation page keep it within 0.2 degrees for 6 s [V].
+            let way = if self.aim.is_some() { dt } else { -dt } / CALM;
+            self.calm = (self.calm + way).clamp(0., 1.);
+            let left = crate::camera_noise::fade(self.calm);
             let (pitch, yaw) = noise.angles(dt);
-            eye = crate::camera_noise::orbit(eye, target, Vec3::Y, pitch, yaw);
+            eye = crate::camera_noise::orbit(eye, target, Vec3::Y, pitch * left, yaw * left);
         }
         if let Some(spring) = &mut self.spring {
             spring.input(stick);
@@ -398,6 +409,7 @@ pub fn install(
         noise: Some(crate::camera_noise::CameraNoise::new(tweaks)),
         spring: Some(crate::camera_spring::CameraSpring::new(spring)),
         aim: None,
+        calm: 0.,
         moves: Vec::new(),
     };
     let start = world_camera.transform(0.);
@@ -614,6 +626,7 @@ mod tests {
             noise: None,
             spring: Some(crate::camera_spring::CameraSpring::new(loading)),
             aim: None,
+            calm: 0.,
             moves: Vec::new(),
         };
         let entity = app.world_mut().spawn((camera, Transform::default())).id();
@@ -642,6 +655,37 @@ mod tests {
         assert!(back.x.abs() < 1e-2, "{back:?}");
     }
 
+    /// A page's own camera stands still, even where it looks down and a sway
+    /// would lean the picture; the world's sways before and after it.
+    #[test]
+    fn a_pages_own_camera_does_not_sway() {
+        let (eye, target) = (Vec3::new(25.1, 68.4, 4.2), Vec3::new(25.15, 4.4, -7.5));
+        let noise = crate::camera_noise::Tweaks { rotation: [0.1; 3], rate: 0.066 };
+        let mut camera = WorldCamera {
+            eye: Path3::fixed(eye),
+            target: Path3::fixed(target),
+            noise: Some(crate::camera_noise::CameraNoise::new(noise)),
+            spring: None,
+            aim: None,
+            calm: 0.,
+            moves: Vec::new(),
+        };
+        let level = Transform::from_translation(eye).looking_at(target, Vec3::Y).rotation;
+        let lean = |own: bool, camera: &mut WorldCamera| {
+            camera.aim = own.then_some([eye, target]);
+            let turns = (0..120).map(|i| camera.advance(i as f32 / 60., 1. / 60., [0.; 2]).rotation.angle_between(level));
+            turns.collect::<Vec<_>>()
+        };
+        let world = lean(false, &mut camera);
+        let page = lean(true, &mut camera);
+        let after = lean(false, &mut camera);
+        let most = |angles: &[f32]| angles.iter().copied().fold(0., f32::max);
+        assert!(most(&world) > 0.01 && most(&after) > 0.01, "{} {}", most(&world), most(&after));
+        assert!(most(&page[31..]) < 3e-3, "{page:?}");
+        let jump = world.iter().chain(&page).chain(&after).collect::<Vec<_>>();
+        assert!(jump.windows(2).all(|w| (w[0] - w[1]).abs() < 0.06), "no jump");
+    }
+
     /// The loading world from the install: its six drawn meshes and the
     /// camera's saved start looking at its target.
     #[test]
@@ -663,6 +707,7 @@ mod tests {
             noise: None,
             spring: None,
             aim: None,
+            calm: 0.,
             moves: Vec::new(),
         };
         // Before its first key (1 s) the camera holds its saved place; its

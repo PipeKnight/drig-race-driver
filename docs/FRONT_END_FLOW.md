@@ -1032,7 +1032,7 @@ panel is `screen/race_licence` below `loading_root`; its camera is the panel's o
 | 0 | `enter` (0.7 s: the bars fly in, a whoosh and the shake `rep_point_vibrate`), `fade_in` of the number, `initial_cam_pan` (7 s) |
 | 0.5 | `initial_pause` is over: `N_digit_lines` (0.6 s) draws the line from the orb to the event's bar; `_itl` with the lines to the total for a region without licences (0x4CAF50) |
 | 1.1 | The count: 2.5 s below 1,000 points, 3.5 s below 10,000, else 4.5 s, in the big number, the region's bar and the total; the orb empties in the same time |
-| the end | `N_digit_lines_off`; Select leaves with `exit` (0.5 s) |
+| the end | `N_digit_lines_off`; the number stays with all its digits (`00000`); Select opens Race Licence, the second part |
 
 Select during the count ends it at once (`empty_anim_uber_fast`), but not while a licence is being won.
 
@@ -1063,11 +1063,36 @@ when the panel cannot be read. The guide's lines for this page are spoken with t
 the loading screen has no voice. `GRID_CAREER_RETURN=1` with `--career` opens the pages of a result
 that waits in the data folder.
 
-**Open (row 614).** After Select a won licence has a second part: the bars open
-(`race_licence_transform`), the camera goes to them (`cam_transform`, `licence_cam_pan`) and the new
-licence flies into its place (`standard_licence_reveal_N`, `international_licence_reveal`). The spoken
-line for the licence (0x5209B0) and the post effect `fe_rep_explosion` (0.1 s in, 0.5 s out) are
-missing as well; the loading world has no post effect yet (row 63).
+**Race Licence, the second part** [D 0x5382A2, 0x52F740, 0x5303E0, 0x521460, 0x5207F0; V, recorded 29
+December 2026]. Select after the count always leads here, with or without a new licence: in the recorded runs the
+page took two Enters after ordinary events too.
+
+| Seconds | What happens |
+| --- | --- |
+| 0 | The orb, the number and the bars' texts fade out; `race_licence_transform` and `cam_transform`, or their `_no_global` forms (0.5 s), with `new_license_cam_move`. The cue `expand_boxes` opens the bars into frames (`transform`) |
+| 0.5 | `cam_transform_complete`: `licence_cam_pan` (4 s). With a new licence its card comes into sight (`region_licence_reveal_0` or `global_licence_reveal`) with `new_license_insert` |
+| 1.4 | `reveal_complete`: the card goes into its box in 0.3 s (`generic_reward_item_in`, a magnet to `licence_trans`), braking at the end |
+| 1.6 | `vibrate`: the camera shakes (`new_licence_shake_pro`, `_expert`, `_global`) and dust in the region's colour flashes over a region's card |
+| Select | `exit_license` (0.4 s) with `new_license_disappear`, then the bank |
+
+- The boxes are `rb_0` to `rb_8`: United States, Europe and Japan, each with Expert, Pro and rookie from the
+  top. The box `g` with the International licence is there once a region's rank is International.
+- A box shows the card `licence_logos_<arl|euro|jspeed>_<3 − rank>`, or the points of its licence in grey. The new
+  licence's box shows its points until the card is there.
+- The page's camera looks almost straight down and stands still: three recorded runs keep it within 0.2 degrees
+  for 6 s [V]. So the loading world's camera noise does not reach a page's own camera; how the original keeps it
+  off is not traced [I].
+- `fill_rep_box` and `empty_anim_*` are `FEEVENTPLAYTOFRAC`s from 0 to their `max`, 3.33 and 6.67; their `frame` is the middle [D].
+- Only the licence after the region's rank fills its box with colour, by the share of the way from the licence
+  before; the International one fills by the total.
+
+**The points in a box** are there twice: grey (`points_grey`), and over them in the region's colour (`points_eur`,
+`rep_icon_eur`, layer 17) behind a mask (`replay_mask`, layer 16) that covers the box from its top down to where the fill
+begins [D]. The port cuts the coloured set at that height instead (`fe_graft::cut`). In the recording LI the International
+box is full once its licence is won, and its `1,000,000` light, until the card covers it 1.5 s after Select [V].
+
+**Open.** The spoken line for a licence (0x5209B0) and the post effect `fe_rep_explosion` (0.1 s in, 0.5 s
+out) are missing (rows 927 and 926): in LI the whole picture is brighter while the pieces fly.
 
 ## 4. Open
 

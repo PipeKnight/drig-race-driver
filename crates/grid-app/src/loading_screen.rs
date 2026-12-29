@@ -66,11 +66,13 @@ pub(crate) struct Progress {
     held: bool,
     /// Select was pressed in this frame.
     selected: bool,
+    /// How long Select has meant the same on this page, for automatic runs.
+    stood: f32,
 }
 
 impl Progress {
-    pub(crate) fn new(exit: bool, boards: Vec<(&'static str, BoardTiming)>) -> Self {
-        let mut new = Self { exit, boards, index: 0, elapsed: 0., leaving: false, scroll: 0, blocked: false, held: false, selected: false };
+    pub(crate) fn new(exit: bool, boards: NamedBoards) -> Self {
+        let mut new = Self { exit, boards, index: 0, elapsed: 0., leaving: false, scroll: 0, blocked: false, held: false, selected: false, stood: 0. };
         new.open();
         new
     }
@@ -83,6 +85,7 @@ impl Progress {
     fn open(&mut self) {
         let own = self.boards.get(self.index).is_some_and(|(_, timing)| timing.blocked);
         (self.elapsed, self.leaving, self.scroll, self.blocked, self.held) = (0., false, 0, own, own);
+        self.stood = 0.;
     }
 
     /// Whether the page `board` was shown and left.
@@ -100,7 +103,9 @@ impl Progress {
 
     /// Whether Select does nothing on the page now, or does not leave it.
     pub(crate) fn block(&mut self, blocked: bool, held: bool) {
-        (self.blocked, self.held) = (blocked, held);
+        if (self.blocked, self.held) != (blocked, held) {
+            (self.blocked, self.held, self.stood) = (blocked, held, 0.);
+        }
     }
 
     pub(crate) fn elapsed(&self) -> f32 { self.elapsed }
@@ -117,6 +122,7 @@ impl Progress {
 
     fn step(&mut self, dt: f32, select: bool, up: bool, down: bool) {
         self.elapsed += dt;
+        self.stood += dt;
         self.selected = select;
         let Some(&(_, timing)) = self.boards.get(self.index) else { return };
         if self.leaving {
@@ -233,7 +239,15 @@ mod tests {
         let licence = Licence { region: Region::Europe, rank: 1, limit: 80_000 };
         let mut before = [0; 5];
         before[Region::Europe as usize] = 79_500;
-        let gain = |won| Gain { points: 18_000, region: Region::Europe, before, won, next: Some(licence) };
+        let gain = |won: Option<Licence>| Gain {
+            points: 18_000,
+            region: Region::Europe,
+            before,
+            won,
+            next: Some(licence),
+            ranks: [usize::from(won.is_some()), 0, 0, 0, 0],
+            limits: [0, 80_000, 250_000, 1_000_000],
+        };
         let tables: Vec<_> = boards.iter().map(LoadingBoard::name).collect();
         for (exit, shown, gain) in [
             (true, &boards[..], Some(gain(None))),
@@ -646,7 +660,7 @@ fn advance(
 ) {
     let dt = time.delta_secs();
     let nav = actions.as_ref().map(|actions| crate::pause_menu::nav(actions, &mut repeat, dt)).unwrap_or_default();
-    let auto = progress.board().is_some() && progress.elapsed >= 3. && crate::career_screen::loading_auto();
+    let auto = progress.board().is_some() && progress.stood >= 3. && crate::career_screen::loading_auto();
     progress.step(dt, nav.select || auto, nav.up, nav.down);
     // The pages wait for the player, not for the load [M: the tables].
     for mut visibility in &mut loading {

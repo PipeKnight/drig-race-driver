@@ -2589,14 +2589,9 @@ impl Screen {
             .any(|c| self.cat.vehicles.get(&c.vehicle_id).is_some_and(|v| v.stem == stem))
     }
 
-    /// The event's `event_vehicle` row of the model.
+    /// The event's `event_vehicle` row of the model, one on sale first.
     fn event_vehicle(&self, event_id: i32, stem: &str) -> Option<&grid_tools::career::data::Vehicle> {
-        let event = self.cat.event(event_id)?;
-        event
-            .vehicles
-            .iter()
-            .filter_map(|v| self.cat.vehicles.get(v))
-            .find(|v| v.stem == stem)
+        self.cat.event_vehicle(event_id, stem)
     }
 
     /// The page Back leads to (`None`: GRID World quits, the event page
@@ -5690,6 +5685,8 @@ fn auto_action(s: &Screen, target: Auto) -> Action {
         (Page::Options(entry), _) => Action::Enter(entry.clone()),
         (Page::Event, _) if s.current.as_ref().is_some_and(|e| e.next().is_some()) => Action::NextRace,
         (Page::Rewards(pages, at), _) if at + 1 < pages.len() => Action::Continue,
+        // After an own event back to GRID World, which quits.
+        (Page::Rewards(..), Auto::Event(_)) => Action::Continue,
         (
             Page::Home | Page::Event | Page::Rewards(..) | Page::Regions | Page::Events(_) | Page::ExtraEvents(_) | Page::ConfirmSkipLeMans,
             _,

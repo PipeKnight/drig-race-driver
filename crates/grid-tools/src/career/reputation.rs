@@ -52,6 +52,10 @@ pub struct Gain {
     pub won: Option<Licence>,
     /// The licence in reach, won or not.
     pub next: Option<Licence>,
+    /// The regions' ranks after the points, 0 (rookie) to 3 (International).
+    pub ranks: [usize; 5],
+    /// The reputation each rank asks for.
+    pub limits: [i64; 4],
 }
 
 impl Gain {
@@ -71,7 +75,9 @@ impl Gain {
         // in the total [D 0x520BB0]. Two at once show the higher one.
         let won = (to > from).then(|| licence(to)).flatten();
         let next = won.or_else(|| (from < 3 && has_licences(region)).then(|| licence(from + 1)).flatten());
-        Some(Self { points, region, before: before.reputation, won, next })
+        let ranks = Region::ALL.map(|region| after.rank(catalogue, region));
+        let limits = std::array::from_fn(|rank| limit(rank).unwrap_or(0));
+        Some(Self { points, region, before: before.reputation, won, next, ranks, limits })
     }
 
     pub fn total_before(&self) -> i64 {
@@ -82,6 +88,36 @@ impl Gain {
     fn toward(&self, licence: Licence, added: i64) -> i64 {
         let start = if licence.rank == 3 { self.total_before() } else { self.before[self.region as usize] };
         start + added
+    }
+
+    /// Whether the licence boxes show the International one (+0x24A of the
+    /// page): once a region's rank is International [D 0x538950].
+    pub fn international(&self) -> bool {
+        self.ranks.contains(&3)
+    }
+
+    /// Whether the box of `region`'s licence `rank` shows its card from the
+    /// start: the new one is still to come (0x5303E0) [D].
+    pub fn has_card(&self, region: Region, rank: usize) -> bool {
+        let new = self.won.is_some_and(|won| won.region == region && won.rank == rank);
+        let have = if region == Region::International { self.international() } else { self.ranks[region as usize] >= rank };
+        have && !new
+    }
+
+    /// How full the box of `region`'s licence `rank` is after the points, 0
+    /// to 1. Only the licence after the region's rank fills, and the
+    /// International one with the total (0x521460) [D].
+    pub fn filled(&self, region: Region, rank: usize) -> f32 {
+        let (reached, from) = if rank == 3 {
+            (self.total_before() + self.points, 0)
+        } else if rank == self.ranks[region as usize] + 1 {
+            let added = if region == self.region { self.points } else { 0 };
+            (self.before[region as usize] + added, if rank == 2 { self.limits[1] } else { 0 })
+        } else {
+            return 0.;
+        };
+        let whole = self.limits[rank] - from;
+        if whole <= 0 { 0. } else { ((reached - from) as f32 / whole as f32).clamp(0., 1.) }
     }
 
     /// The points up to the licence won, where its bar bursts.
@@ -206,7 +242,7 @@ mod tests {
     use super::*;
 
     fn gain(points: i64, before: [i64; 5], won: Option<Licence>) -> Gain {
-        Gain { points, region: Region::Europe, before, won, next: won }
+        Gain { points, region: Region::Europe, before, won, next: won, ranks: [0; 5], limits: [0, 80_000, 250_000, 1_000_000] }
     }
     const PRO: Licence = Licence { region: Region::Europe, rank: 1, limit: 80_000 };
 
@@ -280,6 +316,26 @@ mod tests {
             assert!(count.speed() >= 0.4 && t < 4.);
         }
         assert!(count.slow());
+    }
+
+    /// The boxes after Europe's Pro licence, as in the recording of 29
+    /// December 2026 (14,400 points from 79,500).
+    #[test]
+    fn the_new_card_is_still_to_come() {
+        let mut europe = [0; 5];
+        europe[Region::Europe as usize] = 79_500;
+        let mut gain = gain(14_400, europe, Some(PRO));
+        gain.ranks[Region::Europe as usize] = 1;
+        let cards = |region| [0, 1, 2].map(|rank| gain.has_card(region, rank));
+        assert_eq!(cards(Region::Europe), [true, false, false]);
+        assert_eq!(cards(Region::Japan), [true, false, false]);
+        assert!(!gain.international() && !gain.has_card(Region::International, 3));
+        assert!((gain.filled(Region::Europe, 2) - 13_900. / 170_000.).abs() < 1e-6);
+        assert_eq!((gain.filled(Region::Europe, 1), gain.filled(Region::Japan, 1)), (0., 0.));
+        assert!((gain.filled(Region::International, 3) - 0.0939).abs() < 1e-6);
+        // The next event finds the card in its box.
+        gain.won = None;
+        assert!(gain.has_card(Region::Europe, 1));
     }
 
     #[test]

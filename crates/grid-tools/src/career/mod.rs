@@ -1103,6 +1103,17 @@ mod tests {
         eprintln!("career_maintained_maxima vehicles={} dirt_scratches_dents={maxima:?}", c.vehicles.len());
         assert_eq!(c.reputation_fractions.len(), 15);
         assert_eq!(c.reputation_fractions[0], 0.5);
+        // Every model that an event allows and the game sells can be bought
+        // there: in 11 events a row that is not for sale comes first.
+        let mut hidden = 0;
+        for event in c.events.values() {
+            for v in event.vehicles.iter().filter_map(|id| c.vehicles.get(id)).filter(|v| v.purchasable) {
+                assert!(c.event_vehicle(event.id, &v.stem).unwrap().purchasable, "event {} {}", event.id, v.stem);
+                let first = event.vehicles.iter().filter_map(|id| c.vehicles.get(id)).find(|other| other.stem == v.stem);
+                hidden += usize::from(!first.unwrap().purchasable);
+            }
+        }
+        assert!(hidden >= 11, "{hidden}");
         let bmw = c.event(7).unwrap();
         assert_eq!(bmw.name, "bmw_si_tour");
         assert_eq!(bmw.tier_id, 1);

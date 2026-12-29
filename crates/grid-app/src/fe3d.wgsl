@@ -203,8 +203,8 @@ fn shade(i: Out) -> vec4<f32> {
         + spec(k.d2dirds.xyz, r) * k.d2colss.rgb * m.a.w * k.d2colss.w
         + spec(k.d3dir.xyz, r) * k.d3col.rgb * m.a.w * k.d1colss.w;
     // The screen-space shadow mask is 1, but for the stand-in in a world
-    // with a spotlight.
-    let mask = front_end_mask(distance(view.world_position, i.world), dot(k.d3dir.xyz, n), k.spot_light);
+    // with a spotlight. d3dir.w: the least of it on this page (0: no limit).
+    let mask = max(k.d3dir.w, front_end_mask(distance(view.world_position, i.world), dot(k.d3dir.xyz, n), k.spot_light));
     var lit = k.ambient.rgb
         + saturate(dot(k.d1dirds.xyz, n)) * k.d1colss.rgb * k.d1dirds.w
         + saturate(dot(k.d2dirds.xyz, n)) * k.d2colss.rgb * k.d2dirds.w

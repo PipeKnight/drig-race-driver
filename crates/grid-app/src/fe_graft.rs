@@ -309,6 +309,59 @@ pub(crate) fn art(
     Ok(Art { pieces, meshes, materials })
 }
 
+/// The part of `mesh` whose height in `to`'s space (z, which counts down in
+/// the front end's boxes) is `level` or lower down; `None` if nothing is left.
+pub(crate) fn cut(mesh: &Mesh, to: Mat4, level: f32) -> Option<Mesh> {
+    use bevy::mesh::VertexAttributeValues as Values;
+    // Every attribute as rows of numbers, so that a cut edge blends them all.
+    let mut columns = Vec::new();
+    for (attribute, values) in mesh.attributes() {
+        let rows: Vec<Vec<f32>> = match values {
+            Values::Float32x2(v) => v.iter().map(|v| v.to_vec()).collect(),
+            Values::Float32x3(v) => v.iter().map(|v| v.to_vec()).collect(),
+            Values::Float32x4(v) => v.iter().map(|v| v.to_vec()).collect(),
+            _ => return None,
+        };
+        columns.push((*attribute, rows));
+    }
+    let places = columns.iter().find(|(a, _)| a.id == Mesh::ATTRIBUTE_POSITION.id)?.1.clone();
+    let over = |i: usize| to.transform_point3(Vec3::from_slice(&places[i])).z - level;
+    let order: Vec<usize> = mesh.indices().map_or_else(|| (0..places.len()).collect(), |i| i.iter().collect());
+    // The corners of what is left: between two vertices, at a share.
+    let mut corners = Vec::new();
+    for triangle in order.as_chunks::<3>().0 {
+        let mut face = Vec::new();
+        for k in 0..3 {
+            let (a, b) = (triangle[k], triangle[(k + 1) % 3]);
+            let (da, db) = (over(a), over(b));
+            if da >= 0. {
+                face.push((a, a, 0.));
+            }
+            if (da >= 0.) != (db >= 0.) {
+                face.push((a, b, da / (da - db)));
+            }
+        }
+        for k in 1..face.len().saturating_sub(1) {
+            corners.extend([face[0], face[k], face[k + 1]]);
+        }
+    }
+    if corners.is_empty() {
+        return None;
+    }
+    let mut left = Mesh::new(mesh.primitive_topology(), mesh.asset_usage);
+    for (attribute, rows) in columns {
+        let row = |&(a, b, share): &(usize, usize, f32)| -> Vec<f32> { rows[a].iter().zip(&rows[b]).map(|(a, b)| a + (b - a) * share).collect() };
+        let rows: Vec<Vec<f32>> = corners.iter().map(row).collect();
+        let values = match rows[0].len() {
+            2 => Values::Float32x2(rows.iter().map(|r| [r[0], r[1]]).collect()),
+            3 => Values::Float32x3(rows.iter().map(|r| [r[0], r[1], r[2]]).collect()),
+            _ => Values::Float32x4(rows.iter().map(|r| [r[0], r[1], r[2], r[3]]).collect()),
+        };
+        left.insert_attribute(attribute, values);
+    }
+    Some(left)
+}
+
 /// The textures the materials name.
 pub(crate) fn textures<'a>(materials: impl Iterator<Item = &'a osd::Material>) -> BTreeSet<String> {
     materials
@@ -348,6 +401,17 @@ pub(crate) struct Rig {
 }
 
 impl Rig {
+    /// Where the node `at` lies in the glyph instance it belongs to, at rest.
+    pub(crate) fn within(&self, at: usize) -> Mat4 {
+        let (owner, mut to, mut i) = (self.joints[at].owner, Mat4::IDENTITY, at);
+        while i != owner {
+            to = Mat4::from_cols_array(&self.joints[i].local) * to;
+            let Some(parent) = self.joints[i].parent else { break };
+            i = parent;
+        }
+        to
+    }
+
     /// The rig of `grafts`, every node at rest, with the `W0` fades of
     /// `persistentdatarender.xml`.
     pub(crate) fn new(library: Library<'_, '_>, joints: Vec<Joint>, tracks: Vec<Track>, base: Mat4, render: &str) -> Self {
@@ -379,6 +443,15 @@ impl Rig {
             if event.steps.iter().any(osd::Step::changes_frame) {
                 self.tracks[t].play = Some(Play { event, from: self.tracks[t].frame, started: self.now, fired: 0 });
             }
+        }
+    }
+
+    /// Starts an event that moves nothing: it only waits and gives its cues.
+    /// [`Self::send`] passes over those.
+    pub(crate) fn wait(&mut self, at: usize, name: &str) {
+        for t in self.joints[at].tracks.clone() {
+            let Some(event) = self.clips[self.tracks[t].clip].event(name).cloned() else { continue };
+            self.tracks[t].play = Some(Play { event, from: self.tracks[t].frame, started: self.now, fired: 0 });
         }
     }
 

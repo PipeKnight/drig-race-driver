@@ -829,6 +829,14 @@ impl Constants {
         self
     }
 
+    /// For a page that nothing stands before: at least `share` of the light
+    /// that the shadow mask takes from, whatever its stand-in says
+    /// (`front_end_mask`, which was measured before the barrier).
+    pub fn in_the_open(mut self, share: f32) -> Self {
+        self.d3dir.w = share;
+        self
+    }
+
     /// For the letters that stand in the race's scene: dirt counts from each
     /// letter's own corner (`osd_scene::text_mesh_by_letter`), and they blend
     /// with the scene's light, whose exposure and grade come after them.
@@ -906,6 +914,7 @@ mod tests {
         // Every screen of the front end blends on display values.
         let constants = Lights::default().constants(None, None, 0.);
         assert_eq!((constants.letters.w, constants.on_a_clear_picture().letters.w), (2., 1.));
+        assert_eq!((constants.d3dir.w, constants.in_the_open(0.7).d3dir.w), (0., 0.7));
         // Only letters in the race bring their own places on the dirt map: any
         // other mesh would lose its dirt.
         assert_eq!(constants.letters.y, 0.);
