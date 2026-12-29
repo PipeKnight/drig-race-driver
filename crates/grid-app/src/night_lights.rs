@@ -99,8 +99,8 @@ pub(crate) struct Admission {
 /// On a night route scenery, terrain, road and cloth keep the original's own
 /// formula and add the lamps' light to it (docs/NIGHT_LIGHTS.md, "Scenery,
 /// terrain and road"). Without it they take the engine's material at night.
-/// Absent on phones, whose cost is not measured, and with
-/// `GRID_NIGHT_SCENERY=legacy`.
+/// Absent on phones, where it hangs the GPU several times a minute (row 903),
+/// and with `GRID_NIGHT_SCENERY=legacy`; `source` turns it on there too.
 #[derive(Resource, Default)]
 pub(crate) struct SourceNight {
     /// The authored light now; its share of the picture is `1 - day`.
@@ -137,7 +137,11 @@ fn extract_authored_night(
 }
 
 fn source_night_wanted() -> bool {
-    !crate::mobile::enabled() && crate::dev::var("GRID_NIGHT_SCENERY").as_deref() != Ok("legacy")
+    match crate::dev::var("GRID_NIGHT_SCENERY").as_deref() {
+        Ok("legacy") => false,
+        Ok("source") => true,
+        _ => !crate::mobile::enabled(),
+    }
 }
 
 pub(crate) fn shader_extensions_ready(world: &World) -> bool {

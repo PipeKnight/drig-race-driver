@@ -191,8 +191,8 @@ which lifts weak light strongly (0.3 to about 0.58), so rocks and barriers glowe
 | `tree_sheet_shadowed` (distant sheets) | not at all |
 | water, `object_simple_ambient`, `god_rays`, `track_surface_reflective` | not at all |
 
-Port: the resource `night_lights::SourceNight` (every night route except on phones, whose cost is not
-measured; `GRID_NIGHT_SCENERY=legacy` turns it off) sets the shader definition `GRID_SOURCE_NIGHT`. A forced
+Port: the resource `night_lights::SourceNight` (every night route except on phones, where it
+hangs the GPU, row 903; `GRID_NIGHT_SCENERY=legacy` turns it off, `source` turns it on there) sets the shader definition `GRID_SOURCE_NIGHT`. A forced
 night then has one fixed light, as a day route has, and the timeline materials of Le Mans keep the
 original's formula through the night instead of handing over to Bevy's. `view_projected_rgb` in
 `night_lights_vehicle.wgsl` supplies the lamps; it returns nothing in views without lamps.

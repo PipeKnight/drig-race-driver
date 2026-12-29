@@ -197,7 +197,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool)
         if unlit {
             out.color = pbr.material.base_color;
         } else {
+#ifdef GRID_RAW_TRIAL
+            if (u32(timeline.extra.w) & 64u) != 0u { out.color = pbr.material.base_color; }
+            else { out.color = apply_pbr_lighting(pbr); }
+#else
             out.color = apply_pbr_lighting(pbr);
+#endif
         }
         out.color = main_pass_post_lighting_processing(pbr, out.color);
     }
@@ -205,10 +210,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool)
     if light.direction.w > 0.0 && !unlit {
         let normal = select(-in.world_normal, in.world_normal, is_front);
         let angle = dot(normal, light.direction.xyz);
+#ifdef GRID_RAW_TRIAL
+        var visibility = 1.0;
+        if (u32(timeline.extra.w) & 16u) == 0u { visibility = mesh_sun_visibility(pbr); }
+#else
         let visibility = mesh_sun_visibility(pbr);
+#endif
         let direct = light.sun.rgb * saturate(angle) * mix(1.0, visibility, light.sun.w);
         let fill = light.controls.z * (light.ambient.rgb + light.back.rgb * (0.5 * (1.0 - angle)));
+#ifdef GRID_RAW_TRIAL
+        var specular = 0.0;
+        if (u32(timeline.extra.w) & 32u) == 0u { specular = textureSample(specular_map, specular_sampler, in.uv).g * light.lobe.w; }
+#else
         let specular = textureSample(specular_map, specular_sampler, in.uv).g * light.lobe.w;
+#endif
         let reflected = reflect(-pbr.V, normal);
         let highlight = light.specular.rgb * light.lobe.z * specular * visibility
             * pow(saturate(dot(reflected, light.specular_direction.xyz)), mix(light.lobe.x, light.lobe.y, specular));

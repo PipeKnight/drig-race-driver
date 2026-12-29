@@ -205,6 +205,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2053](log/F2053.md) | 2026-12-29 | Row 903: limited cutout coordinates do not make the phone's freezes rarer |
+| [F2052](log/F2052.md) | 2026-12-29 | Phones: Haruna's night routes lose their glow; the original's night light stays off there because it hangs the GPU |
 | [F2051](log/F2051.md) | 2026-12-29 | Tyre smoke fades near the camera, moves between ticks, and its wheel ring stands upright |
 | [F2050](log/F2050.md) | 2026-12-29 | Row 941 trial rejected: extracting the shadow-winding marker once saves nothing measurable |
 | [F2049](log/F2049.md) | 2026-12-29 | A hard crash no longer stops a car that drives alone |
@@ -263,8 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F1996](log/F1996.md) | 2026-12-28 | One driver offer opens below its board, with its event and its car |
 | [F1995](log/F1995.md) | 2026-12-28 | The Team Mate page in the original's artwork |
 | [F1994](log/F1994.md) | 2026-12-28 | The packs' online events are championships of the career |
-| [F1993](log/F1993.md) | 2026-12-28 | Windows functions shared by several modules are declared once |
-| [F1992](log/F1992.md) | 2026-12-28 | Archive the cold soak, playtest and phone logs of local/ to the HSE cloud |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -6,7 +6,8 @@
 //!
 //! Words for parts of the raw scenery's shader (row 903), in the same lists: `raw_safe` samples the cutout
 //! with limited coordinates and gradients, `raw_flat` skips its lighting, `raw_solid` skips the cutout,
-//! `raw_mark` paints where `raw_safe` differs, `raw_half` hides every second raw mesh.
+//! `raw_mark` paints where `raw_safe` differs, `raw_half` hides every second raw mesh. Parts of its lighting:
+//! `raw_no_sun_map` skips the sun shadow's read, `raw_no_gloss` the gloss texture, `raw_no_standard` Bevy's lighting.
 use crate::*;
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::ecs::{entity::EntityHashSet, query::QueryFilter};
@@ -21,7 +22,15 @@ struct Turns {
     now: usize,
 }
 
-const RAW_PARTS: [(&str, u8); 4] = [("raw_safe", 1), ("raw_flat", 2), ("raw_solid", 4), ("raw_mark", 8)];
+const RAW_PARTS: [(&str, u8); 7] = [
+    ("raw_safe", 1),
+    ("raw_flat", 2),
+    ("raw_solid", 4),
+    ("raw_mark", 8),
+    ("raw_no_sun_map", 16),
+    ("raw_no_gloss", 32),
+    ("raw_no_standard", 64),
+];
 
 /// Whether this run tries parts of the raw scenery's shader; without it the shader is the player's.
 pub(crate) fn raw_trial() -> bool {
@@ -94,7 +103,7 @@ fn kind(app: &mut App, name: &str) -> bool {
         "mapped" => add::<Or<(Of<mapped_ornament::MappedMaterial>, Of<mapped_ornament::ambient_main::AmbientMaterial>)>>(app, "mapped"),
         "raw" => add::<Of<foundation_backing::RawMaterial>>(app, "raw"),
         "raw_half" => add_some::<Of<foundation_backing::RawMaterial>>(app, "raw_half", |entity| entity.index_u32() % 2 == 0),
-        "raw_safe" | "raw_flat" | "raw_solid" | "raw_mark" => {}
+        name if RAW_PARTS.iter().any(|(part, _)| *part == name) => {}
         "front" => add::<Of<foundation_front::FrontMaterial>>(app, "front"),
         "track" => add::<Of<track_surface::SurfaceMaterial>>(app, "track"),
         "decal" => add::<Of<track_decals::source_light::DecalMaterial>>(app, "decal"),

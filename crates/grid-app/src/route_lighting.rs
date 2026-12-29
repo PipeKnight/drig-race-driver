@@ -49,9 +49,8 @@ pub(crate) fn load_route_lighting(
         graphics.saved_sun = Some(sun);
         // GRID_BASELINE_FILL: linear (default), gamma or off (owner review);
         // linear-bevy is the fill before row 125, at Bevy's 0.45 ambient response.
-        // The garages' few generic surfaces stand beside ones shaded in the
-        // original's display space, so they decode the light the same way.
-        let default = if graphics.garage { "gamma" } else { "linear" };
+        // `default_fill` names the scenes that decode it with gamma.
+        let default = default_fill(graphics.garage, environment.mode());
         let mode = crate::dev::var("GRID_BASELINE_FILL").unwrap_or_else(|_| default.into());
         graphics.baseline_fill = match mode.as_str() {
             "off" => None,
@@ -127,4 +126,25 @@ pub(crate) fn load_route_lighting(
         }
     }
     Ok(())
+}
+
+/// How baseline scenes decode the file's sun, back and ambient light. A garage's
+/// few generic surfaces stand beside ones shaded in display space, and a night
+/// route's weak light came out several times too bright in linear light on cars,
+/// mountains, signs and markings (row 955). Le Mans' clock needs the linear fill.
+fn default_fill(garage: bool, mode: grid_tools::time_of_day::Mode) -> &'static str {
+    if garage || mode == grid_tools::time_of_day::Mode::ForcedNight { "gamma" } else { "linear" }
+}
+
+#[cfg(test)]
+mod tests {
+    use grid_tools::time_of_day::Mode;
+
+    #[test]
+    fn night_routes_and_garages_decode_the_fill_with_gamma() {
+        assert_eq!(super::default_fill(false, Mode::ForcedNight), "gamma");
+        assert_eq!(super::default_fill(true, Mode::None), "gamma");
+        assert_eq!(super::default_fill(false, Mode::None), "linear");
+        assert_eq!(super::default_fill(false, Mode::Timeline), "linear");
+    }
 }
