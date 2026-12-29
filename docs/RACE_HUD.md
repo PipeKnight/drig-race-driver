@@ -297,7 +297,7 @@ the repository. Private evidence: worktree `local/race-hud-look/` (`dial2-tree.t
 - Wider than 16:9 (AUTHORED): the original keeps its 16:9 layout. The port continues the layout's
   own slope (`anim_right` X 0 at 16:9, -52.82 at 16:10: 297 units per aspect unit) so the groups
   stay near the edges.
-- Touch controls (P11, AUTHORED): the minimap and the dial stand above the buttons (section 6.9),
+- Touch controls (P11, AUTHORED): the minimap and the dial stand in the upper corners (section 6.10),
   and the app's help strip moves under the top buttons. Without touch the help strip is a small
   bottom-centre line (it used to cover the lap group).
 - Independent driving UI roots (help, endurance clock and fallback drift score) follow
@@ -1589,15 +1589,11 @@ compute on the stored (sRGB) values, without decoding:
   (`meter_aside`). Where buttons, other groups or a narrow screen take that place, it takes the
   nearest free one left of the middle, smaller if need be. The other groups do not move or change
   their size when the view changes.
-- With touch buttons on the screen the drift meter stands opposite the handbrake button (F2022, owner's
-  wish), in every view that shows it and with both values of `drift_meter`: its middle is the mirror image of the
-  button's as drawn, about the middle of the screen, at the same height (`meter_opposite`). It follows the size and
-  the margins of the buttons, a moved or mirrored layout and the camera cutout. It has the HUD's size, or the largest
-  that touches nothing there. If something stands on that place, the meter stays where it is without this rule. In the
-  layouts as delivered that is so with the tilt steering and the manual gearbox, whose gear buttons lie there. The place
-  is worked out when the options, the layout, the gearbox or the screen change, not every frame.
-- With touch controls the HUD gives way to the buttons as they are drawn (`Mobile::buttons`), also to
-  the ones the player moved. The upper groups shrink until no button lies on them. The minimap stands
+- With touch buttons on the screen the drift meter stands between two of them, in the middle of the lower
+  edge, in every view that shows it (section 6.10).
+- With touch controls the HUD has a standard arrangement (section 6.10). Where the player moved buttons, so that
+  it does not fit or belongs to an older layout, the HUD gives way to the buttons as they are drawn
+  (`Mobile::buttons`), as follows. The upper groups shrink until no button lies on them. The minimap stands
   under the lap times and the dial under the names, both above the highest button under them, and the
   drift angle above the buttons in the middle. Where the space between is too low, they shrink, and
   the upper groups grow over 100 % only as long as that costs the lower ones nothing. The countdown's
@@ -1620,3 +1616,43 @@ Tests: `hud_layout.rs` runs every allowed combination in every kind of event at 
 20:9 and 21:9 for the screen edges and for overlaps. `no_touch_button_and_no_group_lies_on_another` does
 the same with the touch buttons of every way to steer, for both hands and both gearboxes, at 4:3, 16:9,
 19.5:9 and 20:9.
+
+### 6.10 The phone's race screen on one grid (AUTHORED, [F2048](../log/F2048.md))
+
+With touch buttons the race HUD and the buttons stand on one grid (`touch_grid.rs`, `hud_layout.rs`
+`Screen::on_grid`). Lengths are half screen heights.
+
+| Line | Where |
+|---|---|
+| Margin | 0.12 from every edge to pedals, map, dial and texts |
+| Pedal columns | a pedal is 0.46 x 0.82; two round buttons (0.36) with their gap (0.10) are as high as a pedal |
+| Lower row | camera, drift meter, look back, the handbrake and the lowest gear button share one middle line |
+| Small buttons | camera and look back 0.40 left and right of the middle; tilt centring and pause above them on the same two axes |
+| Rings | the rings of map and dial are as wide as a pedal and stand on the axes of the outer pedal columns, in the upper corners |
+| Texts | lap, times and points right of the map, place and names left of the dial, on the same upper margin |
+
+- **One place.** Nothing moves with the view, the kind of event, the gearbox or the way to steer: camera, look
+  back, pause, gas, map, dial, texts and meter have the same place for tilt, drag, buttons and stick. Hidden gear
+  buttons keep their room. A left-handed layout swaps the two sides of pedals and steering; the small buttons, map and dial
+  stay.
+- **The drift meter** stands between camera and look back, also from the views in which the original
+  has none (`drift_meter = all`). In the chase views it covers a part of the car there, in the
+  cockpit a part of the steering wheel; the owner chose that place.
+- **The tilt steering's bar** lies under the lower row and is as wide as the row.
+- **Narrow screens.** Up to 20:9 everything has its full size. Below, the gaps between the columns shrink first, then the
+  columns, so that three of them and the small buttons fit side by side; the same for every way to steer. The size of the
+  columns is 0.82 at 16:9 and 0.53 at 4:3, where a tablet makes up for it. The rings follow the pedals, the texts their room.
+- **Size and margins.** `hud_scale` over 100 % makes map, dial and texts larger as far as the row has room: 102 %
+  at 20:9, 111 % at 21:9. The drift meter takes up to 145 %, the messages at the top as much as leaves the buttons
+  free. A margin in percent moves map, dial and texts; one that would cost them more than a fifth of their size gives way.
+- **Cutout and corners.** The columns move in from the side of a camera hole as before (`safe_area.rs`); map, dial and texts
+  keep at least the hole's distance.
+- **Layouts moved by hand.** A saved change is a way from the button's standard place, so a way to steer that was changed
+  before the grid keeps the places of that time for all its buttons (`layout_before`), and the HUD gives way
+  to them as in section 6.9. Reset in **Edit touch layout** goes to the grid. What is changed from then on is saved with the
+  mark `stick.grid` and counts from there.
+
+Tests: `everything_stands_on_the_grid_and_nothing_on_anything_else` runs every way to steer, both hands, all events,
+seven shapes from 4:3 to 21:9, five camera holes, three sizes and six margins, and compares the places between the ways
+to steer; `touch_grid.rs` checks the lines above and the saved layouts; `the_fps_counter_stands_on_nothing` runs on the grid too.
+

@@ -325,6 +325,7 @@ mod safe_area;
 mod touch_controls;
 mod touch_editor;
 mod touch_fingers;
+mod touch_grid;
 mod touch_layout;
 mod track_environment;
 mod track_grade;

@@ -10,6 +10,7 @@
 //! Lengths here are half screen heights: the screen runs from -1 to 1 upwards
 //! and from -aspect to aspect to the right.
 
+use crate::touch_grid::{self, Stand};
 use bevy::prelude::*;
 
 /// A part of the HUD that moves as one.
@@ -364,7 +365,7 @@ impl Taken {
 }
 
 /// What the last places are for; the `f32` is the screen's aspect.
-type Arranged = (HudLayout, Shown, f32, Option<Vec<Button>>, Vec2, bool, Option<Button>);
+type Arranged = (HudLayout, Shown, f32, Option<Vec<Button>>, Vec2, bool, Option<Stand>);
 
 /// Sets [`Places`] for the options, the window and the touch buttons.
 #[allow(clippy::too_many_arguments)]
@@ -383,7 +384,10 @@ pub fn arrange(
     };
     let mobile = mobile.filter(|m| !m.pad);
     let buttons = mobile.as_ref().map(|m| m.buttons(aspect));
-    let handbrake = mobile.and_then(|m| m.handbrake(aspect));
+    // The gear buttons count also while they are away, so that nothing moves
+    // with the gearbox.
+    let stand = mobile.as_ref().and_then(|m| m.stand());
+    let every = mobile.as_ref().filter(|_| stand.is_some()).map(|m| m.pictures(aspect, true));
     use crate::race_osd::LapFormat;
     let shown = Shown {
         middle: match view.stack.format {
@@ -396,20 +400,20 @@ pub fn arrange(
     };
     let keep = safe.map_or(Vec2::ZERO, |safe| safe.keep(aspect));
     // The middle of the lower edge is free from the bumper and the bonnet only.
-    let aside = view.drift_meter_all && shown.middle == Middle::Drift && !cameras.is_some_and(|c| c.mounted());
-    let wanted = Some((view.layout, shown, aspect, buttons, keep, aside, handbrake));
+    // With touch buttons the meter has its place between two of them.
+    let aside = mobile.is_none() && view.drift_meter_all && shown.middle == Middle::Drift && !cameras.is_some_and(|c| c.mounted());
+    let wanted = Some((view.layout, shown, aspect, buttons, keep, aside, stand));
     if *last == wanted {
         return;
     }
     *last = wanted;
     let buttons = last.as_ref().and_then(|l| l.3.as_deref());
-    now.0 = places_within(view.layout, shown, aspect, side_shift(aspect), buttons, keep);
     let side = side_shift(aspect);
-    let opposite = handbrake
-        .zip(buttons)
-        .filter(|_| shown.middle == Middle::Drift)
-        .and_then(|(h, buttons)| meter_opposite(&now.0, view.layout, shown, aspect, side, buttons, &h, keep));
-    let place = opposite.or_else(|| if aside { meter_aside(&now.0, shown, aspect, side, buttons, keep) } else { None });
+    // Buttons that the player moved may stand where the grid has the HUD.
+    let screen = Screen { shown, aspect, side, keep };
+    let grid = stand.zip(every).and_then(|(stand, every)| screen.on_grid(view.layout, &stand, &every));
+    now.0 = grid.unwrap_or_else(|| places_within(view.layout, shown, aspect, side, buttons, keep));
+    let place = if aside { meter_aside(&now.0, shown, aspect, side, keep) } else { None };
     if let Some(place) = place {
         now.0[Group::Bottom as usize] = place;
     }
@@ -425,12 +429,9 @@ const CENTRE: f32 = 0.36;
 /// has none (`[osd] drift_meter = all`): right of the minimap, or as near to
 /// it as there is room, at the map's scale or the largest that fits. The other
 /// groups keep `places`, so that a change of view moves nothing else.
-fn meter_aside(places: &[Place; GROUPS], shown: Shown, aspect: f32, side: f32, buttons: Option<&[Button]>, keep: Vec2) -> Option<Place> {
+fn meter_aside(places: &[Place; GROUPS], shown: Shown, aspect: f32, side: f32, keep: Vec2) -> Option<Place> {
     let at = |group: Group, b: Box4| on_screen(places[group as usize], group, b, aspect, side);
-    let mut taken = beside_meter(places, shown, aspect, side, buttons);
-    if buttons.is_some() {
-        taken.extend(THUMBS.iter().map(|b| on_layout(b, aspect)));
-    }
+    let taken: Vec<Box4> = boxes(shown).into_iter().filter(|b| b.0 != Group::Bottom).map(|(g, b)| at(g, b)).collect();
     let map = at(Group::Minimap, MINIMAP);
     let (left, low) = (map[2] + 2. * GAP, map[1]);
     let lefts: Vec<f32> = taken.iter().map(|b| b[2] + 2. * GAP).chain([map[0]]).collect();
@@ -449,50 +450,6 @@ fn meter_aside(places: &[Place; GROUPS], shown: Shown, aspect: f32, side: f32, b
             .min_by(|b, c| far(b).total_cmp(&far(c)));
         if let Some(b) = found {
             return Some(Place { scale, shift: Vec2::new((b[0] - BOTTOM[0] * scale) / aspect, b[1] - BOTTOM[1] * scale) });
-        }
-        if scale <= LEAST {
-            return None;
-        }
-        scale = (scale - 0.01).max(LEAST);
-    }
-}
-
-/// What the drift meter must leave free: the other groups and the buttons.
-fn beside_meter(places: &[Place; GROUPS], shown: Shown, aspect: f32, side: f32, buttons: Option<&[Button]>) -> Vec<Box4> {
-    let damage = buttons.is_some().then(|| (Group::Damage, damage(aspect)));
-    let groups = boxes(shown).into_iter().chain(damage).filter(|b| b.0 != Group::Bottom);
-    let groups = groups.map(|(g, b)| on_screen(places[g as usize], g, b, aspect, side));
-    groups.chain(buttons.unwrap_or_default().iter().map(|b| on_layout(b, aspect))).collect()
-}
-
-/// The drift meter opposite `handbrake`: its mirror image about the middle of
-/// the screen, at the same height (owner, 28 December 2026). At the size of
-/// the options or the largest that fits there; `None` where something else
-/// stands on that place, such as the gear buttons of the tilt steering.
-#[allow(clippy::too_many_arguments)]
-fn meter_opposite(
-    places: &[Place; GROUPS],
-    layout: HudLayout,
-    shown: Shown,
-    aspect: f32,
-    side: f32,
-    buttons: &[Button],
-    handbrake: &Button,
-    keep: Vec2,
-) -> Option<Place> {
-    let taken = beside_meter(places, shown, aspect, side, Some(buttons));
-    let h = on_layout(handbrake, aspect);
-    let middle = Vec2::new(-(h[0] + h[2]) / 2., (h[1] + h[3]) / 2.);
-    let own = Vec2::new(BOTTOM[0] + BOTTOM[2], BOTTOM[1] + BOTTOM[3]) / 2.;
-    let half = Vec2::new(BOTTOM[2] - BOTTOM[0], BOTTOM[3] - BOTTOM[1]) / 2.;
-    let mut scale = f32::from(layout.scale) / 100.;
-    loop {
-        let (low, high) = (middle - half * scale, middle + half * scale);
-        let b = [low.x, low.y, high.x, high.y];
-        let inside = b[0] >= keep.x - aspect && b[1] >= keep.y - 1. && b[2] <= aspect - keep.x && b[3] <= 1. - keep.y;
-        if inside && !taken.iter().any(|c| meet(&b, c)) {
-            let shift = middle - own * scale;
-            return Some(Place { scale, shift: Vec2::new(shift.x / aspect, shift.y) });
         }
         if scale <= LEAST {
             return None;
@@ -707,6 +664,147 @@ impl Screen {
     }
 }
 
+/// The visible ring of the dial and of the minimap: its middle and its radius.
+/// Measured in a 1280x720 picture.
+const DIAL_RING: ([f32; 2], f32) = ([1.263, -0.596], 0.245);
+const MAP_RING: ([f32; 2], f32) = ([-1.319, -0.672], 0.187);
+/// The left end of the damage lights beside the dial's ring, in its radii.
+const LIGHTS: f32 = 1.59;
+/// Between two things that stand on the grid.
+const APART: f32 = 0.06;
+
+/// What is seen of the groups on the grid: the boxes of the dial and the
+/// minimap reach further up, transparent.
+fn seen(shown: Shown) -> Vec<(Group, Box4)> {
+    let mut all = boxes(shown);
+    for (group, b) in &mut all {
+        match group {
+            Group::Dial => b[3] = DIAL_RING.0[1] + DIAL_RING.1,
+            Group::Minimap => b[3] = MAP_RING.0[1] + MAP_RING.1,
+            _ => {}
+        }
+    }
+    all
+}
+
+/// The standard arrangement of a phone's race HUD, on the grid of the touch
+/// buttons (`touch_grid.rs`, docs/RACE_HUD.md section 6.10). The rings of map
+/// and dial are as wide as a pedal and stand on the axes of its columns. No
+/// place depends on the view, the gearbox or the kind of event.
+impl Screen {
+    /// `group` at `scale` with the point `own` of it at `at`.
+    fn pin(&self, group: Group, scale: f32, own: [f32; 2], at: [f32; 2]) -> Place {
+        let x = at[0] - (own[0] + self.side * group.side()) * scale;
+        Place { scale, shift: Vec2::new(x / self.aspect, at[1] - own[1] * scale) }
+    }
+
+    fn at(&self, place: Place, group: Group, b: Box4) -> Box4 {
+        on_screen(place, group, b, self.aspect, self.side)
+    }
+
+    /// `None` if something of it would stand on one of `buttons` or on another
+    /// part, which the standard places of the buttons never cause.
+    fn on_grid(&self, layout: HudLayout, stand: &Stand, buttons: &[Button]) -> Option<[Place; GROUPS]> {
+        let buttons: Vec<Box4> = buttons.iter().map(|b| on_layout(b, self.aspect)).collect();
+        let first = |share: f32| self.grid_at(layout, stand, &buttons, share);
+        // Margins that would make the map, the dial or the texts much smaller,
+        // or leave no room for something, give way.
+        let plain = HudLayout { scale: layout.scale, ..Default::default() };
+        let usual = self.grid_at(plain, stand, &buttons, 1.);
+        let sizes = |p: &[Place; GROUPS]| [p[Group::Dial as usize].scale, p[Group::Lap as usize].scale];
+        let large = |p: &[Place; GROUPS]| sizes(p).iter().zip(sizes(&usual)).all(|(s, usual)| *s >= 0.8 * usual);
+        let places = [1., 0.75, 0.5, 0.25].into_iter().map(first).find(|p| large(p) && self.clear(p, &buttons)).unwrap_or_else(|| first(0.));
+        self.clear(&places, &buttons).then_some(places)
+    }
+
+    fn clear(&self, places: &[Place; GROUPS], buttons: &[Box4]) -> bool {
+        let mut all = seen(self.shown);
+        all.push((Group::Damage, damage(self.aspect)));
+        let all: Vec<_> = all.into_iter().map(|(g, b)| (g, self.at(places[g as usize], g, b))).collect();
+        all.iter().enumerate().all(|(i, (g, b))| {
+            // No part is damaged yet while the countdown runs.
+            let both = |h: &Group| g != h && !matches!((g, h), (Group::Countdown, Group::Damage));
+            !buttons.iter().any(|c| meet(b, c)) && !all[i + 1..].iter().any(|(h, c)| both(h) && between(b, c) < 0.)
+        })
+    }
+
+    /// All places with `share` of what the player's margins ask for over the
+    /// least that the screen needs.
+    fn grid_at(&self, layout: HudLayout, stand: &Stand, buttons: &[Box4], share: f32) -> [Place; GROUPS] {
+        let (aspect, keep) = (self.aspect, self.keep);
+        let margin = |m: Margin, width: f32, keep: f32| match m {
+            Margin::Original => touch_grid::MARGIN.max(keep),
+            Margin::Percent(p) => keep + (f32::from(p) / 100. * width - keep).max(0.) * share,
+        };
+        let edge = Vec2::new(margin(layout.margin_x, 2. * aspect, keep.x), margin(layout.margin_y, 2., keep.y));
+        // A ring's axis by its radius, from its side of the screen.
+        let axis = |right: bool, radius: f32| {
+            let pedal = if right { aspect - stand.right } else { aspect + stand.left };
+            match layout.margin_x {
+                Margin::Percent(_) => edge.x + radius,
+                _ => pedal.max(keep.x + radius).max(GAP + radius),
+            }
+        };
+        let radius = |size: f32| stand.width / 2. * size;
+        // The texts have the room from the ring, or from the damage lights
+        // beside it, to the small buttons.
+        let room = aspect - touch_grid::MIDDLE - APART / 2.;
+        let lap = |size: f32| axis(false, radius(size)) + radius(size) + APART;
+        let names = |size: f32| axis(true, radius(size)) + LIGHTS * radius(size) + APART / 2.;
+        let (wide, broad) = (LONG_LAP - LAP[0], POSITION[2] - POSITION[0]);
+        let text = |size: f32| size.min((room - lap(size)) / wide).min((room - names(size)) / broad).max(LEAST);
+        // The rings hang on the upper margin and stay clear of the pedals.
+        let high = (1. - edge.y - stand.top - APART) / 2.;
+        let wanted = f32::from(layout.scale) / 100.;
+        let size = if wanted > 1. { largest(1., wanted, |s| text(s) >= s && high >= radius(s)) } else { wanted };
+        let (text, ring) = (text(size), radius(size).min(high));
+        let line = 1. - edge.y - ring;
+        let (left, right) = (axis(false, ring), axis(true, ring));
+
+        let mut out = [Place::default(); GROUPS];
+        let mut put = |group: Group, scale: f32, own: [f32; 2], at: [f32; 2]| out[group as usize] = self.pin(group, scale, own, at);
+        put(Group::Minimap, ring / MAP_RING.1, MAP_RING.0, [left - aspect, line]);
+        put(Group::Dial, ring / DIAL_RING.1, DIAL_RING.0, [aspect - right, line]);
+        let top = 1. - edge.y;
+        put(Group::Lap, text, [LAP[0], LAP[3]], [lap(size) - aspect, top]);
+        put(Group::Position, text, [POSITION[2], POSITION[3]], [aspect - names(size), top]);
+        // In the middle of the lower row, but never on the bar under it.
+        let meter = wanted.min((touch_grid::BETWEEN - GAP) / BOTTOM[2]);
+        let half = (BOTTOM[3] - BOTTOM[1]) / 2. * meter;
+        put(Group::Bottom, meter, [0., (BOTTOM[1] + BOTTOM[3]) / 2.], [0., stand.row.max(touch_grid::GROUND + half)]);
+        let mut taken: Vec<Box4> = buttons.to_vec();
+        for (g, b) in seen(self.shown).into_iter().filter(|(g, _)| matches!(g, Group::Lap | Group::Position | Group::Minimap | Group::Dial)) {
+            taken.push(self.at(out[g as usize], g, b));
+        }
+        // The combo keeps its edge of the screen; it shrinks beside a button.
+        let mut s = wanted;
+        let combo = |s: f32| self.place(Group::Top, s, Edges { y: (keep.y > 0.).then_some(keep.y), ..Default::default() });
+        let own: Vec<Box4> = seen(self.shown).into_iter().filter(|b| b.0 == Group::Top).map(|b| b.1).collect();
+        while s > LEAST && own.iter().any(|b| taken.iter().any(|c| meet(&self.at(combo(s), Group::Top, *b), c))) {
+            s -= 0.01;
+        }
+        out[Group::Top as usize] = combo(s);
+        taken.extend(own.iter().map(|b| self.at(out[Group::Top as usize], Group::Top, *b)));
+        taken.push(self.at(out[Group::Bottom as usize], Group::Bottom, BOTTOM));
+        // The countdown under the lap, and the damage list under the dial on
+        // its right edge. They give way to everything else.
+        let fit = |group: Group, b: Box4, size: f32, own: [f32; 2], at: [f32; 2]| {
+            let mut s = size;
+            while s > LEAST && taken.iter().any(|c| meet(&self.at(self.pin(group, s, own, at), group, b), c)) {
+                s -= 0.01;
+            }
+            self.pin(group, s, own, at)
+        };
+        let count = [LAP[0], COUNTDOWN, LAP[2], 0.497];
+        let at = [lap(size) - aspect, top - (LAP[3] - count[3]) * text];
+        out[Group::Countdown as usize] = fit(Group::Countdown, count, text, [count[0], count[3]], at);
+        let list = damage(aspect);
+        let at = [aspect - right + ring, line - ring - APART];
+        out[Group::Damage as usize] = fit(Group::Damage, list, wanted, [list[2], list[3]], at);
+        out
+    }
+}
+
 /// The box of the damage list at 100 %.
 fn damage(aspect: f32) -> Box4 {
     use crate::damage_hud::{BOTTOM, HEIGHT, RIGHT, WIDTH, WINDOW};
@@ -834,6 +932,14 @@ mod tests {
 
     fn places(layout: HudLayout, shown: Shown, aspect: f32, side: f32, buttons: Option<&[Button]>) -> [Place; GROUPS] {
         places_within(layout, shown, aspect, side, buttons, Vec2::ZERO)
+    }
+
+    /// Buttons that the player arranged before the grid, which the groups
+    /// give way to: at the places of then, one of them a little fainter.
+    fn before(steering: crate::touch_controls::Steering, mirrored: bool) -> crate::touch_controls::Setup {
+        let faint = ["tilt", "drag", "buttons", "stick"].map(|mode| format!("{mode}.gas:0:0:100:99")).join("/");
+        let changes = crate::touch_layout::Changes::parse(&faint).unwrap();
+        crate::touch_controls::Setup { mirrored, changes, ..steering.into() }
     }
 
     const ASPECTS: [f32; 6] = [5. / 4., 4. / 3., 16. / 10., 16. / 9., 20. / 9., 21. / 9.];
@@ -1000,7 +1106,7 @@ mod tests {
     /// steer, both hands and gearboxes, all events, sizes and margins.
     #[test]
     fn no_touch_button_and_no_group_lies_on_another() {
-        use crate::touch_controls::{Mobile, Setup, Steering};
+        use crate::touch_controls::{Mobile, Steering};
         let tilt = crate::tilt::Settings { max_angle: 30., neutral: None, smoothing: 0.05 };
         let modes = [Steering::Tilt(tilt), Steering::Drag, Steering::Buttons, Steering::Stick];
         let hands = [(false, false), (false, true), (true, false), (true, true)];
@@ -1011,7 +1117,7 @@ mod tests {
             SCALE.step_by(10).flat_map(move |scale| margins.map(|m| (scale, m)))
         };
         for (steering, (mirrored, manual)) in modes.into_iter().flat_map(|s| hands.map(|h| (s, h))) {
-            let mut mobile = Mobile::new(Setup { mirrored, ..steering.into() });
+            let mut mobile = Mobile::new(before(steering, mirrored));
             mobile.manual = manual;
             for aspect in [4. / 3., 16. / 9., 19.5 / 9., 20. / 9.] {
                 let buttons = mobile.buttons(aspect);
@@ -1057,119 +1163,47 @@ mod tests {
 
     /// Owner, 28 December 2026: the drift meter in every view. In the chase and
     /// cockpit views it finds a place beside the middle of the screen, on no
-    /// other group and no button, at every size and margin.
+    /// other group, at every size and margin. (With touch buttons it stands
+    /// between two of them.)
     #[test]
     fn the_drift_meter_finds_room_beside_the_middle() {
-        use crate::touch_controls::{Mobile, Setup, Steering};
-        let tilt = crate::tilt::Settings { max_angle: 30., neutral: None, smoothing: 0.05 };
-        let phones: Vec<Mobile> = [Steering::Tilt(tilt), Steering::Drag, Steering::Buttons, Steering::Stick]
-            .into_iter()
-            .flat_map(|s| [(false, false), (false, true), (true, false), (true, true)].map(|h| (s, h)))
-            .map(|(steering, (mirrored, manual))| {
-                let mut mobile = Mobile::new(Setup { mirrored, ..steering.into() });
-                mobile.manual = manual;
-                mobile
-            })
-            .collect();
-        for long_laps in [false, true] {
-            let shown = Shown { middle: Middle::Drift, long_laps };
-            for aspect in ASPECTS {
-                let side = side_shift(aspect);
-                for (k, mobile) in [None].into_iter().chain(phones.iter().map(Some)).enumerate() {
-                    if mobile.is_some() && aspect < 1.3 {
-                        continue;
-                    }
-                    let buttons = mobile.map(|m| m.buttons(aspect));
-                    let (mut least, mut at_100) = (f32::MAX, None);
-                    // The phone's arrangement is slow: every second size there.
-                    let every = if k == 0 { 1 } else { 37 };
-                    for layout in all().step_by(every).chain([HudLayout::default()]) {
-                        let what = || format!("{layout:?} {aspect} phone {k} long {long_laps}");
-                        let p = places(layout, shown, aspect, side, buttons.as_deref());
-                        let place = meter_aside(&p, shown, aspect, side, buttons.as_deref(), Vec2::ZERO).unwrap_or_else(|| panic!("no room: {}", what()));
-                        let b = on_screen(place, Group::Bottom, BOTTOM, aspect, side);
-                        assert!(b[0] >= -aspect - 1e-4 && b[1] >= -1.0001 && b[2] <= -CENTRE + 1e-4 && b[3] <= 1.0001, "{b:?} {}", what());
-                        let others = boxes(shown).into_iter().filter(|o| o.0 != Group::Bottom).map(|(g, o)| on_screen(p[g as usize], g, o, aspect, side));
-                        for c in others.chain(buttons.iter().flatten().map(|c| on_layout(c, aspect))) {
-                            assert!(b[2] <= c[0] || c[2] <= b[0] || b[3] <= c[1] || c[3] <= b[1], "{b:?} on {c:?} {}", what());
-                        }
-                        let share = place.scale / p[Group::Minimap as usize].scale;
-                        least = least.min(share);
-                        at_100 = Some((share, b));
-                    }
-                    if k < 2 {
-                        println!("{aspect:.2} phone {k}: least {least:.2} of the map's scale, default {:.2?}", at_100.unwrap());
-                    }
-                    if k == 0 && aspect > 1.7 {
-                        assert_eq!(at_100.unwrap().0, 1., "{aspect}");
-                    }
+        for (long_laps, aspect) in [false, true].into_iter().flat_map(|l| ASPECTS.map(|a| (l, a))) {
+            let (shown, side) = (Shown { middle: Middle::Drift, long_laps }, side_shift(aspect));
+            let mut least = f32::MAX;
+            for layout in all().chain([HudLayout::default()]) {
+                let what = || format!("{layout:?} {aspect} long {long_laps}");
+                let p = places(layout, shown, aspect, side, None);
+                let place = meter_aside(&p, shown, aspect, side, Vec2::ZERO).unwrap_or_else(|| panic!("no room: {}", what()));
+                let b = on_screen(place, Group::Bottom, BOTTOM, aspect, side);
+                assert!(b[0] >= -aspect - 1e-4 && b[1] >= -1.0001 && b[2] <= -CENTRE + 1e-4 && b[3] <= 1.0001, "{b:?} {}", what());
+                for c in boxes(shown).into_iter().filter(|o| o.0 != Group::Bottom).map(|(g, o)| on_screen(p[g as usize], g, o, aspect, side)) {
+                    assert!(b[2] <= c[0] || c[2] <= b[0] || b[3] <= c[1] || c[3] <= b[1], "{b:?} on {c:?} {}", what());
                 }
+                let share = place.scale / p[Group::Minimap as usize].scale;
+                least = least.min(share);
+                assert!(layout != HudLayout::default() || aspect < 1.7 || share == 1., "{share} {}", what());
             }
+            println!("{aspect:.2}: least {least:.2} of the map's scale");
         }
         // At 16:9 it stands on the map's lower edge, right beside it.
         let still = [Place::default(); GROUPS];
         let shown = Shown { middle: Middle::Drift, long_laps: false };
-        let b = on_screen(meter_aside(&still, shown, 16. / 9., 0., None, Vec2::ZERO).unwrap(), Group::Bottom, BOTTOM, 16. / 9., 0.);
+        let b = on_screen(meter_aside(&still, shown, 16. / 9., 0., Vec2::ZERO).unwrap(), Group::Bottom, BOTTOM, 16. / 9., 0.);
         assert!((b[0] - MINIMAP[2] - 2. * GAP).abs() < 1e-4 && (b[1] - MINIMAP[1]).abs() < 1e-4, "{b:?}");
-    }
-
-    /// Owner, 28 December 2026: with touch buttons the drift meter is the
-    /// mirror image of the handbrake button, on no other group and no button,
-    /// at every size and margin, wherever the player's layout has the button.
-    /// The gear buttons of the tilt steering stand on that place.
-    #[test]
-    fn with_touch_buttons_the_drift_meter_stands_opposite_the_handbrake() {
-        use crate::touch_controls::{Mobile, Setup, Steering};
-        let tilt = crate::tilt::Settings { max_angle: 30., neutral: None, smoothing: 0.05 };
-        let shown = Shown { middle: Middle::Drift, long_laps: true };
-        for steering in [Steering::Tilt(tilt), Steering::Drag, Steering::Buttons, Steering::Stick] {
-            for (mirrored, manual) in [(false, false), (true, false), (false, true), (true, true)] {
-                let mut mobile = Mobile::new(Setup { mirrored, ..steering.into() });
-                mobile.manual = manual;
-                for aspect in ASPECTS.into_iter().filter(|a| *a > 1.3) {
-                    let (side, buttons) = (side_shift(aspect), mobile.buttons(aspect));
-                    let h = mobile.handbrake(aspect).unwrap();
-                    assert!(buttons.contains(&h));
-                    let what = |l: HudLayout| format!("{} {aspect:.2} mirrored {mirrored} manual {manual} {l:?}", format!("{steering:?}").split('(').next().unwrap());
-                    let (mut least, mut sizes) = (f32::MAX, Vec::new());
-                    let some = [100, 150].map(|scale| HudLayout { scale, ..HudLayout::default() });
-                    for layout in some.into_iter().chain(all().step_by(37)) {
-                        let p = places(layout, shown, aspect, side, Some(&buttons));
-                        let place = meter_opposite(&p, layout, shown, aspect, side, &buttons, &h, Vec2::ZERO);
-                        let gears = matches!(steering, Steering::Tilt(_)) && manual;
-                        assert_eq!(place.is_none(), gears, "{}", what(layout));
-                        let Some(place) = place else { continue };
-                        let b = on_screen(place, Group::Bottom, BOTTOM, aspect, side);
-                        let c = on_layout(&h, aspect);
-                        assert!((b[0] + b[2] + c[0] + c[2]).abs() < 1e-4 && (b[1] + b[3] - c[1] - c[3]).abs() < 1e-4, "{b:?} {}", what(layout));
-                        for o in beside_meter(&p, shown, aspect, side, Some(&buttons)) {
-                            assert!(b[2] <= o[0] || o[2] <= b[0] || b[3] <= o[1] || o[3] <= b[1], "{b:?} on {o:?} {}", what(layout));
-                        }
-                        least = least.min(place.scale * 100. / f32::from(layout.scale));
-                        if sizes.len() < 2 {
-                            sizes.push(place.scale);
-                        }
-                    }
-                    if !sizes.is_empty() {
-                        println!("opposite {} at 100 and 150 %: {sizes:.2?}, least share {least:.2}", what(HudLayout::default()).split(" HudLayout").next().unwrap());
-                    }
-                }
-            }
-        }
     }
 
     /// Row 647: neither the HUD nor a button lies under the camera or in a
     /// rounded corner, on either side, at every margin; nothing overlaps.
     #[test]
     fn nothing_lies_under_a_cutout_or_in_a_rounded_corner() {
-        use crate::{safe_area::SafeArea, touch_controls::{Mobile, Setup, Steering}};
+        use crate::{safe_area::SafeArea, touch_controls::{Mobile, Steering}};
         let tilt = crate::tilt::Settings { max_angle: 30., neutral: None, smoothing: 0.05 };
         let modes = [Steering::Tilt(tilt), Steering::Drag, Steering::Buttons, Steering::Stick];
         let holes = ["0,0.45,0.045,0.55", "0.955,0.45,1,0.55", "0,0.3,0.035,0.7", "0,0.02,0.05,0.14"];
         for (steering, hole) in modes.into_iter().flat_map(|s| holes.map(|h| (s, h))) {
             let safe = SafeArea::parse(&format!("{hole}|0.12,0.12,0.12,0.12")).unwrap();
             for (mirrored, aspect) in [false, true].into_iter().flat_map(|m| [19.5 / 9., 20. / 9.].map(|a| (m, a))) {
-                let mut mobile = Mobile::new(Setup { mirrored, ..steering.into() });
+                let mut mobile = Mobile::new(before(steering, mirrored));
                 mobile.manual = true;
                 mobile.keep_clear(&safe, aspect);
                 let buttons = mobile.buttons(aspect);
@@ -1202,20 +1236,31 @@ mod tests {
     /// with and without touch buttons (row "The FPS counter ...").
     #[test]
     fn the_fps_counter_stands_on_nothing() {
-        use crate::touch_controls::{Mobile, Setup, Steering};
+        use crate::touch_controls::{Mobile, Steering};
         let tilt = crate::tilt::Settings { max_angle: 30., neutral: None, smoothing: 0.05 };
         let modes = [Some(Steering::Tilt(tilt)), Some(Steering::Drag), Some(Steering::Buttons), Some(Steering::Stick), None];
-        for (steering, mirrored) in modes.into_iter().flat_map(|s| [(s, false), (s, true)]) {
+        for (steering, mirrored, grid) in modes.into_iter().flat_map(|s| [(s, false, false), (s, true, false), (s, false, true), (s, true, true)]) {
+            if grid && steering.is_none() {
+                continue;
+            }
             for aspect in [4. / 3., 16. / 9., 19.5 / 9., 20. / 9.] {
-                let mobile = steering.map(|s| Mobile::new(Setup { mirrored, ..s.into() }));
+                let mobile = steering.map(|s| {
+                    let mut mobile = Mobile::new(if grid { crate::touch_controls::Setup { mirrored, ..s.into() } } else { before(s, mirrored) });
+                    mobile.keep_clear(&Default::default(), aspect);
+                    mobile
+                });
+                let stand = mobile.as_ref().and_then(|m| m.stand());
+                let every = mobile.as_ref().map(|m| m.pictures(aspect, true));
                 let buttons = mobile.map(|m| m.buttons(aspect));
                 for (middle, scale) in EVENTS.into_iter().flat_map(|m| [50, 100, 150].map(|s| (m, s))) {
                     let shown = Shown { middle, long_laps: true };
                     let layout = HudLayout { scale, ..Default::default() };
                     let side = side_shift(aspect);
-                    let p = places(layout, shown, aspect, side, buttons.as_deref());
+                    let screen = Screen { shown, aspect, side, keep: Vec2::ZERO };
+                    let on_grid = stand.zip(every.as_deref()).map(|(stand, every)| screen.on_grid(layout, &stand, every).unwrap_or_else(|| panic!("{steering:?} {mirrored} {aspect} {shown:?} {scale}")));
+                    let p = on_grid.unwrap_or_else(|| places(layout, shown, aspect, side, buttons.as_deref()));
                     let taken = Taken::new(&p, shown, aspect, side, buttons.as_deref(), Vec2::ZERO);
-                    let what = format!("{steering:?} mirrored={mirrored} {aspect} {shown:?} {scale}");
+                    let what = format!("{steering:?} mirrored={mirrored} grid={grid} {aspect} {shown:?} {scale}");
                     let (font, at) = crate::fps_counter::place(&taken, 720.).unwrap_or_else(|| panic!("no place: {what}"));
                     let size = crate::fps_counter::size(font, 720.);
                     let (right, top) = (aspect * (1. - 2. * at.x), 1. - 2. * at.y);
@@ -1223,7 +1268,7 @@ mod tests {
                     assert!(own[0] >= -aspect && own[2] <= aspect && own[1] >= 0. && own[3] <= 1., "{own:?} {what}");
                     assert!(!taken.boxes.iter().any(|b| meet(&own, b)), "{own:?} {what}");
                     if scale == 100 && !mirrored {
-                        println!("{aspect:.2} {middle:?} font={font} right={:.3} top={:.3} {steering:?}", at.x, at.y);
+                        println!("{aspect:.2} grid={grid} {middle:?} font={font} right={:.3} top={:.3} {steering:?}", at.x, at.y);
                     }
                 }
             }
@@ -1332,4 +1377,77 @@ mod tests {
         let id = "object/minimap_main=minimap";
         inside(id, seen(id), slide("left", id), MINIMAP, [false, false, true, true]);
     }
+
+    /// Every way to steer, both hands, every event, size, margin, screen and
+    /// camera hole: the whole race screen stands on the grid, nothing on
+    /// anything else, all on the screen and clear of the hole.
+    #[test]
+    fn everything_stands_on_the_grid_and_nothing_on_anything_else() {
+        use crate::{safe_area::SafeArea, touch_controls::{Mobile, Setup, Steering}};
+        let tilt = crate::tilt::Settings { max_angle: 30., neutral: None, smoothing: 0.05 };
+        let modes = [Steering::Tilt(tilt), Steering::Drag, Steering::Buttons, Steering::Stick];
+        let holes = ["", "0,0.45,0.045,0.55", "0.955,0.45,1,0.55", "0,0.3,0.035,0.7", "0,0.02,0.05,0.14"];
+        let own = Margin::Original;
+        let [none, some, most] = [0, 5, 20].map(Margin::Percent);
+        for aspect in [4. / 3., 16. / 10., 16. / 9., 2., 19.5 / 9., 20. / 9., 21. / 9.] {
+            let mut least = [f32::MAX; GROUPS];
+            for hole in holes {
+                let safe = if hole.is_empty() { SafeArea::default() } else { SafeArea::parse(&format!("{hole}|0.12,0.12,0.12,0.12")).unwrap() };
+                let keep = safe.keep(aspect);
+                // The rings, the row and the small buttons of the first way to steer.
+                let mut first = None;
+                for (steering, mirrored) in modes.into_iter().flat_map(|s| [(s, false), (s, true)]) {
+                    let mut mobile = Mobile::new(Setup { mirrored, ..steering.into() });
+                    mobile.keep_clear(&safe, aspect);
+                    let (stand, buttons) = (mobile.stand().unwrap(), mobile.pictures(aspect, true));
+                    let what = format!("{steering:?} mirrored={mirrored} {aspect:.2} {hole}");
+                    assert!(buttons.iter().all(|b| safe.shows(b, aspect)), "{buttons:.3?} {what}");
+                    for middle in EVENTS {
+                        for (scale, (margin_x, margin_y)) in [50, 100, 150]
+                            .into_iter()
+                            .flat_map(|s| [(own, own), (none, none), (some, some), (most, own), (own, most), (most, most)].map(|m| (s, m)))
+                        {
+                            let screen = Screen { shown: Shown { middle, long_laps: true }, aspect, side: side_shift(aspect), keep };
+                            let layout = HudLayout { scale, margin_x, margin_y };
+                            let what = format!("{layout:?} {middle:?} {what}");
+                            let Some(p) = screen.on_grid(layout, &stand, &buttons) else {
+                                let p = screen.grid_at(layout, &stand, &[], 0.);
+                                let all: Vec<_> = seen(screen.shown).into_iter().map(|(g, b)| (g, screen.at(p[g as usize], g, b))).collect();
+                                panic!("{what}: {all:.3?} {:.3?}", buttons.iter().map(|b| on_layout(b, aspect)).collect::<Vec<_>>());
+                            };
+                            for (g, b) in seen(screen.shown) {
+                                let b = screen.at(p[g as usize], g, b);
+                                let top = if g == Group::Top { 1. } else { 1. - keep.y };
+                                assert!(b[0] >= keep.x - aspect - 1e-3 && b[2] <= aspect - keep.x + 1e-3, "{g:?} {b:.3?} {what}");
+                                assert!(b[1] >= -1.0001 && b[3] <= top + 1e-3, "{g:?} {b:.3?} {what}");
+                            }
+                            if scale == 100 && hole.is_empty() && margin_x == own && margin_y == own {
+                                least.iter_mut().zip(&p).for_each(|(least, p)| *least = least.min(p.scale));
+                            }
+                            // One place for every way to steer and both hands.
+                            if scale == 100 && margin_x == own && margin_y == own && hole.is_empty() {
+                                let rings = [Group::Minimap, Group::Dial, Group::Lap, Group::Position, Group::Bottom].map(|g| p[g as usize]);
+                                let first = first.get_or_insert(rings);
+                                for (a, b) in rings.iter().zip(first.iter()) {
+                                    assert!((a.scale - b.scale).abs() < 1e-4 && a.shift.distance(b.shift) < 1e-4, "{a:?} {b:?} {what}");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            println!("grid {aspect:.2} at 100 %: {}", GROUPS_SEEN.map(|g| format!("{g:?} {:.2}", least[g as usize])).join(" "));
+        }
+    }
+
+    const GROUPS_SEEN: [Group; 8] = [
+        Group::Minimap,
+        Group::Dial,
+        Group::Lap,
+        Group::Position,
+        Group::Bottom,
+        Group::Top,
+        Group::Countdown,
+        Group::Damage,
+    ];
 }

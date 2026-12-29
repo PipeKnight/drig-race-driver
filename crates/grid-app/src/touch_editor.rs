@@ -188,6 +188,7 @@ impl Screen {
     /// One frame: the fingers that are down, those lifted since the last frame
     /// and the menu keys.
     pub fn step(&mut self, down: &[Finger], lifted: &[u64], nav: Nav, aspect: f32) -> Option<Outcome> {
+        self.editor.frame.aspect = aspect;
         self.keep_panel_on_screen(aspect);
         if std::mem::take(&mut self.fresh) {
             self.blocked = down.iter().map(|f| f.id).collect();
@@ -308,6 +309,7 @@ fn run(
     let dt = time.map_or(0., |t| t.delta_secs());
     let nav = actions.map_or(Nav::default(), |actions| nav(&actions, &mut repeat, dt));
     let open = front.layout_editor.is_some();
+    let sides = mobile.as_ref().map_or((0., 0.), |m| m.frame().sides);
     if let Some(mut mobile) = mobile.filter(|m| m.editing != open) {
         mobile.editing = open;
     }
@@ -317,6 +319,7 @@ fn run(
     let front = &mut *front;
     let Some(screen) = &mut front.layout_editor else { return };
     let Some(window) = window.iter().next().filter(|w| w.width() > 0. && w.height() > 0.) else { return };
+    screen.editor.frame.sides = sides;
     if lost {
         screen.lose();
     }
@@ -591,7 +594,7 @@ mod tests {
         s.step(&[], &[1], Nav::default(), WIDE);
         let at = on(&s, 500., 260.);
         assert_eq!(tap(&mut s, at), Some(Outcome::Done));
-        assert_eq!(s.editor.changes.to_string(), "drag.gas:-200:-100:100:100");
+        assert_eq!(s.editor.changes.to_string(), "drag.grid/drag.gas:-200:-100:100:100");
     }
 
     #[test]
@@ -661,7 +664,7 @@ mod tests {
         key(&mut s, left);
         key(&mut s, left);
         key(&mut s, back);
-        assert_eq!(s.editor.changes.to_string(), "drag.gas:-20:0:100:100");
+        assert_eq!(s.editor.changes.to_string(), "drag.grid/drag.gas:-20:0:100:100");
         key(&mut s, down);
         key(&mut s, left);
         assert_eq!(s.editor.values(), Some((95, 100)));
@@ -702,7 +705,7 @@ mod tests {
         step(&mut app, done, false);
         let front = app.world().resource::<FrontEnd>();
         assert!(front.layout_editor.is_none());
-        assert_eq!(front.input.touch_layout.to_string(), "drag.gas:-100:0:100:100");
+        assert_eq!(front.input.touch_layout.to_string(), "drag.grid/drag.gas:-100:0:100:100");
         step(&mut app, GAS, false);
         assert!(!app.world().resource::<Mobile>().editing);
     }

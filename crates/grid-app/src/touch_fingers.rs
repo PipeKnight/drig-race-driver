@@ -105,8 +105,27 @@ impl Finger {
 }
 
 fn under(zones: &[Zone], (x, y): (f32, f32)) -> Option<Zone> {
-    zones.iter().find(|zone| zone.rect.contains(x, y)).copied()
+    // The narrow strip between the outermost zones and the edge of the screen
+    // is theirs too: a thumb in the corner misses no pedal. Between two zones
+    // there is no such strip.
+    let ends = |from: fn(&Rect) -> [f32; 2]| zones.iter().map(|z| from(&z.rect)).fold([1f32, 0f32], |e, r| [e[0].min(r[0]), e[1].max(r[1])]);
+    let (wide, high) = (ends(|r| [r.x0, r.x1]), ends(|r| [r.y0, r.y1]));
+    let outer = |[low, high]: [f32; 2], [first, last]: [f32; 2], v: f32| {
+        if v < low && low < first + EDGE && v > low - EDGE {
+            low
+        } else if v > high && high > last - EDGE && v < high + EDGE {
+            high
+        } else {
+            v
+        }
+    };
+    let near = |r: &Rect| r.contains(outer([r.x0, r.x1], wide, x), outer([r.y0, r.y1], high, y));
+    let zone = zones.iter().find(|zone| zone.rect.contains(x, y));
+    zone.or_else(|| zones.iter().find(|zone| near(&zone.rect))).copied()
 }
+
+/// The widest such strip, a share of the screen.
+const EDGE: f32 = 0.06;
 
 fn is_pedal(button: Button) -> bool {
     matches!(button, Button::Throttle | Button::Brake)
@@ -358,12 +377,14 @@ mod tests {
         let zones = drive();
         let mut fingers = Fingers::default();
         let mut force = |y: f32| fingers.step(&[at(1, (0.95, y))], &[], &zones, DT).value(Button::Throttle);
+        let gas = zones.iter().find(|z| z.button == Button::Throttle).unwrap().rect;
+        let middle = gas.y1 - (gas.y1 - gas.y0) * (1. - PEDAL_FULL) / 2.;
         assert!((force(1.) - PEDAL_MIN).abs() < 1e-6);
-        assert!((force(0.8) - 0.6).abs() < 1e-5, "half of the way to full: {}", force(0.8));
-        assert!((force(0.6) - 1.).abs() < 1e-5, "the top fifth is full: {}", force(0.6));
+        assert!((force(middle) - (1. + PEDAL_MIN) / 2.).abs() < 1e-5, "half of the way to full: {}", force(middle));
+        assert!((force(gas.y0 + 0.09) - 1.).abs() < 1e-5, "the top fifth is full: {}", force(gas.y0 + 0.09));
         assert_eq!(force(0.51), 1.);
         // Off the top or the side of the pedal, onto no other zone: it keeps the finger.
-        assert_eq!(force(0.495), 1.);
+        assert_eq!(force(gas.y0 - 0.005), 1.);
     }
 
     #[test]
@@ -397,7 +418,7 @@ mod tests {
         let held = fingers.step(&[at(1, GAS)], &[], &zones, DT);
         assert!(held.down(Button::Throttle) && !held.down(Button::Brake));
         // Between the two pedals the gas keeps it.
-        let held = fingers.step(&[at(1, (0.825, 0.75))], &[], &zones, DT);
+        let held = fingers.step(&[at(1, (0.858, 0.75))], &[], &zones, DT);
         assert!(held.down(Button::Throttle) && !held.down(Button::Brake));
         let held = fingers.step(&[at(1, BRAKE)], &[], &zones, DT);
         assert!(!held.down(Button::Throttle) && held.down(Button::Brake));

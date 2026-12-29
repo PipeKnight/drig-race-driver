@@ -11,6 +11,7 @@
 use crate::tilt::{self, Tilt};
 use crate::touch_art::{self, ButtonArt, Icon};
 use crate::touch_fingers::{Feel, Fingers, Held, Touch};
+use crate::touch_grid::{Frame, Stand};
 use crate::touch_layout::{Changes, Placed, placed};
 use bevy::input::{InputSystems, touch::Touches};
 use bevy::prelude::*;
@@ -108,7 +109,8 @@ pub struct Zone {
     pub label: &'static str,
 }
 
-/// Every zone of a layout. AUTHORED for the thumbs on a landscape phone: gas in the
+/// The layout of before the grid (`touch_grid.rs`), which a player who moved
+/// or resized a button keeps for that way to steer. AUTHORED for the thumbs on a landscape phone: gas in the
 /// bottom right corner (a 6.7-inch phone makes it about 25 x 34 mm). With tilt
 /// the left thumb brakes and pulls the handbrake, and the gears lie beside the
 /// gas; otherwise the left thumb steers, the brake lies beside the gas, so that
@@ -117,22 +119,12 @@ pub struct Zone {
 /// both sides of the middle, where the race HUD has its messages. No button
 /// lies on the race HUD, whose lower corners move above them (hud_layout.rs).
 /// Menu zones sit at the side edges, clear of the centred pause menu.
-pub fn layout(steering: Steering) -> Vec<Zone> {
+pub fn layout_before(steering: Steering) -> Vec<Zone> {
     use self::Button::*;
-    let zone = |layer| {
-        move |button, [x0, y0, x1, y1]: [f32; 4], label| Zone { button, layer, rect: Rect { x0, y0, x1, y1 }, label }
-    };
-    let (z, menu) = (zone(Layer::Drive), zone(Layer::Menu));
+    let z = |button, [x0, y0, x1, y1]: [f32; 4], label| Zone { button, layer: Layer::Drive, rect: Rect { x0, y0, x1, y1 }, label };
     let mut zones = vec![
         z(Throttle, [0.83, 0.50, 1.00, 1.00], "GAS"),
         z(Pause, [0.57, 0.00, 0.67, 0.14], "II"),
-        menu(Pause, [0.57, 0.00, 0.67, 0.14], "II"),
-        menu(MenuUp, [0.00, 0.28, 0.12, 0.50], "UP"),
-        menu(MenuDown, [0.00, 0.52, 0.12, 0.74], "DOWN"),
-        menu(MenuLeft, [0.00, 0.78, 0.12, 1.00], "<"),
-        menu(MenuRight, [0.13, 0.78, 0.25, 1.00], ">"),
-        menu(MenuSelect, [0.88, 0.52, 1.00, 0.74], "OK"),
-        menu(MenuBack, [0.88, 0.78, 1.00, 1.00], "BACK"),
     ];
     if let Steering::Tilt(_) = steering {
         zones.extend([
@@ -163,6 +155,36 @@ pub fn layout(steering: Steering) -> Vec<Zone> {
         ]),
         Steering::Stick => zones.push(z(Stick, [0.02, 0.50, 0.26, 0.99], "")),
     }
+    zones.extend(menu_zones(Frame::default(), zones.iter().find(|zone| zone.button == Pause).map(|zone| zone.rect)));
+    zones
+}
+
+/// The zones of the menus: at the side edges, and the pause button, which
+/// stays where it is while the car is driven.
+pub fn menu_zones(frame: Frame, pause: Option<Rect>) -> Vec<Zone> {
+    use self::Button::*;
+    let menu = |button, [x0, y0, x1, y1]: [f32; 4], label| {
+        let rect = crate::touch_layout::within(&Rect { x0, y0, x1, y1 }, frame.sides);
+        Zone { button, layer: Layer::Menu, rect, label }
+    };
+    let mut zones = vec![
+        menu(MenuUp, [0.00, 0.28, 0.12, 0.50], "UP"),
+        menu(MenuDown, [0.00, 0.52, 0.12, 0.74], "DOWN"),
+        menu(MenuLeft, [0.00, 0.78, 0.12, 1.00], "<"),
+        menu(MenuRight, [0.13, 0.78, 0.25, 1.00], ">"),
+        menu(MenuSelect, [0.88, 0.52, 1.00, 0.74], "OK"),
+        menu(MenuBack, [0.88, 0.78, 1.00, 1.00], "BACK"),
+    ];
+    zones.extend(pause.map(|rect| Zone { button: Pause, layer: Layer::Menu, rect, label: "II" }));
+    zones
+}
+
+/// Every zone of the standard layout on a screen of the usual width.
+#[cfg(test)]
+pub fn layout(steering: Steering) -> Vec<Zone> {
+    let mut zones = Frame::default().layout(steering, false);
+    let pause = zones.iter().find(|zone| zone.button == Button::Pause).map(|zone| zone.rect);
+    zones.extend(menu_zones(Frame::default(), pause));
     zones
 }
 
@@ -232,8 +254,8 @@ impl Mobile {
     pub fn new(setup: Setup) -> Self {
         let tilt = if let Steering::Tilt(settings) = setup.steering { Some(Tilt::new(settings)) } else { None };
         Self {
-            placed: placed(setup.steering, &setup.changes, setup.mirrored),
-            safe: Default::default(),
+            placed: placed(setup.steering, &setup.changes, setup.mirrored, Frame::default()),
+            safe: (Default::default(), Frame::default().aspect),
             sides: (0., 0.),
             setup,
             drawn: false,
@@ -274,15 +296,28 @@ impl Mobile {
 
     fn place(&mut self) {
         let new = &self.setup;
-        let own = placed(new.steering, &new.changes, new.mirrored);
         let (safe, aspect) = &self.safe;
+        let own = |sides| placed(new.steering, &new.changes, new.mirrored, Frame { aspect: *aspect, sides });
         self.sides = safe.sides(*aspect, |sides| {
-            own.iter().map(|p| touch_art::place(p.zone.button, &within(&p.zone.rect, sides), *aspect)).collect()
+            own(sides).iter().map(|p| touch_art::place(p.zone.button, &p.zone.rect, *aspect)).collect()
         });
-        self.placed = own;
-        for p in &mut self.placed {
-            p.zone.rect = within(&p.zone.rect, self.sides);
-        }
+        self.placed = own(self.sides);
+    }
+
+    /// The screen the buttons are placed on.
+    pub fn frame(&self) -> Frame {
+        Frame { aspect: self.safe.1, sides: self.sides }
+    }
+
+    /// Where the race HUD finds them; `None` with places of before the grid.
+    pub fn stand(&self) -> Option<Stand> {
+        let before = self.setup.changes.before(self.setup.steering);
+        (!before && !self.pad).then(|| self.frame().stand())
+    }
+
+    /// The tilt steering's bar.
+    fn bar(&self) -> Rect {
+        if self.stand().is_some() { self.frame().bar() } else { TILT_BAR }
     }
 
     /// The driving buttons as they are drawn, in fractions of a window of this
@@ -290,20 +325,18 @@ impl Mobile {
     /// a gamepad has taken over. The same while a menu is open, so that the
     /// HUD does not move then. The tilt steering's bar counts as one.
     pub fn buttons(&self, window: f32) -> Vec<Rect> {
+        self.pictures(window, self.manual)
+    }
+
+    /// The same with the gear buttons, whether the gearbox has them or not.
+    pub fn pictures(&self, window: f32, manual: bool) -> Vec<Rect> {
         if self.pad {
             return Vec::new();
         }
-        let driving = |p: &&Placed| shown(&p.zone, Layer::Drive, self.manual);
+        let driving = |p: &&Placed| shown(&p.zone, Layer::Drive, manual);
         let drawn = |p: &Placed| touch_art::place(p.zone.button, &p.zone.rect, window);
-        let bar = self.tilt.is_some().then_some(TILT_BAR);
+        let bar = self.tilt.is_some().then(|| self.bar());
         self.placed.iter().filter(driving).map(drawn).chain(bar).collect()
-    }
-
-    /// The handbrake button as it is drawn, as in [`Self::buttons`]; the drift
-    /// meter stands opposite it.
-    pub fn handbrake(&self, window: f32) -> Option<Rect> {
-        let zone = self.placed.iter().map(|p| &p.zone).find(|z| z.button == Button::Handbrake).filter(|_| !self.pad)?;
-        Some(touch_art::place(zone.button, &zone.rect, window))
     }
 
     /// The left and right end of the room between the menus' touch buttons, in
@@ -337,12 +370,6 @@ impl Mobile {
     }
 }
 
-/// A zone on a screen narrower by these shares at the left and the right.
-fn within(r: &Rect, (left, right): (f32, f32)) -> Rect {
-    let x = |x: f32| left + x * (1. - left - right);
-    Rect { x0: x(r.x0), x1: x(r.x1), ..*r }
-}
-
 /// `PreUpdate`, before `input::sample`: the frame's layer, held zones,
 /// re-centre edge and tilt value.
 #[allow(clippy::too_many_arguments)]
@@ -360,6 +387,7 @@ fn update(
     pads: Query<(), (With<crate::input::PlayerPad>, With<Gamepad>)>,
     covered: Option<Res<crate::text_layers::Covered>>,
     safe: Option<Res<crate::safe_area::SafeArea>>,
+    viewer: Query<&Camera, With<crate::ViewerCamera>>,
     mut driven: Local<f32>,
 ) {
     // Bevy keeps a touch that ends while another app is in front.
@@ -387,7 +415,9 @@ fn update(
     let layer = if menu { Layer::Menu } else { Layer::Drive };
     let window = window.iter().next();
     let size = window.map(|w| Vec2::new(w.width(), w.height())).filter(|s| s.min_element() > 0.);
-    if let (Some(safe), Some(size)) = (safe, size)
+    // A --render capture has no window: there the picture's shape counts.
+    let target = || viewer.iter().next().and_then(Camera::logical_target_size).filter(|s| s.min_element() > 0.);
+    if let (Some(safe), Some(size)) = (safe, size.or_else(target))
         && mobile.safe != (safe.clone(), size.x / size.y)
     {
         mobile.keep_clear(&safe, size.x / size.y);
@@ -518,7 +548,7 @@ struct DragSlider;
 
 /// The height of the slider, a share of the window's.
 const SLIDER: f32 = 0.10;
-/// The tilt steering's bar: above VIEW and LOOK, clear of HAND.
+/// The tilt steering's bar of before the grid: above VIEW and LOOK, clear of HAND.
 const TILT_BAR: Rect = Rect { x0: 0.39, y0: 0.79, x1: 0.61, y1: 0.84 };
 
 /// Below the race HUD and the pause menu; over the letterbox bars while a
@@ -581,7 +611,7 @@ fn spawn(
     };
     match mobile.setup.steering {
         Steering::Tilt(_) => {
-            let Rect { x0, y0, x1, y1 } = TILT_BAR;
+            let Rect { x0, y0, x1, y1 } = mobile.bar();
             let node = Node {
                 left: percent(x0 * 100.),
                 top: percent(y0 * 100.),
@@ -814,7 +844,7 @@ mod tests {
             let [brake] = brakes[..] else { panic!("{steering:?} {brakes:?}") };
             assert!(brake.y0 == gas.y0 && brake.y1 == gas.y1);
             let beside = if matches!(steering, Steering::Tilt(_)) { brake.x0 } else { gas.x0 - brake.x1 };
-            assert!((0. ..0.02).contains(&beside), "{steering:?} {brake:?}");
+            assert!((-1e-4..0.03).contains(&beside), "{steering:?} {brake:?}");
             let has = |button| drive.iter().any(|z| z.button == button);
             assert!(has(Button::Handbrake) && has(Button::LookBack) && has(Button::ChangeView));
         }
@@ -854,7 +884,7 @@ mod tests {
                 assert!(buttons.len() >= 9, "{steering:?}");
                 for (i, b) in buttons.iter().enumerate() {
                     let inside = |r: &Rect| r.x0 <= b.x0 + 1e-4 && b.x1 <= r.x1 + 1e-4 && r.y0 <= b.y0 && b.y1 <= r.y1;
-                    assert!(*b == TILT_BAR || m.placed.iter().any(|p| inside(&p.zone.rect)), "{b:?}");
+                    assert!(*b == m.bar() || m.placed.iter().any(|p| inside(&p.zone.rect)), "{b:?}");
                     for c in &buttons[i + 1..] {
                         assert!(b.x1 <= c.x0 || c.x1 <= b.x0 || b.y1 <= c.y0 || c.y1 <= b.y0, "{steering:?} {b:?} {c:?}");
                     }
