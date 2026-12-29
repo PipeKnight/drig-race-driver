@@ -14,6 +14,7 @@
 //!
 //! AUTHORED presentation: a plain panel instead of the original's animated
 //! `in_game_N_button` glyphs, post-process blur and paused-world camera.
+use grid_tools::extra_content::Content;
 use crate::menu_panel::{Applies, Key, Kind, Line, Owner, Page, Painter, Pointed, Pointer, Prompt};
 use crate::input::{Action, Actions, ShiftQueue};
 use crate::hud_layout::{HudLayout, Margin};
@@ -212,9 +213,9 @@ pub struct Options {
     /// `[sound] extra_damage`: the port's own damage sounds (`grid_tools::extra_damage_audio`),
     /// on by default. Off, the race sounds as the original. It takes effect at once.
     pub extra_damage: bool,
-    /// `[game] extra_content`: cars and tracks that the original's game mode does not
-    /// offer (`grid_tools::extra_content`), off by default. One value for a whole run.
-    pub extra_content: bool,
+    /// `[game] extra_content`: the player's packs, and what the original holds without
+    /// offering it (`grid_tools::extra_content`). One value for a whole run.
+    pub extra_content: Content,
     /// `[game] speech_language`; `None` is the installed game's own.
     pub voices: Option<grid_tools::voices::Voices>,
     /// `[game] audio_name`.
@@ -241,7 +242,7 @@ impl Default for Options {
             hrtf: false,
             speakers: crate::voice_out::Speakers::Auto,
             extra_damage: true,
-            extra_content: false,
+            extra_content: Content::default(),
             voices: None,
             audio_name: None,
         }
@@ -852,7 +853,7 @@ pub(crate) fn help(field: Field) -> &'static str {
         Field::Hrtf => "Places sounds around you on headphones. Needs a stereo output.",
         Field::ExtraDamage => "Scraping parts, flat tyres and a duller tyre burst. Off: as in the original.",
         Field::ExtraContent => {
-            "Cars that the original game holds but does not offer, and your own car packs. Off: as in the original."
+            "What DRIG offers beyond the original game."
         }
         Field::Voices => "The language of the race engineer, the announcer and the career's guide. Auto: the language of your game.",
         Field::AudioName => "What the engineer and the guide call you. Auto: your own name if they can say it, else Jack in English.",
@@ -890,7 +891,11 @@ pub(crate) fn value(values: &Options, field: Field, labels: &Labels) -> String {
         Field::Speakers => values.speakers.label().into(),
         Field::Hrtf => on(values.hrtf),
         Field::ExtraDamage => on(values.extra_damage),
-        Field::ExtraContent => on(values.extra_content),
+        Field::ExtraContent => match values.extra_content {
+            Content::Off => "Original game".into(),
+            Content::Packs => "Packs only".into(),
+            Content::All => "Packs and cut content".into(),
+        },
         Field::Voices => crate::voice_choice::voices_label(values.voices),
         Field::AudioName => crate::voice_choice::name_label(values.voices, values.audio_name, labels.get("on_off_off")),
         Field::MultiTurn => "--".into(),
@@ -1010,7 +1015,10 @@ pub(crate) fn change(values: &mut Options, field: Field, up: bool) {
         Field::Linearity => values.linearity = step_percent(values.linearity, TUNE_STEP, up, 0, 100),
         Field::Hrtf => values.hrtf = !values.hrtf,
         Field::ExtraDamage => values.extra_damage = !values.extra_damage,
-        Field::ExtraContent => values.extra_content = !values.extra_content,
+        Field::ExtraContent => {
+            let at = Content::ALL.iter().position(|c| *c == values.extra_content).unwrap_or(0);
+            values.extra_content = Content::ALL[(at + if up { 1 } else { Content::ALL.len() - 1 }) % Content::ALL.len()];
+        }
         Field::Voices => values.voices = crate::voice_choice::step_voices(values.voices, up),
         Field::AudioName => values.audio_name = crate::voice_choice::step_name(values.voices, values.audio_name, up),
         Field::Speakers => values.speakers = values.speakers.step(up),

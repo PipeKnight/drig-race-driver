@@ -4,12 +4,14 @@ What the three downloadable packs hold, how the original loads them, what DRIG c
 
 Marks: **[O]** seen in the files, the database or the exe; **[D]** read in the disassembly; **[V]** tried with DRIG; **[I]** interpretation.
 
+How to install the packs, in everyday words: [PLAY_WITH_DLC.md](PLAY_WITH_DLC.md).
+
 The files belong to their owners. DRIG never contains, downloads or links to them; it only reads a folder that the player already has.
 
 ## Summary
 
 - [O] The packs hold 21 car folders and one track, Mount Panorama at Bathurst. **Every car and the track have all the files that the original's cars and tracks have.**
-- [V] DRIG plays the 18 cars of packs 1 and 2 and Bathurst from the player's own folder when **Extra content** is on (`[game] extra_content = on`, off by default; section 4). Off, it reads the original game only.
+- [V] DRIG plays the 18 cars of packs 1 and 2 and Bathurst from the player's own folder. That is so by default on computers since F2060 (`[game] extra_content`; section 4). Without a pack, or when it is off, DRIG reads the original game only.
 - [O] The third pack, with the two V8 Supercars, was never finished: cars, sounds, texts and AI data are there, but **no database row makes the cars selectable**.
 - [O] The two "cut Ferraris" of [CUT_CONTENT.md](CUT_CONTENT.md) are cars of the second pack. The base game holds their sounds, set-up and interior rows, the pack holds the models.
 
@@ -93,14 +95,28 @@ Details that a loader needs:
 
 ## 4. How DRIG reads the packs
 
-Put the pack's content (the folders `database`, `cars`, `tracks`, …) into one folder of the [mods folder](MODS.md) and turn on **Extra content** in PC Settings > System, or `[game] extra_content = on`. It applies when the game is started again. The packs also work when they lie in the game's folder itself, where the original looks for them. Off, no pack file is read, and the database is the original's.
+Put the pack's content (the folders `database`, `cars`, `tracks`, …) into one folder of the [mods folder](MODS.md); the folders that an archive puts around it may stay. The packs also work in the game's folder itself, where the original looks for them, or in a folder of their own there.
+
+**Extra content** in PC Settings > System (`[game] extra_content`) applies when the game is started again:
+
+| Value | Setting | What it offers |
+|---|---|---|
+| Original game | `off` | the original; no pack file is read. The default on Android |
+| Packs only | `packs` | the packs that the player has. Without a pack this is the same as the original game: nothing of the module runs, and the database, the race and the career take the original's path |
+| Packs and cut content | `on` | the packs, and what the original holds without offering it ([CUT_CONTENT.md](CUT_CONTENT.md)): the Porsche 911 GT3 and the engineer's unused lines. The default on computers (owner, 29 December 2026) |
+
+The headless race programs, the soak and the identity check never ask for extra content. A tool that starts the game and means the original sets `GRID_EXTRA_CONTENT=off`, which goes before the settings file and also reaches the races that the game starts.
+
+System also lists each pack with its cars and tracks, and has a button that opens the mods folder.
+
+**Damaged packs.** Every car of the original has the same 15 files, every track 19 and every route 17 [O]. A pack's car or track is used only when these are there, no PSSG file is shorter than its own header says, and the car's sound bank holds all its recordings. What fails is left out with its rows, and the page names it. A pack database that cannot be read leaves out that pack.
 
 `grid_tools::extra_content` does the work; no car or track is named in it.
 
 | Part | What it does |
 |---|---|
 | Database | `read_database` adds the rows of every `dlc-database-aN.bin`, its events, drivers and teams too (section 4.2). A car or route whose folder is missing is left out with its rows, because a series with a missing car would disappear from Race Day |
-| Prices, career | AUTHORED: every car that counts as a model, has its folder and is not for sale gets the mean price of the cars on sale in its Race Day class, and joins the career events that take most of them and at least two. The packs' own events keep the cars that their rows name. The Porsche 911 GT3 of the base game is such a car: 277,500 to buy, 167,500 to sell, with a place in Race Day GT2 and in the two GT2 events. Of the packs' 18 cars, 14 join career events; the F430, the Gallardo GT, the Jaguar and the Lotus have their places in the packs' own events (section 4.2) |
+| Prices, career | AUTHORED: every car of a pack (and with cut content every car of the base game that counts as a model and has its folder) that is not for sale gets the mean price of the cars on sale in its Race Day class, and joins the career events that take most of them and at least two. The packs' own events keep the cars that their rows name. The Porsche 911 GT3 of the base game is such a car: 277,500 to buy, 167,500 to sell, with a place in Race Day GT2 and in the two GT2 events. Of the packs' 18 cars, 14 join career events; the F430, the Gallardo GT, the Jaguar and the Lotus have their places in the packs' own events (section 4.2) |
 | Texts, pictures | `language_eng_dlc_N.lng` and the car pictures of `b_DLC_N.pssg` |
 | Track maps | the Race Day page takes the maps that the game's own menu file lacks from the `track_library` of `fe_DLC_N.pssg`, whichever track they show |
 | Sounds | a car that is not in the base `carsetup.bin` takes its set-up from `carsetup_N.xml`, and a bank that is not in the base list comes from `audio/DLCN/`. The Volvo's bank names one recording `up_exh` instead of `up_ex`; the one recording left over takes the one missing name [I: the original probably leaves it silent]. The Bugatti, the Lotus and the TVR have extra recordings (`dn_mx`, `up_mx`), which stay unused, and are two samples longer than their set-up says |

@@ -526,6 +526,20 @@ fn open_page(version: Version) {
     println!("update_page url={url} ok={}", result.is_ok());
 }
 
+/// Shows `dir` in the system's file manager.
+pub fn open_folder(dir: &Path) {
+    let made = std::fs::create_dir_all(dir);
+    let mut command = Command::new(if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "/usr/bin/open"
+    } else {
+        "xdg-open"
+    });
+    let result = crate::output_relay::outlives(command.arg(dir).stdin(Stdio::null())).spawn();
+    println!("open_folder dir={} made={} ok={}", dir.display(), made.is_ok(), result.is_ok());
+}
+
 /// The download thread: `<target>.download`, then the checks.
 fn download(release: Release, asset: Asset, target: PathBuf) {
     let file = with_suffix(&target, ".download");

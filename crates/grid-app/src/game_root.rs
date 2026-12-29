@@ -71,9 +71,17 @@ pub(crate) fn not_an_install(root: &Path) -> String {
     )
 }
 
+static MODS: std::sync::OnceLock<grid_formats::game_fs::Report> = std::sync::OnceLock::new();
+
+/// What this start found in the mods folder.
+pub(crate) fn mods_report() -> grid_formats::game_fs::Report {
+    MODS.get().cloned().unwrap_or_default()
+}
+
 /// Applies the player's mods folder over `root` once per process (docs/MODS.md),
 /// with one `mods ...` summary line. Without mod files nothing is installed and
-/// every read takes the original path.
+/// every read takes the original path. On a computer the folder is made, so that
+/// the player finds it.
 pub(crate) fn install_mods(root: &Path) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
@@ -81,8 +89,13 @@ pub(crate) fn install_mods(root: &Path) {
             println!("mods off");
             return;
         };
+        if cfg!(not(any(target_os = "android", test))) {
+            // A folder that cannot be made is the same as an empty one.
+            let _ = std::fs::create_dir_all(&dir);
+        }
         match grid_formats::game_fs::Overlay::scan(root, &dir) {
             Ok(overlay) => {
+                let _ = MODS.set(overlay.report().clone());
                 println!("{}", overlay.report().line());
                 grid_formats::game_fs::install(overlay);
             }

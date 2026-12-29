@@ -203,7 +203,7 @@ impl Table {
 /// The braking data of a class that only an installed pack lists on this
 /// route; `None` for the original's classes and without extra content.
 fn added_class_track(root: &std::path::Path, route: &str, class: &str) -> Option<Vec<u8>> {
-    if !extra_content::enabled() {
+    if !extra_content::in_use() {
         return None;
     }
     let base = grid_formats::game_fs::read(root.join(route).join("ai_vehicle_track.xml")).ok()?;

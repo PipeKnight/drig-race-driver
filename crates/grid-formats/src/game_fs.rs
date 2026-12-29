@@ -20,6 +20,12 @@
 //! start with `.` or `-` are disabled. Loose files directly in `<mods>` are
 //! ignored.
 //!
+//! An unpacked archive often has folders of its own around the game's: when a
+//! mod's folder holds none of the installation's folders (`cars`, `tracks`, ...),
+//! the nearest folders below that do are taken ([`mod_roots`]). Game folders
+//! directly in `<mods>` are one mod, and so is a folder in the game's folder
+//! that holds a downloadable pack.
+//!
 //! LOD pairs: when a mod supplies one level of detail of a pair (a path with a
 //! `high`/`low` or `highLOD`/`lowLOD` word, e.g. `textures_high/x_tex_high_00.pssg`)
 //! and not the other, the other path also resolves to the mod's file whenever
@@ -75,14 +81,17 @@ pub struct Report {
     pub skipped: usize,
     /// Livery slots the installation does not have (section 5 of MODS.md).
     pub extra_liveries: usize,
+    /// Archives in the mods folder that nobody has unpacked.
+    pub archives: Vec<String>,
 }
 
 impl Report {
     /// One line: `mods dir=... active=N shadowed=S added=A lod_filled=L ...`.
     pub fn line(&self) -> String {
         let names: Vec<String> = self.mods.iter().map(|(n, c)| format!("{n}:{c}")).collect();
+        let packed = if self.archives.is_empty() { String::new() } else { format!(" packed={:?}", self.archives) };
         format!(
-            "mods dir={} active={} shadowed={} added={} lod_filled={} conflicts={} skipped={} extra_liveries={} order=[{}]",
+            "mods dir={} active={} shadowed={} added={} lod_filled={} conflicts={} skipped={} extra_liveries={} order=[{}]{packed}",
             self.mods_dir.display(),
             self.mods.len(),
             self.shadowed,
@@ -232,8 +241,8 @@ fn wants_extra_liveries(dir: &Path) -> io::Result<bool> {
     }))
 }
 
-/// Every regular file under `dir`, as (key relative to `dir`, path), sorted.
-fn files_under(dir: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+/// Every regular file under `dir`, as (key relative to `from`, path), sorted.
+fn files_under(dir: &Path, from: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(next) = stack.pop() {
@@ -244,13 +253,113 @@ fn files_under(dir: &Path) -> io::Result<Vec<(String, PathBuf)>> {
             if kind.is_dir() {
                 stack.push(path);
             } else if kind.is_file()
-                && let Some(key) = path.strip_prefix(dir).ok().and_then(key)
+                && let Some(key) = path.strip_prefix(from).ok().and_then(key)
             {
                 out.push((key, path));
             }
         }
     }
     out.sort();
+    Ok(out)
+}
+
+/// The folders in `dir`, by name; without disabled ones and macOS's shadow
+/// copies of an archive.
+fn folders(dir: &Path) -> Vec<(String, PathBuf)> {
+    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut out: Vec<(String, PathBuf)> = entries
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .filter(|(name, _)| !name.starts_with(['.', '-']) && name != "__MACOSX")
+        .collect();
+    out.sort_by_key(|(name, _)| name.to_ascii_lowercase());
+    out
+}
+
+/// How many folders an archive may put around the game's folders.
+const WRAPPERS: usize = 3;
+
+/// The folders below `dir`, or `dir` itself, that hold one of the game's
+/// folders `game`: the nearest on each way down. None when there is none.
+fn mod_roots(dir: &Path, game: &BTreeSet<String>, depth: usize) -> Vec<PathBuf> {
+    let below = folders(dir);
+    if below.iter().any(|(name, _)| game.contains(&name.to_ascii_lowercase())) {
+        return vec![dir.to_path_buf()];
+    }
+    if depth == 0 {
+        return Vec::new();
+    }
+    below.iter().flat_map(|(_, path)| mod_roots(path, game, depth - 1)).collect()
+}
+
+/// Whether `dir` holds the database of a downloadable pack.
+fn is_pack(dir: &Path) -> bool {
+    let Some(database) = find(dir, "database") else { return false };
+    let names = fs::read_dir(database).into_iter().flatten().flatten().map(|e| e.file_name());
+    names.filter_map(|n| n.to_str().map(str::to_ascii_lowercase)).any(|n| n.starts_with("dlc-database-"))
+}
+
+/// A mod: its name and the folders whose files it supplies.
+struct Mod {
+    name: String,
+    /// Each folder to read, and the folder its game paths start in.
+    parts: Vec<(PathBuf, PathBuf)>,
+}
+
+/// The mods of a run, in the order they apply, and what was left aside.
+fn mods(root: &Path, mods_dir: &Path, report: &mut Report) -> io::Result<Vec<Mod>> {
+    let whole = |name: String, roots: Vec<PathBuf>| Mod { name, parts: roots.into_iter().map(|r| (r.clone(), r)).collect() };
+    let mut out = Vec::new();
+    // A pack that was unpacked into the game's folder with a folder of its own.
+    for (name, dir) in folders(root) {
+        let inner = folders(&dir).into_iter().map(|(_, path)| path);
+        let roots: Vec<PathBuf> = std::iter::once(dir).chain(inner).filter(|d| is_pack(d)).collect();
+        if !roots.is_empty() {
+            out.push(whole(name, roots));
+        }
+    }
+    let entries = match fs::read_dir(mods_dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(out),
+        Err(e) => return Err(e),
+    };
+    let game: BTreeSet<String> = folders(root).into_iter().map(|(name, _)| name.to_ascii_lowercase()).collect();
+    let mut own = Vec::new();
+    let mut loose = Mod { name: "loose".into(), parts: Vec::new() };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let lower = name.to_ascii_lowercase();
+        if !entry.file_type()?.is_dir() || name.starts_with(['.', '-']) {
+            if [".zip", ".rar", ".7z"].iter().any(|end| lower.ends_with(end)) {
+                report.archives.push(name);
+            }
+            report.skipped += 1;
+            continue;
+        }
+        let dir = entry.path();
+        // One of the game's folders without a mod's folder around it: the game
+        // has the same folders in it, such as `audio/cars`.
+        if let Some(original) = find(root, &lower).filter(|_| game.contains(&lower)) {
+            let foreign = |n: &str| game.contains(&n.to_ascii_lowercase()) && find(&original, n).is_none();
+            if !folders(&dir).iter().any(|(n, _)| foreign(n)) {
+                loose.parts.push((dir, mods_dir.to_path_buf()));
+                continue;
+            }
+        }
+        let mut roots = mod_roots(&dir, &game, WRAPPERS);
+        if roots.is_empty() {
+            roots.push(dir);
+        }
+        own.push((lower, whole(name, roots)));
+    }
+    report.archives.sort();
+    loose.parts.sort();
+    if !loose.parts.is_empty() {
+        out.push(loose);
+    }
+    own.sort_by(|a, b| a.0.cmp(&b.0));
+    out.extend(own.into_iter().map(|(_, m)| m));
     Ok(out)
 }
 
@@ -263,36 +372,27 @@ impl Overlay {
             report: Report { mods_dir: mods_dir.to_path_buf(), ..Report::default() },
             ..Overlay::default()
         };
-        let entries = match fs::read_dir(mods_dir) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(overlay),
-            Err(e) => return Err(e),
-        };
-        let mut mods = Vec::new();
-        for entry in entries {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if !entry.file_type()?.is_dir() || name.starts_with(['.', '-']) {
-                overlay.report.skipped += 1;
-                continue;
-            }
-            mods.push((name.to_ascii_lowercase(), name, entry.path()));
-        }
-        mods.sort();
+        let mods = mods(root, mods_dir, &mut overlay.report)?;
         // Which mod supplied each key, to count conflicts, and the keys
         // claimed only as another level's fill.
         let mut owner: BTreeMap<String, usize> = BTreeMap::new();
         let mut filled: BTreeSet<String> = BTreeSet::new();
         // Installed livery folders of each car, counted once.
         let mut installed_liveries: BTreeMap<String, usize> = BTreeMap::new();
-        for (index, (_, name, dir)) in mods.iter().enumerate() {
-            let own: Vec<(String, PathBuf)> =
-                files_under(dir)?.into_iter().filter(|(k, _)| k != MANIFEST).collect();
+        for (index, Mod { name, parts }) in mods.iter().enumerate() {
+            let mut own: Vec<(String, PathBuf)> = Vec::new();
+            for (dir, from) in parts {
+                own.extend(files_under(dir, from)?.into_iter().filter(|(k, _)| k != MANIFEST));
+            }
             overlay.report.mods.push((name.clone(), own.len()));
             let own_keys: BTreeSet<&str> = own.iter().map(|(k, _)| k.as_str()).collect();
             // Extra liveries: this mod's (stem, NN) -> the next free number.
             let mut moved: BTreeMap<(String, usize), usize> = BTreeMap::new();
-            if wants_extra_liveries(dir)? {
+            let mut extra = wants_extra_liveries(&mods_dir.join(name))?;
+            for (dir, _) in parts {
+                extra |= wants_extra_liveries(dir)?;
+            }
+            if extra {
                 for (key, _) in &own {
                     let Some((stem, from)) = livery_slot(key) else { continue };
                     if moved.contains_key(&(stem.to_owned(), from)) {
@@ -667,6 +767,52 @@ mod tests {
         assert_eq!(overlay.extra_liveries("LAC"), vec![(2, "a-extra"), (3, "b-extra")]);
         let report = overlay.report();
         assert_eq!((report.extra_liveries, report.shadowed, report.added), (2, 2, 4));
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// However the player unpacks a pack, its files are found once.
+    #[test]
+    fn a_pack_is_found_under_the_folders_of_its_archive() {
+        let base = temp("wrapped");
+        let (root, dir) = (base.join("Grid"), base.join("mods"));
+        for file in ["cars/lac/lac.csv", "database/database.bin", "tracks/usa/x.xml", "audio/cars/lacgear.ini"] {
+            write(&root.join(file), b"game");
+        }
+        let places = [
+            "Pack/", "Pack Archive/Pack/", "Pack Archive/a/Pack/", "",
+        ];
+        for place in places {
+            let _ = fs::remove_dir_all(&dir);
+            for file in ["Cars/s20/s20.csv", "database/dlc-database-a1.bin", "audio/cars/s20gear.ini", "readme.txt"] {
+                write(&dir.join(format!("{place}{file}")), b"pack");
+            }
+            let o = Overlay::scan(&root, &dir).unwrap();
+            let found = |file: &str| o.lookup(&root.join(file)).is_some();
+            assert!(found("cars/s20/s20.csv") && found("database/dlc-database-a1.bin"), "{place}: {:?}", o.files);
+            assert!(found("audio/cars/s20gear.ini") && !found("cars/s20gear.ini"), "{place}: {:?}", o.files);
+            assert!(o.has_dir(&root.join("cars/s20")) && o.report().mods.len() == 1, "{place}: {:?}", o.report());
+        }
+        // Too deep is not searched, and a mod's own backup is not taken.
+        let _ = fs::remove_dir_all(&dir);
+        write(&dir.join("a/b/c/d/e/cars/s20/s20.csv"), b"pack");
+        write(&dir.join("mod/cars/lac/lac.csv"), b"new");
+        write(&dir.join("mod/backup/cars/lac/lac.csv"), b"old");
+        write(&dir.join("New Pack.RAR"), b"packed");
+        let o = Overlay::scan(&root, &dir).unwrap();
+        assert!(o.lookup(&root.join("cars/s20/s20.csv")).is_none());
+        assert_eq!(fs::read(o.lookup(&root.join("cars/lac/lac.csv")).unwrap()).unwrap(), b"new");
+        assert_eq!((o.report().archives.as_slice(), o.report().skipped), (&["New Pack.RAR".to_owned()][..], 1));
+        assert!(o.report().line().ends_with(r#" packed=["New Pack.RAR"]"#), "{}", o.report().line());
+        // In the game's own folder: only a pack, with one or two folders around.
+        for place in ["Grid DLC/", "Grid_PC_DLC/Grid DLC/"] {
+            write(&root.join(format!("{place}database/dlc-database-a1.bin")), b"pack");
+            write(&root.join(format!("{place}cars/s20/s20.csv")), b"pack");
+            let o = Overlay::scan(&root, &base.join("none")).unwrap();
+            assert!(o.lookup(&root.join("cars/s20/s20.csv")).is_some() && o.report().shadowed == 0, "{place}");
+            fs::remove_dir_all(root.join(place.split('/').next().unwrap())).unwrap();
+        }
+        write(&root.join("Backup/database/database.bin"), b"old");
+        assert!(Overlay::scan(&root, &base.join("none")).unwrap().is_empty());
         fs::remove_dir_all(&base).unwrap();
     }
 

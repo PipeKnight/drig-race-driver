@@ -1030,6 +1030,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [PER_VIEW_FOLIAGE.md](PER_VIEW_FOLIAGE.md) Per-view foliage in shadows, reflections and temporal inputs — 19October2026.
 - [PERF_L03_SOAK_ANALYSIS.md](PERF_L03_SOAK_ANALYSIS.md) L03 nightly soak: frame rate, Le Mans 24 and the timeline material rewrite — 7 December 2026, Claude Code (F1183).
 - [PIPELINE_WARMUP.md](PIPELINE_WARMUP.md) Pipeline warm-up: objects missing while their pipeline compiles (row 113) — Owner's report on prototype 170678e6ce36 (Washington race start): the frame sometimes seemed to blink.
+- [PLAY_WITH_DLC.md](PLAY_WITH_DLC.md) Play the downloadable cars and Bathurst in DRIG — Race Driver: GRID had three downloadable packs.
 - [PLAYER_README.md](PLAYER_README.md) DRIG for Windows and Android: player notes — Source of the Windows and Android sections of the release notes.
 - [progress/badge-code.json](progress/badge-code.json) badge-code.json — data file
 - [progress/badge-documented.json](progress/badge-documented.json) badge-documented.json — data file

@@ -68,6 +68,8 @@ No game data is included. On desktop you need your own installed Steam or GOG co
 
 Put the program in a folder you can write to. DRIG keeps your settings, records, replays and the log in a `DRIG-data` folder next to it. To update, replace the program file; `DRIG-data` stays.
 
+Do you have the downloadable packs of GRID (8 Ball, Prestige or V8 Supercars)? [Put them into one folder and play](docs/PLAY_WITH_DLC.md): no settings and no command line.
+
 The builds are not signed by Microsoft or notarized by Apple, so the system may warn you the first time:
 
 - Windows SmartScreen: click "More info", then "Run anyway".

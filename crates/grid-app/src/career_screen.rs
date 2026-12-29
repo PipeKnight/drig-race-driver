@@ -1605,7 +1605,7 @@ speech_no_damage = {}
             lines += &format!("speech_offer_intro = {}
 ", offer.intro_speech);
         }
-    } else if grid_tools::extra_content::enabled() && career.sponsor_forbids_damage(cat) {
+    } else if grid_tools::extra_content::cut_content() && career.sponsor_forbids_damage(cat) {
         lines += "speech_sponsor_no_damage = on
 ";
     }

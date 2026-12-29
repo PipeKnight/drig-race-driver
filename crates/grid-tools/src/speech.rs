@@ -478,7 +478,7 @@ impl Bank {
     /// From the installation, with the takes and speeches of [`extra`] while extra content is on.
     pub fn load(root: &Path) -> Result<Self, String> {
         let mut bank = Self::parse(&read(root, "audioEventSpeech.bin")?)?;
-        if crate::extra_content::enabled() {
+        if crate::extra_content::cut_content() {
             extra::extend_bank(&mut bank);
         }
         Ok(bank)
@@ -665,7 +665,7 @@ impl Rules {
     /// on.
     pub fn load(root: &Path) -> Result<Self, String> {
         let mut rules = Self::parse(&read(root, "eventSpeech.bin")?, Bank::load(root)?)?;
-        if crate::extra_content::enabled() {
+        if crate::extra_content::cut_content() {
             extra::extend(&mut rules);
         }
         Ok(rules)

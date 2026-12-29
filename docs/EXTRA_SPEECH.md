@@ -2,7 +2,7 @@
 
 27 December 2026, Claude Code (audio-prop-sounds). Backlog row 829. Which recorded lines have no use in
 the original, what they say, and where each one plays with "Extra content" on ([SETTINGS.md](SETTINGS.md),
-`[game] extra_content`). Off by default; then nothing here runs. The rule engine is described in
+`[game] extra_content = on`), the default on computers. With "Original game" or "Packs only" nothing here runs. The rule engine is described in
 [SPEECH_AUDIO_RESEARCH.md](SPEECH_AUDIO_RESEARCH.md), the search in [CUT_CONTENT.md](CUT_CONTENT.md) section 5.1.
 [D] from the shipped data, [V] read in the code, [R] by a speech recogniser, [I] inferred.
 
@@ -103,7 +103,7 @@ Findings about the original:
 ## 6. The code
 
 - `grid_tools::speech::extra`: the takes, speeches and messages; `Bank::load` and `Rules::load` add them when
-  `extra_content::enabled()`. `extra::View` carries what the app knows beyond the original's parameters,
+  `extra_content::cut_content()`. `extra::View` carries what the app knows beyond the original's parameters,
   `extra::Collector` turns it into the `extra...` parameters. A passing event stays known for 1.5 s (damage 8 s).
 - The race clock stops with the last car's finish, and the penalties' result of a Pro Touge is known only then.
   `speaks_on` lets the engineer speak up to 8 s longer in that case.

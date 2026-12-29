@@ -44,6 +44,10 @@ const FOLDERS: [&str; 26] = [
     "video",
 ];
 
+/// `extra_content::CAR_FILES`, `@` for a car's folder name.
+const PACK_CHECK: &str =
+    "names for the completeness check of an extra-content pack's cars; the import brings no pack";
+
 /// Paths no phone opens, each with the reason. An entry that the sources no
 /// longer spell out, or that is on the list by now, fails the test as well.
 const NOT_ON_A_PHONE: &[(&str, &str)] = &[
@@ -52,6 +56,33 @@ const NOT_ON_A_PHONE: &[(&str, &str)] = &[
         "an extra-content pack's; the import brings no pack, and a missing one is skipped",
     ),
     ("audio/dlc*", "an extra-content pack's"),
+    ("cars/@/@.csv", PACK_CHECK),
+    ("cars/@/@.ned", PACK_CHECK),
+    ("cars/@/@_ao.pssg", PACK_CHECK),
+    ("cars/@/@_gen_high.pssg", PACK_CHECK),
+    ("cars/@/@_gen_low.pssg", PACK_CHECK),
+    ("cars/@/@_highlod.pssg", PACK_CHECK),
+    ("cars/@/@_livery.pssg", PACK_CHECK),
+    ("cars/@/@_lowlod.pssg", PACK_CHECK),
+    ("cars/@/decals.xml", PACK_CHECK),
+    (
+        "cars/@/livery_00/textures_high/@_tex_high_00.pssg",
+        PACK_CHECK,
+    ),
+    (
+        "cars/@/livery_00/textures_low/@_tex_low_00.pssg",
+        PACK_CHECK,
+    ),
+    (
+        "cars/@/livery_user/textures_high/@_tex_high_user.pssg",
+        PACK_CHECK,
+    ),
+    (
+        "cars/@/livery_user/textures_low/@_tex_low_user.pssg",
+        PACK_CHECK,
+    ),
+    ("interiors/@/int_@.pssg", PACK_CHECK),
+    ("interiors/@/int_@.xml", PACK_CHECK),
     ("database/dlc-database-a*.bin", "an extra-content pack's"),
     ("language/language_*_dlc_*.lng", "an extra-content pack's"),
     (

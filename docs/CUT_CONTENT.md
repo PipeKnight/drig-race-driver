@@ -87,7 +87,7 @@ Limits:
 - [O] The Race Day pools let it start in the Le Mans Series and the 24 Hours; GT2 in Race Day leaves it out.
 - [O] The unused pool `gt2_fer_por` lists six tracks: Spa, Nürburgring, Jarama, Istanbul, Donington and Le Mans. Its name is not in the exe.
 - [I] The pool's name and tracks suggest that the licence limited Ferrari and Porsche to real circuits. If so, the open handling was a legal matter and not a missing piece.
-- Restored (F1955): with "Extra content" on (off by default) it is on sale and races in Race Day GT2 and in the career's two GT2 events. The price is the mean of the other two GT2 cars. How it works: [DLC_PACKS.md](DLC_PACKS.md) section 4.
+- Restored (F1955): with "Extra content" on "Packs and cut content" (the default on computers) it is on sale and races in Race Day GT2 and in the career's two GT2 events. The price is the mean of the other two GT2 cars. How it works: [DLC_PACKS.md](DLC_PACKS.md) section 4.
 
 ### 3.2 Two Ferraris
 
@@ -176,7 +176,7 @@ Eleven tables have names that the exe does not hold: `career_license`, `driver_p
 - [O] The line after the international final, `Reward_Head_To_Head_Won_Final`, is recorded, and the exe asks for it, but the event file has no message for it: silent in the original too (DISCIPLINES.md section 7).
 - [O] `Reward_Head_To_Head_Won` is spoken only over the scene of a car won, and no head-to-head gives a car: the original never says it (row 883, [GARAGE_WORLD.md](GARAGE_WORLD.md) "Presentations").
 - [O] Some conditions that look usable never come true: [SPEECH_CAREER_PARAMETERS.md](SPEECH_CAREER_PARAMETERS.md) lists them.
-- Restored with "Extra content" on: [EXTRA_SPEECH.md](EXTRA_SPEECH.md) has what the lines say, where each plays and which are left out.
+- Restored with "Extra content" on "Packs and cut content": [EXTRA_SPEECH.md](EXTRA_SPEECH.md) has what the lines say, where each plays and which are left out.
 - [R] The 17 "key team driver" lines warn of a strong rival at the start; they name no team. The "Scooteria" of row 138 is Scuderia Ecosse, in a Le Mans retirement line.
 
 ### 5.2 The off-road past

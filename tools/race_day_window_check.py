@@ -1177,6 +1177,7 @@ def main():
         f"[event]\n{event}"
         f"laps = {2 if args.history else 1}\ndifficulty = normal\ngrid = back\n[update]\ncheck = off\n", encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.startswith("GRID_")}
+    env["GRID_EXTRA_CONTENT"] = "off"  # the original's pages, cars and fields
     if not args.navigation:
         env["RUST_LOG"] = ",".join(filter(None, (env.get("RUST_LOG"), "grid_app::pause_menu=trace")))
     if args.rewind:

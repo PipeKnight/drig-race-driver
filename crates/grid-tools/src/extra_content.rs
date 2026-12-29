@@ -1,14 +1,20 @@
 //! Extra content: cars and tracks that the original's game mode does not offer
 //! (backlog rows 138, 828 and 861, docs/DLC_PACKS.md, docs/CUT_CONTENT.md).
 //!
-//! Off by default; then nothing here runs and every reader sees the original
-//! game. When on, [`apply`] changes the database after it is read:
-//! - rows of the downloadable packs that the player's own folder holds
-//!   (`database/dlc-database-aN.bin`, in the game folder or the mods folder);
-//! - every extra car (a pack's car, or a car of the base game that counts as a
-//!   model, is not for sale and has its folder: the Porsche 911 GT3) gets a
-//!   price, a place in the career events of its class and, where it has none,
-//!   a Race Day discipline.
+//! The player's [`Content`] decides: the original game, also the downloadable
+//! packs of the player's own folder, or also what the original holds without
+//! offering it (the default on computers, owner, 29 December 2026). For the
+//! original game, and for packs without one, nothing here runs and every reader
+//! sees the original's files. That is also so in every program that does not call
+//! [`install`], such as the headless races. Otherwise [`apply`] changes the
+//! database after it is read:
+//! - rows of the packs (`database/dlc-database-aN.bin`, in the game folder or the
+//!   mods folder), without the cars and tracks whose files are missing or cut off
+//!   ([`report`] names them);
+//! - every extra car (a pack's car and, with [`Content::All`], a car of the base
+//!   game that counts as a model, is not for sale and has its folder: the Porsche
+//!   911 GT3) gets a price, a place in the career events of its class and, where
+//!   it has none, a Race Day discipline.
 //!
 //! No car is named here: the rules read the database only. Prices and places
 //! are AUTHORED, because the original holds none for these cars. A pack may also
@@ -43,9 +49,212 @@ pub const NO_EVENT: i32 = -1;
 /// Ids of the rows made here start above every id of the game and the packs.
 const FIRST_OWN_ID: i32 = 9000;
 
+/// What the game offers beyond the original (`[game] extra_content`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Content {
+    Off,
+    /// The downloadable packs that the player has.
+    Packs,
+    /// These, and what the original holds without offering it (docs/CUT_CONTENT.md).
+    All,
+}
+
+impl Default for Content {
+    /// Packs are a desktop feature so far.
+    fn default() -> Self {
+        if cfg!(target_os = "android") { Self::Off } else { Self::All }
+    }
+}
+
+impl Content {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Packs, Self::All];
+
+    /// Its value in the settings file.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Packs => "packs",
+            Self::All => "on",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.name() == name)
+    }
+}
+
+/// A pack that was found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pack {
+    /// Its name in its own texts, else its number.
+    pub name: String,
+    pub cars: usize,
+    /// The places of its tracks.
+    pub tracks: Vec<String>,
+    /// Folders of the cars and tracks left out: files missing or cut off.
+    pub left_out: Vec<String>,
+}
+
+/// What a start found of the packs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Report {
+    pub packs: Vec<Pack>,
+    /// Pack databases that cannot be read.
+    pub damaged: Vec<String>,
+}
+
+/// The cars and routes that one pack's database names, before any is left out.
+#[derive(Debug, Default)]
+struct Named {
+    /// `tier.name_string_id`: the pack's name.
+    tier: Option<String>,
+    /// `vehicle.file_string` and the row's id.
+    cars: BTreeMap<String, i32>,
+    routes: BTreeSet<String>,
+    /// The cars that the other tables refer to (`vehicle_id`).
+    uses: BTreeSet<i32>,
+}
+
+impl Named {
+    fn of(tables: &[Table]) -> Self {
+        let rows = |name: &'static str| tables.iter().filter(move |t| t.name == name).flat_map(Table::rows);
+        let tier = rows("tier").find_map(|t| t.text("name_string_id").map(str::to_owned));
+        let cars = rows("vehicle").filter_map(|v| Some((v.text("file_string")?.to_ascii_lowercase(), v.int("id")?)));
+        Self {
+            tier,
+            cars: cars.collect(),
+            routes: rows("track_model").map(|r| route_folder(&r)).collect(),
+            uses: tables.iter().flat_map(Table::rows).filter_map(|r| r.int("vehicle_id")).collect(),
+        }
+    }
+
+    /// One entry for each pack. A pack's rows may lie in more than one database
+    /// (`dlc-database-a9` holds most cars of `a2` [O]): a database without a name
+    /// gives its cars to the pack whose rows refer to them. Of the rest only what
+    /// is `installed` counts.
+    fn join(all: Vec<Self>, installed: impl Fn(&str) -> bool) -> Vec<Self> {
+        let (mut packs, others): (Vec<_>, Vec<_>) = all.into_iter().partition(|n| n.tier.is_some());
+        for mut other in others {
+            for (car, id) in std::mem::take(&mut other.cars) {
+                match packs.iter_mut().find(|p| p.uses.contains(&id)) {
+                    Some(pack) => {
+                        pack.cars.insert(car, id);
+                    }
+                    None if installed(&car) => {
+                        other.cars.insert(car, id);
+                    }
+                    None => {}
+                }
+            }
+            if !other.cars.is_empty() || !other.routes.is_empty() {
+                packs.push(other);
+            }
+        }
+        packs
+    }
+}
+
+/// The route folder of a `track_model` row.
+fn route_folder(row: &grid_formats::database::Row<'_>) -> String {
+    let text = |c| row.text(c).unwrap_or("").to_ascii_lowercase();
+    format!("tracks/{}/{}/{}", text("folder_string"), text("file_string"), text("route_string"))
+}
+
+/// The files that every car of the original has [O], `@` for its folder name.
+const CAR_FILES: [&str; 15] = [
+    "cars/@/@.csv",
+    "cars/@/@.ned",
+    "cars/@/@_AO.pssg",
+    "cars/@/@_gen_high.pssg",
+    "cars/@/@_gen_low.pssg",
+    "cars/@/@_highLOD.pssg",
+    "cars/@/@_livery.pssg",
+    "cars/@/@_lowLOD.pssg",
+    "cars/@/decals.xml",
+    "cars/@/livery_00/textures_high/@_tex_high_00.pssg",
+    "cars/@/livery_00/textures_low/@_tex_low_00.pssg",
+    "cars/@/livery_user/textures_high/@_tex_high_user.pssg",
+    "cars/@/livery_user/textures_low/@_tex_low_user.pssg",
+    "interiors/@/int_@.pssg",
+    "interiors/@/int_@.xml",
+];
+/// The files that every track of the original has [O].
+const TRACK_FILES: [&str; 19] = [
+    "ambience_triggers.xml",
+    "basewind.xml",
+    "cloth.xml",
+    "effects.xml",
+    "ground_cover.xml",
+    "intro_sequence.xml",
+    "land.pssg",
+    "lighting.xml",
+    "mud.xml",
+    "objects.pssg",
+    "objectstextures.pssg",
+    "objecttypes.pssg",
+    "organism_track_dataset.xml",
+    "patchup_ot.pssg",
+    "sky.pssg",
+    "start_lights.xml",
+    "tracksplit.pssg",
+    "trees.pssg",
+    "treestextures.pssg",
+];
+/// The files that every route of the original has [O].
+const ROUTE_FILES: [&str; 17] = [
+    "ai_track.xml",
+    "ai_vehicle_track.xml",
+    "boundarylines.cqtc",
+    "clothFile.bin",
+    "crowd_standing.bin",
+    "grids.pssg",
+    "objects.ens",
+    "ornament_attributes.xml",
+    "ornaments.bin",
+    "progress_track.xml",
+    "reducedmechanics.jpk",
+    "replay_camera_config.xml",
+    "route.clm",
+    "track.jpk",
+    "track.vis",
+    "tree_attributes.xml",
+    "trees.bin",
+];
+
+/// Whether `file` is there and complete, as far as it says itself: a PSSG file
+/// starts with its length.
+fn is_whole(file: &Path) -> bool {
+    use std::io::Read;
+    let Ok(size) = game_fs::metadata(file).map(|m| m.len()) else { return false };
+    if !file.extension().is_some_and(|e| e.eq_ignore_ascii_case("pssg")) {
+        return size > 0;
+    }
+    let mut head = [0; 8];
+    let read = game_fs::open(file).and_then(|mut f| f.read_exact(&mut head)).is_ok();
+    let [b'P', b'S', b'S', b'G', length @ ..] = head else { return false };
+    read && u64::from(u32::from_be_bytes(length)) + 8 == size
+}
+
+/// A name for the settings page: a text in capitals as words.
+fn as_words(name: &str) -> String {
+    if name.chars().any(char::is_lowercase) {
+        return name.to_owned();
+    }
+    let word = |w: &str| {
+        let mut chars = w.chars();
+        // A name such as V8 keeps its form.
+        if w.len() < 3 { w.to_owned() } else { chars.next().into_iter().chain(chars.flat_map(char::to_lowercase)).collect() }
+    };
+    name.split_whitespace().map(word).collect::<Vec<_>>().join(" ")
+}
+
 #[derive(Debug, Default)]
 struct State {
     root: PathBuf,
+    /// Also what the original holds without offering it.
+    cut: bool,
+    named: Vec<Named>,
+    report: Report,
     /// Rows of the packs, by table, without the cars and tracks whose folder
     /// is missing.
     rows: Vec<Table>,
@@ -63,24 +272,47 @@ struct State {
 }
 
 static STATE: RwLock<Option<Arc<State>>> = RwLock::new(None);
+static REPORT: RwLock<Option<Report>> = RwLock::new(None);
 
 fn state() -> Option<Arc<State>> {
     STATE.read().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
-/// Turns the extra content on or off for the installation at `root` and
-/// returns a summary line. A pack file that cannot be read is left out.
-pub fn install(root: &Path, on: bool) -> String {
-    let new = on.then(|| Arc::new(State::load(root)));
-    let line = match &new {
-        None => "extra_content off".to_owned(),
-        Some(s) => format!("extra_content on packs={:?} pack_cars={}", s.packs, s.cars.len()),
-    };
-    *STATE.write().unwrap_or_else(PoisonError::into_inner) = new;
+/// Chooses the extra content for the installation at `root` and returns a
+/// summary line. What cannot be read of a pack is left out. Without a pack
+/// [`Content::Packs`] is the same as [`Content::Off`].
+pub fn install(root: &Path, content: Content) -> String {
+    let new = (content != Content::Off).then(|| State::load(root, content == Content::All));
+    let mut line = format!("extra_content {}", content.name());
+    if let Some(s) = &new {
+        line += &format!(" packs={:?} pack_cars={}", s.packs, s.cars.len());
+        let found = s.report.packs.iter().map(|p| format!("{}: {} cars {}", p.name, p.cars, p.tracks.join(" ")));
+        line += &format!(" found={:?}", found.map(|f| f.trim_end().to_owned()).collect::<Vec<_>>());
+        for pack in s.report.packs.iter().filter(|p| !p.left_out.is_empty()) {
+            line += &format!(" left_out={:?}:{:?}", pack.name, pack.left_out);
+        }
+        if !s.report.damaged.is_empty() {
+            line += &format!(" damaged={:?}", s.report.damaged);
+        }
+    }
+    *REPORT.write().unwrap_or_else(PoisonError::into_inner) = new.as_ref().map(|s| s.report.clone());
+    let new = new.filter(|s| s.cut || !s.rows.is_empty());
+    *STATE.write().unwrap_or_else(PoisonError::into_inner) = new.map(Arc::new);
     line
 }
 
-pub fn enabled() -> bool {
+/// What was found of the packs; `None` when nobody looked for them.
+pub fn report() -> Option<Report> {
+    REPORT.read().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// Whether the game offers what the original holds without offering it.
+pub fn cut_content() -> bool {
+    state().is_some_and(|s| s.cut)
+}
+
+/// Whether the player has a pack in use, or the original's cut content.
+pub fn in_use() -> bool {
     state().is_some()
 }
 
@@ -168,8 +400,14 @@ fn copy_row(table: &mut Table, mut row: Vec<Value>, changes: &[(&str, i32)]) {
 }
 
 impl State {
-    fn load(root: &Path) -> Self {
-        let mut out = Self { root: root.to_path_buf(), ..Self::default() };
+    fn load(root: &Path, cut: bool) -> Self {
+        let mut out = Self { root: root.to_path_buf(), cut, ..Self::default() };
+        // Most players have no pack: their start reads nothing more.
+        let car = |stem: &str| game_fs::is_dir(root.join("cars").join(stem));
+        let packs = PACKS.map(|pack| format!("database/dlc-database-a{pack}.bin"));
+        if !packs.into_iter().any(|file| game_fs::is_file(root.join(file))) && !own_cars(OWN_ROWS).any(car) {
+            return out;
+        }
         let Ok(schema) = read(root, "database/schema.bin") else { return out };
         let base = read(root, "database/database.bin").ok().and_then(|b| grid_formats::database::read(&schema, &b).ok());
         let Some(base) = base else { return out };
@@ -179,15 +417,44 @@ impl State {
             match grid_formats::database::read(&schema, &bytes) {
                 Ok(db) => {
                     out.packs.push(pack);
+                    out.named.push(Named::of(&db.tables));
                     out.add(db);
                 }
-                Err(e) => eprintln!("extra_content: {name}: {e:?}; this pack is left out"),
+                Err(e) => {
+                    eprintln!("extra_content: {name}: {e:?}; this pack is left out");
+                    out.report.damaged.push(name);
+                }
             }
         }
-        out.add_own_rows(&base, |stem| game_fs::is_dir(root.join("cars").join(stem)));
+        out.add_own_rows(&base, car);
+        out.named = Named::join(std::mem::take(&mut out.named), car);
         out.drop_missing();
         out.name_cars(base);
         out
+    }
+
+    /// Whether the player's copy of a car or a route is complete. A car is also
+    /// left out without its sounds.
+    fn is_complete(&self, folder: &str) -> bool {
+        let whole = |file: &str| is_whole(&crate::install::resolve_case(&self.root, file));
+        if let Some(stem) = folder.strip_prefix("cars/") {
+            CAR_FILES.iter().all(|f| whole(&f.replace('@', stem))) && self.has_sounds(stem)
+        } else {
+            let track = folder.rsplit_once('/').map_or(folder, |(track, _)| track);
+            TRACK_FILES.iter().all(|f| whole(&format!("{track}/{f}")))
+                && ROUTE_FILES.iter().all(|f| whole(&format!("{folder}/{f}")))
+        }
+    }
+
+    fn has_sounds(&self, stem: &str) -> bool {
+        let Ok(setup) = self.car_setup(&self.root, stem) else { return false };
+        let document = setup.document();
+        let Ok(setup) = audio_car_setup::select(&document, stem) else { return false };
+        let Ok((list, file)) = self.sound_bank(&self.root, setup.engine_bank) else { return false };
+        let Ok(list) = audio_dictionary::read(&list) else { return false };
+        let bank = list.banks.iter().find(|b| b.name == setup.engine_bank);
+        let need = bank.and_then(|b| b.samples.iter().map(|s| s.end).max()).unwrap_or(usize::MAX);
+        game_fs::metadata(&file).is_ok_and(|m| m.len() >= need as u64)
     }
 
     /// Adds [`OWN_ROWS`] when one of their cars is `installed` and no database
@@ -202,21 +469,21 @@ impl State {
             vehicles.filter_map(|v| v.text("file_string").map(str::to_owned)).collect()
         };
         let cars = stems(&own.tables);
+        let named = Named::of(&own.tables);
         if !cars.iter().any(|c| installed(c)) || !cars.is_disjoint(&(&stems(&base.tables) | &stems(&self.rows))) {
             return;
         }
         let disciplines = own.tables.iter().filter(|t| t.name == "free_race_discipline").flat_map(Table::rows);
         self.disciplines = disciplines.filter_map(|d| d.text("name_string_id").map(str::to_owned)).collect();
         self.pools = own.pools;
+        self.named.push(named);
         for table in own.tables {
             self.add_table(table);
         }
     }
 
+    /// Names the cars, and the packs with what was found of them.
     fn name_cars(&mut self, mut db: Database) {
-        if self.cars.is_empty() {
-            return;
-        }
         self.apply(&mut db);
         let mut texts = read(&self.root, "language/language_eng.lng")
             .ok()
@@ -240,6 +507,30 @@ impl State {
             names.entry(stem.to_owned()).or_insert_with(|| &*name.leak());
         }
         self.names = names;
+        let said = |key: &str| {
+            let found = texts.get(&format!("db_{key}")).or_else(|| texts.get(key))?.trim();
+            (!found.is_empty()).then(|| as_words(found))
+        };
+        for pack in &self.named {
+            let folders = pack.cars.keys().map(|c| format!("cars/{c}")).chain(pack.routes.iter().cloned());
+            let left_out: Vec<String> = folders
+                .filter(|f| !f.strip_prefix("cars/").map_or(self.routes.contains(f), |c| self.cars.contains(c)))
+                .collect();
+            let cars = pack.cars.keys().filter(|c| self.cars.contains(*c)).count();
+            if cars == 0 && left_out.is_empty() && pack.routes.is_empty() {
+                continue;
+            }
+            // A track by its name, or by its folder's without a `track` row.
+            let models = db.table("track_model").into_iter().flat_map(Table::rows);
+            let mut tracks: Vec<String> = models
+                .map(|m| (route_folder(&m), m.int("track_id"), m.text("file_string").unwrap_or("").to_owned()))
+                .filter(|(route, ..)| pack.routes.contains(route) && self.routes.contains(route))
+                .map(|(_, track, folder)| row("track", track).and_then(text).unwrap_or_else(|| as_words(&folder)))
+                .collect();
+            tracks.dedup();
+            let name = pack.tier.as_deref().and_then(said).unwrap_or_else(|| "Other pack".into());
+            self.report.packs.push(Pack { name, cars, tracks, left_out });
+        }
     }
 
     fn add_texts(&self, code: &str, language: &mut Language) {
@@ -268,30 +559,27 @@ impl State {
         }
     }
 
-    /// Removes the cars and routes whose folder the player does not have, with
+    /// Removes the cars and routes that the player does not have complete, with
     /// the rows that name them: a list with a missing car hides its discipline.
     fn drop_missing(&mut self) {
         let mut gone: Vec<(&str, BTreeSet<i32>)> = Vec::new();
         for (name, owner) in [("vehicle", "vehicle_id"), ("track_model", "track_model_id")] {
-            let Some(table) = self.rows.iter_mut().find(|t| t.name == name) else { continue };
-            let mut missing = BTreeSet::new();
-            for row in table.rows() {
-                let text = |c| row.text(c).unwrap_or("").to_ascii_lowercase();
-                let folder = if name == "vehicle" {
-                    format!("cars/{}", text("file_string"))
-                } else {
-                    format!("tracks/{}/{}/{}", text("folder_string"), text("file_string"), text("route_string"))
+            let Some(at) = self.rows.iter().position(|t| t.name == name) else { continue };
+            let folder = |row: &grid_formats::database::Row<'_>| match name {
+                "vehicle" => format!("cars/{}", row.text("file_string").unwrap_or("").to_ascii_lowercase()),
+                _ => route_folder(row),
+            };
+            let folders: BTreeSet<String> = self.rows[at].rows().map(|r| folder(&r)).collect();
+            let complete: BTreeSet<String> = folders.into_iter().filter(|f| self.is_complete(f)).collect();
+            let missing: BTreeSet<i32> =
+                self.rows[at].rows().filter(|r| !complete.contains(&folder(r))).filter_map(|r| r.int("id")).collect();
+            for folder in complete {
+                match folder.strip_prefix("cars/") {
+                    Some(stem) => self.cars.insert(stem.to_owned()),
+                    None => self.routes.insert(folder),
                 };
-                if game_fs::is_dir(self.root.join(&folder)) {
-                    if name == "vehicle" {
-                        self.cars.insert(text("file_string"));
-                    } else {
-                        self.routes.insert(folder);
-                    }
-                } else if let Some(id) = row.int("id") {
-                    missing.insert(id);
-                }
             }
+            let table = &mut self.rows[at];
             if let Some(key) = column(table, "id") {
                 table.rows.retain(|r| !matches!(r[key], Value::Int(id) if missing.contains(&id)));
             }
@@ -330,7 +618,7 @@ impl State {
                 set(table, id, "count_towards_achievement", 1);
             }
         }
-        offer_cars(db, |stem| game_fs::is_dir(self.root.join("cars").join(stem)));
+        offer_cars(db, |stem| self.cars.contains(stem) || self.cut && game_fs::is_dir(self.root.join("cars").join(stem)));
     }
 }
 
@@ -516,6 +804,15 @@ fn more_drivers(db: &Database, event: i32) -> Option<Vec<Vec<Value>>> {
         }
     }
     Some(field[have..].iter().map(|s| table.rows[s.row].clone()).collect())
+}
+
+/// The folders of the cars of [`OWN_ROWS`], read without a database.
+fn own_cars(text: &str) -> impl Iterator<Item = &str> {
+    let mut lines = text.lines().skip_while(|l| !l.starts_with("[vehicle]\t"));
+    let at = lines.next().and_then(|head| head.split('\t').skip(1).position(|c| c == "file_string"));
+    lines
+        .take_while(|l| !l.is_empty() && !l.starts_with(['[', '@', '#']))
+        .filter_map(move |l| l.split('\t').nth(at?))
 }
 
 struct OwnRows {
@@ -752,7 +1049,7 @@ fn events(db: &Database, vehicle: i32, peers: &BTreeSet<i32>) -> Vec<Vec<Value>>
 }
 
 /// Adds the extra content to a database just read from `root`. Does nothing
-/// when the extra content is off.
+/// when it is off, or when only packs may join and the player has none.
 pub(crate) fn apply(root: &Path, db: &mut Database) {
     if let Some(state) = state().filter(|s| s.root == root) {
         state.apply(db);
@@ -788,55 +1085,67 @@ pub fn add_texts(root: &Path, code: &str, language: &mut Language) {
     }
 }
 
+impl State {
+    fn car_setup(&self, root: &Path, stem: &str) -> Result<xml_document::OwnedDocument, String> {
+        let base = open_setup(root, "audio/carsetup.bin")?;
+        if !self.packs.is_empty() && !audio_car_setup::has(&base.document(), stem) {
+            for pack in PACKS {
+                if let Ok(doc) = open_setup(root, &format!("audio/carsetup_{pack}.xml"))
+                    && audio_car_setup::has(&doc.document(), stem)
+                {
+                    return Ok(doc);
+                }
+            }
+        }
+        Ok(base)
+    }
+
+    fn sound_bank(&self, root: &Path, bank: &str) -> Result<(Vec<u8>, PathBuf), String> {
+        let base = "audio/CMSamples.dic";
+        let list = read(root, base).map_err(|e| format!("{base}: {e}"))?;
+        let holds =
+            |bytes: &[u8]| audio_dictionary::read(bytes).is_ok_and(|d| d.banks.iter().any(|b| b.name == bank));
+        let file = root.join(format!("audio/{bank}.WIP"));
+        if !self.packs.is_empty() && !holds(&list) {
+            for pack in PACKS {
+                let folder = format!("audio/DLC{pack}");
+                if let Ok(bytes) = read(root, &format!("{folder}/CMSamples.dic"))
+                    && holds(&bytes)
+                {
+                    let own = root.join(format!("{folder}/{bank}.WIP"));
+                    return Ok((bytes, if game_fs::is_file(&own) { own } else { file }));
+                }
+            }
+        }
+        Ok((list, file))
+    }
+}
+
+fn open_setup(root: &Path, name: &str) -> Result<xml_document::OwnedDocument, String> {
+    let bytes = read(root, name).map_err(|e| format!("{name}: {e}"))?;
+    xml_document::read(&bytes).map_err(|e| format!("{name}: {e:?}"))
+}
+
 /// The sound set-up file that names `stem`: the base game's, else a pack's
 /// `audio/carsetup_N.xml`, else the base game's (its first car).
 pub fn car_setup(root: &Path, stem: &str) -> Result<xml_document::OwnedDocument, String> {
-    let open = |name: &str| -> Result<xml_document::OwnedDocument, String> {
-        let bytes = read(root, name).map_err(|e| format!("{name}: {e}"))?;
-        xml_document::read(&bytes).map_err(|e| format!("{name}: {e:?}"))
-    };
-    let base = open("audio/carsetup.bin")?;
-    if state().is_some_and(|s| !s.packs.is_empty()) && !audio_car_setup::has(&base.document(), stem) {
-        for pack in PACKS {
-            if let Ok(doc) = open(&format!("audio/carsetup_{pack}.xml"))
-                && audio_car_setup::has(&doc.document(), stem)
-            {
-                return Ok(doc);
-            }
-        }
-    }
-    Ok(base)
+    state().map_or_else(|| State::default().car_setup(root, stem), |s| s.car_setup(root, stem))
 }
 
 /// The sound list that holds `bank`, and the bank's file: those of the base
 /// game, else of a pack (`audio/DLCN/`). A pack may list a bank whose file is
 /// in the base game (the Ferraris).
 pub fn sound_bank(root: &Path, bank: &str) -> Result<(Vec<u8>, PathBuf), String> {
-    let base = "audio/CMSamples.dic";
-    let list = read(root, base).map_err(|e| format!("{base}: {e}"))?;
-    let holds = |bytes: &[u8]| audio_dictionary::read(bytes).is_ok_and(|d| d.banks.iter().any(|b| b.name == bank));
-    let file = root.join(format!("audio/{bank}.WIP"));
-    if state().is_some_and(|s| !s.packs.is_empty()) && !holds(&list) {
-        for pack in PACKS {
-            let folder = format!("audio/DLC{pack}");
-            if let Ok(bytes) = read(root, &format!("{folder}/CMSamples.dic"))
-                && holds(&bytes)
-            {
-                let own = root.join(format!("{folder}/{bank}.WIP"));
-                return Ok((bytes, if game_fs::is_file(&own) { own } else { file }));
-            }
-        }
-    }
-    Ok((list, file))
+    state().map_or_else(|| State::default().sound_bank(root, bank), |s| s.sound_bank(root, bank))
 }
 
-/// The AI's grip tables of a car (`ai/ai_vehicle_statistics.xml`). With extra
-/// content on, a car without an entry takes a pack's, else `default`.
+/// The AI's grip tables of a car (`ai/ai_vehicle_statistics.xml`). With a
+/// pack or extra content, a car without an entry takes a pack's, else `default`.
 pub fn ai_statistics(root: &Path, car: &str) -> Result<ai::Statistics, Box<dyn std::error::Error>> {
     let bytes = game_fs::read(root.join("ai/ai_vehicle_statistics.xml"))?;
     let doc = binxml::read(&bytes)?;
     let base = ai::statistics(&doc, car);
-    if base.is_ok() || !enabled() {
+    if base.is_ok() || !in_use() {
         return Ok(base?);
     }
     for pack in PACKS {
@@ -860,7 +1169,7 @@ pub fn ai_vehicle_track(
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let folder = root.join(route);
     let base = game_fs::read(folder.join("ai_vehicle_track.xml"))?;
-    if !enabled() {
+    if !in_use() {
         return Ok(base);
     }
     let lists = |bytes: &[u8]| -> Result<bool, grid_formats::Error> {
@@ -996,6 +1305,69 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_is_cut_off_or_missing_is_not_whole() {
+        let dir = std::env::temp_dir().join(format!("drig-pack-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let whole = |name: &str, bytes: &[u8]| {
+            std::fs::write(dir.join(name), bytes).unwrap();
+            is_whole(&dir.join(name))
+        };
+        assert!(whole("a.pssg", b"PSSG\0\0\0\x02ab") && whole("a.xml", b"x"));
+        assert!(!whole("b.PSSG", b"PSSG\0\0\0\x02a") && !whole("c.pssg", b"PSS") && !whole("d.pssg", b"Rar!\0\0\0\x02ab"));
+        assert!(!whole("b.xml", b"") && !is_whole(&dir.join("none.xml")));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(["8 BALL PACK", "V8 Supercars", "PRESTIGE PACK"].map(as_words), ["8 Ball Pack", "V8 Supercars", "Prestige Pack"]);
+        assert_eq!(own_cars(OWN_ROWS).collect::<Vec<_>>(), ["fbf", "hve"]);
+        assert!(Content::ALL.iter().all(|c| Content::parse(c.name()) == Some(*c)) && Content::parse("yes").is_none());
+    }
+
+    #[test]
+    fn a_database_without_a_name_belongs_to_the_pack_that_uses_its_cars() {
+        let named = |tier: Option<&str>, cars: &[(&str, i32)], uses: &[i32]| Named {
+            tier: tier.map(str::to_owned),
+            cars: cars.iter().map(|(c, id)| ((*c).to_owned(), *id)).collect(),
+            uses: uses.iter().copied().collect(),
+            ..Named::default()
+        };
+        let all = || vec![named(Some("one"), &[("s20", 1)], &[1]), named(None, &[("lgt", 7), ("fur", 8), ("abc", 9)], &[])];
+        let two = named(Some("two"), &[("l56", 2)], &[2, 7, 8]);
+        let cars = |packs: &[Named]| -> Vec<(bool, String)> {
+            let said = |p: &Named| p.cars.keys().cloned().collect::<Vec<_>>().join(" ");
+            packs.iter().map(|p| (p.tier.is_some(), said(p))).collect()
+        };
+        let mut both = all();
+        both.push(two);
+        assert_eq!(cars(&Named::join(both, |_| false)), [(true, "s20".into()), (true, "fur l56 lgt".into())]);
+        assert_eq!(cars(&Named::join(all(), |c| c == "abc")), [(true, "s20".into()), (false, "abc".into())]);
+        assert_eq!(cars(&Named::join(all(), |_| false)), [(true, "s20".into())]);
+    }
+
+    /// Without a pack, asking for packs changes nothing and reads no database.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn without_a_pack_packs_only_is_the_original() {
+        let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let none = State::load(&root, false);
+        assert!(none.rows.is_empty() && none.report == Report::default());
+        // Other tests read at the same time: only this folder's reads count.
+        let alone = std::env::temp_dir().join(format!("drig-no-pack-{}", std::process::id()));
+        let (_, asked) = game_fs::recorded(|| State::load(&alone, false));
+        let extra: Vec<_> = asked.iter().filter(|f| f.starts_with(&alone) && f.ends_with("schema.bin")).collect();
+        assert!(extra.is_empty(), "{extra:?}");
+        let file = |name: &str| read(&root, name).unwrap();
+        let base =
+            grid_formats::database::read(&file("database/schema.bin"), &file("database/database.bin")).unwrap();
+        let mut db = base.clone();
+        none.apply(&mut db);
+        assert!(db.tables.iter().zip(&base.tables).all(|(a, b)| a.name == b.name && a.rows == b.rows));
+        // The rule for a complete car or track holds for the original's own.
+        let raced = crate::series::RACEABLE.iter().map(|stem| format!("cars/{stem}"));
+        let routes = crate::route::CIRCUITS.iter().chain(&crate::series::SURVEYED_ROUTES).map(|r| (*r).to_owned());
+        let broken: Vec<String> = raced.chain(routes).filter(|f| !none.is_complete(f)).collect();
+        assert!(broken.is_empty(), "{broken:?}");
+    }
+
+    #[test]
     fn an_online_event_pays_like_its_namesake_or_the_lowest_of_its_kind() {
         let columns = "id name_string_id discipline num_competitions prize_money_for_first head_to_head";
         let events: &[&[i32]] = &[
@@ -1037,7 +1409,7 @@ mod tests {
         let file = |name: &str| read(&root, name).unwrap();
         let base =
             grid_formats::database::read(&file("database/schema.bin"), &file("database/database.bin")).unwrap();
-        let mut state = State { root: root.clone(), ..State::default() };
+        let mut state = State { root: root.clone(), cut: true, ..State::default() };
         state.add_own_rows(&base, |_| false);
         assert!(state.rows.is_empty() && state.disciplines.is_empty());
         state.add_own_rows(&base, |stem| stem == "hve");
@@ -1150,7 +1522,7 @@ mod tests {
         let base =
             grid_formats::database::read(&file("database/schema.bin"), &file("database/database.bin")).unwrap();
         let mut db = base.clone();
-        State { root: root.clone(), ..State::default() }.apply(&mut db);
+        State { root: root.clone(), cut: true, ..State::default() }.apply(&mut db);
         let on_sale = |db: &Database| -> BTreeSet<String> {
             let rows = db.table("vehicle").unwrap().rows();
             rows.filter(|v| v.int("purchasable") == Some(1)).map(|v| v.text("file_string").unwrap().to_owned()).collect()
@@ -1187,6 +1559,29 @@ mod tests {
         team.buy_car(&off, id).unwrap_err();
         team.park_cars(&cat);
         assert_eq!(team, bought);
+        // An update keeps an existing career as it was, with the Porsche in the
+        // shop; switched off and on again, nothing is lost. Each step goes
+        // through the save file, as between two starts.
+        let restart = |c: &crate::career::Career, now: &crate::career::Catalogue| {
+            let mut c = crate::career::save::read(&crate::career::save::write(c).unwrap()).unwrap();
+            c.park_cars(now);
+            c
+        };
+        let mut old = crate::career::Career::new();
+        old.money = 9_000_000;
+        (old.team_founded, old.races_won, old.races_lost) = (true, 40, 12);
+        old.unlock_all_cars(&off);
+        for (n, car) in old.cars.iter_mut().enumerate() {
+            (car.race_wins, car.odometer_m) = (n as _, 1000. * n as f64);
+        }
+        let mut updated = restart(&old, &cat);
+        assert_eq!(updated, old);
+        updated.buy_car(&cat, id).unwrap();
+        assert!(updated.record_race(id, 5000., true, false));
+        let without = restart(&updated, &off);
+        assert_eq!((&without.cars, without.money, without.parked_cars.len()), (&old.cars, updated.money, 1));
+        assert_eq!(restart(&without, &off), without);
+        assert_eq!(restart(&without, &cat), updated);
         // Off, the readers see the original database.
         let read_now = crate::read_database(&root).unwrap();
         for (now, was) in read_now.tables.iter().zip(&base.tables) {

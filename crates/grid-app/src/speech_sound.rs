@@ -708,7 +708,7 @@ fn dense(sort: &[i32]) -> Vec<i32> {
 /// A Pro Touge stands still with its last car's finish, and only then it is known that the
 /// penalties cost the win: with the extras the engineer gets a few seconds more to say it.
 fn speaks_on(penalties_cost: bool, after: f64, busy: bool) -> bool {
-    penalties_cost && grid_tools::extra_content::enabled() && (after < 8. || busy)
+    penalties_cost && grid_tools::extra_content::cut_content() && (after < 8. || busy)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -817,7 +817,7 @@ fn tick(
         v.touge_penalties = touge.as_ref().map(|event| event.penalties[0].counts[event.run]);
         // 0x438C10 copies the player's drift scorer (car 0) into its record (0x4390F7).
         v.drift = drift.as_ref().and_then(|d| d.speech_state());
-        if grid_tools::extra_content::enabled() {
+        if grid_tools::extra_content::cut_content() {
             v.extra = Some(extra_view(&driving, drift.as_deref(), touge.as_deref(), sound.career.as_ref()));
         }
         // The choreographer's messages since the last speech frame (several ticks can pass).

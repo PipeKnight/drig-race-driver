@@ -262,7 +262,7 @@ impl Guide {
     /// Not the original's: what the guide says on the way back from a retired own event, where it
     /// is silent there. `None` unless extra content is on (docs/EXTRA_SPEECH.md).
     pub fn extra_after_event(&self, career: &Career, moment: &Moment) -> Option<&'static str> {
-        crate::extra_content::enabled().then(|| Self::after_retirement(career, moment)).flatten()
+        crate::extra_content::cut_content().then(|| Self::after_retirement(career, moment)).flatten()
     }
 
     fn after_retirement(career: &Career, moment: &Moment) -> Option<&'static str> {
