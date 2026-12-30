@@ -265,7 +265,7 @@ fn follow(
                 }
                 if let Some(meshes) = meshes.as_deref_mut() {
                     let shared = shared.as_deref().is_some_and(crate::mapped_ornament::SharedTimeline::supported);
-                    crate::foundation_backing::apply_timeline(meshes, light, shared);
+                    crate::foundation_backing::apply_timeline(meshes, light, shared, source_night.is_some());
                 }
             }
             *previous_infield = Some(light);

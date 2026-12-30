@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2077](log/F2077.md) | 2026-12-31 | Row 903: the phone's day freezes came with lighting code the see-through scenery never needs; it is no longer compiled in |
 | [F2076](log/F2076.md) | 2026-12-31 | Publish DRIG v0.1.5, the New Year release |
 | [F2075](log/F2075.md) | 2026-12-31 | Prepare DRIG v0.1.5: version, player change notes, the New Year release |
 | [F2074](log/F2074.md) | 2026-12-31 | Row 940: the lamp replay's share of command recording; projecting marking vertices once saves nothing |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2020](log/F2020.md) | 2026-12-28 | The window net shows its weave and the outer mirrors show the road |
 | [F2019](log/F2019.md) | 2026-12-28 | The small map follows the road, not the racing line |
 | [F2018](log/F2018.md) | 2026-12-28 | SMAA looks for its edges in display values |
-| [F2017](log/F2017.md) | 2026-12-27 | Engineer lines the original never plays |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

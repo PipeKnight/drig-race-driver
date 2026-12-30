@@ -159,8 +159,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool)
 #else
     if raw_alpha <= 0.0 { discard; }
 #endif
+#ifdef GRID_RAW_DECALS
     apply_decals(&pbr);
+#endif
     var out: FragmentOutput;
+#ifndef GRID_AUTHORED_ONLY
     let unlit = (pbr.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u;
     var need_standard = true;
 #ifdef DRIG_AUTHORED_RAIL
@@ -206,8 +209,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool)
         }
         out.color = main_pass_post_lighting_processing(pbr, out.color);
     }
+#endif
 #ifdef VERTEX_UVS_A
-    if light.direction.w > 0.0 && !unlit {
+#ifndef GRID_AUTHORED_ONLY
+    if light.direction.w > 0.0 && !unlit
+#endif
+    {
         let normal = select(-in.world_normal, in.world_normal, is_front);
         let angle = dot(normal, light.direction.xyz);
 #ifdef GRID_RAW_TRIAL
@@ -237,7 +244,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool)
         let colour = mix(albedo * lit_by + highlight, light.fog.rgb, haze);
         pbr.material.flags &= ~STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
         let lit = main_pass_post_lighting_processing(pbr, vec4(mesh_colour::srgb_to_linear(max(colour, vec3(0.0))), raw_alpha));
+#ifdef GRID_AUTHORED_ONLY
+        out.color = lit;
+#else
         out.color = mix(out.color, lit, light.direction.w);
+#endif
     }
 #endif
     // Guard excludes PREMULTIPLY_ALPHA. Keep coverage independent of fog/post alpha.
