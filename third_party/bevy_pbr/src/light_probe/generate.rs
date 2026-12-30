@@ -403,6 +403,9 @@ pub fn initialize_generated_environment_map_resources(
     #[cfg(target_os = "macos")]
     shader_defs.push(ShaderDefVal::Bool("DRIG_SPLIT_FACES".into(), true));
 
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    shader_defs.push(ShaderDefVal::Bool("DRIG_INTEGRATE_SKY".into(), true));
+
     // Irradiance map for diffuse environment maps
     let irradiance = pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
         label: Some("irradiance_pipeline".into()),
@@ -572,6 +575,11 @@ pub enum ProbeStep {
 #[derive(Resource)]
 pub struct StageSky;
 
+/// Use the existing downsampled atmosphere for diffuse lighting only.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[derive(Resource)]
+pub struct IntegrateSky;
+
 /// Stores bind groups for the environment map generation pipelines
 #[derive(Component, Clone)] // DRIG patch (F874): Clone
 pub struct GeneratorBindGroups {
@@ -609,6 +617,10 @@ pub fn prepare_generated_environment_map_bind_groups(
     // DRIG patch (F874): each probe's bind groups and the inputs they were made from.
     mut drig_cache: Local<HashMap<Entity, (GeneratorInputKey, GeneratorBindGroups)>>,
     stage: Option<Res<StageSky>>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    integrate: Option<Res<IntegrateSky>>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    skies: Query<&crate::atmosphere::AtmosphereEnvironmentMap>,
 ) {
     // DRIG patch (F874): forget probes that are gone.
     drig_cache.retain(|entity, _| light_probes.contains(*entity));
@@ -640,6 +652,18 @@ pub fn prepare_generated_environment_map_bind_groups(
         // DRIG patch (F874): the bind groups, their uniform buffers and views
         // depend only on these inputs. While they are unchanged, reuse last
         // frame's bind groups instead of recreating them every frame.
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let integrate_sky = integrate.is_some()
+            // The camera can switch to a separately authored environment.
+            // A stale atmosphere component must never select this estimator.
+            && skies.get(entity).ok()
+                .and_then(|sky| render_images.get(&sky.environment_map))
+                .is_some_and(|image| image.texture.id() == env_map_texture.id())
+            && base_size == 512
+            && env_map_texture.height() == 512
+            && textures.environment_map.texture.mip_level_count() > 5
+            && env_map_light.diffuse_map.texture.width() == 32
+            && env_map_light.diffuse_map.texture.height() == 32;
         let drig_key = bind_group_cache_enabled().then(|| GeneratorInputKey {
             environment_map: env_map_light.environment_map.texture.id(),
             specular_map: env_map_light.specular_map.texture.id(),
@@ -656,6 +680,8 @@ pub fn prepare_generated_environment_map_bind_groups(
                 &layouts.copy,
             ]
             .map(|layout| pipeline_cache.get_bind_group_layout(layout).id()),
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            integrate_sky,
             combine_bind_group: config.combine_bind_group,
             base_size,
             noise_size_bits,
@@ -853,8 +879,13 @@ pub fn prepare_generated_environment_map_bind_groups(
         }
 
         // Create irradiance bind group
+        // Mip 5 contains the 16x16 cells written by the first downsampling pass.
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let mip_level = if integrate_sky { 5.0 } else { 0.0 };
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        let mip_level = 0.0;
         let irradiance_constants = FilteringConstants {
-            mip_level: 0.0,
+            mip_level,
             // 32 phi, 32 theta = 1024 samples total
             sample_count: 1024,
             roughness: 1.0,
@@ -965,6 +996,8 @@ pub struct GeneratorInputKey {
     bluenoise: TextureId,
     sampler: SamplerId,
     layouts: [BindGroupLayoutId; 5],
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    integrate_sky: bool,
     combine_bind_group: bool,
     base_size: u32,
     noise_size_bits: UVec2,

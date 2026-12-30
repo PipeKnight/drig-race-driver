@@ -76,8 +76,9 @@ use bevy_shader::load_shader_library;
 use environment::{
     atmosphere_environment, init_atmosphere_probe_layout, init_atmosphere_probe_pipeline,
     prepare_atmosphere_probe_bind_groups, prepare_atmosphere_probe_components,
-    prepare_probe_textures, AtmosphereEnvironmentMap,
+    prepare_probe_textures,
 };
+pub(crate) use environment::AtmosphereEnvironmentMap;
 use node::{atmosphere_luts, render_sky};
 // DRIG patch (F905): the bind-group components, for the bind-group test
 pub use environment::AtmosphereProbeBindGroups;

@@ -140,14 +140,76 @@ fn environment_map_switch_gives_new_bind_groups() {
     assert!(all_new(&groups_b, &groups_back), "switch back: all bind groups new");
 
     #[cfg(target_os = "macos")]
-    check_staged_faces(&mut app, camera);
+    check_staged_faces(&mut app, camera, false);
+}
+
+// A real atmosphere probe, with a known input instead of a moving sky.
+// Without an Atmosphere component no render pass overwrites the fixture.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "needs a Metal adapter"]
+fn sky_integration_preserves_energy_direction_and_staging() {
+    let mut app = App::new();
+    app.add_plugins(common::headless_plugins().disable::<bevy::log::LogPlugin>());
+    while app.plugins_state() == PluginsState::Adding {
+        bevy::tasks::tick_global_task_pools_on_main_thread();
+    }
+    app.finish();
+    app.cleanup();
+
+    app.sub_app_mut(RenderApp)
+        .insert_resource(bevy::pbr::generate::StageSky);
+
+    app.sub_app_mut(RenderApp)
+        .insert_resource(bevy::pbr::generate::IntegrateSky);
+    let target = app
+        .world_mut()
+        .resource_mut::<Assets<Image>>()
+        .add(Image::new_target_texture(
+            64,
+            64,
+            TextureFormat::Rgba8UnormSrgb,
+            None,
+        ));
+    let camera = app
+        .world_mut()
+        .spawn((
+            Camera3d::default(),
+            RenderTarget::Image(target.into()),
+            bevy::light::AtmosphereEnvironmentMapLight::default(),
+        ))
+        .id();
+    for _ in 0..120 {
+        app.update();
+        if probe(&mut app).is_some() {
+            break;
+        }
+    }
+    let handle = app
+        .world()
+        .get::<GeneratedEnvironmentMapLight>(camera)
+        .unwrap()
+        .environment_map
+        .clone();
+    {
+        let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+        let mut image = images.get_mut(&handle).unwrap();
+        assert_eq!(image.texture_descriptor.size.width, 512);
+        image.texture_descriptor.usage |= wgpu::TextureUsages::COPY_DST;
+        for (i, pixel) in image.data.as_mut().unwrap().as_chunks_mut::<8>().0.iter_mut().enumerate() {
+            // Half floats. Red is one everywhere. Green is one only on +X.
+            let green = if i < 512 * 512 { 0x3c } else { 0 };
+            pixel.copy_from_slice(&[0, 0x3c, 0, green, 0, 0, 0, 0x3c]);
+        }
+    }
+    check_staged_faces(&mut app, camera, true);
 }
 
 // G482. Exercise the real pipeline with an empty public cube between two
 // complete updates. A missing face, a premature copy or a stale partial
 // result must be visible in the readback.
 #[cfg(target_os = "macos")]
-fn check_staged_faces(app: &mut App, camera: Entity) {
+fn check_staged_faces(app: &mut App, camera: Entity, integrated: bool) {
     use bevy::pbr::generate::{ProbeStep, downsampling_system};
     use bevy::render::renderer::{RenderDevice, RenderQueue};
     use bevy::render::{Render, RenderSystems};
@@ -224,6 +286,27 @@ fn check_staged_faces(app: &mut App, camera: Entity) {
                 .then_some((id, bytes))
         })
         .expect("complete diffuse and specular maps after pipeline compilation");
+
+    if integrated {
+        let pixels = &expected.1[..SIZE];
+        let f16 = |offset: usize| u16::from_le_bytes([pixels[offset], pixels[offset + 1]]);
+        for i in (0..SIZE).step_by(8) {
+            assert!(f16(i).abs_diff(0x3c00) <= 2, "uniform red must stay one");
+            assert_eq!(f16(i + 4), 0, "blue must stay zero");
+        }
+        let center = 8 * (16 * 32 + 16) + 2;
+        assert!(f16(center) > 0x3800, "most light from +X reaches +X");
+        assert_eq!(f16(center + 32 * 32 * 8), 0, "no +X light reaches -X");
+        // Adjacent to the face centre, symmetry of the quadrature makes
+        // mirrored normals agree. Independent random samples would differ.
+        for y in 0..32 {
+            for x in 0..16 {
+                let left = f16(8 * (y * 32 + x) + 2);
+                let right = f16(8 * (y * 32 + 31 - x) + 2);
+                assert!(left.abs_diff(right) <= 2, "asymmetric light at {x},{y}");
+            }
+        }
+    }
 
     use ProbeStep::*;
     // Run the paired path first, with no older partial cube to mask a missing face.

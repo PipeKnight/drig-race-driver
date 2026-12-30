@@ -396,6 +396,12 @@ Test: `crates/grid-app/tests/pass_name.rs`.
     then compute specular lighting and publish the complete diffuse map. The two-frame fallback
     still finishes the last two faces at publication. Run the ignored `environment_map_switch`
     test on Metal to check that both paths keep partial updates private and match a whole update.
+    On Apple silicon, [G539](../log/G0539.md) also uses the frozen 16×16 mip of the 512×512
+    atmosphere cube for diffuse integration. An 8×8 tile shares reads across its output
+    pixels. The sky's image handle must resolve to the actual input texture. Authored
+    cubes keep the original filter. Set `GRID_METAL_INTEGRATE_SKY=0` in a developer
+    build to compare. The Metal test checks directional response, uniform light and
+    staged publication using a known six-face input.
     [Controls and measurements](../docs/GRAPHICS_ARCHITECTURE.md#desktop-sky-cache-and-split-lighting-updates).
   - `src/render/mod.rs`: declares the module. `Cargo.toml`: `wgpu` dependency (the key holds wgpu
     handles).
