@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2064](F2064.md) | 2026-12-30 | Quiet mode leaves the playable build at full speed |
 | [F2063](F2063.md) | 2026-12-30 | Quiet mode: builds yield to everything else on the efficiency cores |
 | [F2062](F2062.md) | 2026-12-29 | Road and terrain cast no sun shadow |
 | [F2061](F2061.md) | 2026-12-30 | Open Wheel and Prototype races start on Shibuya's short sprint |

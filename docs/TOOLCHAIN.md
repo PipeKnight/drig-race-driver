@@ -649,7 +649,7 @@ exclusive gpu run starts. The short gpu tests of a push gate still run, and a gp
 already started goes on. Work is much slower meanwhile, so hold limits (for a hold
 that starts in quiet mode) and prepush's step limits are three times as long. The
 slot and gpu rules hold only in checkouts that have this version of the script; the efficiency
-cores apply to all.
+cores apply to all. The playable build of the main checkout (`target\release\grid-app.exe`) keeps its full speed.
 
 An exclusive measurement excludes other cooperating jobs, not CPU work elsewhere on
 the machine. On Windows compare `cpu_other` across driving windows as well as `cpu_load`

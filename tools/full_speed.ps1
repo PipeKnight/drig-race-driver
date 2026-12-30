@@ -17,6 +17,8 @@
 # mode they also get the idle priority class (grid-app keeps its own): four busy efficiency cores
 # otherwise hold up everything Windows starts there, such as scheduled tasks and console windows
 # (30 December 2026: a drive's mount waited over a minute, and came 2 s after the change).
+# The playable build in the main checkout (target\release\grid-app.exe, or -Play) is never slowed:
+# somebody may be playing it while the builds are quiet.
 #
 # tools\build_lock.ps1 starts it when a lock is requested and none runs. It ends after
 # -IdleMinutes without such a process, or after -MaxHours, never in quiet mode (the next lock request starts a fresh
@@ -29,6 +31,7 @@ param(
     [string]$State = 'C:\cargo-build\full-speed\state.txt',
     [string]$Roots = '',
     [string]$Quiet = 'C:\cargo-build\build-lock\quiet.json',
+    [string]$Play = '',
     [switch]$Status
 )
 $ErrorActionPreference = 'Stop'
@@ -118,7 +121,7 @@ public static class GridFullSpeed {
         } catch (IOException) { } catch (UnauthorizedAccessException) { }
         return DateTime.MinValue;
     }
-    public static void Run(string[] roots, double idleMinutes, double maxHours, string state, string quietFile) {
+    public static void Run(string[] roots, double idleMinutes, double maxHours, string state, string quietFile, string play) {
         Throttle(GetCurrentProcess(), false);
         bool quiet = false;
         var start = DateTime.UtcNow; var lastSeen = start; var nextState = start;
@@ -151,7 +154,7 @@ public static class GridFullSpeed {
                         if (QueryFullProcessImageNameW(h, 0, name, ref size)) {
                             string path = name.ToString().ToLowerInvariant();
                             foreach (var r in roots) if (path.StartsWith(r, StringComparison.Ordinal)) { ours = true; break; }
-                            if (ours && Throttle(h, quiet) && !was) done++;
+                            if (ours && Throttle(h, quiet && path != play) && !was) done++;
                             if (ours && !path.EndsWith("\\grid-app.exe", StringComparison.Ordinal)) Priority(h, quiet);
                         }
                         CloseHandle(h);
@@ -175,5 +178,11 @@ public static class GridFullSpeed {
 '@
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $State) | Out-Null
     $use = if ($Roots) { @($Roots -split ';' | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\').ToLowerInvariant() + '\' }) } else { Get-FullSpeedRoots }
-    [GridFullSpeed]::Run([string[]]$use, $IdleMinutes, $MaxHours, $State, $Quiet)
+    if (-not $Play) {
+        $main = Split-Path -Parent $PSScriptRoot
+        $git = Join-Path $main '.git'
+        if ((Test-Path -LiteralPath $git -PathType Leaf) -and "$(Get-Content -LiteralPath $git -TotalCount 1)" -match '^gitdir:\s*(.*)[\\/]\.git[\\/]worktrees[\\/]') { $main = $Matches[1] }
+        $Play = Join-Path ($main -replace '/', '\') 'target\release\grid-app.exe'
+    }
+    [GridFullSpeed]::Run([string[]]$use, $IdleMinutes, $MaxHours, $State, $Quiet, $Play.ToLowerInvariant())
 } finally { $mutex.ReleaseMutex(); $mutex.Dispose() }
