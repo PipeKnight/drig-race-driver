@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2097](log/F2097.md) | 2026-12-30 | Side lamps, badges and letters on car bodies take the original's lamp program |
 | [F2096](log/F2096.md) | 2026-12-29 | A barrier post left standing after a break stops cars and stays in the picture (row 520) |
 | [F2095](log/F2095.md) | 2026-12-31 | Rivals crash and recover as in the original |
 | [F2094](log/F2094.md) | 2026-12-31 | Row 751: CPU-written buffers in host memory, measured and rejected for boards with Resizable BAR |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2040](log/F2040.md) | 2026-12-28 | Scenery, terrain, trees and grass at night take the original's light |
 | [F2039](log/F2039.md) | 2026-12-29 | Garages of the menus: warm sky, coloured light shafts, dark chrome |
 | [F2038](log/F2038.md) | 2026-12-29 | Trees fade into the route's haze |
-| [F2037](log/F2037.md) | 2026-12-29 | Camera and sun lists settle most objects from kept bounds, eight at a time |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

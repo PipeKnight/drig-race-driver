@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2097](F2097.md) | 2026-12-30 | Side lamps, badges and letters on car bodies take the original's lamp program |
 | [F2096](F2096.md) | 2026-12-29 | A barrier post left standing after a break stops cars and stays in the picture (row 520) |
 | [F2095](F2095.md) | 2026-12-31 | Rivals crash and recover as in the original |
 | [F2094](F2094.md) | 2026-12-31 | Row 751: CPU-written buffers in host memory, measured and rejected for boards with Resizable BAR |

@@ -360,6 +360,9 @@ pub(crate) fn setup(
                         AlphaMode::Mask((25.0_f32 / 255.0).next_up())
                     } else if glass {
                         AlphaMode::Blend
+                    } else if car_reflection_overlay::lamp_pod(name) && part_model(&part.material).is_some() {
+                        // Badges and letters are plates cut out by their alpha.
+                        AlphaMode::Mask(car_reflection_overlay::lamp_linear_trial::CUTOFF)
                     } else {
                         AlphaMode::Opaque
                     },
@@ -858,7 +861,7 @@ pub(crate) fn setup(
                 let dent_bind = original.as_ref().filter(|_| player_deforms)
                     .map(|_| model_offset(&driving.as_ref().unwrap().runtime).inverse() * matrix);
                 if !interior && part.wheel.is_none()
-                    && materials.get(&material).is_some_and(|base| base.alpha_mode == AlphaMode::Opaque)
+                    && materials.get(&material).is_some_and(|base| matches!(base.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_)))
                 {
                     entity.insert(cockpit::ownership::ExteriorCaster);
                     if let Some(panels) = &lining {

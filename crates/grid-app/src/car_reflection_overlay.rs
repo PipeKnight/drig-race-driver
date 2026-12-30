@@ -106,12 +106,21 @@ enum SourceSurface {
     Metal,
 }
 
+/// The materials of lamp housings. Side lamps, badges and letters on the body
+/// wear them too, and the low models use another of the three than the high.
+pub(crate) fn lamp_pod(name: &str) -> bool {
+    matches!(name.trim(), "Head Lights Pod" | "Rear Lights Pod" | "Lights Pod Matt")
+}
+
 impl SourceSurface {
     fn for_material(name: &str, group: &[u8]) -> Option<Self> {
         match (name.trim(), group) {
             ("Tyre Wall", b"car.fx") => Some(Self::Sidewall),
             ("Tyre Tread", b"car.fx") => Some(Self::Tread),
-            ("Discs", b"car_light_pod.fx") => Some(Self::Disc),
+            // The lamp program with the lamp maps. `lamp_linear_trial` draws the
+            // lamps themselves; this is for the parts on the body: side lamps,
+            // badges, letters, fuel caps.
+            (name, b"car_light_pod.fx") if name == "Discs" || lamp_pod(name) => Some(Self::Disc),
             ("Matt", b"car.fx") => Some(Self::Matte),
             ("Shiny Metal" | "Bare Metal" | "Chrome", b"car.fx") => Some(Self::Metal),
             _ => None,
@@ -326,6 +335,13 @@ fn paint_override() -> Option<Vec4> {
 }
 
 impl Controls {
+    /// Whether the source finish may cover a part of this alpha mode: solid
+    /// ones, and the lamp program's cut-out plates.
+    fn covers(&self, alpha: AlphaMode) -> bool {
+        alpha == AlphaMode::Opaque
+            || matches!(alpha, AlphaMode::Mask(_)) && self.source_surface == Some(SourceSurface::Disc)
+    }
+
     pub(crate) fn disc_emissive_map(&self) -> Option<GeneralMap> {
         (self.source_surface == Some(SourceSurface::Disc)).then_some(GeneralMap::DiscEmissive)
     }
@@ -504,6 +520,32 @@ pub struct Response {
 }
 
 impl Response {
+    /// The response of a lamp that has its own signal: only the reflection
+    /// over its material. The lamp program here has no emission of its own and
+    /// would hide the light where `lamp_linear_trial` does not draw the lamp.
+    pub(crate) fn on_a_lamp(self) -> Option<Self> {
+        if self.controls.source_surface != Some(SourceSurface::Disc) {
+            return Some(self);
+        }
+        let controls = Controls {
+            paint: None,
+            lighting: None,
+            source_surface: None,
+            diffuse_sampler: DiffuseSampler::Paint,
+            ..self.controls
+        };
+        controls.has_cube_reflection().then_some(Self {
+            controls,
+            glass: self.glass,
+            ordinary_source: false,
+            mask: None,
+            general_masks: None,
+            detail_maps: [None, None],
+            paint_normals: [None, None],
+            low_diffuse: None,
+        })
+    }
+
     fn packed_map(&self, low: bool) -> Option<Handle<Image>> {
         match &self.general_masks {
             Some(banks) => banks[usize::from(low)].clone(),
@@ -535,6 +577,22 @@ fn wheel_programs_route_their_own_packed_maps() {
     assert_eq!(name(disc.general_normal_map(false)), Some("lights_nm"));
     assert_eq!(name(disc.disc_emissive_map()), Some("lights_on"));
     assert_eq!(name(tread.disc_emissive_map()), None);
+    // A side lamp or a badge on the body has the discs' program and maps.
+    let lamp = Controls::for_material("Lights Pod Matt", b"car_light_pod.fx", &values, Some(tuning)).unwrap();
+    assert_eq!((lamp.source_surface, lamp.paint), (Some(SourceSurface::Disc), Some(0.49)));
+    assert_eq!(name(lamp.general_packed_map("Lights Pod Matt")), Some("lights_m1"));
+    assert!(lamp.ordinary_source_finish("Lights Pod Matt"));
+    // Its letters and badges are cut out; nothing else masked is covered.
+    assert!(lamp.covers(AlphaMode::Opaque) && lamp.covers(AlphaMode::Mask(0.5)) && !lamp.covers(AlphaMode::Blend));
+    assert!(wall.covers(AlphaMode::Opaque) && !wall.covers(AlphaMode::Mask(0.5)));
+    assert!(!paint_normal::body_atlas_role(b"Lights Pod Matt"));
+    // The low models put the same letters into the lamps' own materials.
+    for pod in ["Head Lights Pod", "Rear Lights Pod"] {
+        assert_eq!(SourceSurface::for_material(pod, b"car_light_pod.fx"), Some(SourceSurface::Disc));
+        assert_eq!(SourceSurface::for_material(pod, b"car.fx"), None);
+        assert!(lamp_pod(pod));
+    }
+    assert!(!lamp_pod("Discs") && !lamp_pod("Rear Lights Glass"));
     assert_eq!(name(tread.low_general_diffuse()), Some("tread_tm"));
     assert_eq!(name(disc.low_general_diffuse()), Some("lights"));
     assert_eq!(name(wall.low_general_diffuse()), None);
@@ -588,6 +646,19 @@ fn wheel_programs_route_their_own_packed_maps() {
     assert_eq!(response.packed_map(true), Some(low));
     response.general_masks.as_mut().unwrap()[1] = None;
     assert_eq!(response.packed_map(true), None);
+
+    // A lamp with a signal keeps the plain reflection over its glowing material.
+    let coloured = std::collections::BTreeMap::from([(b"EnvironmentColour".as_slice(), vec![0.5; 3])]);
+    let pod = |values| Controls::for_material("Rear Lights Pod", b"car_light_pod.fx", values, Some(tuning)).unwrap();
+    let plain = Controls::from_constants(b"car_light_pod.fx", &coloured, Some(tuning)).unwrap();
+    response.controls = pod(&coloured);
+    let lamp = response.clone().on_a_lamp().unwrap();
+    assert_eq!(lamp.controls, plain);
+    assert!(!lamp.ordinary_source && lamp.packed_map(false).is_none() && lamp.low_diffuse.is_none());
+    response.controls = pod(&values);
+    assert!(response.clone().on_a_lamp().is_none(), "no reflection, no overlay");
+    response.controls = wall;
+    assert!(response.on_a_lamp().unwrap().ordinary_source, "other parts stay as they are");
 }
 
 #[cfg(test)]
@@ -1630,7 +1701,7 @@ fn follow(
         let stock = standard.get(material.id());
         if controls.source_surface.is_some()
             && (packed_map.is_none() || source_light.is_none()
-                || !stock.is_some_and(|part| part.alpha_mode == AlphaMode::Opaque))
+                || !stock.is_some_and(|part| controls.covers(part.alpha_mode)))
         {
             if let Some(HasOverlay(child)) = existing {
                 commands.entity(*child).despawn();
@@ -1650,7 +1721,7 @@ fn follow(
                 let part = standard.get(material.id());
                 let source_enabled = full_source.is_some() || (response.ordinary_source && packed_map.is_some());
                 let finish = if source_enabled && !glass && controls.paint.is_some()
-                    && part.is_some_and(|p| p.alpha_mode == AlphaMode::Opaque) {
+                    && part.is_some_and(|p| controls.covers(p.alpha_mode)) {
                     source_light.as_deref().copied().unwrap_or_default()
                 } else { SourceFinishLight::default() };
                 let mut base = part.and_then(|m| m.base_color_texture.clone());
@@ -1715,7 +1786,10 @@ fn follow(
                             (Some(_), Some(_)) => 1.,
                             (Some(_), None) => 2.,
                         }, SourceSurface::program),
-                        f32::from(u8::from(response.glass_dust(low_bank).is_some())),
+                        match part.map(|p| p.alpha_mode) {
+                            Some(AlphaMode::Mask(cutoff)) if controls.source_surface == Some(SourceSurface::Disc) => cutoff,
+                            _ => f32::from(u8::from(response.glass_dust(low_bank).is_some())),
+                        },
                         cube.cube_mode() as f32,
                     ),
                     ghost: GHOST,
