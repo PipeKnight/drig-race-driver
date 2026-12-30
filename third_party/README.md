@@ -344,6 +344,15 @@ Test: `crates/grid-app/tests/pass_name.rs`.
     from empty again and freed: pass commands for `set_bind_group`, `set_pipeline`, draws and
     dispatches, and `TextureUsageScope::set_size` sized to the device's highest texture index.
     No wgpu release up to 31.0.1 changes either path.
+- DRIG patch (G537), Apple silicon Macs with Metal. In `src/metal_staging.rs`,
+  `src/device/resource.rs`, `src/device/queue.rs` and `src/resource.rs`, retain retired
+  staging buffers per device for `Queue::write_buffer`. Round the backing allocation to a
+  size class and copy exactly the requested range. Never lend pooled memory to public
+  mappings or texture uploads. The existing queue submission lifetime determines
+  when a buffer is safe to reuse. The idle pool is under 20 MiB per device. Use
+  `GRID_METAL_STAGING_POOL=0` before device creation to disable it. On upgrade, check
+  the submission retirement path and Metal shared storage semantics, then run
+  `grid-app`'s `metal_upload_ranges` tests including ignored GPU readbacks.
 - Upgrading wgpu: drop the patch if upstream stops re-merging and re-registering a bind group already
   used in the pass; otherwise copy the new release here and re-apply the marked changes
   (`grep -rn "DRIG patch" third_party/wgpu-core`). After any change here, the coordinator refreshes

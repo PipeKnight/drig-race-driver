@@ -1880,6 +1880,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G537](G0537.md) | 2026-12-30 | Reuse retired Metal upload buffers for full queue writes on Apple silicon |
 | [G536](G0536.md) | 2026-12-30 | Share the sampled lens resolve pass with centre depth on Apple silicon |
 | [G535](G0535.md) | 2026-12-29 | Keep discarded lamp attachments in tile memory on Apple silicon |
 | [G534](G0534.md) | 2026-12-29 | Recognize repeated Metal delays when returning to scheduled presentation |

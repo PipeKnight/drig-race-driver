@@ -585,13 +585,7 @@ impl Queue {
         // Platform validation requires that the staging buffer always be
         // freed, even if an error occurs. All paths from here must call
         // `device.pending_writes.consume`.
-        let mut staging_buffer = StagingBuffer::new(&self.device, data_size)?;
-
-        let staging_buffer = {
-            profiling::scope!("copy");
-            staging_buffer.write(data);
-            staging_buffer.flush()
-        };
+        let staging_buffer = StagingBuffer::stage_write(&self.device, data_size, data)?;
 
         let snatch_guard = self.device.snatchable_lock.read();
         let mut pending_writes = self.pending_writes.lock();

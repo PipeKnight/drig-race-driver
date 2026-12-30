@@ -209,6 +209,8 @@ impl ExternalTextureParams {
 /// Structure describing a logical device. Some members are internally mutable,
 /// stored behind mutexes.
 pub struct Device {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "std"))]
+    pub(crate) metal_staging: Option<crate::metal_staging::Pool>,
     raw: Box<dyn hal::DynDevice>,
     pub(crate) adapter: Arc<Adapter>,
     pub(crate) queue: OnceCellOrLock<Weak<Queue>>,
@@ -331,6 +333,10 @@ impl Drop for Device {
         }
         if let Some(timestamp_normalizer) = self.timestamp_normalizer.take() {
             timestamp_normalizer.dispose(self.raw.as_ref());
+        }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "std"))]
+        if let Some(pool) = self.metal_staging.take() {
+            pool.destroy(self.raw.as_ref());
         }
         unsafe {
             self.raw.destroy_buffer(zero_buffer);
@@ -526,6 +532,8 @@ impl Device {
         };
 
         Ok(Self {
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "std"))]
+            metal_staging: crate::metal_staging::Pool::new(adapter.backend()),
             raw: raw_device,
             adapter: adapter.clone(),
             queue: OnceCellOrLock::new(),

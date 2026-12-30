@@ -134,3 +134,60 @@ fn direct_updates_preserve_clean_pages_and_survive_reallocation() {
         }
     }
 }
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "requires an Apple silicon GPU"]
+fn repeated_queue_writes_keep_in_flight_data_and_mapping_isolated() {
+    use bevy::tasks::block_on;
+    use wgpu::{BufferDescriptor, BufferUsages};
+
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = block_on(instance.request_adapter(&Default::default())).unwrap();
+    assert_eq!(adapter.get_info().backend, wgpu::Backend::Metal);
+    let (device, queue) = block_on(adapter.request_device(&Default::default())).unwrap();
+    let buffer = |size, usage, mapped_at_creation| {
+        device.create_buffer(&BufferDescriptor {
+            label: None,
+            size,
+            usage,
+            mapped_at_creation,
+        })
+    };
+    let copy = BufferUsages::COPY_SRC | BufferUsages::COPY_DST;
+    // Include adjacent sizes in one bin, the largest cached size and the uncached path.
+    let sizes = [4, 252, 256, 260, 508, 4096, 1048576, 1048580];
+    let stride: u64 = sizes.iter().sum();
+    let src = buffer(stride, copy, false);
+    for pass in 0..4 {
+        let mut results = Vec::new();
+        for submission in 0..4 {
+            let dst = buffer(stride, BufferUsages::COPY_DST | BufferUsages::MAP_READ, false);
+            let mut offset = 0;
+            let mut expected = Vec::new();
+            for (index, size) in sizes.into_iter().enumerate() {
+                let tag = 1 + index as u8 + submission * 8 + pass * 32;
+                let data = vec![tag; size as usize];
+                queue.write_buffer(&src, offset, &data);
+                expected.extend_from_slice(&data);
+                offset += size;
+            }
+            let mut encoder = device.create_command_encoder(&Default::default());
+            encoder.copy_buffer_to_buffer(&src, 0, &dst, 0, stride);
+            queue.submit([encoder.finish()]);
+            results.push((dst, expected));
+        }
+        for (dst, _) in &results {
+            dst.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+        }
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        for (dst, expected) in results {
+            assert_eq!(&dst.slice(..).get_mapped_range()[..], &expected);
+            dst.unmap();
+        }
+        // A public mapping of the same size must not reveal a prior upload.
+        let fresh = buffer(4096, copy, true);
+        assert!(fresh.slice(..).get_mapped_range().iter().all(|&b| b == 0));
+        fresh.unmap();
+    }
+}

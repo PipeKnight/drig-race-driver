@@ -1128,8 +1128,55 @@ impl StagingBuffer {
 
         let raw = unsafe { device.raw().create_buffer(&stage_desc) }
             .map_err(|e| device.handle_hal_error(e))?;
-        let mapping = unsafe { device.raw().map_buffer(raw.as_ref(), 0..size.get()) }
-            .map_err(|e| device.handle_hal_error(e))?;
+        Self::map_raw(device, size, raw)
+    }
+
+    /// Reuse storage only for a complete write, never for a public
+    /// mapping, texture upload or mapped-at-creation buffer. The class
+    /// controls allocation only. All copy bounds use the logical size.
+    pub(crate) fn stage_write(
+        device: &Arc<Device>,
+        size: wgt::BufferSize,
+        data: &[u8],
+    ) -> Result<FlushedStagingBuffer, DeviceError> {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "std"))]
+        if let (Some(pool), Some(class)) = (
+            &device.metal_staging,
+            crate::metal_staging::Class::for_size(size),
+        ) {
+            let mut staging = match pool.take(class) {
+                Some(raw) => Self::map_raw(device, size, raw)?,
+                None => Self::new(device, class.capacity())?,
+            };
+            staging.size = size;
+            let mut flushed = staging.copy_and_flush(data);
+            flushed.class = Some(class);
+            return Ok(flushed);
+        }
+        Ok(Self::new(device, size)?.copy_and_flush(data))
+    }
+
+    fn copy_and_flush(mut self, data: &[u8]) -> FlushedStagingBuffer {
+        profiling::scope!("copy");
+        self.write(data);
+        self.flush()
+    }
+
+    fn map_raw(
+        device: &Arc<Device>,
+        size: wgt::BufferSize,
+        raw: Box<dyn hal::DynBuffer>,
+    ) -> Result<Self, DeviceError> {
+        // SAFETY: New or retired on this device with at least this size and
+        // MAP_WRITE usage. Metal uses coherent shared memory for these maps.
+        let mapping = match unsafe { device.raw().map_buffer(raw.as_ref(), 0..size.get()) } {
+            Ok(mapping) => mapping,
+            Err(error) => {
+                // SAFETY: Mapping failed and no one else owns this allocation.
+                unsafe { device.raw().destroy_buffer(raw) };
+                return Err(device.handle_hal_error(error));
+            }
+        };
 
         let staging_buffer = StagingBuffer {
             raw,
@@ -1210,6 +1257,8 @@ impl StagingBuffer {
 
         FlushedStagingBuffer {
             raw: ManuallyDrop::new(raw),
+            #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "std"))]
+            class: None,
             device,
             size,
         }
@@ -1221,6 +1270,8 @@ crate::impl_storage_item!(StagingBuffer);
 
 #[derive(Debug)]
 pub struct FlushedStagingBuffer {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "std"))]
+    class: Option<crate::metal_staging::Class>,
     raw: ManuallyDrop<Box<dyn hal::DynBuffer>>,
     device: Arc<Device>,
     pub(crate) size: wgt::BufferSize,
@@ -1237,6 +1288,15 @@ impl Drop for FlushedStagingBuffer {
         resource_log!("Destroy raw StagingBuffer");
         // SAFETY: We are in the Drop impl and we don't use self.raw anymore after this point.
         let raw = unsafe { ManuallyDrop::take(&mut self.raw) };
+        #[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "std"))]
+        let raw = if let (Some(pool), Some(class)) = (&self.device.metal_staging, self.class) {
+            match pool.put(class, raw) {
+                Ok(()) => return,
+                Err(raw) => raw,
+            }
+        } else {
+            raw
+        };
         unsafe { self.device.raw().destroy_buffer(raw) };
     }
 }
