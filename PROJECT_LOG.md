@@ -205,6 +205,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2067](log/F2067.md) | 2026-12-30 | Phone main thread split by system: the tick, then about 500 small systems |
+| [F2066](log/F2066.md) | 2026-12-30 | Small map: the road's edges worked out once, unseen stretches skipped |
 | [F2065](log/F2065.md) | 2026-12-30 | Tyre smoke is one draw in the original's constant order |
 | [F2064](log/F2064.md) | 2026-12-30 | Quiet mode leaves the playable build at full speed |
 | [F2063](log/F2063.md) | 2026-12-30 | Quiet mode: builds yield to everything else on the efficiency cores |
@@ -263,8 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2010](log/F2010.md) | 2026-12-28 | Rivals free themselves from jams as fast as the original's |
 | [F2009](log/F2009.md) | 2026-12-29 | The car keeps its own shadow in every view but the bumper one, as the original; the day freezes come mostly with raw and crowd drawn |
 | [F2008](log/F2008.md) | 2026-12-28 | A gate names programs that Windows could not start |
-| [F2007](log/F2007.md) | 2026-12-28 | Row 903: the scenery cutouts' private target is not the cause of the day freezes; the freezes follow one half of the scene |
-| [F2006](log/F2006.md) | 2026-12-28 | A lost part no longer takes the car's shadow with it |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -724,9 +724,74 @@ const RING_SIDES: usize = 64;
 /// the road and is not it.
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct MapLine {
-    points: Vec<[f32; 3]>,
-    open: bool,
+    road: MapRoad,
     marks: Vec<MapMark>,
+}
+
+/// The line as the ribbon needs it in every frame: what depends on the route
+/// alone.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct MapRoad {
+    /// Per point its place and the unit vector across the line, in world x
+    /// and z: the route's flat normal between its neighbours.
+    points: Vec<(Vec2, Vec2)>,
+    open: bool,
+    /// Per [`ROAD_STRETCH`] segments the circle around their points.
+    stretches: Vec<(Vec2, f32)>,
+}
+
+/// Segments of the line that are ruled out together when the map does not
+/// show them (AUTHORED).
+const ROAD_STRETCH: usize = 16;
+
+impl MapRoad {
+    fn new(points: &[[f32; 3]], open: bool) -> Self {
+        let n = points.len();
+        let flat = |p: [f32; 3]| Vec2::new(p[0], p[2]);
+        let points: Vec<_> = (0..n)
+            .map(|i| {
+                let prev = if i > 0 { i - 1 } else if open { 0 } else { n - 1 };
+                let next = if i + 1 < n { i + 1 } else if open { n - 1 } else { 0 };
+                let d = (flat(points[next]) - flat(points[prev])).normalize_or_zero();
+                (flat(points[i]), Vec2::new(-d.y, d.x))
+            })
+            .collect();
+        let mut road = Self { points, open, stretches: Vec::new() };
+        road.stretches = (0..road.segments())
+            .step_by(ROAD_STRETCH)
+            .map(|first| {
+                let at = |i: usize| road.points[i % n].0;
+                let ends = first..=(first + ROAD_STRETCH).min(road.segments());
+                let (lo, hi) = ends.clone().fold((Vec2::INFINITY, Vec2::NEG_INFINITY), |(lo, hi), i| (lo.min(at(i)), hi.max(at(i))));
+                let centre = (lo + hi) / 2.;
+                (centre, ends.map(|i| at(i).distance(centre)).fold(0., f32::max))
+            })
+            .collect();
+        road
+    }
+
+    fn segments(&self) -> usize {
+        match self.points.len() {
+            0 | 1 => 0,
+            n => n - usize::from(self.open),
+        }
+    }
+
+    /// The stretches of which the map camera may see something: not wholly
+    /// behind it and not wholly beside its square picture. A metre and a
+    /// thousandth on the safe side, so that no triangle [`map_quads`] would
+    /// draw is missing.
+    fn seen(&self, half_width: f32, cam: (Mat4, Mat4)) -> impl Iterator<Item = std::ops::Range<usize>> {
+        let slope = cam.1.x_axis.x;
+        let length = slope.hypot(1.);
+        self.stretches.iter().enumerate().filter_map(move |(k, &(centre, radius))| {
+            let v = cam.0.transform_point3(Vec3::new(centre.x, 0., centre.y));
+            let reach = (radius + half_width.abs()) * 1.001 + 1.;
+            let beside = (v.x.abs().max(v.y.abs()) * slope + v.z) / length;
+            let first = k * ROAD_STRETCH;
+            (v.z < reach && beside < reach).then(|| first..(first + ROAD_STRETCH).min(self.segments()))
+        })
+    }
 }
 
 /// A start or finish line on the map: its middle and the unit vector across
@@ -752,7 +817,7 @@ impl MapLine {
         };
         let kinds: &[SplitKind] = if open { &[SplitKind::Start, SplitKind::Finish] } else { &[SplitKind::Finish] };
         let marks = kinds.iter().filter_map(|&k| gate(k)).collect();
-        Self { points, open, marks }
+        Self { road: MapRoad::new(&points, open), marks }
     }
 
     /// The mark where the line passes nearest to a gate's middle.
@@ -858,24 +923,20 @@ fn clip_polygon<T: Copy>(poly: &[T], out: &mut Vec<T>, inside: impl Fn(T) -> boo
 /// cut to the ring: the route at height 0, `half_width` either side of each
 /// point (0x6B1610 [D]; the original's nodes carry their own side vectors,
 /// here the route's flat normal), closed unless `open`.
-fn map_ribbon(points: &[[f32; 3]], open: bool, half_width: f32, cam: (Mat4, Mat4), centre: Vec2, radius: f32) -> grid_formats::osd::Mesh {
-    let n = points.len();
-    if n < 2 {
-        return default();
-    }
-    let flat = |p: [f32; 3]| Vec2::new(p[0], p[2]);
-    let sides: Vec<[Vec3; 2]> = (0..n)
-        .map(|i| {
-            let prev = if i > 0 { i - 1 } else if open { 0 } else { n - 1 };
-            let next = if i + 1 < n { i + 1 } else if open { n - 1 } else { 0 };
-            let d = (flat(points[next]) - flat(points[prev])).normalize_or_zero();
-            let s = Vec2::new(-d.y, d.x) * half_width;
-            let p = flat(points[i]);
-            [p + s, p - s].map(|p| cam.0.transform_point3(Vec3::new(p.x, 0., p.y)))
+fn map_ribbon(road: &MapRoad, half_width: f32, cam: (Mat4, Mat4), centre: Vec2, radius: f32) -> grid_formats::osd::Mesh {
+    let sides = |i: usize| {
+        let (p, across) = road.points[i % road.points.len()];
+        let s = across * half_width;
+        [p + s, p - s].map(|p| cam.0.transform_point3(Vec3::new(p.x, 0., p.y)))
+    };
+    let quads = road.seen(half_width, cam).flat_map(|stretch| {
+        let mut last = sides(stretch.start);
+        stretch.map(move |i| {
+            let next = sides(i + 1);
+            (std::mem::replace(&mut last, next), next)
         })
-        .collect();
-    let segments = if open { n - 1 } else { n };
-    map_quads((0..segments).map(|i| (sides[i], sides[(i + 1) % n])), cam.1, centre, radius)
+    });
+    map_quads(quads, cam.1, centre, radius)
 }
 
 /// The start and finish lines of the map, as [`map_ribbon`].
@@ -1097,7 +1158,7 @@ pub fn minimap(
     };
     let marks = if drift.is_some() { &[][..] } else { &line.marks[..] };
     let shapes = [
-        map_ribbon(&line.points, line.open, MAP_TRACK_WIDTH * view.zoom, cam, centre, radius),
+        map_ribbon(&line.road, MAP_TRACK_WIDTH * view.zoom, cam, centre, radius),
         map_marks(marks, view.zoom, cam, centre, radius),
     ];
     let depth = state.depth;
@@ -1290,7 +1351,7 @@ mod tests {
     fn minimap_ribbon_stays_inside_the_ring() {
         // A straight route through the car, then a turn behind it.
         let points: Vec<[f32; 3]> = (-100..300).map(|i| [0., 0., i as f32 * 5.]).chain((0..200).map(|i| [i as f32 * 5., 0., -500.])).collect();
-        let m = map_ribbon(&points, false, MAP_TRACK_WIDTH * 200., donington_camera(), Vec2::new(3., 4.), 2.);
+        let m = map_ribbon(&MapRoad::new(&points, false), MAP_TRACK_WIDTH * 200., donington_camera(), Vec2::new(3., 4.), 2.);
         assert!(!m.indices.is_empty() && m.indices.len().is_multiple_of(3));
         assert!(m.positions.iter().all(|p| Vec2::new(p[0], p[1]).distance(Vec2::new(3., 4.)) <= 2. + 1e-4));
         // The ribbon reaches the ring at the top (ahead) and the bottom.
@@ -1304,12 +1365,50 @@ mod tests {
         assert!((width / 2. - 0.135).abs() < 0.02, "{width}");
     }
 
+    /// Leaving out the stretches the map does not show leaves out no vertex:
+    /// the mesh is the one of all segments, wherever the car is.
+    #[test]
+    fn unseen_stretches_of_the_road_draw_nothing() {
+        let (centre, radius) = (Vec2::new(-310., 120.), 74.);
+        let (mut skipped, mut drawn) = (0, 0);
+        for open in [false, true] {
+            // A winding circuit of about 5 km that crosses itself.
+            let points: Vec<[f32; 3]> = (0..700)
+                .map(|i| {
+                    let t = i as f32 / 700. * std::f32::consts::TAU;
+                    [700. * t.sin() + 60. * (9. * t).cos(), 12. * t.cos(), 500. * (2. * t).sin() + 45. * (13. * t).sin()]
+                })
+                .collect();
+            let road = MapRoad::new(&points, open);
+            for k in 0..400 {
+                let at = points[k * 7 % 700];
+                let aside = Vec3::new((k % 11) as f32 * 40. - 200., 0., (k % 5) as f32 * 30. - 60.);
+                let heading = Vec2::from_angle(k as f32 * 0.7);
+                let view = [MapView { zoom: 200., behind: 116., above: 110. }, MapView::default(), MapView { zoom: 900., behind: 300., above: 40. }][k % 3];
+                let cam = view.camera(Vec3::from(at) + aside, Vec3::new(heading.x, 0., heading.y)).unwrap();
+                let half_width = MAP_TRACK_WIDTH * view.zoom;
+                let sides: Vec<[Vec3; 2]> = road
+                    .points
+                    .iter()
+                    .map(|&(p, across)| [p + across * half_width, p - across * half_width].map(|p| cam.0.transform_point3(Vec3::new(p.x, 0., p.y))))
+                    .collect();
+                let all = map_quads((0..road.segments()).map(|i| (sides[i], sides[(i + 1) % 700])), cam.1, centre, radius);
+                assert_eq!(map_ribbon(&road, half_width, cam, centre, radius), all, "open {open} place {k}");
+                skipped += road.stretches.len() - road.seen(half_width, cam).count();
+                drawn += all.positions.len();
+            }
+        }
+        assert!(skipped > 400 * 2 * 11 && drawn > 10_000, "{skipped} of {} stretches skipped, {drawn}", 400 * 2 * 44);
+        assert_eq!(map_ribbon(&MapRoad::default(), 6., donington_camera(), centre, radius), default());
+        assert_eq!(map_ribbon(&MapRoad::new(&[[0.; 3]], false), 6., donington_camera(), centre, radius), default());
+    }
+
     #[test]
     fn minimap_parts_carry_the_mask_s_texture_coordinates() {
         let points: Vec<[f32; 3]> = (-100..300).map(|i| [0., 0., i as f32 * 5.]).collect();
         let (centre, radius) = (Vec2::new(3., 4.), 2.);
         let marks = [MapMark { at: Vec2::new(0., 60.), side: Vec2::X }];
-        let ribbon = map_ribbon(&points, true, 6., donington_camera(), centre, radius);
+        let ribbon = map_ribbon(&MapRoad::new(&points, true), 6., donington_camera(), centre, radius);
         let line = map_marks(&marks, 200., donington_camera(), centre, radius);
         for m in [&ribbon, &line] {
             assert!(!m.positions.is_empty());
@@ -1365,7 +1464,7 @@ mod tests {
             let route = grid_tools::route::Route::new(path).unwrap();
             let progress = grid_tools::lap_progress::read_route(&root, &route).unwrap();
             let line = MapLine::from_progress(&progress);
-            assert!(!line.open && line.points.len() > 40 && line.marks.len() == 1, "{path} {:?}", line.marks);
+            assert!(!line.road.open && line.road.points.len() > 40 && line.marks.len() == 1, "{path} {:?}", line.marks);
         }
     }
 

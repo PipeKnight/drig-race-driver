@@ -6295,7 +6295,7 @@ schedules itself, the same way, to time each. Every window of frames it prints:
 - `main_systems window=N frames= main_ms=`: wall time of `Main` per frame (`frame_stats` `main_ms`).
 - `main_schedules window=N First= PreUpdate= StateTransition= RunFixedMainLoop= Update= SpawnScene= PostUpdate= Last=`: wall time per schedule per frame.
 - `main_system window=N rank= name=<schedule>/#<index> ms= main_thread_ms= runs=`: the 40 busiest
-  systems by summed run time per frame. Systems of one schedule run in parallel, so they add up
+  systems (`GRID_MAIN_SYSTEMS_TOP=1000`: all) by summed run time per frame. Systems of one schedule run in parallel, so they add up
   to more than the schedule's wall time.
 - `main_tail window=N sched=<schedule> rank= name= end_ms= ms=`: for Update, PostUpdate and
   PreUpdate, the 12 systems that finish last (the critical path ends among them).

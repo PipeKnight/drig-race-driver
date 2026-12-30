@@ -24,7 +24,7 @@
 //! - `main_schedules window=N First= PreUpdate= ...`: the mean wall time of
 //!   each main schedule per frame, ms. Together they make up `main_ms`.
 //! - `main_system rank= name=<schedule>/#<index> ms= main_thread_ms= runs=`
-//!   for the `TOP` systems by ms per frame. `ms` is the wall time of the
+//!   for the 40 (`GRID_MAIN_SYSTEMS_TOP=N`: N) busiest systems. `ms` is the wall time of the
 //!   system's runs, `main_thread_ms` the part that ran on the main thread,
 //!   `runs` its runs per frame. Systems of one schedule run in parallel on
 //!   the task pool, so their times overlap and add up to more than
@@ -75,7 +75,7 @@ mod render;
 
 /// Frames per printed window for `GRID_MAIN_SYSTEMS=1`.
 const WINDOW: u64 = 600;
-/// Systems printed per window.
+/// Systems printed per window without `GRID_MAIN_SYSTEMS_TOP`.
 const TOP: usize = 40;
 /// Systems printed per schedule in the tail lines.
 const TAIL: usize = 12;
@@ -99,6 +99,12 @@ fn frames_from(name: &str) -> Option<u64> {
         1 => Some(WINDOW),
         n => Some(n),
     }
+}
+
+/// Systems printed per window: `GRID_MAIN_SYSTEMS_TOP`, else [`TOP`].
+fn top() -> usize {
+    static LISTED: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *LISTED.get_or_init(|| crate::dev::var("GRID_MAIN_SYSTEMS_TOP").ok().and_then(|n| n.trim().parse().ok()).unwrap_or(TOP))
 }
 
 /// Wrap the systems when setup ends: `GRID_MAIN_SYSTEMS` the main and fixed
@@ -588,7 +594,7 @@ fn tail_lines(
     s
 }
 
-/// The text of one window: the header and the `TOP` slots by ns.
+/// The text of one window: the header and the [`top`] slots by ns.
 fn window_lines(
     table: &Table,
     window: u64,
@@ -610,7 +616,7 @@ fn window_lines(
     taken.retain(|t| !table.schedule_slots.iter().any(|s| s.1 == t.0));
     taken.retain(|t| t.1 > 0);
     taken.sort_by_key(|t| std::cmp::Reverse(t.1));
-    for (rank, (i, ns, main_ns, runs)) in taken.into_iter().take(TOP).enumerate() {
+    for (rank, (i, ns, main_ns, runs)) in taken.into_iter().take(top()).enumerate() {
         s += &format!(
             "\nmain_system window={window} rank={rank} name={} ms={:.3} main_thread_ms={:.3} runs={:.2}",
             table.slots[i].name,
