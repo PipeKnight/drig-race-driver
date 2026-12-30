@@ -27,11 +27,15 @@ pub(super) fn install(render: &mut SubApp) {
     }
 }
 
+type PaneQuery<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static GlobalTransform, &'static Aabb),
+    (With<Pane>, Without<NoFrustumCulling>),
+>;
+
 // Rebuild from the current transforms, including moved and removed objects.
-fn extract(
-    mut dest: ResMut<PaneBoxes>,
-    q: Extract<Query<(Entity, &GlobalTransform, &Aabb), (With<Pane>, Without<NoFrustumCulling>)>>,
-) {
+fn extract(mut dest: ResMut<PaneBoxes>, q: Extract<PaneQuery<'_, '_>>) {
     dest.0.clear();
     for (entity, t, aabb) in &q {
         let local = Mat4::from_scale_rotation_translation(
