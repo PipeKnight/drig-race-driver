@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2069](log/F2069.md) | 2026-12-30 | README and site: the career starts from the main menu |
 | [F2068](log/F2068.md) | 2026-12-29 | Phone freezes: forced on demand at Haruna, trees lit twice cause them at night |
 | [F2067](log/F2067.md) | 2026-12-30 | Phone main thread split by system: the tick, then about 500 small systems |
 | [F2066](log/F2066.md) | 2026-12-30 | Small map: the road's edges worked out once, unseen stretches skipped |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2012](log/F2012.md) | 2026-12-28 | Race titles and the introduced car's panel stand in the intro |
 | [F2011](log/F2011.md) | 2026-12-28 | Derby starts: five recordings lie within the port's spread, row 584 closed |
 | [F2010](log/F2010.md) | 2026-12-28 | Rivals free themselves from jams as fast as the original's |
-| [F2009](log/F2009.md) | 2026-12-29 | The car keeps its own shadow in every view but the bumper one, as the original; the day freezes come mostly with raw and crowd drawn |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

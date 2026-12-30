@@ -86,7 +86,7 @@ Early and experimental, but you can already race. What works today:
 - **AI opponents** that follow the original racing lines, overtaking and drift logic.
 - **Damage.** Body contacts, collision damage, wheel detachment, mechanical and handling damage.
 - **Audio.** Engine, gear changes, tyres and collisions.
-- **Career.** GRID World with its events, fields, payouts, head-to-heads, driver offers, eBay Motors and the Le Mans selection events. Start it with `--career`; it is not in the main menu yet, and its window is fixed at 1280x800 for now.
+- **Career.** GRID World with its events, fields, payouts, head-to-heads, driver offers, eBay Motors and the Le Mans selection events. Choose GRID World in the main menu. Not on Android yet.
 - **Front end.** The Race Day menu, pause menu, HUD, results screens and the options for sound, screen and wheel controls. Every screen fades through the loading screen into the next.
 - **Replays and Flashback.** Instant Replay with the race cameras and slow motion, and Flashback to rewind and jump back in. Some replay sounds are still missing.
 - **Records.** Time Trial records are saved.
