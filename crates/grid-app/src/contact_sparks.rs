@@ -153,8 +153,9 @@ impl ContactSparks {
                 };
                 let Some(id) = system.or_else(|| effects.start(start)) else { continue };
                 if let Some(r) = effects.get_mut(id) {
-                    (r.place, r.turn, r.velocity, r.strength) = (start.place, turn, start.velocity, strength);
+                    (r.turn, r.velocity, r.strength) = (turn, start.velocity, strength);
                 }
+                effects.place(id, start.place);
                 kept.insert((car, k), id);
             }
         }
@@ -177,8 +178,8 @@ impl ContactSparks {
         let Some(scrape) = running else { return };
         let place = Vec3::from_array(scrape.point);
         if let Some((_, system)) = self.scrape {
-            if let Some(r) = system.and_then(|id| effects.get_mut(id)).filter(|_| touched) {
-                r.place = place;
+            if let Some(id) = system.filter(|_| touched) {
+                effects.place(id, place);
             }
             return;
         }
@@ -270,6 +271,7 @@ pub(crate) fn tick(
     }
     sparks.ticked = Some(now);
     sparks.update(DELTA);
+    effects.contacts_of(now.1 as f64);
     let camera = camera.single().ok().map(GlobalTransform::translation);
     let contacts = contacts(&driving, &sparks.materials);
     let shown = first_near(contacts.iter().copied(), camera);
@@ -287,12 +289,13 @@ fn rims(
     mut sparks: ResMut<ContactSparks>,
     mut effects: ResMut<EffectSystems>,
     (ground, debris): (Res<WheelGround>, Option<Res<WheelDebris>>),
-    listening: Listening,
+    (driving, listening): (Res<super::Driving>, Listening),
     camera: Camera,
 ) {
     if !ground.is_changed() || listening.replayed().is_some() {
         return;
     }
+    effects.contacts_of(driving.runtime.ticks as f64);
     let (Some(debris), Ok(camera)) = (debris, camera.single()) else { return };
     sparks.roll(&ground.cars, |car, wheel| rim_rate(&debris, car, wheel, camera.translation()), &mut effects);
 }
@@ -387,10 +390,13 @@ fn replayed(
     let to = tick_at(time);
     for tick in to + 1 - u64::from(session.advanced)..=to {
         sparks.update(DELTA);
+        effects.contacts_of(tick as f64);
         let contacts = first_near(session.touched.iter().filter(|t| t.tick == tick).copied(), camera);
         sparks.touch(&contacts, pose, &mut effects);
     }
     let (Some(debris), Some(camera)) = (debris, camera) else { return };
+    // The wheels are those of the shown time.
+    effects.contacts_of(time / f64::from(DELTA));
     let surfaces = driving.runtime.surfaces();
     let wheels: Vec<_> = (shown.cars.iter())
         .map(|c| crate::wheel_ground::replayed(c, |token| surfaces.code_with_height_offset(token)))

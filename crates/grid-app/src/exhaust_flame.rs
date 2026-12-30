@@ -8,7 +8,6 @@ use grid_tools::{
     engine_audio_continuous::Bank,
     exhaust_flame::{Engine, Trigger},
     loose_parts::EXHAUSTS,
-    source_vehicle::DELTA,
 };
 use std::{path::Path, sync::Arc};
 
@@ -16,7 +15,7 @@ use crate::{
     engine_sound::{self, Listening},
     ground_effect_assets as assets,
     mesh_stream::{MeshStream, Quad, QuadMesh},
-    particles::{Look, Particle, Store},
+    particles::{Look, Particle, ShownClock, Store},
     scene_load::{Field, LowLod},
     wheel_debris::Random,
 };
@@ -519,7 +518,7 @@ fn start(
                 Handle::default()
             }
         };
-        let mesh = meshes.add(empty.build(i, Vec3::X, Vec3::Y));
+        let mesh = meshes.add(empty.build(i, 0., Vec3::X, Vec3::Y));
         let material = materials.add(crate::display_blend::card(StandardMaterial {
             base_color_texture: Some(image),
             // SRC_ALPHA, ONE.
@@ -642,23 +641,18 @@ fn present(
     flames: Option<ResMut<ExhaustFlames>>,
     driving: Res<super::Driving>,
     listening: Listening,
-    time: Res<Time>,
+    (time, mut clock): (Res<Time>, Local<ShownClock>),
     camera: Camera,
     mut meshes: ResMut<Assets<Mesh>>,
     stream: Option<Res<MeshStream>>,
 ) {
     let Some(mut flames) = flames else { return };
+    let dt = clock.step(listening.replay_session(), &driving, time.delta_secs());
     if flames.flames.is_empty() && flames.slots.iter().all(|s| !s.drawn) {
         return;
     }
     let Ok(camera) = camera.single() else { return };
     let begun = std::time::Instant::now();
-    let dt = match listening.replay_session() {
-        Some(session) => session.advanced as f32 * DELTA,
-        // A scripted drive that has ended holds its last tick for the capture.
-        None if driving.paused || driving.failure.is_some() || super::script_ended(&driving) => 0.,
-        None => time.delta_secs(),
-    };
     if dt > 0. {
         flames.step(dt.min(LONGEST_STEP));
     }

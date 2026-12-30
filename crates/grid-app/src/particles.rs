@@ -45,7 +45,59 @@ pub(crate) struct Particle {
     pub frame: u32,
 }
 
+/// The race time between two frames, as the cars are drawn: the frame's own
+/// time is not that of a picture between two ticks, and a particle that moves
+/// by it trembles against its car.
+#[derive(Default)]
+pub(crate) struct ShownClock {
+    last: Option<(u64, bool, f64)>,
+}
+
+impl ShownClock {
+    /// Seconds since the last frame; `frame` is the frame's own time, for a
+    /// scene in which the race stands still but is not paused.
+    pub fn step(&mut self, replay: Option<&crate::replay::Session>, driving: &super::Driving, frame: f32) -> f32 {
+        let replayed = replay.is_some();
+        let moved = self.advance(driving.segment, replayed, crate::replay::drawn_tick(replay, driving));
+        // A scripted drive that has ended holds its last tick for the capture.
+        if !replayed && (driving.paused || driving.failure.is_some() || super::script_ended(driving)) {
+            0.
+        } else if !replayed && driving.shown.held(driving.segment, driving.runtime.ticks) {
+            frame
+        } else {
+            moved
+        }
+    }
+
+    /// A new race and a replay that opens, ends or steps back start anew.
+    fn advance(&mut self, segment: u64, replayed: bool, tick: f64) -> f32 {
+        match self.last.replace((segment, replayed, tick)) {
+            Some((s, r, last)) if (s, r) == (segment, replayed) && tick > last => {
+                (tick - last) as f32 * grid_tools::source_vehicle::DELTA
+            }
+            _ => 0.,
+        }
+    }
+}
+
 impl Particle {
+    /// The particle `back` seconds before the last update, less than one update
+    /// ago; None before its birth.
+    fn earlier(&self, back: f32) -> Option<Particle> {
+        if back <= 0. {
+            return Some(*self);
+        }
+        // Rounding must not hide a particle of the update before.
+        if self.age < back * 0.999 {
+            return None;
+        }
+        let mut position = self.position - self.velocity * back;
+        if self.look.bounce.is_some() {
+            position.y = position.y.max(self.ground);
+        }
+        Some(Particle { position, age: (self.age - back).max(0.), rotation: self.rotation - self.spin * back, ..*self })
+    }
+
     /// Original 8A9CC0: start -> middle over `in_time` seconds, middle held,
     /// middle -> end over the last `out_time` seconds of the varied life.
     pub(crate) fn alpha(&self) -> f32 {
@@ -122,8 +174,8 @@ impl Store {
     }
 
     /// Camera-facing quads for one texture slot, as a mesh.
-    pub fn build(&self, slot: usize, right: Vec3, up: Vec3) -> Mesh {
-        let quads = self.quads(slot, right, up);
+    pub fn build(&self, slot: usize, back: f32, right: Vec3, up: Vec3) -> Mesh {
+        let quads = self.quads(slot, back, right, up);
         let mut positions = Vec::with_capacity(quads.len() * 4);
         let mut uvs = Vec::with_capacity(quads.len() * 4);
         let mut colors = Vec::with_capacity(quads.len() * 4);
@@ -140,10 +192,11 @@ impl Store {
     }
 
     /// Camera-facing quads for one texture slot, in particle order
-    /// (wheel_debris streams them with `mesh_stream::QuadMesh`).
-    pub fn quads(&self, slot: usize, right: Vec3, up: Vec3) -> Vec<super::mesh_stream::Quad> {
+    /// (wheel_debris streams them with `mesh_stream::QuadMesh`), `back` seconds
+    /// before the last update: 0, or less than one for a picture between ticks.
+    pub fn quads(&self, slot: usize, back: f32, right: Vec3, up: Vec3) -> Vec<super::mesh_stream::Quad> {
         let mut quads = Vec::new();
-        for p in self.particles.iter().filter(|p| p.look.slot == slot) {
+        for p in self.particles.iter().filter(|p| p.look.slot == slot).filter_map(|p| p.earlier(back)) {
             // Corners at ±width, as in the original renderer (886BD0, 0x88B3DB):
             // the stored width is the half extent.
             let half = p.width();
@@ -217,7 +270,7 @@ mod tests {
         let q = store.particles[0];
         assert!((q.alpha() - 1.).abs() < 1e-6);
         assert!(q.position.y >= 0. && q.position.y < 0.5);
-        let mesh = store.build(0, Vec3::X, Vec3::Y);
+        let mesh = store.build(0, 0., Vec3::X, Vec3::Y);
         assert_eq!(mesh.count_vertices(), 8);
         for _ in 0..60 {
             store.step(0.01);
@@ -286,8 +339,8 @@ mod tests {
         }
         let (right, up) = (Vec3::new(0.8, 0., 0.6), Vec3::Y);
         for slot in 0..2 {
-            let quads = store.quads(slot, right, up);
-            let mesh = store.build(slot, right, up);
+            let quads = store.quads(slot, 0., right, up);
+            let mesh = store.build(slot, 0., right, up);
             let positions: Vec<[f32; 3]> = quads.iter().flat_map(|q| q.positions).collect();
             let uvs: Vec<[f32; 2]> = quads.iter().flat_map(|q| q.uvs).collect();
             let colours: Vec<[f32; 4]> = quads.iter().flat_map(|q| [q.colour; 4]).collect();
@@ -297,6 +350,72 @@ mod tests {
             let Some(V::Float32x4(c)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR) else { unreachable!() };
             assert_eq!((p, uv, c), (&positions, &uvs, &colours));
             assert_eq!(quads.len(), if slot == 0 { 2 } else { 1 });
+        }
+    }
+
+    /// Between two updates a particle moves evenly from its place at the first
+    /// to its place at the second, and one that is not born yet is not drawn.
+    #[test]
+    fn particles_stand_between_two_updates() {
+        const TICK: f32 = grid_tools::source_vehicle::DELTA;
+        let particle = |y: f32, velocity| Particle {
+            look: Look { gravity: 0., alpha: [1.; 3], ..look() },
+            position: Vec3::new(0., y, 0.),
+            velocity,
+            ground: 0.,
+            age: 0.,
+            life: 9.,
+            scale: 1.,
+            rotation: 0.,
+            spin: 2.,
+            frame: 0,
+        };
+        let mut store = Store::new(3);
+        store.push(particle(1., Vec3::X * 40.));
+        store.push(particle(0.1, Vec3::NEG_Y * 40.));
+        let centre = |store: &Store, k: usize, part: f32| {
+            let quads = store.quads(0, (1. - part) * TICK, Vec3::X, Vec3::Y);
+            quads.get(k).map(|q| q.positions.into_iter().map(Vec3::from_array).sum::<Vec3>() / 4.)
+        };
+        // Born with the latest update: there only in full.
+        assert_eq!([0., 0.5, 1.].map(|part| centre(&store, 0, part).is_some()), [false, false, true]);
+        store.step(TICK);
+        store.push(particle(5., Vec3::ZERO));
+        for part in [0., 0.25, 0.5, 1.] {
+            let at = centre(&store, 0, part).unwrap();
+            assert!(at.distance(Vec3::new(40. * TICK * part, 1., 0.)) < 1e-4, "{part} {at}");
+            // One that has just hit the ground is not drawn below it.
+            assert!(centre(&store, 1, part).unwrap().y >= -1e-5);
+            assert_eq!(centre(&store, 2, part).is_some(), part == 1.);
+        }
+        assert_eq!(store.particles[0].earlier(0.).unwrap().position, store.particles[0].position);
+    }
+
+    /// The effects of a replay stand at the end of the tick it is in.
+    #[test]
+    fn a_replay_shows_the_part_of_its_tick() {
+        let part = |tick: f64| crate::replay::part_of_tick(tick);
+        assert_eq!([700.25, 700.75, 701.].map(part), [0.25, 0.75, 1.]);
+    }
+
+    #[test]
+    fn the_shown_clock_counts_the_time_between_two_pictures() {
+        let mut clock = ShownClock::default();
+        let ms = |clock: &mut ShownClock, segment, replayed, tick| (clock.advance(segment, replayed, tick) * 1000.).round();
+        for (segment, replayed, tick, expected) in [
+            (1, false, 700.25, 0.),
+            (1, false, 700.75, 8.),
+            (1, false, 701.25, 8.),
+            (1, false, 701.25, 0.),
+            // A replay opens, plays, steps back, plays on and ends; a new race.
+            (1, true, 300., 0.),
+            (1, true, 300.5, 8.),
+            (1, true, 299., 0.),
+            (1, true, 300., 16.),
+            (1, false, 702., 0.),
+            (2, false, 703., 0.),
+        ] {
+            assert_eq!(ms(&mut clock, segment, replayed, tick), expected, "{segment} {replayed} {tick}");
         }
     }
 }
