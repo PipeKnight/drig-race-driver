@@ -642,7 +642,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_lock.ps1 -Quiet 
 ```
 
 It lasts 6 hours (`-Hours N` changes that) or until `-Quiet off`. The same watcher then keeps
-DRIG's builds and tests on the efficiency cores, the build lock admits one build, and no long or
+DRIG's builds and tests on the efficiency cores, in the idle priority class so that they yield
+to whatever else Windows runs there ([entry](../log/F2063.md)),
+the build lock admits one build, and no long or
 exclusive gpu run starts. The short gpu tests of a push gate still run, and a gpu run that had
 already started goes on. Work is much slower meanwhile, so hold limits (for a hold
 that starts in quiet mode) and prepush's step limits are three times as long. The

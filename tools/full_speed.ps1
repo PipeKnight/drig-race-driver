@@ -13,7 +13,10 @@
 #
 # Quiet mode (build_lock.ps1 -Quiet on, for playing a game while DRIG works) is the opposite: while
 # quiet.json names a time in the future, the watcher puts the same processes into that throttling,
-# so they stay on the efficiency cores; when it ends they get their speed back at once.
+# so they stay on the efficiency cores; when it ends they get their speed back at once. In quiet
+# mode they also get the idle priority class (grid-app keeps its own): four busy efficiency cores
+# otherwise hold up everything Windows starts there, such as scheduled tasks and console windows
+# (30 December 2026: a drive's mount waited over a minute, and came 2 s after the change).
 #
 # tools\build_lock.ps1 starts it when a lock is requested and none runs. It ends after
 # -IdleMinutes without such a process, or after -MaxHours, never in quiet mode (the next lock request starts a fresh
@@ -83,6 +86,8 @@ using System.Threading;
 public static class GridFullSpeed {
     [StructLayout(LayoutKind.Sequential)] struct Throttling { public uint Version, ControlMask, StateMask; }
     [DllImport("kernel32.dll")] static extern bool SetProcessInformation(IntPtr h, int cls, ref Throttling t, int size);
+    [DllImport("kernel32.dll")] static extern uint GetPriorityClass(IntPtr h);
+    [DllImport("kernel32.dll")] static extern bool SetPriorityClass(IntPtr h, uint cls);
     [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
@@ -92,6 +97,13 @@ public static class GridFullSpeed {
     static bool Throttle(IntPtr h, bool on) {
         var t = new Throttling { Version = 1, ControlMask = 1, StateMask = on ? 1u : 0u };
         return SetProcessInformation(h, 4, ref t, 12);
+    }
+    // Normal (0x20) or below normal (0x4000) becomes idle (0x40) in quiet mode and normal again after
+    // it. A child inherits idle from its parent, so every idle process of ours goes back to normal.
+    static void Priority(IntPtr h, bool idle) {
+        uint cls = GetPriorityClass(h);
+        if (idle && (cls == 0x20 || cls == 0x4000)) SetPriorityClass(h, 0x40);
+        else if (!idle && cls == 0x40) SetPriorityClass(h, 0x20);
     }
     // The end of quiet mode (UTC) from quiet.json, or a time in the past.
     static DateTime QuietUntil(string file) {
@@ -140,6 +152,7 @@ public static class GridFullSpeed {
                             string path = name.ToString().ToLowerInvariant();
                             foreach (var r in roots) if (path.StartsWith(r, StringComparison.Ordinal)) { ours = true; break; }
                             if (ours && Throttle(h, quiet) && !was) done++;
+                            if (ours && !path.EndsWith("\\grid-app.exe", StringComparison.Ordinal)) Priority(h, quiet);
                         }
                         CloseHandle(h);
                     }
