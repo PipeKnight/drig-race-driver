@@ -786,8 +786,10 @@ fn auto_dynamic(height: RenderHeight) -> Option<Dynamic> {
 #[derive(Component)]
 struct DisplayCamera;
 
+/// The node that shows the scene when it is drawn at another size than the window's.
 #[derive(Component)]
-struct DisplayImage;
+#[require(crate::replay::StaysInReplay)]
+pub(crate) struct DisplayImage;
 
 /// How the scaled image is stretched over the window (`GRID_UPSCALER`,
 /// default bilinear).

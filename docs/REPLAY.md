@@ -318,6 +318,9 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
   again from the wreck screen's Replay: from 10 s before the crash (not before the oldest frame)
   to the replay's start (§6), with the zones' TERMINAL cameras and the ordinary image; the wreck
   menu shows on its exit.
+- A replay hides every root node of the interface except those with `StaysInReplay`: the scene's own
+  picture when it is drawn at another size than the window's (`render_scale.rs`), and the touch
+  controls, which show only BACK then.
 - Interpolation between two samples: translation lerp and rotation slerp for car bodies, lost
   wheels and prop pieces [D 0x92F9E0]. Wheel displacement and steering lerp; the wheel angle is the
   sample's angle plus spin × time, as the live presentation does. Deformation, wheel geometry and

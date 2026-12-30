@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2070](F2070.md) | 2026-12-30 | Replays show their picture on phones |
 | [F2069](F2069.md) | 2026-12-30 | README and site: the career starts from the main menu |
 | [F2068](F2068.md) | 2026-12-29 | Phone freezes: forced on demand at Haruna, trees lit twice cause them at night |
 | [F2067](F2067.md) | 2026-12-30 | Phone main thread split by system: the tick, then about 500 small systems |

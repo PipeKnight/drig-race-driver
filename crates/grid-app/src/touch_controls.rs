@@ -236,6 +236,8 @@ pub struct Mobile {
     pub editing: bool,
     /// Hidden, for the editor or a gamepad.
     off: bool,
+    /// A replay runs: only BACK, which leaves it, is shown.
+    replay: bool,
     pub layer: Layer,
     pub manual: bool,
     pub held: Held,
@@ -261,6 +263,7 @@ impl Mobile {
             drawn: false,
             editing: false,
             off: false,
+            replay: false,
             layer: Layer::Drive,
             manual: false,
             held: Held::default(),
@@ -271,6 +274,17 @@ impl Mobile {
             pad_takeover: false,
             pad: false,
         }
+    }
+
+    /// The buttons are on the screen, so the player has no use for key names.
+    pub fn shows(&self) -> bool {
+        !self.off
+    }
+
+    fn shown(&self, zone: &Zone) -> bool {
+        !self.off
+            && shown(zone, self.layer, self.manual)
+            && (!self.replay || zone.button == Button::MenuBack)
     }
 
     /// Takes a new arrangement and feel at once; the way to steer stays until
@@ -409,9 +423,10 @@ fn update(
     let off = pad || mobile.editing;
     let off_changed = off != mobile.off;
     mobile.off = off;
+    mobile.replay = replay.as_ref().is_some_and(|r| r.owns_input());
     let menu = driving.as_ref().is_none_or(|d| d.paused)
         || post.as_ref().is_some_and(|p| p.active())
-        || replay.as_ref().is_some_and(|r| r.owns_input());
+        || mobile.replay;
     let layer = if menu { Layer::Menu } else { Layer::Drive };
     let window = window.iter().next();
     let size = window.map(|w| Vec2::new(w.width(), w.height())).filter(|s| s.min_element() > 0.);
@@ -529,6 +544,7 @@ const MOUSE: u64 = u64::MAX;
 
 /// A root of the zones on the screen; all go when the layout changes.
 #[derive(Component)]
+#[require(crate::replay::StaysInReplay)]
 struct Drawn;
 
 #[derive(Component)]
@@ -652,7 +668,7 @@ fn present(
         let Some(placed) = mobile.placed.get(node.0) else { continue };
         // The pause menu has black bars of its own, without `Borders`.
         z.set_if_neq(GlobalZIndex(height(&placed.zone).max(bars)));
-        visibility.set_if_neq(visible(!mobile.off && shown(&placed.zone, mobile.layer, mobile.manual)));
+        visibility.set_if_neq(visible(mobile.shown(&placed.zone)));
     }
     for (art, picture) in &pictures {
         let Some(placed) = mobile.placed.get(art.0) else { continue };
@@ -668,7 +684,7 @@ fn present(
         touch_art::show(&mut arts, &picture.0, ButtonArt::new(touch_art::icon(button), value, glow, opacity));
     }
     for (picture, mut visibility) in &mut bar {
-        visibility.set_if_neq(visible(!mobile.off));
+        visibility.set_if_neq(visible(!mobile.off && !mobile.replay));
         touch_art::show(&mut arts, &picture.0, ButtonArt::new(Icon::Tilt, mobile.steer_shown(), 1., 1.));
     }
     for (picture, mut visibility, mut node) in &mut slider {
@@ -832,6 +848,20 @@ mod tests {
         assert!(has(&manual, GearUp) && has(&manual, GearDown) && !has(&manual, Recentre));
         let menu = live(&tilt, Layer::Menu, true);
         assert!(has(&menu, MenuBack) && has(&menu, Pause) && !has(&menu, Throttle));
+    }
+
+    #[test]
+    fn a_replay_shows_only_the_button_that_leaves_it() {
+        let mut mobile = Mobile::new(Steering::Drag.into());
+        mobile.layer = Layer::Menu;
+        let seen = |m: &Mobile| -> Vec<Button> {
+            m.placed.iter().filter(|p| m.shown(&p.zone)).map(|p| p.zone.button).collect()
+        };
+        assert!(seen(&mobile).len() > 1);
+        mobile.replay = true;
+        assert_eq!(seen(&mobile), [Button::MenuBack]);
+        mobile.off = true;
+        assert!(seen(&mobile).is_empty());
     }
 
     /// One brake: under the left thumb when that has nothing to steer, else
