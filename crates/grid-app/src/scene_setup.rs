@@ -696,6 +696,10 @@ pub(crate) fn setup(
                 && let Some(entity) = &mut entity
             {
                 entity.insert(bevy::light::NotShadowCaster);
+            } else if part.joint == scene_load::GROUND && !static_batch::ground_casts()
+                && let Some(entity) = &mut entity
+            {
+                entity.insert((bevy::light::NotShadowCaster, static_batch::Ground));
             }
             let no_env_pass = env_pass_rule
                 && (!source_trees::has_env_pass(&part.name)

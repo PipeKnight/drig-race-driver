@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2062](F2062.md) | 2026-12-29 | Road and terrain cast no sun shadow |
 | [F2061](F2061.md) | 2026-12-30 | Open Wheel and Prototype races start on Shibuya's short sprint |
 | [F2060](F2060.md) | 2026-12-29 | The downloadable packs and the cut content are on by default, and the game says what it found |
 | [F2059](F2059.md) | 2026-12-30 | The intro's spoken line lasts as long as the name rule reckons |

@@ -99,13 +99,38 @@ card still used wall time. These are startup settings, not live changes.
 ### 2.3 Cascade pass callback 0x5C02D0 [O]
 
 For cascade `n > 0` with a pass object at CSM +0x38 + 4n, and unless CSM +0xDD8 == 3, it submits with pass code 0x401. It has no night test: on night routes the depth maps are still drawn, although the main view takes the NightLights mask instead of 0x5CD5F0 (docs/NIGHT_LIGHTS.md §3, F1440):
-- the track/world list through 0x95FE90;
+- the track surface through 0x95FE90, which draws nothing on any installed track ([below](#the-ground-casts-none));
 - vehicles (0x9CB5B0): opponents with their coarsest level (docs/CAR_LOD.md "Shadows");
 - characters (0x85CC80);
 - ornaments (0x979430 for vis-list instances, then 0x979590 for the distant types and the per-slot flush, in both cascades 1 and 2; docs/TRACK_LOD.md section 3.5): level 1 (docs/TRACK_LOD.md section 4);
 - trees (0x97A160, 0x97A250).
 
 Each list comes from that cascade pass's own visibility result (pass +0x170), so the original culls casters per cascade by the pass's own view [I: the cull volume of the pass is not decoded].
+
+### The ground casts none
+
+Road and terrain never cast a sun shadow in the original [O]:
+
+- 0x95FE90 walks the visible cells of the track surface and calls 0x8F7D10 for each.
+  With the shadow pass code 0x401 that function submits one list only, cell +0x2C. The
+  colour pass 0x400 submits seven (+0x10, +0x14, +0x18, +0x1C, +0x20, +0x28, +0x2C).
+- The loader 0x95F840 (`createTrackSurfaceNew`) sorts a cell's nodes by name: `HIGH_`,
+  `LOW_`, `NONLOD_`, `DECAL_`, `SHADOWCASTING_` and the `...BATCH_` twins. 0x8F7880 stores
+  the `SHADOWCASTINGBATCH_` list at +0x2C.
+- None of the 356 `.pssg` files under the installed `tracks/` contains the text
+  `SHADOWCASTING`. The list is empty on every track.
+- 0x95FE90 leaves out its owner's two further lists (+0x28, +0x2C: land and the like) when
+  the pass code is 0x401.
+
+Placed objects and trees do cast. Haruna is the only track with invisible casters made for
+the purpose, `tunnel_natural_shadow_01` and `_02`, which shade its tunnels. Earlier evidence
+agrees: 26 captured frames hold 4,620 shadow draws and none of them is ground
+([TRACK_LOD.md](TRACK_LOD.md)), and leaving the ground out brought Jarama and Le Mans closer
+to the original ([ROAD_MATERIAL_RESPONSE.md](ROAD_MATERIAL_RESPONSE.md)).
+
+In the port every part of `tracksplit`, `routesplit` and `land` gets `NotShadowCaster` and
+`static_batch::Ground`, so its merged batches cast none either. The ground still receives
+shadows. `GRID_GROUND_SHADOWS=1` lets it cast again, for comparisons.
 
 ### People in race shadow passes
 
@@ -3310,6 +3335,10 @@ The port now uses the original's layout by default (3.2); the table's "port" col
 | 0x601B30 | `hardware_settings_read_graphics`: `shadows size` (128..8192, default 1024) -> 0x5B43E0 |
 | 0x5BA1D0 | creates `depthMap0..2` at +0x664 x +0x668 and binds the mask |
 | 0x5C02D0 | cascade pass callback: world, vehicles, characters, ornaments, trees with code 0x401 |
+| 0x95FE90 | track surface submit: 0x8F7D10 for each visible cell, further lists except for 0x401 |
+| 0x8F7D10 | track cell submit: seven lists in the colour pass, only +0x2C in the shadow pass |
+| 0x95F840 | `createTrackSurfaceNew`: sorts a cell's nodes by name prefix |
+| 0x8F7880 | track cell setup: stores the `SHADOWCASTINGBATCH_` list at +0x2C |
 | 0x5C04C0 | shader parameter binding (`depthMap0..2`, `shadowRange0..2`, `csm_wedge_shadow`, `csm_smooth`) |
 | 0x5B4990 | cascade mode-table defaults (one 0x90-byte entry) |
 | 0x5B4620 | cascade mode table: mode 1 (cockpit) values |

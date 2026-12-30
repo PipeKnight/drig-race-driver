@@ -3845,6 +3845,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x008F5DA0	velocity_extension_of_node	func	not ported	docs/WHEEL_BLUR.md	F1933	[D]		VELOCITYNODEEXTENSION of a node (+0x30), 0 without one
 0x008F5E30	velocity_extension_update	func	not ported	docs/WHEEL_BLUR.md	F1933	[D]		not a function entry in the master analysis; renews the matrices once per frame number (+4)
 0x008F7480	set_model_lod	func	crates/grid-app/src/player_view_visibility.rs:2 grid-app::player_view_visibility	docs/CAR_LOD.md:67 ; docs/CAMERA_VIEWS.md:467	F708 G240	[O]	set_lod	Original stable policy: 607BC0 -> 99C2F0 -> 9CB0B0 -> 8F7480 -> 8F4F30.
+0x008F7880	track_cell_setup	func	not ported	docs/SUN_SHADOWS.md		[O]		stores the node lists of a cell; SHADOWCASTINGBATCH at +0x2C, NONLODBATCH at +0x28
+0x008F7D10	track_cell_submit	func	crates/grid-app/src/static_batch.rs grid-app::static_batch::Ground	docs/SUN_SHADOWS.md		[O]		pass 0x400 submits seven lists, 0x401 only +0x2C (SHADOWCASTINGBATCH)
 0x008F87C0	CarSemanticLodNodesPopulate	func	not ported		G376	[D]		Actual source root:8F87C0 populates semantic×LOD cells by exact names; existing CAR_LOD900560 grouping/minmax plus BA1280 prepend establishes topology. Adapt...
 0x008F8E70	car_window_table_init	func	not ported	docs/COCKPIT.md		[D]		fills the window table from DAT_00D0D258 = parts 0x4E..0x53 (window b, bl, br, f, fl, fr), state 3 each
 0x008FA030		func	not ported	docs/COCKPIT.md:395		[V]		That node comes from `cars/<stem>/<stem>_anim_dummies.pssg`, cloned into each car LOD root (0x8FA030). It is the identity in all 43 files [V].
@@ -4159,8 +4161,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0095DE20	ornament_ripple_shader_update	func	not ported	docs/STATIC_OBJECT_MATERIALS.md#scenery-ripple-motion	F1320	[D]		Sample ambient wind at origin, smooth four controls, and publish phase and direction to the six ripple shader groups.
 0x0095E330	ornament_material_clock_update	func	not ported	docs/STATIC_OBJECT_MATERIALS.md#scenery-ripple-motion	F1320	[D]		Advance ornament material clocks and invoke the independent ripple wind publisher.
 0x0095E910	ornament_streamer_create	func	not ported	docs/TRACK_LOD.md#35-distant-types-and-the-per-pass-flush-0x979590-d	F1436	[D]		creates OrnamentSystem +0x280 from route config +0x284 through 0x94D890 (0x1D0 bytes, "Error processing streamer serialiser")
+0x0095F840	create_track_surface_new	func	not ported	docs/SUN_SHADOWS.md		[O]		sorts a cell's nodes by the prefixes HIGH_, LOW_, NONLOD_, DECAL_, SHADOWCASTING_ and their BATCH_ twins
 0x0095FCE0	look_at	func	crates/grid-app/src/sky.rs:161 grid-app::sky::look_at ; crates/grid-tools/src/time_of_day.rs:228 grid-tools::time_of_day::sky_textures ; crates/grid-formats/src/sky.rs:8 grid-formats::sky	docs/LE_MANS.md:220 ; docs/SKY.md:58	F515 F430 G130	[V]	sky_textures	The look at day fraction `t` [V 0x95FCE0, 0x9ACE90]: slots from | note: merge retained additional port provenance: crates/grid-app/src/sky.rs:86 grid-app::sky::look_at
-0x0095FE90		func	not ported	docs/CAR_LOD.md:103 ; docs/SUN_SHADOWS.md:28	F616	[O]		the track/world list through 0x95FE90;
+0x0095FE90	track_surface_submit	func	crates/grid-app/src/static_batch.rs grid-app::static_batch::Ground	docs/SUN_SHADOWS.md ; docs/CAR_LOD.md:103	F616	[O]		calls 0x8F7D10 for each visible cell; leaves out two further lists for the shadow pass 0x401
 0x009606D0		func	not ported	docs/SOURCE_VEGETATION.md:153				So the card (`+0xF0`, 0x9606D0) and the full tree (`+0xF4`, 0x970BE0 -> 0x962250) are both drawn
 0x00961640	tree_attributes_write_debug	func	not ported	docs/TRACK_LOD.md:407		[O]		0095CD90, 00961640, 009637C0, 00952B30, 009521E0, 0064ADB0, 0064B100, 0064C7E0, 00898EB0,
 0x00961AA0	tree_fx_write_debug	func	not ported	docs/SOURCE_VEGETATION.md#tree-wind-inputs-and-integration		[D]		Serializes settings to tree_fx_out.xml.

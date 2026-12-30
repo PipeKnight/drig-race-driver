@@ -83,6 +83,17 @@ pub struct Batch {
     shown: Vec<bool>,
 }
 
+/// Road and terrain that cast no sun shadow (docs/SUN_SHADOWS.md, "The ground
+/// casts none"). Their batches cast none either.
+#[derive(Component)]
+pub struct Ground;
+
+/// `GRID_GROUND_SHADOWS=1` lets the ground cast sun shadows, as it did before.
+pub(crate) fn ground_casts() -> bool {
+    static CASTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CASTS.get_or_init(|| crate::dev::var("GRID_GROUND_SHADOWS").as_deref() == Ok("1"))
+}
+
 type Plain = (
     With<SourcePart>,
     Without<crate::source_trees::Facing>,
@@ -93,7 +104,7 @@ type Plain = (
     Without<ChildOf>,
     Without<Children>,
     Without<RenderLayers>,
-    Without<NotShadowCaster>,
+    Or<(Without<NotShadowCaster>, With<Ground>)>,
     Without<VisibilityRange>,
 );
 
@@ -119,6 +130,7 @@ struct Key {
     mesh_tag: Option<u32>,
     // The directional pass specializes by entity, not by colour material.
     reverse_directional: bool,
+    ground: bool,
 }
 
 pub(crate) struct Part<M: Asset> {
@@ -135,7 +147,7 @@ fn merge<M: Material>(
     mut commands: Commands,
     parts: Query<(
         Entity, &Name, &Mesh3d, &MeshMaterial3d<M>, &Transform, &Visibility, Option<&MeshTag>,
-        Has<bevy::pbr::ReverseDirectionalShadowCulling>,
+        Has<bevy::pbr::ReverseDirectionalShadowCulling>, Has<Ground>,
     ), Plain>,
     mut meshes: ResMut<Assets<Mesh>>,
     materials: Option<Res<Assets<M>>>,
@@ -148,7 +160,7 @@ fn merge<M: Material>(
         || std::any::TypeId::of::<M>() == std::any::TypeId::of::<crate::mapped_ornament::garage::GarageMaterial>();
     let mut groups: HashMap<Key, Vec<Part<M>>> = HashMap::new();
     let (mut blended, mut unsupported) = (0, 0);
-    for (entity, name, mesh, material, transform, visibility, tag, reverse_directional) in &parts {
+    for (entity, name, mesh, material, transform, visibility, tag, reverse_directional, ground) in &parts {
         let name = name.as_str();
         if name.starts_with(PIECE) || *visibility != Visibility::Inherited {
             continue;
@@ -199,6 +211,7 @@ fn merge<M: Material>(
                 cell,
                 mesh_tag: tag.map(|tag| tag.0),
                 reverse_directional,
+                ground,
             })
             .or_default()
             .push(Part {
@@ -246,6 +259,7 @@ fn merge<M: Material>(
                                 intact: false,
                                 mesh_tag: key.mesh_tag,
                                 reverse_directional: key.reverse_directional,
+                                ground: key.ground,
                                 cell: (key.cell.0.div_euclid(COARSE), key.cell.1.div_euclid(COARSE)),
                             })
                             .or_default()
@@ -297,6 +311,9 @@ fn merge<M: Material>(
                 }
                 if key.reverse_directional {
                     batch.insert(bevy::pbr::ReverseDirectionalShadowCulling);
+                }
+                if key.ground {
+                    batch.insert((NotShadowCaster, Ground));
                 }
                 if let Some(tag) = key.mesh_tag {
                     batch.insert(MeshTag(tag));
@@ -517,6 +534,48 @@ mod tests {
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; 3])
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0., 0.], [1., 0.], [0., 1.]])
             .with_inserted_indices(Indices::U16(vec![0, 2, 1]))
+    }
+
+    #[test]
+    fn merged_ground_casts_no_shadow_and_stays_apart_from_casters() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.register_required_components::<Mesh3d, Visibility>();
+        let mut meshes = Assets::<Mesh>::default();
+        let mesh = meshes.add(triangle());
+        let mut materials = Assets::<StandardMaterial>::default();
+        let material = materials.add(StandardMaterial::default());
+        world.insert_resource(meshes);
+        world.insert_resource(materials);
+        // One colour material: a fine pair and a pair only the coarse pass joins.
+        let size = cell_metres();
+        for (tag, cells) in [(1, [0., 0.]), (2, [1., 2.])] {
+            for ground in [false, true] {
+                for x in cells {
+                    let mut e = world.spawn((
+                        Name::new("ground"), SourcePart("wall".into()), Mesh3d(mesh.clone()),
+                        MeshMaterial3d(material.clone()), MeshTag(tag),
+                        Transform::from_xyz((x + 0.25) * size, 0., 0.),
+                    ));
+                    if ground {
+                        e.insert((NotShadowCaster, Ground));
+                    }
+                }
+            }
+        }
+        // Another part without a shadow (a decal) keeps its own entity.
+        let decal = world.spawn((
+            Name::new("decal"), SourcePart("wall".into()), Mesh3d(mesh.clone()),
+            MeshMaterial3d(material.clone()), Transform::default(), NotShadowCaster,
+        )).id();
+        world.run_system_once(merge::<StandardMaterial>).unwrap();
+        assert_eq!(world.get::<Mesh3d>(decal).unwrap().0, mesh);
+        let mut groups = world.query::<(&Batch, &MeshTag, Has<NotShadowCaster>)>()
+            .iter(&world)
+            .map(|(batch, tag, silent)| (tag.0, silent, batch.indices.len()))
+            .collect::<Vec<_>>();
+        groups.sort_unstable();
+        assert_eq!(groups, [(1, false, 6), (1, true, 6), (2, false, 6), (2, true, 6)]);
     }
 
     #[test]
