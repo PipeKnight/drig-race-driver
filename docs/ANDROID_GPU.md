@@ -130,6 +130,7 @@ Words without a screen row (`GRID_PERF_TEST`, `[diagnostics] perf_test`, `androi
 
 `GRID_HIDE_MATERIALS=crowd,mapped` (a build with dev-tools; on the phone an `env` line in `bench-args.txt`) hides every mesh with one of the named materials,
 for finding the draw that costs time or hangs the GPU: `crowd`, `mapped` (ornaments), `raw`, `front`, `track`, `decal`, `cards` (trees), `smoke`, `skids`, `cloth`, `standard`, `skinned`, `props`, `all`. Parts of the raw scenery's shader (row 903): `raw_safe`, `raw_flat`, `raw_solid`, `raw_half`, `raw_mark`, `raw_no_sun_map`, `raw_no_gloss`, `raw_no_standard` (`hide_materials.rs`).
+`GRID_SLOW_TICKS=1600:1660:30` draws ticks 1600 to 1659 in slow motion, 30 pictures a tick (`slow_stretch.rs`); more stretches after `;`. The race with fixed inputs shows the same picture at the same tick, and the rare freezes of row 903 come at certain pictures, so this forces them. `GRID_TREE_SHADER=twice` brings back the lighting that ran below the trees' night formula and was then replaced; `no_pow` freezes the Adreno 740 more often and serves as the control. `GRID_RAW_SHADER=once` leaves that lighting out for the see-through scenery too, where it did not stop the freezes by day.
 Lists parted by `;` take turns every `GRID_HIDE_SECONDS` (15), so `;crowd;;mapped` compares them within one drive, from the same place; the log says `hide_materials turn=`. Since 28 December 2026 it also reaches merged track parts and ornaments; before, those came back every frame.
 
 Not added:

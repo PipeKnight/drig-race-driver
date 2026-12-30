@@ -279,6 +279,7 @@ mod night_lights;
 mod sky;
 mod sky_environment;
 mod sky_motion_projected;
+mod slow_stretch;
 mod smaa_display;
 mod source_trees;
 mod tree_cards;

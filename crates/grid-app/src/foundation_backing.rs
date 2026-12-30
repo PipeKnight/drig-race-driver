@@ -168,6 +168,12 @@ impl MaterialExtension for RawPass {
                 println!("source_coverage unsupported_variant samples={} reason={why:?} fallback=stock_descriptor", d.multisample.count);
             }
         }
+        // Developer trial (row 903): no standard lighting under the authored one at full weight, the same picture.
+        if crate::dev::var("GRID_RAW_SHADER").as_deref() == Ok("once")
+            && let Some(fragment) = d.fragment.as_mut().filter(|f| f.shader == SHADER)
+        {
+            fragment.shader_defs.push("DRIG_AUTHORED_RAIL".into());
+        }
         if shared_timeline && let Some(fragment) = d.fragment.as_mut().filter(|f| f.shader == SHADER) {
             fragment.shader_defs.push("GRID_SHARED_TIMELINE".into());
             if crate::hide_materials::raw_trial() {

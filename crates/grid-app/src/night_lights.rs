@@ -543,10 +543,40 @@ fn helper() -> String {
         .replace("GRID_NIGHT_TAG", &format!("{NIGHT_TAG}u"))
 }
 
+/// In full night the foliage's colour is final before the rest of the lighting.
+const FOLIAGE_ALONE: &str = r#"    if grid_foliage && view_bindings::lights.authored_night.sun.w >= 1.0 {
+        return vec4<f32>(grid_foliage_colour, output_color.a);
+    }
+"#;
+
+/// Developer switch `GRID_TREE_SHADER` (row 903): `twice` runs the rest of the lighting below the night
+/// formula again, `no_pow` takes square roots and squares for its display curve (darker, but it hangs the
+/// Adreno 740 more often, so it serves as the control).
+fn tree_shader(words: &str, lighting: &str, functions: &str) -> Result<(String, String), String> {
+    let (mut l, mut f) = (lighting.to_owned(), functions.to_owned());
+    for word in words.split(',').map(str::trim).filter(|w| !w.is_empty()) {
+        match word {
+            "twice" => f = unique_replace(&f, FOLIAGE_ALONE, "")?,
+            "no_pow" => {
+                l = unique_replace(
+                    &l,
+                    "    let albedo = select(1.055 * pow(",
+                    "    let quick = sqrt(max(base, vec3<f32>(0.0))) * light;\n    if true { return quick * quick; }\n    let albedo = select(1.055 * pow(",
+                )?
+            }
+            other => return Err(format!("night lights: GRID_TREE_SHADER has no word {other:?}")),
+        }
+    }
+    println!("night_lights tree_shader={words}");
+    Ok((l, f))
+}
+
 /// Patches bevy_pbr::lighting (the helper) and bevy_pbr::pbr_functions (the
 /// spot loop skips night lights and sums their term; the clamped sum joins
 /// the direct diffuse light). With `foliage`, marked materials take the
-/// original's night formula instead of Bevy's sum.
+/// original's night formula instead of Bevy's sum: in full night at once,
+/// without the sun, ambient light and reflections it would replace. Running
+/// both hung the Adreno 740 (row 903).
 fn patch_pair(lighting: &str, functions: &str, foliage: bool) -> Result<(String, String), String> {
     if lighting.contains(MARKER)
         || functions.contains(MARKER)
@@ -590,16 +620,26 @@ fn patch_pair(lighting: &str, functions: &str, foliage: bool) -> Result<(String,
     if foliage {
         f = unique_replace(
             &f,
-            "    output_color = clustering::cluster_debug_visualization(\n",
-            r#"    if in.material.attenuation_distance < 0.0 && view_bindings::lights.authored_night.sun.w > 0.0 {
+            "* grid_night_colour * diffuse_color * diffuse_occlusion;\n",
+            &format!("* grid_night_colour * diffuse_color * diffuse_occlusion;\n{}{FOLIAGE_ALONE}", r#"    let grid_foliage = in.material.attenuation_distance < 0.0 && view_bindings::lights.authored_night.sun.w > 0.0;
+    var grid_foliage_colour = vec3<f32>(0.0);
+    if grid_foliage {
         var lamps = vec3<f32>(0.0);
         if view_bindings::lights.projected_light_unit > 0.0 {
             lamps = clamp(grid_night_sum, vec3(0.0), vec3(1.0)) * grid_night_colour
                 / view_bindings::lights.projected_light_unit;
         }
-        output_color = vec4<f32>(mix(output_color.rgb, lighting::grid_night_foliage(
+        grid_foliage_colour = lighting::grid_night_foliage(
             in.material.base_color.rgb, in.N, in.material.attenuation_color.a,
-            lamps * (-1.0 - in.material.attenuation_distance)),
+            lamps * (-1.0 - in.material.attenuation_distance));
+    }
+"#),
+        )?;
+        f = unique_replace(
+            &f,
+            "    output_color = clustering::cluster_debug_visualization(\n",
+            r#"    if grid_foliage {
+        output_color = vec4<f32>(mix(output_color.rgb, grid_foliage_colour,
             view_bindings::lights.authored_night.sun.w), output_color.a);
     }
 
@@ -641,7 +681,12 @@ fn patch_loaded_shader(
         admission.refused = true;
         return;
     };
-    match patch_pair(l, f, source_night.is_some()) {
+    let foliage = source_night.is_some();
+    let patched = patch_pair(l, f, foliage).and_then(|(l, f)| match crate::dev::var("GRID_TREE_SHADER") {
+        Ok(words) if foliage => tree_shader(&words, &l, &f),
+        _ => Ok((l, f)),
+    });
+    match patched {
         Ok((l, f)) => {
             for ((id, mut shader), source) in selected.into_iter().zip([l, f]) {
                 shader.source = ShaderSource::Wgsl(source.into());
@@ -839,8 +884,15 @@ mod tests {
         let f = grid_formats::game_fs::read_to_string(dir.join("pbr_functions.wgsl")).unwrap();
         let (pl, pf) = patch_pair(&l, &f, false).unwrap();
         assert!(!pf.contains("authored_night"), "phones keep the plain patch");
-        let (_, foliage) = patch_pair(&l, &f, true).unwrap();
+        let (lit, foliage) = patch_pair(&l, &f, true).unwrap();
         assert_eq!(foliage.matches("lighting::grid_night_foliage(").count(), 1);
+        // The full night's foliage leaves before the sun's loop and after the lamps' sum.
+        let alone = foliage.find(FOLIAGE_ALONE).unwrap();
+        assert!(foliage.find("grid_night_sum += ").unwrap() < alone && alone < foliage.find("directional lights (direct)").unwrap());
+        let (same, twice) = tree_shader("twice", &lit, &foliage).unwrap();
+        assert!(same == lit && !twice.contains("return vec4<f32>(grid_foliage_colour"));
+        assert!(tree_shader("no_pow", &lit, &foliage).unwrap().0.contains("quick * quick"));
+        assert!(tree_shader("other", &lit, &foliage).is_err());
         assert!(pl.contains("fn grid_night_term(") && pl.contains("fn spot_light("));
         assert_eq!(pf.matches(MARKER).count(), 1);
         assert!(pf.contains("if enable_diffuse && view_bindings::lights.projected_light_unit > 0.0 {"));

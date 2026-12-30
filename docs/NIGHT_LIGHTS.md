@@ -191,14 +191,16 @@ which lifts weak light strongly (0.3 to about 0.58), so rocks and barriers glowe
 | `tree_sheet_shadowed` (distant sheets) | not at all |
 | water, `object_simple_ambient`, `god_rays`, `track_surface_reflective` | not at all |
 
-Port: the resource `night_lights::SourceNight` (every night route except on phones, where it
-hangs the GPU, row 903; `GRID_NIGHT_SCENERY=legacy` turns it off, `source` turns it on there) sets the shader definition `GRID_SOURCE_NIGHT`. A forced
+Port: the resource `night_lights::SourceNight` (every night route except on phones, row 955;
+`GRID_NIGHT_SCENERY=legacy` turns it off, `source` turns it on there) sets the shader definition `GRID_SOURCE_NIGHT`. A forced
 night then has one fixed light, as a day route has, and the timeline materials of Le Mans keep the
 original's formula through the night instead of handing over to Bevy's. `view_projected_rgb` in
 `night_lights_vehicle.wgsl` supplies the lamps; it returns nothing in views without lamps.
 
 Trees, tree cards and ground cover stay on Bevy's material by day. `mark_foliage` marks them, and the
-patched `pbr_functions` replaces their result by `grid_night_foliage` at night. The sun, back and ambient
+patched `pbr_functions` takes `grid_night_foliage` instead at night: in full night it returns that colour
+before Bevy's sun, ambient light and reflections, since running both hung the Adreno 740 (row 903); while
+the share grows it mixes the two. The sun, back and ambient
 light come with the view (`AuthoredNightLight`, a DRIG patch in `bevy_pbr`): fixed on a forced night, from
 the timeline at Le Mans, where the share grows as the sun's shadow fades.
 

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2068](F2068.md) | 2026-12-29 | Phone freezes: forced on demand at Haruna, trees lit twice cause them at night |
 | [F2067](F2067.md) | 2026-12-30 | Phone main thread split by system: the tick, then about 500 small systems |
 | [F2066](F2066.md) | 2026-12-30 | Small map: the road's edges worked out once, unseen stretches skipped |
 | [F2065](F2065.md) | 2026-12-30 | Tyre smoke is one draw in the original's constant order |
