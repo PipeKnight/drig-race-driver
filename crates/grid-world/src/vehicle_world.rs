@@ -128,7 +128,8 @@ pub fn calculate_with_events(
 }
 
 /// Registered car/wheel job followed by advanced-pose body geometry and solving.
-/// The stable full pool may have up to 64 slots. Only its first four slots are
+/// The stable full pool may have up to `MAX_WORLD_CONTACTS` slots: it keeps the
+/// contacts of the last tick, and a hard crash makes more than 64. Only its first four slots are
 /// exposed to wheel production; fresh geometric records follow the used prefix.
 #[allow(clippy::too_many_arguments)]
 pub fn calculate_with_geometry(
@@ -282,10 +283,8 @@ fn calculate_owned(
         || input.world.groups.contacts.len()
             > if geometry.is_none() {
                 4
-            } else if input.world.groups.bodies.len() > 1 {
-                crate::MAX_WORLD_CONTACTS
             } else {
-                64
+                crate::MAX_WORLD_CONTACTS
             }
         || input.shapes.len() < 2
         || input.shapes.len() > crate::MAX_WORLD_SHAPES

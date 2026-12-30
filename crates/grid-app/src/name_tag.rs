@@ -1,5 +1,6 @@
 //! The career name tags over the cars (docs/RACE_HUD.md "Driver name tags"): the OSD's
 //! `driver_id_team` group over the team-mate's car and tag 0 (`driver_id_01`) over the rival's,
+//! or, for a driver offer that asks to beat a team, all seven groups over that team's cars;
 //! each with the race position, the name and the nationality flag, fading out towards 60 m
 //! [D: update 0x6BF070, team path 0x6BD0B0, rival lookup 0x6BCE60, limits 0x6A80A0, anchor
 //! 0x6B0820].
@@ -12,6 +13,16 @@ pub const TEAM_TAG: &str = "object/driver_id_team=driver_id_04";
 /// Tag 0, the rival's: the first of the seven `driverTag` bindings (0x6B0540 binds
 /// `driver_id_01`..`03`, `driver_id_team`, `driver_id_wrongway` 05..07 in this order).
 pub const RIVAL_TAG: &str = "object/driver_id=driver_id_01";
+/// The seven `driverTag` groups in the order of 0x6B0540: tags 0..6 of a team to beat.
+pub const TAGS: [&str; 7] = [
+    RIVAL_TAG,
+    "object/driver_id=driver_id_02",
+    "object/driver_id=driver_id_03",
+    TEAM_TAG,
+    "object/driver_id_wrongway=driver_id_05",
+    "object/driver_id_wrongway=driver_id_06",
+    "object/driver_id_wrongway=driver_id_07",
+];
 /// The tag's parts whose alpha the distance fades (0x6A80A0 sets alpha on seven parameter
 /// tables at +0x120).
 const PARTS: [&str; 7] = ["name_pill_cap", "flag_pill", "number_pill", "name_pill", "flag", "number", "name"];
@@ -112,6 +123,35 @@ impl Rival {
     }
 }
 
+/// The cars of the team that a driver offer asks to beat (`[game] rival_team`): the first seven
+/// in car order, each with its driver's flag [D 0x6BD480 (objective type 2), 0x6AA900].
+#[derive(Resource, Clone, Debug, PartialEq)]
+pub struct TeamToBeat {
+    pub cars: Vec<(usize, Option<i32>)>,
+}
+
+impl TeamToBeat {
+    /// The cars (1.. opponents) of team `team` among the opponents' teams.
+    pub fn pick(team: i32, teams: &[i32]) -> Vec<usize> {
+        teams.iter().enumerate().filter(|(_, t)| **t == team).map(|(k, _)| k + 1).take(TAGS.len()).collect()
+    }
+
+    /// The cars of `team`, with the flags of their drivers (`driver.id`, in car order).
+    pub fn load(root: &std::path::Path, team: i32, teams: &[i32], drivers: &[Option<i32>]) -> Self {
+        let db = grid_tools::read_database(root).ok();
+        let flag = |car: usize| TeamMate::flag(db.as_ref()?, drivers.get(car - 1).copied().flatten()?);
+        Self { cars: Self::pick(team, teams).into_iter().map(|car| (car, flag(car))).collect() }
+    }
+
+    /// The car of each tag: tag 0 has the nearest car, ahead or behind [D 0x6BD6B0].
+    fn tags(&self, distance: impl Fn(usize) -> Option<f32>) -> [Option<(usize, Option<i32>)>; 7] {
+        let mut near: Vec<(f32, (usize, Option<i32>))> =
+            self.cars.iter().filter_map(|&c| Some((distance(c.0)?.abs(), c))).collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        std::array::from_fn(|i| near.get(i).map(|&(_, c)| c))
+    }
+}
+
 /// The tag's alpha factor at distance `d` (0x6A80A0): base − min(|d|/60, 1)³ × (base − min),
 /// with the minimum 0 ([0xE6DFF4] is never written [I]).
 pub fn fade(d: f32) -> f32 {
@@ -174,8 +214,23 @@ pub fn ndc(view: &Transform, clip_from_view: Mat4, p: Vec3) -> Option<Vec2> {
 
 #[derive(Default)]
 pub(crate) struct TagState {
-    shown: [Option<usize>; 2],
+    shown: [Option<usize>; 7],
     started: bool,
+}
+
+/// The depth of the tag of the `rank`th nearest car under the layout: 20 further back for each
+/// nearer one, so the tag of the nearest car covers the others
+/// [D 0x6AA780: -20, -40, -60, -80 at +0x2B0]. AUTHORED from the fifth on: the original reads past
+/// its four values there.
+pub fn depth(rank: usize) -> f32 {
+    -20. * (rank as f32 + 1.)
+}
+
+/// The rank of each tag's car by its distance ahead or behind, 0 the nearest; none without a car.
+pub fn ranks(distances: [Option<f32>; 7]) -> [Option<usize>; 7] {
+    let mut near: Vec<usize> = (0..7).filter(|&i| distances[i].is_some()).collect();
+    near.sort_by(|&a, &b| distances[a].unwrap_or_default().abs().total_cmp(&distances[b].unwrap_or_default().abs()));
+    std::array::from_fn(|i| near.iter().position(|&k| k == i))
 }
 
 /// The car each tag shows: the team-mate, and the rival unless it is the team-mate (0x6BD0B0
@@ -184,12 +239,14 @@ pub fn tag_cars(mate: Option<usize>, rival: Option<usize>) -> [Option<usize>; 2]
     [mate, rival.filter(|&r| Some(r) != mate)]
 }
 
-/// Places, fills and fades the team-mate's and the rival's tags each frame.
+/// Places, fills and fades the tags each frame: the team-mate's and the rival's, or those of
+/// the team to beat.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn name_tags(
     driving: Res<crate::Driving>,
     mate: Option<Res<TeamMate>>,
     rival: Option<Res<Rival>>,
+    team: Option<Res<TeamToBeat>>,
     osd: Option<ResMut<Osd>>,
     viewer: Query<(&Transform, &Camera), With<crate::ViewerCamera>>,
     globals: Query<&GlobalTransform>,
@@ -202,32 +259,46 @@ pub(crate) fn name_tags(
     // The update's first frame hides every tag (0x6BF070).
     if !state.started {
         state.started = true;
-        for tag in [TEAM_TAG, RIVAL_TAG] {
+        for tag in TAGS {
             osd.show(tag, false);
         }
     }
     let race = driving.opponents.as_ref();
     let order = race.map(|r| r.standings.order()).unwrap_or_default();
     let cars = race.map_or(0, |r| r.race_cars());
-    let rival_car = rival.as_deref().and_then(|r| r.rule.car(&order, cars));
-    let wanted = tag_cars(mate.as_deref().map(|m| m.car), rival_car);
-    for (i, (tag, car)) in [TEAM_TAG, RIVAL_TAG].into_iter().zip(wanted).enumerate() {
+    let place = |car: usize| {
+        let p = crate::race_hud::car_pose(&driving, car)?;
+        Some(Vec3::new(p[12], p[13], p[14]))
+    };
+    let distance = |car: usize| {
+        let (me, it) = (place(0)?, place(car)?);
+        Some(match &driving.reset_line {
+            Some(line) => along(line.arc(me.to_array()), line.arc(it.to_array()), line.length, line.is_open()),
+            None => me.distance(it),
+        })
+    };
+    let wanted = match team.as_deref() {
+        Some(team) => team.tags(distance),
+        None => {
+            let rival_car = rival.as_deref().and_then(|r| r.rule.car(&order, cars));
+            let [mate_car, rival_car] = tag_cars(mate.as_deref().map(|m| m.car), rival_car);
+            let mut wanted = [None; 7];
+            wanted[0] = rival_car.map(|car| {
+                (car, rival.as_deref().and_then(|r| r.flags.get(car.wrapping_sub(1)).copied().flatten()))
+            });
+            wanted[3] = mate_car.map(|car| (car, mate.as_deref().and_then(|m| m.flag)));
+            wanted
+        }
+    };
+    let ranks = ranks(wanted.map(|w| w.and_then(|(car, _)| distance(car))));
+    for (i, (tag, car)) in TAGS.into_iter().zip(wanted).enumerate() {
         let Some(root) = osd.entity(tag) else {
             continue;
         };
-        let flag = car.and_then(|car| match i {
-            0 => mate.as_deref().and_then(|m| m.flag),
-            _ => rival.as_deref().and_then(|r| r.flags.get(car.wrapping_sub(1)).copied().flatten()),
-        });
-        let placed = car.and_then(|car| {
+        let flag = car.and_then(|(_, flag)| flag);
+        let placed = car.and_then(|(car, _)| {
             let race = race?;
-            let me = crate::race_hud::car_pose(&driving, 0)?;
-            let it = crate::race_hud::car_pose(&driving, car)?;
-            let (me, it) = (Vec3::new(me[12], me[13], me[14]), Vec3::new(it[12], it[13], it[14]));
-            let d = match &driving.reset_line {
-                Some(line) => along(line.arc(me.to_array()), line.arc(it.to_array()), line.length, line.is_open()),
-                None => me.distance(it),
-            };
+            let (it, d) = (place(car)?, distance(car)?);
             if d.abs() > RANGE {
                 return None;
             }
@@ -238,16 +309,20 @@ pub(crate) fn name_tags(
             // The tag's parent space (the OSD layout), from the root's global and local transforms.
             let local = transforms.get(root).ok()?;
             let parent = globals.get(root).ok()?.affine() * local.compute_affine().inverse();
-            let xy = on_ray(parent, local.translation.z, origin, dir)?;
+            let z = depth(ranks[i]?);
+            let xy = on_ray(parent, z, origin, dir)?.extend(z);
             let position = order.iter().position(|&c| c == car).map_or(0, |i| i + 1);
             Some((car, xy, d, position, race.names.get(car).cloned().unwrap_or_default()))
         });
-        let who = ["team_mate", "rival"][i];
+        let who = match (team.is_some(), i) {
+            (true, _) => "team_to_beat",
+            (_, 3) => "team_mate",
+            _ => "rival",
+        };
         match placed {
             Some((car, xy, d, position, name)) => {
                 if let Ok(mut t) = transforms.get_mut(root) {
-                    t.translation.x = xy.x;
-                    t.translation.y = xy.y;
+                    t.translation = xy;
                 }
                 osd.show(tag, true);
                 let alpha = fade(d);
@@ -317,6 +392,55 @@ mod tests {
         assert_eq!(tag_cars(Some(3), Some(3)), [Some(3), None]);
         assert_eq!(tag_cars(Some(3), Some(1)), [Some(3), Some(1)]);
         assert_eq!(tag_cars(None, Some(1)), [None, Some(1)]);
+    }
+
+    #[test]
+    fn the_tag_of_a_nearer_car_lies_in_front() {
+        // The rival on tag 0 is further away than the team-mate on tag 3.
+        let mut d = [None; 7];
+        (d[0], d[3]) = (Some(40.), Some(-15.));
+        assert_eq!(ranks(d), [Some(1), None, None, Some(0), None, None, None]);
+        d[3] = None;
+        assert_eq!(ranks(d)[0], Some(0));
+        assert_eq!([0, 1, 2, 3].map(depth), [-20., -40., -60., -80.]);
+    }
+
+    #[test]
+    fn a_team_to_beat_is_tagged_nearest_first() {
+        // Car k has team teams[k - 1]; at most seven are tagged, in car order.
+        assert_eq!(TeamToBeat::pick(5, &[1, 5, 2, 5]), [2, 4]);
+        assert_eq!(TeamToBeat::pick(9, &[1, 5, 2, 5]), [0usize; 0]);
+        assert_eq!(TeamToBeat::pick(5, &[5; 9]), [1, 2, 3, 4, 5, 6, 7]);
+        let team = TeamToBeat { cars: vec![(2, Some(7)), (4, None), (6, Some(1))] };
+        // Ahead or behind counts the same; a car without a place gets no tag.
+        let at = |car: usize| match car {
+            2 => Some(40.),
+            4 => Some(-12.),
+            _ => None,
+        };
+        assert_eq!(team.tags(at), [Some((4, None)), Some((2, Some(7))), None, None, None, None, None]);
+    }
+
+    #[test]
+    #[ignore = "needs GRID_GAME_ROOT"]
+    fn all_seven_tag_groups_have_the_parts() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required"));
+        let bytes = grid_formats::game_fs::read(root.join("Osd/dial2.pssg")).unwrap();
+        let tree = grid_formats::pssg::read_tree(&bytes).unwrap();
+        let scene = grid_formats::osd::read_scene(&tree).unwrap();
+        for tag in TAGS {
+            let group = scene.nodes.iter().position(|n| n.id == tag).unwrap_or_else(|| panic!("no {tag}"));
+            let under = |mut i: usize| loop {
+                match scene.nodes[i].parent {
+                    Some(p) if p == group => break true,
+                    Some(p) => i = p,
+                    None => break false,
+                }
+            };
+            for part in PARTS {
+                assert!((0..scene.nodes.len()).any(|i| scene.nodes[i].name() == part && under(i)), "{tag}: no {part}");
+            }
+        }
     }
 
     #[test]

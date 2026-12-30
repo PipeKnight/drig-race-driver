@@ -108,6 +108,7 @@ function Invoke-GitRaw {
 }
 function Invoke-Git {
     $r = Invoke-GitRaw @args
+    if ($r.Code -eq -1073741502) { throw "git $($args -join ' ') failed: Windows could not start a process (0xC0000142); run push_main again" }
     if ($r.Code -ne 0) { throw "git $($args -join ' ') failed ($($r.Code)): $(($r.Out | Select-Object -Last 5) -join ' | ')" }
     return $r.Out
 }
@@ -253,6 +254,8 @@ function Sync-Main {
     return $base
 }
 
+# prepush's status for a step that failed only because a program did not start (tools\start_failures.ps1).
+$NoStart = '^prepush: \S+ FAIL \(.*Windows could not start a process'
 function Invoke-Prepush([string[]]$Extra) {
     $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $prepush, '-NoFetch') + $Extra
     if ($Full) { $a += '-Full' }
@@ -404,7 +407,7 @@ try {
             $pre.Out | Where-Object { $_ -match '^prepush: (precheck|\S+ (pass|FAIL)|passed|FAILED)' } | ForEach-Object { Write-Host "  $_" }
             if ($pre.Code -ne 0) {
                 $pre.Out | Select-Object -Last 30 | ForEach-Object { Write-Host "    $_" }
-                throw 'push_main: prepush -Precheck failed (the changed crate''s own tests); nothing queued, nothing pushed'
+                throw "push_main: prepush -Precheck failed ($(if ($pre.Out -match $NoStart) { 'Windows could not start a process; run push_main again' } else { "the changed crate's own tests" })); nothing queued, nothing pushed"
             }
         }
     }
@@ -476,7 +479,7 @@ try {
                 $round--; continue
             }
             $check.Out | Select-Object -Last 30 | ForEach-Object { Write-Host "    $_" }
-            throw 'push_main: prepush failed; nothing pushed'
+            throw "push_main: prepush failed$(if ($check.Out -match $NoStart) { ' (Windows could not start a process; run push_main again)' }); nothing pushed"
         }
         $null = Invoke-Git fetch -q origin
         $now = Get-Rev 'origin/main'

@@ -89,6 +89,13 @@ pub(crate) enum Face {
     Net,
 }
 
+/// Colour and amount of the net's dust layer. The game sets `DustColour` and
+/// `_DustAmount` only for the panes (0x9FE020), never for the net, so its
+/// program reads what an earlier draw left in the registers: the white of a
+/// `PhongColour` [I]. The amount fits a recording of the original: with 1 the
+/// net is 13.6 of 255 on average, there 15, without the layer 5.
+const NET_DUST: Vec4 = Vec4::ONE;
+
 impl From<&SurfaceExtension> for Face {
     fn from(value: &SurfaceExtension) -> Self {
         value.face
@@ -141,7 +148,7 @@ impl Prepared {
             // with no normal map bound in the original; the port keeps their
             // own normal [I].
             let (face, maps) = match (diffuse, normal, specular, occlusion, emissive) {
-                (Some(_), ..) if net => (Face::Net, [diffuse, None, None, None]),
+                (Some(_), ..) if net => (Face::Net, [diffuse, None, map(b"TDustMap"), None]),
                 (Some(_), Some(_), Some(_), Some(_), None) => {
                     (Face::Mapped, [diffuse, normal, specular, occlusion])
                 }
@@ -174,9 +181,14 @@ impl Prepared {
                         .map(|((min, max), (power, ao))| Vec4::new(min, max, power, ao)),
                 )
             };
-            // The net's program reads none of them.
-            let controls = controls.or(net.then_some((1., Vec4::ZERO)));
-            let (Some((power, mut fresnel_ao)), Some(phong)) = (controls, rgb(b"PhongColour")) else {
+            // The net's program reads none of them, but a dust layer.
+            let (controls, phong) = if net {
+                let amount = if maps[2].is_some() { NET_DUST.w } else { 0. };
+                (Some((1., Vec4::new(amount, 0., 0., 0.))), Some(NET_DUST.truncate()))
+            } else {
+                (controls, rgb(b"PhongColour"))
+            };
+            let (Some((power, mut fresnel_ao)), Some(phong)) = (controls, phong) else {
                 continue;
             };
             if diffuse.is_none() && !maps_ambient {

@@ -53,8 +53,8 @@ enum EmissiveProgram {
     SimpleAo,
     SimpleFixed,
     Lod,
-    /// `object_catseyes`: fixed fill, and only 0.15 of the map is added
-    /// unlit. The headlights' share of the map (`CatseyesPower`) is not drawn.
+    /// `object_catseyes`: fixed fill, 0.15 of the map unlit, and the light of
+    /// lamps and headlights only through the map times `CatseyesPower`.
     Catseyes,
 }
 
@@ -127,6 +127,7 @@ pub(crate) struct Maps {
     packed_emissive_group: Option<String>,
     ripple_power: Option<f32>,
     night_power: Option<f32>,
+    catseyes_power: Option<f32>,
     emission: Option<String>,
     normal: Option<String>,
     ao: Option<String>,
@@ -226,6 +227,12 @@ pub(crate) fn read_maps(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeMap<
             if night && night_power.is_none() {
                 return None;
             }
+            let catseyes_power = (emissive_program == Some(EmissiveProgram::Catseyes)).then(|| {
+                match record.values.get(b"CatseyesPower".as_slice()).map(Vec::as_slice) {
+                    Some([power]) if power.is_finite() => *power,
+                    _ => 0.,
+                }
+            });
             let ripple_power = if ripple {
                 let [power] = record.values.get(b"EmissivePower".as_slice())?.as_slice() else {
                     return None;
@@ -265,6 +272,7 @@ pub(crate) fn read_maps(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeMap<
                     packed_emissive_group,
                     ripple_power,
                     night_power,
+                    catseyes_power,
                     ..Default::default()
                 },
             ))
@@ -1033,8 +1041,11 @@ pub(crate) fn install(
     }
     let mode = environment.mode();
     let legacy_plain = legacy_plain_scenery();
-    if mode == Mode::ForcedNight
-        || mode == Mode::Timeline
+    let source_night = app.world().contains_resource::<crate::night_lights::SourceNight>();
+    // A forced night has one fixed light, as a day route has.
+    let clock = mode == Mode::Timeline;
+    if mode == Mode::ForcedNight && !source_night
+        || clock
             && !app
                 .world()
                 .contains_resource::<crate::timeline_lighting::TimelineLighting>()
@@ -1049,7 +1060,7 @@ pub(crate) fn install(
         );
         return Ok(());
     };
-    if mode == Mode::Timeline {
+    if clock {
         light.direction.w = 0.;
     }
     let bytes = grid_formats::game_fs::read(root.join(route.track_file("patchup_ot.pssg")))?;
@@ -1066,13 +1077,13 @@ pub(crate) fn install(
     let expected: std::collections::BTreeSet<_> = maps
         .values()
         .filter(|maps| if maps.ripple_power.is_some() {
-            packed_emissive || (mode == Mode::None && authored_emissive && !legacy_plain)
+            packed_emissive || (!clock && authored_emissive && !legacy_plain)
         } else {
             authored_emissive || maps.emissive_program.is_none()
         })
         .flat_map(|maps| [
             &maps.normal, &maps.ao, &maps.specular, &maps.emission, &maps.barrier_diffuse,
-            if mode == Mode::None { &None } else { &maps.clocked_specular },
+            if clock { &maps.clocked_specular } else { &None },
         ])
         .filter_map(Option::as_deref)
         .collect();
@@ -1118,7 +1129,7 @@ pub(crate) fn install(
         };
         app.insert_resource(Sources { light, ao_by_material, ambient_by_material, emissive_by_material });
     }
-    if mode == Mode::Timeline && timeline::requested(app) {
+    if clock && timeline::requested(app) {
         let materials = maps.iter().filter_map(|(name, maps)| {
             let lookup = |id: &Option<String>| loaded.get(id.as_ref()?).cloned();
             let material = if maps.plain_simple {
@@ -1186,7 +1197,7 @@ pub(crate) fn install(
         .filter_map(|(name, maps)| {
             // A waving emitter shows its map at EmissiveTime 3, which the
             // original sets once (0x96E430), so only where no clock runs.
-            if maps.ripple_power.is_some() && (legacy_plain || !authored_emissive || mode != Mode::None) {
+            if maps.ripple_power.is_some() && (legacy_plain || !authored_emissive || clock) {
                 return None;
             }
             if !maps.mapped && control.as_deref() == Ok("mapped") {
@@ -1194,7 +1205,7 @@ pub(crate) fn install(
             }
             // Under a running clock barriers and reflectors take the ordinary
             // fixed-fill path: same formula, the maps in their original space.
-            let clocked = (maps.barrier || maps.fixed_reflector) && mode != Mode::None;
+            let clocked = (maps.barrier || maps.fixed_reflector) && clock;
             if clocked && (legacy_plain || maps.bank.external()) {
                 return None;
             }
@@ -1243,11 +1254,12 @@ pub(crate) fn install(
             light.environment = (Vec3::from_array(maps.environment) * environment_gain)
                 .extend(f32::from(probe.is_some()));
             if let Some(power) = maps.night_power {
-                light.night = Vec4::new(power, 0., 0., 1.);
+                let time = if mode == Mode::ForcedNight { crate::object_materials::FORCED_NIGHT_EMISSIVE_TIME } else { 0. };
+                light.night = Vec4::new(power, time, 0., 1.);
             } else if let Some(power) = maps.ripple_power {
                 light.night = Vec4::new(power, 3., 0., 1.);
             } else if let Some(program) = maps.emissive_program {
-                light.night = Vec4::new(program.gain(), 0., 0., -1.);
+                light.night = Vec4::new(program.gain(), maps.catseyes_power.unwrap_or(0.), 0., -1.);
             }
             if maps.plain_fill == Some(PlainFill::Full) || maps.ripple_power.is_some() {
                 light.controls.z = 1.;
@@ -1324,7 +1336,7 @@ pub(crate) fn install(
     insert_timeline_buffer(app)?;
     // Animated UV1 is not an AO channel. Reuse fixed fill, the specular
     // lobe and fog only where the route does not require a clock update.
-    let fixed_atlas = (mode == Mode::None && authored_emissive
+    let fixed_atlas = (!clock && authored_emissive
         && crate::dev::var("GRID_DIAGNOSTIC_ATLAS_LIGHT").as_deref() != Ok("legacy"))
         .then(|| {
             let mut terms = light;
@@ -1621,6 +1633,29 @@ fn every_scenery_group_has_its_program() {
     assert_eq!((admitted["object_lod.fx"], admitted["object_projected.fx"]), (482, 122));
 }
 
+/// Haruna's signs with cat's eyes carry the lamps' gain of their material:
+/// 3, one post 2. No other emitter has one.
+#[cfg(test)]
+#[test]
+#[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+fn only_cats_eyes_carry_the_lamps_gain() {
+    let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+    let bytes = grid_formats::game_fs::read(root.join("tracks/japan/haruna/objects.pssg")).unwrap();
+    let maps = read_maps(&pssg::read_tree(&bytes).unwrap()).unwrap();
+    let mut signs = 0;
+    for (name, maps) in &maps {
+        match maps.emissive_program {
+            Some(EmissiveProgram::Catseyes) => {
+                let power = if name == "objects/pole_b_01" { 2. } else { 3. };
+                assert_eq!(maps.catseyes_power, Some(power), "{name}");
+                signs += 1;
+            }
+            _ => assert_eq!(maps.catseyes_power, None, "{name}"),
+        }
+    }
+    assert_eq!(signs, 37);
+}
+
 #[cfg(test)]
 #[test]
 #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
@@ -1779,7 +1814,9 @@ fn night_scale(
 impl Terms {
     pub(crate) fn apply_timeline(&mut self, sample: InfieldLight) {
         let terms = self;
-        terms.night.y = sample.emissive_time;
+        if terms.night.w >= 0. {
+            terms.night.y = sample.emissive_time;
+        }
         terms.sun = Vec3::from_array(sample.rgb.sun).extend(sample.shadow_strength);
         terms.back = Vec3::from_array(sample.rgb.back).extend(0.);
         terms.ambient = Vec3::from_array(sample.rgb.ambient).extend(0.);
@@ -1857,6 +1894,18 @@ impl SharedTimeline {
     /// Whether the timeline writes only TIMELINE_LIGHT, not the materials.
     pub(crate) fn supported(&self) -> bool {
         self.supported
+    }
+}
+
+/// Row 903: the parts of the raw scenery's shader on trial (`hide_materials.rs`), in the free `extra.w`.
+pub(crate) fn set_raw_trial(bits: u8, shared: &mut SharedTimeline, buffers: &mut Assets<ShaderBuffer>) {
+    let mut value = shared.value;
+    value.extra.w = f32::from(bits);
+    if value != shared.value
+        && let Some(mut buffer) = buffers.get_mut(&TIMELINE_LIGHT)
+    {
+        buffer.set_data(value);
+        shared.value = value;
     }
 }
 

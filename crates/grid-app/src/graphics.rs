@@ -95,6 +95,7 @@ pub struct Settings {
     /// `--trees off` leaves it out.
     pub source_trees: bool,
     pub player_race_number: Option<grid_formats::car_decals::Number>,
+    /// The race numbers of the liveries and the team (`car_numbers`).
     pub source_race_numbers: bool,
     /// Source green mask adapted only to ambient PBR occlusion, default off.
     pub source_body_occlusion: bool,
@@ -219,7 +220,7 @@ impl Default for Settings {
             source_land: true,
             source_trees: true,
             player_race_number: None,
-            source_race_numbers: false,
+            source_race_numbers: true,
             source_body_occlusion: false,
             source_body_specular: false,
             white_body_specular: false,

@@ -162,6 +162,17 @@ impl ProjectedLightView {
     }
 }
 
+/// DRIG patch: the authored light of a night scene in display values, the same
+/// for every view: sun (w = share, 0 by day), back, ambient, direction to the
+/// sun. Bevy's own shaders do not read it.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, ShaderType)]
+pub struct AuthoredNightLight {
+    pub sun: Vec4,
+    pub back: Vec4,
+    pub ambient: Vec4,
+    pub direction: Vec4,
+}
+
 /// Depth-only clip remap for the first directional cascade. Its original clip
 /// matrix still controls culling and receiver admission.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
@@ -279,6 +290,7 @@ pub struct GpuLights {
     rect_lights: [GpuRectLight; MAX_RECT_LIGHTS],
     projected_light_unit: f32,
     road_screen_owner: u32,
+    authored_night: AuthoredNightLight,
 }
 
 // NOTE: When running bevy on Adreno GPU chipsets in WebGL, any value above 1 will result in a crash
@@ -1175,11 +1187,12 @@ pub fn prepare_lights(
         Query<&mut DirectionalLightViewEntities>,
     ),
     sorted_cameras: Res<SortedCameras>,
-    (gpu_preprocessing_support, decals, shadow_bypass, road_screen): (
+    (gpu_preprocessing_support, decals, shadow_bypass, road_screen, authored_night): (
         Res<GpuPreprocessingSupport>,
         Option<Res<RenderClusteredDecals>>,
         Option<Res<ProjectedLightView>>,
         Option<Res<RoadScreenView>>,
+        Option<Res<AuthoredNightLight>>,
     ),
     (existing_shadow_views, mut light_key_cache, mut specialized_shadow_material_pipeline_cache): (
         Query<&ShadowView>,
@@ -1885,6 +1898,7 @@ pub fn prepare_lights(
                 let view = extracted_view.retained_view_entity;
                 owner.owns(view.main_entity, view.subview_index)
             })),
+            authored_night: authored_night.as_deref().copied().unwrap_or_default(),
             projected_light_unit: shadow_bypass.as_ref().map_or(0., |mask| {
                 let view = extracted_view.retained_view_entity;
                 mask.unit_for(view.main_entity, view.subview_index)

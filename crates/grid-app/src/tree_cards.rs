@@ -12,6 +12,8 @@ use bevy::{
     render::render_resource::{AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError},
     shader::ShaderRef,
 };
+use crate::tree_fog::Terms;
+use grid_formats::track_lighting::Fog;
 use std::collections::BTreeMap;
 
 const SHADER: Handle<Shader> = uuid_handle!("6b1d2f0e-6a39-4c55-9f4e-1c8a2e7d5b31");
@@ -27,7 +29,29 @@ pub struct CardLight {
     // coverage sharpens the alpha around the depth pass's cut.
     #[uniform(102)]
     lighting: Vec4,
+    // The route's fog colour (a display value) and cap, and one over its
+    // distance.
+    #[uniform(102)]
+    fog: Vec4,
+    #[uniform(102)]
+    fog_range: Vec4,
     shader: Lighting,
+}
+
+/// The fog of a route whose light follows the time of day (Le Mans).
+pub(crate) fn apply_fog(materials: &mut Assets<CardMaterial>, fog: Fog) {
+    let now = Terms::from(Some(fog));
+    let stale: Vec<_> = materials
+        .iter()
+        .filter(|(_, card)| Terms { fog: card.extension.fog, range: card.extension.fog_range }.stale(now))
+        .map(|(id, _)| id)
+        .collect();
+    for id in stale {
+        if let Some(mut card) = materials.get_mut(id) {
+            card.extension.fog = now.fog;
+            card.extension.fog_range = now.range;
+        }
+    }
 }
 
 impl From<&CardLight> for Lighting {
@@ -125,8 +149,12 @@ pub struct Cards {
     pub(crate) wind: crate::source_trees::wind::Forest,
     /// Part name: (normal atlas key, LightWrap, InvFoliageDensity).
     pub parts: BTreeMap<String, (String, f32, f32)>,
+    /// Material name: the lamps' gain and InvFoliageDensity, for the night.
+    pub(crate) night: BTreeMap<String, (f32, f32)>,
     /// Normal atlases by key (DDS bytes, linear).
     pub normals: BTreeMap<String, Vec<u8>>,
+    /// The route's saved fog, for every tree ([`crate::tree_fog`]).
+    pub fog: Option<Fog>,
 }
 
 /// The atlas's tangent-space X runs along `A x up`, with `A` level towards
@@ -135,6 +163,7 @@ pub struct Cards {
 const FRAME_SIGN: f32 = 1.;
 
 pub fn install(app: &mut App, cards: Cards) {
+    crate::tree_fog::install(app, cards.fog);
     // GRID_CARD_LIGHTING=0 keeps the cards on the plain material (F718), for review.
     if cards.parts.is_empty() || crate::dev::var("GRID_CARD_LIGHTING").is_ok_and(|v| v == "0") {
         return;
@@ -152,6 +181,7 @@ pub fn install(app: &mut App, cards: Cards) {
 fn attach(
     mut commands: Commands,
     cards: Res<Cards>,
+    fog: Res<crate::tree_fog::TreeFog>,
     settings: Res<super::graphics::Settings>,
     adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
     query: Query<(Entity, &Name, &MeshMaterial3d<StandardMaterial>)>,
@@ -171,6 +201,7 @@ fn attach(
     let alpha = CardAlpha::from_env(crate::dev::var("GRID_CARD_ALPHA").ok().as_deref());
     let shader = Lighting::for_vendor(adapter.as_ref().map_or(0, |info| info.vendor))
         .choose(crate::dev::var("GRID_TREE_CARD").ok().as_deref());
+    let Terms { fog, range: fog_range } = fog.0.into();
     let mut handles = BTreeMap::new();
     let mut attached = 0;
     for (entity, name, base) in &query {
@@ -182,11 +213,14 @@ fn attach(
             .or_insert_with(|| {
                 let mut base = standard.get(&base.0).expect("card base material ready").clone();
                 base.alpha_mode = alpha.mode(base.alpha_mode);
+                base.fog_enabled &= fog_range == Vec4::ZERO;
                 materials.add(ExtendedMaterial {
                     base,
                     extension: CardLight {
                         normals: normals[key].clone(),
                         lighting: Vec4::new(*wrap, *density, FRAME_SIGN, alpha.sharpen()),
+                        fog,
+                        fog_range,
                         shader,
                     },
                 })
@@ -199,11 +233,12 @@ fn attach(
         attached += 1;
     }
     println!(
-        "tree_cards attached={attached} parts={} materials={} normal_atlases={} lighting=source-lowlod alpha={} shader={shader:?}",
+        "tree_cards attached={attached} parts={} materials={} normal_atlases={} lighting=source-lowlod alpha={} fog={fog:?} fog_range={} shader={shader:?}",
         cards.parts.len(),
         handles.len(),
         normals.len(),
-        alpha.name()
+        alpha.name(),
+        fog_range.x
     );
 }
 
@@ -274,6 +309,13 @@ mod tests {
         assert_eq!(other.choose(Some("one-loops")), Lighting::MALI);
         assert_eq!(other.choose(Some("flat")), Lighting { calls: Calls::Flat, loops: true });
         assert_eq!(other.choose(None), other);
+    }
+
+    #[test]
+    fn a_card_fades_in_every_lighting_path() {
+        let shader = include_str!("tree_cards.wgsl");
+        assert_eq!(shader.matches("faded(out.color, range, card.fog, card.fog_range.x)").count(), 3);
+        assert_eq!(shader.matches("main_pass_post_lighting_processing(pbr,").count(), 3);
     }
 
     #[test]

@@ -16,7 +16,7 @@ use bevy::{
     asset::{RenderAssetUsages, uuid_handle},
     image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
     pbr::{
-        ProjectedLightView,
+        AuthoredNightLight, ProjectedLightView,
         decal::clustered::{self, RenderClusteredDecals},
     },
     prelude::*,
@@ -44,6 +44,8 @@ const HEADLIGHT_MARKER: f32 = -31415.;
 const STREET_MARKER: f32 = -31416.;
 /// Clustered-decal tag of a night light's cookie.
 const NIGHT_TAG: u32 = 0x4E49_4748;
+/// Set for the receivers that take the lamps only while [`SourceNight`] is on.
+pub(crate) const SOURCE_NIGHT_DEF: &str = "GRID_SOURCE_NIGHT";
 const MARKER: &str = "// GRID_NIGHT_LIGHTS_V1";
 const VEHICLE_RECEIVER: Handle<Shader> = uuid_handle!("57bd7a25-6e17-4ec5-8512-787dec08b00f");
 /// The Bevy 0.19.1 sources the patch was written against (source_projector.rs
@@ -92,6 +94,54 @@ pub(crate) struct Admission {
     /// Nonzero while the projector replaces the daytime mask; also removes
     /// the PBR working-light scale from the projector's encoded RGB.
     mask_unit: f32,
+}
+
+/// On a night route scenery, terrain, road and cloth keep the original's own
+/// formula and add the lamps' light to it (docs/NIGHT_LIGHTS.md, "Scenery,
+/// terrain and road"). Without it they take the engine's material at night.
+/// Absent on phones, where it hangs the GPU several times a minute (row 903),
+/// and with `GRID_NIGHT_SCENERY=legacy`; `source` turns it on there too.
+#[derive(Resource, Default)]
+pub(crate) struct SourceNight {
+    /// The authored light now; its share of the picture is `1 - day`.
+    pub(crate) light: Option<(crate::track_surface::InfieldLight, f32)>,
+}
+
+/// Marks a foliage material for the night formula: `attenuation_distance` is
+/// `-1 - gain`, with the gain of the lamps' light, and the alpha of
+/// `attenuation_color` holds `InvFoliageDensity`. Bevy reads neither without
+/// specular transmission.
+pub(crate) fn mark_foliage(material: &mut StandardMaterial, lamps: f32, density: f32) {
+    material.attenuation_distance = -1. - lamps;
+    material.attenuation_color = material.attenuation_color.with_alpha(density);
+}
+
+/// Tree material name: the lamps' gain and `InvFoliageDensity`.
+#[derive(Resource)]
+pub(crate) struct Foliage(pub(crate) std::collections::BTreeMap<String, (f32, f32)>);
+
+/// The light every view of a night scene shares.
+fn extract_authored_night(
+    source: Extract<Option<Res<SourceNight>>>,
+    mut night: ResMut<AuthoredNightLight>,
+) {
+    let light = source.as_ref().and_then(|source| source.light).map_or_else(default, |(light, share)| {
+        AuthoredNightLight {
+            sun: Vec3::from_array(light.rgb.sun).extend(share),
+            back: Vec3::from_array(light.rgb.back).extend(0.),
+            ambient: Vec3::from_array(light.rgb.ambient).extend(0.),
+            direction: Vec3::from_array(light.sun.direction_to_light()).extend(0.),
+        }
+    });
+    night.set_if_neq(light);
+}
+
+fn source_night_wanted() -> bool {
+    match crate::dev::var("GRID_NIGHT_SCENERY").as_deref() {
+        Ok("legacy") => false,
+        Ok("source") => true,
+        _ => !crate::mobile::enabled(),
+    }
 }
 
 pub(crate) fn shader_extensions_ready(world: &World) -> bool {
@@ -195,6 +245,9 @@ pub(crate) fn install(app: &mut App, setup: Setup) -> Result<(), String> {
         cookie.is_some(),
         setup.unit
     );
+    if source_night_wanted() {
+        app.insert_resource(SourceNight::default());
+    }
     app.insert_resource(Night {
         mode: setup.mode,
         unit: setup.unit,
@@ -209,7 +262,8 @@ pub(crate) fn install(app: &mut App, setup: Setup) -> Result<(), String> {
     app.get_sub_app_mut(RenderApp)
         .ok_or("night lights need the render app")?
         .init_resource::<ProjectedLightView>()
-        .add_systems(ExtractSchedule, extract_shadow_bypass)
+        .init_resource::<AuthoredNightLight>()
+        .add_systems(ExtractSchedule, (extract_shadow_bypass, extract_authored_night))
         .add_systems(ExtractSchedule, extract_cookies.after(clustered::extract_decals));
     Ok(())
 }
@@ -241,6 +295,9 @@ pub(crate) fn receiver_shader(
     let mut defs = Vec::new();
     if app.world().contains_resource::<Admission>() {
         defs.push("GRID_PROJECTED_RECEIVER".into());
+    }
+    if app.world().contains_resource::<SourceNight>() {
+        defs.push(SOURCE_NIGHT_DEF.into());
     }
     Ok(Shader::from_wgsl_with_defs(source, path, defs))
 }
@@ -486,10 +543,41 @@ fn helper() -> String {
         .replace("GRID_NIGHT_TAG", &format!("{NIGHT_TAG}u"))
 }
 
+/// In full night the foliage's colour is final before the rest of the lighting.
+const FOLIAGE_ALONE: &str = r#"    if grid_foliage && view_bindings::lights.authored_night.sun.w >= 1.0 {
+        return vec4<f32>(grid_foliage_colour, output_color.a);
+    }
+"#;
+
+/// Developer switch `GRID_TREE_SHADER` (row 903): `twice` runs the rest of the lighting below the night
+/// formula again, `no_pow` takes square roots and squares for its display curve (darker, but it hangs the
+/// Adreno 740 more often, so it serves as the control).
+fn tree_shader(words: &str, lighting: &str, functions: &str) -> Result<(String, String), String> {
+    let (mut l, mut f) = (lighting.to_owned(), functions.to_owned());
+    for word in words.split(',').map(str::trim).filter(|w| !w.is_empty()) {
+        match word {
+            "twice" => f = unique_replace(&f, FOLIAGE_ALONE, "")?,
+            "no_pow" => {
+                l = unique_replace(
+                    &l,
+                    "    let albedo = select(1.055 * pow(",
+                    "    let quick = sqrt(max(base, vec3<f32>(0.0))) * light;\n    if true { return quick * quick; }\n    let albedo = select(1.055 * pow(",
+                )?
+            }
+            other => return Err(format!("night lights: GRID_TREE_SHADER has no word {other:?}")),
+        }
+    }
+    println!("night_lights tree_shader={words}");
+    Ok((l, f))
+}
+
 /// Patches bevy_pbr::lighting (the helper) and bevy_pbr::pbr_functions (the
 /// spot loop skips night lights and sums their term; the clamped sum joins
-/// the direct diffuse light).
-fn patch_pair(lighting: &str, functions: &str) -> Result<(String, String), String> {
+/// the direct diffuse light). With `foliage`, marked materials take the
+/// original's night formula instead of Bevy's sum: in full night at once,
+/// without the sun, ambient light and reflections it would replace. Running
+/// both hung the Adreno 740 (row 903).
+fn patch_pair(lighting: &str, functions: &str, foliage: bool) -> Result<(String, String), String> {
     if lighting.contains(MARKER)
         || functions.contains(MARKER)
         || sha(lighting) != LIGHTING_SHA256
@@ -529,10 +617,44 @@ fn patch_pair(lighting: &str, functions: &str) -> Result<(String, String), Strin
         "    // directional lights (direct)\n",
         "    direct_light += clamp(grid_night_sum, vec3(0.0), vec3(1.0)) * grid_night_colour * diffuse_color * diffuse_occlusion;\n\n    // directional lights (direct)\n",
     )?;
+    if foliage {
+        f = unique_replace(
+            &f,
+            "* grid_night_colour * diffuse_color * diffuse_occlusion;\n",
+            &format!("* grid_night_colour * diffuse_color * diffuse_occlusion;\n{}{FOLIAGE_ALONE}", r#"    let grid_foliage = in.material.attenuation_distance < 0.0 && view_bindings::lights.authored_night.sun.w > 0.0;
+    var grid_foliage_colour = vec3<f32>(0.0);
+    if grid_foliage {
+        var lamps = vec3<f32>(0.0);
+        if view_bindings::lights.projected_light_unit > 0.0 {
+            lamps = clamp(grid_night_sum, vec3(0.0), vec3(1.0)) * grid_night_colour
+                / view_bindings::lights.projected_light_unit;
+        }
+        grid_foliage_colour = lighting::grid_night_foliage(
+            in.material.base_color.rgb, in.N, in.material.attenuation_color.a,
+            lamps * (-1.0 - in.material.attenuation_distance));
+    }
+"#),
+        )?;
+        f = unique_replace(
+            &f,
+            "    output_color = clustering::cluster_debug_visualization(\n",
+            r#"    if grid_foliage {
+        output_color = vec4<f32>(mix(output_color.rgb, grid_foliage_colour,
+            view_bindings::lights.authored_night.sun.w), output_color.a);
+    }
+
+    output_color = clustering::cluster_debug_visualization(
+"#,
+        )?;
+    }
     Ok((l, f))
 }
 
-fn patch_loaded_shader(mut shaders: ResMut<Assets<Shader>>, mut admission: ResMut<Admission>) {
+fn patch_loaded_shader(
+    mut shaders: ResMut<Assets<Shader>>,
+    mut admission: ResMut<Admission>,
+    source_night: Option<Res<SourceNight>>,
+) {
     if admission.shader || admission.refused {
         return;
     }
@@ -559,7 +681,12 @@ fn patch_loaded_shader(mut shaders: ResMut<Assets<Shader>>, mut admission: ResMu
         admission.refused = true;
         return;
     };
-    match patch_pair(l, f) {
+    let foliage = source_night.is_some();
+    let patched = patch_pair(l, f, foliage).and_then(|(l, f)| match crate::dev::var("GRID_TREE_SHADER") {
+        Ok(words) if foliage => tree_shader(&words, &l, &f),
+        _ => Ok((l, f)),
+    });
+    match patched {
         Ok((l, f)) => {
             for ((id, mut shader), source) in selected.into_iter().zip([l, f]) {
                 shader.source = ShaderSource::Wgsl(source.into());
@@ -745,7 +872,7 @@ mod tests {
 
     #[test]
     fn unknown_shaders_are_refused() {
-        assert!(patch_pair("fn point_light(\n", "x").is_err());
+        assert!(patch_pair("fn point_light(\n", "x", true).is_err());
     }
 
     #[test]
@@ -755,12 +882,22 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../third_party/bevy_pbr/src/render");
         let l = grid_formats::game_fs::read_to_string(dir.join("pbr_lighting.wgsl")).unwrap();
         let f = grid_formats::game_fs::read_to_string(dir.join("pbr_functions.wgsl")).unwrap();
-        let (pl, pf) = patch_pair(&l, &f).unwrap();
+        let (pl, pf) = patch_pair(&l, &f, false).unwrap();
+        assert!(!pf.contains("authored_night"), "phones keep the plain patch");
+        let (lit, foliage) = patch_pair(&l, &f, true).unwrap();
+        assert_eq!(foliage.matches("lighting::grid_night_foliage(").count(), 1);
+        // The full night's foliage leaves before the sun's loop and after the lamps' sum.
+        let alone = foliage.find(FOLIAGE_ALONE).unwrap();
+        assert!(foliage.find("grid_night_sum += ").unwrap() < alone && alone < foliage.find("directional lights (direct)").unwrap());
+        let (same, twice) = tree_shader("twice", &lit, &foliage).unwrap();
+        assert!(same == lit && !twice.contains("return vec4<f32>(grid_foliage_colour"));
+        assert!(tree_shader("no_pow", &lit, &foliage).unwrap().0.contains("quick * quick"));
+        assert!(tree_shader("other", &lit, &foliage).is_err());
         assert!(pl.contains("fn grid_night_term(") && pl.contains("fn spot_light("));
         assert_eq!(pf.matches(MARKER).count(), 1);
         assert!(pf.contains("if enable_diffuse && view_bindings::lights.projected_light_unit > 0.0 {"));
         assert!(pf.contains("continue;\n        }\n        var shadow: f32 = 1.0;"));
         assert!(pf.contains("grid_night_colour * diffuse_color * diffuse_occlusion"));
-        assert!(patch_pair(&pl, &pf).is_err());
+        assert!(patch_pair(&pl, &pf, true).is_err());
     }
 }

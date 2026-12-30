@@ -48,6 +48,8 @@ pub(super) fn states(from: Option<&Place>, to: &Place, s: &Screen) -> Vec<&'stat
                 GarageScene::SecondGarage => vec!["speech_garage_two_unlock"],
                 GarageScene::ThirdGarage => vec!["speech_garage_three_unlock"],
                 GarageScene::FirstSponsor => vec!["first_sponsor_speech"],
+                // The licences' lines are spoken over the reputation.
+                _ => Vec::new(),
             };
         }
         Place::Page(page) => page,
@@ -109,11 +111,20 @@ pub(super) fn states(from: Option<&Place>, to: &Place, s: &Screen) -> Vec<&'stat
             }
         }
         Page::SeasonStart => vec!["speech_new_season"],
-        Page::Rewards(pages, at) => match pages.get(*at).map(|p| &p.reward) {
-            Some(Reward::Reputation(_)) => vec!["speech_little_rep_remains", "speech_license_unlocks"],
-            Some(Reward::Bank(_)) => vec!["speech_bank_account_reward"],
-            _ => Vec::new(),
-        },
+        Page::Rewards(pages, at) => {
+            // The loading screen has no voice: what the guide says of the
+            // reputation there comes with the first page after it.
+            let late = s.reputation_shown && !matches!(from, Some(Page::Rewards(..)));
+            let own = pages.get(*at).map(|p| &p.reward);
+            let mut all = Vec::new();
+            if late || matches!(own, Some(Reward::Reputation(_))) {
+                all.extend(["speech_little_rep_remains", "speech_license_unlocks"]);
+            }
+            if matches!(own, Some(Reward::Bank(_))) {
+                all.push("speech_bank_account_reward");
+            }
+            all
+        }
         _ => Vec::new(),
     }
 }
@@ -173,6 +184,9 @@ pub(super) fn speak(
         return;
     }
     let mut ids = Vec::new();
+    // The race leads to GRID World at once, or over the team's news.
+    let back = matches!(place, Place::Page(Page::Home))
+        && matches!(seen.place, None | Some(Place::Page(Page::Rewards(..))));
     if moved {
         voice.leave();
         ids = states(seen.place.as_ref(), &place, &screen);
@@ -209,6 +223,9 @@ pub(super) fn speak(
     let mut changed = false;
     for id in ids {
         changed |= voice.open(id, &s.cat, &mut s.career, &moment);
+    }
+    if moved && back {
+        voice.extra_after_event(&s.career, &moment);
     }
     if changed && let Err(error) = s.save() {
         warn!("career: {error}");

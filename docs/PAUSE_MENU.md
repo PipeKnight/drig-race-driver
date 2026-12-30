@@ -212,7 +212,8 @@ The heading and the entries are the original's own art (`metal_letters.rs`), on 
   0x4DCFA0 chooses the cube by a mode: 0 the front end's stored one, 1 the garage's, 2 the live map
   the cars use (+0x138, as 0x602FE0 binds it), 3 the track's fixed one (`static_env_map`). The pause
   world sends mode 3 (0x58ADF0, 0x58B0C0). The port takes the same map
-  (`car_reflections::SceneryEnvironment`). The pause
+  (`car_reflections::SceneryEnvironment`), divided by its peak where that passes 1, as the original's
+  texels are. The pause
   world stands in the race's world before the race camera, turned with it (`MovePauseWorldToCamera`,
   0x583E10, 0x4DCDF0), and the letters' normals carry that turn, so the heading mirrors what the race
   camera looks at [D]. The port turns the reflected ray the same way (`fe3d.wgsl` `turned`). [M] With it the
@@ -223,7 +224,7 @@ The heading and the entries are the original's own art (`metal_letters.rs`), on 
   C, I, J, O, R, S and U (and G in `microgramma2`) follow the front, in the other letters the front
   is last. Without the depth test only the first group is drawn wrong.
 - [M] Measured in the original at 2560x1440: a node's height is the letters' em, its tracking (0.1)
-  a length in the node's units, and a gap between words is 0.28 em (the fonts have no space).
+  a length in the node's units, and a gap between words is the font's own space, 0.245 em (0.263 in the `swiss_black` faces); it has metrics without a node (corrected in F2027, was 0.28 [M]).
 - [D] The camera: 0x597430 plays the clip named after the paused view (`%s_back`, below 14:9
   `%s_back_43`), and 0x4EDA90 takes the place of the menu's `camera1` but the lens of the race camera
   (the node's own 42.65 degrees only with the flags +0x6D or +0x79). For `chase_close`, the view a

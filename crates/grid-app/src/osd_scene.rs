@@ -57,6 +57,32 @@ pub struct OsdMaterial {
     params: Params,
 }
 
+impl OsdMaterial {
+    /// A flat colour seen through this material's texture: its alpha channel
+    /// and the material's own `alphaScaler` scale `alpha` (the small map's
+    /// parts behind `minimap_mask`, race_osd.rs).
+    pub(crate) fn masked_colour(&self, colour: Vec3, alpha: f32) -> Self {
+        let mut material = self.clone();
+        material.params = Params {
+            colour: colour.extend(alpha * self.params.colour.w),
+            a: Vec4::ZERO,
+            b: Vec4::new(MASKED_COLOUR, 0.01, 1., 1.),
+            c: Vec4::new(1., 0., 0., 1.),
+        };
+        material
+    }
+    /// The material's `alphaScaler`.
+    pub(crate) fn alpha(&self) -> f32 {
+        self.params.colour.w
+    }
+    pub(crate) fn set_alpha(&mut self, alpha: f32) {
+        self.params.colour.w = alpha;
+    }
+}
+
+/// `osd.wgsl` mode of [`OsdMaterial::masked_colour`].
+const MASKED_COLOUR: f32 = 9.;
+
 /// A mesh node of the OSD scene, drawn by the overlay pass with its
 /// [`OsdMaterial`] while visible.
 #[derive(Component, Clone, Debug)]
@@ -242,16 +268,9 @@ struct Glyph {
 pub(crate) struct Font {
     glyphs: HashMap<char, Glyph>,
     ascender: f32,
-    /// The advance of a space the font lacks.
-    space: f32,
 }
 
 impl Font {
-    pub(crate) fn with_space(mut self, space: f32) -> Self {
-        self.space = space;
-        self
-    }
-
     /// Whether every letter of `text` has a glyph.
     pub(crate) fn covers(&self, text: &str) -> bool {
         text.chars().all(|c| c == ' ' || self.glyphs.contains_key(&c))
@@ -279,7 +298,6 @@ pub(crate) fn font(f: osd::Font) -> Font {
     Font {
         glyphs,
         ascender: f.ascender,
-        space: MISSING,
     }
 }
 
@@ -460,6 +478,26 @@ pub(crate) fn text_mesh(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[
     m
 }
 
+/// [`text_mesh`] of upright text whose texture coordinates count from each
+/// letter's own corner. The dirt of a letter in the scene lies on the letter
+/// for itself (the vertex programs of `fe3d_generic*D` take its file's
+/// coordinates).
+pub(crate) fn text_mesh_by_letter(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> osd::Mesh {
+    let mut m = text_mesh(font, text, t, bounds);
+    let (chars, em, pen, _, scale_x) = line(font, text, t, bounds);
+    let baseline = stand(font, em, t.v_align, bounds[1], bounds[4]);
+    let mut vertices = m.positions.iter().zip(&mut m.uvs);
+    for (glyph, start) in pens(font, &chars, em, t.tracking / t.height.max(1e-3), pen) {
+        let Some(glyph) = glyph else { continue };
+        let x = pen + (start + glyph.bearing_x * em - pen) * scale_x;
+        let y = baseline + glyph.bearing_y * em;
+        for (p, uv) in vertices.by_ref().take(glyph.mesh.positions.len()) {
+            *uv = [p[0] - x, p[1] - y];
+        }
+    }
+    m
+}
+
 /// The local x span [`text_mesh`] sets `text` over: the pen's start and end
 /// (advances, kerning and tracking).
 pub(crate) fn text_span(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> [f32; 2] {
@@ -528,7 +566,6 @@ fn line(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> (Vec
         .enumerate()
         .map(|(i, c)| match font.glyphs.get(c) {
             Some(g) => g.advance + chars.get(i + 1).and_then(|n| g.kerning.get(n)).copied().unwrap_or(0.),
-            None if *c == ' ' => font.space,
             None => MISSING,
         })
         .sum::<f32>()
@@ -555,25 +592,18 @@ fn line(font: &Font, text: &str, t: &osd::TextLayout, bounds: &[f32; 6]) -> (Vec
 
 /// The glyphs of `chars` from `pen` along `baseline`, `em` units per em,
 /// `tracking` em added after each.
-fn glyphs(font: &Font, chars: &[char], em: f32, tracking: f32, mut pen: f32, baseline: f32) -> osd::Mesh {
+fn glyphs(font: &Font, chars: &[char], em: f32, tracking: f32, pen: f32, baseline: f32) -> osd::Mesh {
     let mut out = osd::Mesh::default();
-    for (i, c) in chars.iter().enumerate() {
-        let advance = match font.glyphs.get(c) {
-            Some(g) => {
-                let base = out.positions.len() as u16;
-                let (ox, oy) = (pen + g.bearing_x * em, baseline + g.bearing_y * em);
-                for (k, p) in g.mesh.positions.iter().enumerate() {
-                    out.positions.push([ox + p[0] * em, oy + p[1] * em, p[2] * em]);
-                    out.normals.push(g.mesh.normals.get(k).copied().unwrap_or([0., 0., 1.]));
-                    out.uvs.push(g.mesh.uvs.get(k).copied().unwrap_or([0., 0.]));
-                }
-                out.indices.extend(g.mesh.indices.iter().map(|i| i + base));
-                g.advance + chars.get(i + 1).and_then(|n| g.kerning.get(n)).copied().unwrap_or(0.)
-            }
-            None if *c == ' ' => font.space,
-            None => MISSING,
-        };
-        pen += (advance + tracking) * em;
+    for (glyph, pen) in pens(font, chars, em, tracking, pen) {
+        let Some(g) = glyph else { continue };
+        let base = out.positions.len() as u16;
+        let (ox, oy) = (pen + g.bearing_x * em, baseline + g.bearing_y * em);
+        for (k, p) in g.mesh.positions.iter().enumerate() {
+            out.positions.push([ox + p[0] * em, oy + p[1] * em, p[2] * em]);
+            out.normals.push(g.mesh.normals.get(k).copied().unwrap_or([0., 0., 1.]));
+            out.uvs.push(g.mesh.uvs.get(k).copied().unwrap_or([0., 0.]));
+        }
+        out.indices.extend(g.mesh.indices.iter().map(|i| i + base));
     }
     // An empty text keeps one degenerate triangle: Bevy's mesh allocator
     // does not accept empty buffers.
@@ -581,6 +611,22 @@ fn glyphs(font: &Font, chars: &[char], em: f32, tracking: f32, mut pen: f32, bas
         std::borrow::Cow::Owned(degenerate) => degenerate,
         std::borrow::Cow::Borrowed(_) => out,
     }
+}
+
+/// Each character's glyph, `None` where the font has none, and its pen.
+fn pens<'a>(
+    font: &'a Font, chars: &'a [char], em: f32, tracking: f32, mut pen: f32,
+) -> impl Iterator<Item = (Option<&'a Glyph>, f32)> {
+    chars.iter().enumerate().map(move |(i, c)| {
+        let glyph = font.glyphs.get(c);
+        let advance = match glyph {
+            Some(g) => g.advance + chars.get(i + 1).and_then(|n| g.kerning.get(n)).copied().unwrap_or(0.),
+            None => MISSING,
+        };
+        let start = pen;
+        pen += (advance + tracking) * em;
+        (glyph, start)
+    })
 }
 
 /// A Bevy mesh of OSD triangles (missing normals face +z, missing UVs 0).
@@ -1559,6 +1605,30 @@ mod tests {
         let p = s.apply(scene);
         assert_eq!(p.a, Vec4::new(0.25, 0.5, 0.3, 0.4));
         assert_eq!(p.colour, Vec4::new(1., 0.5, 0.25, 0.4));
+    }
+
+    #[test]
+    fn letters_count_their_texture_from_their_own_corner() {
+        let f = sample();
+        let t = osd::TextLayout {
+            font: String::new(),
+            height: 10.,
+            depth: 0.,
+            h_align: 0,
+            v_align: 0,
+            wrapping: 0,
+            line_spacing: 1.,
+            tracking: 0.,
+            case: 0,
+        };
+        let bounds = [0., 0., 0., 100., 10., 0.];
+        let m = text_mesh_by_letter(&f, "00", &t, &bounds);
+        let (first, second) = m.uvs.split_at(m.uvs.len() / 2);
+        assert_eq!(m.positions, text_mesh(&f, "00", &t, &bounds).positions);
+        for (a, b) in first.iter().zip(second) {
+            assert!((a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4, "{a:?} {b:?}");
+        }
+        assert!(first.iter().all(|uv| uv[0] > -1e-4) && first.iter().any(|uv| uv[0].abs() < 1e-4));
     }
 
     #[test]

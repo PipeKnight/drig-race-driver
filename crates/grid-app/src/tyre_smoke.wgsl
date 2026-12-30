@@ -20,20 +20,29 @@
     view_transformations::depth_ndc_to_view_z,
 }
 
-// xyz = pfxSunColour; w = 1 for lit smoke, 0 for the fakelight rings.
+// xyz = pfxSunColour; w = 1 for lit smoke, 0 for the fakelight rings. pfx_ambient.w = 1: the
+// textures are the layers of `sheets`, u = 2 x layer + u; pfx_unlit.w = the rings' layer.
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> pfx_sun: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var<uniform> pfx_ambient: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> pfx_unlit: vec4<f32>;
 #ifdef TYRE_SMOKE_REDUCED
 @group(#{MATERIAL_BIND_GROUP}) @binding(103) var reduced_depth: texture_depth_2d;
 #endif
+@group(#{MATERIAL_BIND_GROUP}) @binding(104) var sheets: texture_2d_array<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(105) var sheets_sampler: sampler;
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     // Unlit: base colour × vertex colour × texture.
-    let albedo = pbr_input_from_standard_material(in, is_front).material.base_color;
+    var albedo = pbr_input_from_standard_material(in, is_front).material.base_color;
+    var lit = pfx_sun.w > 0.5;
+    if pfx_ambient.w > 0.5 {
+        let layer = floor(in.uv.x * 0.5 + 0.25);
+        albedo *= textureSample(sheets, sheets_sampler, vec2(in.uv.x - 2.0 * layer, in.uv.y), i32(layer));
+        lit = layer != pfx_unlit.w;
+    }
     var light = pfx_unlit.rgb;
-    if pfx_sun.w > 0.5 {
+    if lit {
         var wrap = 1.0;
         if view_bindings::lights.n_directional_lights > 0u {
             let l = view_bindings::lights.directional_lights[0].direction_to_light;

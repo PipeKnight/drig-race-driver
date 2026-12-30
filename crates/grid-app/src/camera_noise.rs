@@ -12,8 +12,9 @@
 //! (0x47C7F0): the first about the camera's side axis (pitch), the second
 //! about its up axis (yaw). `noise_rotation_z` is read but the update does
 //! not use it. A dampen share (0 by default) fades the angles by
-//! `2f² − f³`, f = 1 − share; nothing in the loading path is known to set it,
-//! so the port keeps the full angles [I].
+//! `2f² − f³`, f = 1 − share ([`fade`]); nothing in the loading path is known
+//! to set it, so the worlds keep the full angles [I]. The race intros turn the
+//! view instead of the camera's place ([`turn`]).
 use bevy::math::{Quat, Vec3};
 
 /// The `noise_tweaks` of one `camera_tweaks` block.
@@ -148,11 +149,22 @@ pub struct CameraNoise {
 
 impl CameraNoise {
     pub fn new(tweaks: Tweaks) -> CameraNoise {
-        let mut rand = Rand(1);
+        CameraNoise::seeded(tweaks, 1)
+    }
+
+    /// The noise from the start indices that `seed` draws.
+    pub fn seeded(tweaks: Tweaks, seed: u32) -> CameraNoise {
+        let mut rand = Rand(seed);
         let mut generator = || Generator(std::array::from_fn(|_| Octave::new(rand.next() % 100)));
         let pitch = generator();
         let yaw = generator();
         CameraNoise { tweaks, pitch, yaw }
+    }
+
+    /// The same noise from another start.
+    #[cfg(test)]
+    pub(crate) fn restarted(&self, seed: u32) -> CameraNoise {
+        CameraNoise::seeded(self.tweaks, seed)
     }
 
     /// The (pitch, yaw) angles in radians after `dt` more seconds.
@@ -160,6 +172,17 @@ impl CameraNoise {
         let step = self.tweaks.rate * dt;
         (self.tweaks.rotation[0] * self.pitch.eval(step), self.tweaks.rotation[1] * self.yaw.eval(step))
     }
+
+    /// The angles `seconds` after this state, which stays as it is.
+    pub fn after(&self, seconds: f32) -> (f32, f32) {
+        self.clone().angles(seconds)
+    }
+}
+
+/// What a dampen share (`noisedampen`, 0x471E00) leaves of the angles [D].
+pub fn fade(share: f32) -> f32 {
+    let f = 1. - share.clamp(0., 1.);
+    (2. * f * f - f * f * f).clamp(0., 1.)
 }
 
 /// `eye` orbited about `target` by `pitch` about the camera's side axis and
@@ -181,9 +204,42 @@ pub fn orbit(eye: Vec3, target: Vec3, up: Vec3, pitch: f32, yaw: f32) -> Vec3 {
     target + turned
 }
 
+/// The target after the view from `eye` turned by [`orbit`]'s angles: the eye
+/// stays. 0x47D100 moves the target a hundred view lengths along the turned
+/// view (flag +0x192, set with +0x190 by both race intros: 0x59DDFD,
+/// 0x5A2225) [D]; the port keeps its distance.
+pub fn turn(eye: Vec3, target: Vec3, up: Vec3, pitch: f32, yaw: f32) -> Vec3 {
+    eye + target - orbit(eye, target, up, pitch, yaw)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_turned_view_keeps_the_eye_and_the_distance() {
+        let (eye, target) = (Vec3::new(1., 2., 8.), Vec3::new(1., 2., 0.));
+        // A positive pitch lowers an orbiting eye, so the turned view rises.
+        let up = turn(eye, target, Vec3::Y, 0.05, 0.);
+        assert!((up.y - 2. - 8. * 0.05f32.sin()).abs() < 1e-5);
+        assert!((up.distance(eye) - 8.).abs() < 1e-5);
+        // A positive yaw turns the way to the eye from +Z to +X.
+        assert!(turn(eye, target, Vec3::Y, 0., 0.05).x < 1.);
+        assert_eq!(turn(eye, target, Vec3::Y, 0., 0.), target);
+        assert_eq!([fade(0.), fade(0.5), fade(1.)], [1., 0.375, 0.]);
+    }
+
+    #[test]
+    fn a_later_moment_equals_the_steps_to_it() {
+        let noise = CameraNoise::seeded(Tweaks { rotation: [0.07; 3], rate: 0.45 }, 77);
+        let mut stepped = noise.clone();
+        let mut last = (0., 0.);
+        for _ in 0..500 {
+            last = stepped.angles(0.01);
+        }
+        let at = noise.after(5.);
+        assert!((at.0 - last.0).abs() < 1e-4 && (at.1 - last.1).abs() < 1e-4, "{at:?} {last:?}");
+    }
 
     #[test]
     fn the_loading_block_reads_its_own_values() {

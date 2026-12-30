@@ -206,6 +206,8 @@ fn drop_unreachable_dx12(settings: &mut bevy::render::settings::WgpuSettings) {
 pub(crate) fn vulkan_adapter_types() -> &'static [wgpu::DeviceType] {
     static TYPES: std::sync::OnceLock<Vec<wgpu::DeviceType>> = std::sync::OnceLock::new();
     TYPES.get_or_init(|| {
+        let _turn = crate::start_watch::turn("graphics adapters");
+        crate::start_watch::simulate("adapters");
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = wgpu::Backends::VULKAN;
         let instance = wgpu::Instance::new(desc);
@@ -301,10 +303,10 @@ pub(crate) fn ui_device(plugins: bevy::app::PluginGroupBuilder) -> bevy::app::Pl
         device_policy(&mut settings);
         bevy::render::settings::RenderCreation::Automatic(Box::new(settings))
     };
-    plugins.set(bevy::render::RenderPlugin {
+    crate::start_watch::around(plugins.set(bevy::render::RenderPlugin {
         render_creation,
         ..default()
-    })
+    }))
 }
 
 fn device_path(device: &RenderDevice) -> u8 {

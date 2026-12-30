@@ -1,4 +1,6 @@
 //! Source Type2 bloom, luminance adaptation and final merge for the race view.
+#[path = "track_grade/depth_blur.rs"]
+pub(crate) mod depth_blur;
 #[path = "track_grade/history.rs"]
 pub(crate) mod history;
 #[path = "track_grade/overlay.rs"]
@@ -139,10 +141,11 @@ pub fn load(root: &Path, route: &Route) -> Result<RaceEffects, Box<dyn std::erro
     let effects = race_postprocess::read(
         &global,
         selected.as_ref().map(|(_, bytes)| bytes.as_slice()),
-        Some(race_postprocess::PauseSources {
+        Some(race_postprocess::FrontEndSources {
             common: &common,
             render: &render,
             track_name: route.track_name(),
+            route_id: route.path().rsplit('/').next().unwrap_or_default(),
         }),
     )?;
     let source = selected
@@ -160,6 +163,11 @@ pub fn load_menu(root: &Path) -> Result<RaceEffects, Box<dyn std::error::Error>>
     let effects = race_postprocess::read_menu(&grid_formats::game_fs::read(root.join("postprocess/effects.xml"))?)?;
     println!("graphics_grade chain=Type2 menu={:?}", effects.exterior);
     Ok(effects)
+}
+
+/// The picture effect of the loading screen's world.
+pub fn load_loading(root: &Path) -> Result<RaceEffects, Box<dyn std::error::Error>> {
+    Ok(race_postprocess::read_loading(&grid_formats::game_fs::read(root.join("postprocess/effects.xml"))?)?)
 }
 
 #[derive(Component, Clone, Copy)]
@@ -374,12 +382,13 @@ type EffectView<'w> = (
 );
 
 /// What else sets the picture effect: the pause menu, a Le Mans event, the
-/// garage's camera and the boards after a race.
+/// garage's camera, the boards after a race and the intro before it.
 type MenuState<'w> = (
     Option<Res<'w, crate::pause_menu::PauseMenu>>,
     Option<Res<'w, crate::le_mans_event::LeMansEvent>>,
     Option<Res<'w, crate::garage_world::GarageCamera>>,
     Option<Res<'w, crate::post_race::PostRace>>,
+    Option<Res<'w, crate::race_start::Presentation>>,
 );
 
 #[expect(clippy::too_many_arguments)] // Separate camera, adaptation and image resources.
@@ -389,7 +398,7 @@ fn set_effect(
     cameras: Option<Res<crate::camera::Cameras>>,
     replay: Option<Res<crate::replay::Replay>>,
     history: Option<Res<history::History>>,
-    (menu, event, garage, post): MenuState,
+    (menu, event, garage, post, start): MenuState,
     static_timeline: Option<Res<StaticTimeline>>,
     time: Res<Time<Real>>,
     mut share: Local<f32>,
@@ -424,6 +433,8 @@ fn set_effect(
                 .as_deref()
                 .map(|sample| (&sample.timeline, sample.day_fraction))
         });
+    let intro = start.filter(|_| !replay.as_ref().is_some_and(|replay| replay.owns_input()))
+        .and_then(|start| start.intro_picture());
     for (view, effects, current, motion_view) in &views {
         if history.is_some() {
             commands.entity(view).insert(history::GradeRoute {
@@ -440,10 +451,18 @@ fn set_effect(
         let (effect, scale) = current_timeline.map_or((saved, 1.), |(timeline, day_fraction)| {
             timeline_effect(saved, timeline, day_fraction, head_camera)
         });
+        let effect = match (intro, effects.effects.intro) {
+            (Some(crate::race_start::Picture::Grid), Some(intro)) => intro.grid,
+            (Some(crate::race_start::Picture::Staged), Some(intro)) => intro.staged,
+            _ => effect,
+        };
         let mut effect = effects
             .effects
             .pause
             .map_or(effect, |pause| pause.blend(effect, *share));
+        if let (Some(beam), Some(garage)) = (effects.effects.beam, &garage) {
+            effect = race_postprocess::PauseEffect::Saved(beam).blend(effect, garage.beam());
+        }
         effects.postprocess.filter_balance(&mut effect.balance);
         if effects.postprocess.no_bloom {
             effect.bloom_amount = 0.;
@@ -1524,6 +1543,8 @@ mod motion_mode_tests {
             exterior,
             interior: exterior,
             pause: None,
+            beam: None,
+            intro: None,
         }
     }
 

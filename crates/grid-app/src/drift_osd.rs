@@ -112,6 +112,9 @@ pub(crate) struct DriftOsd {
     previous: f32,
     bars: [f32; 2],
     max: [f32; 2],
+    /// The max markers rest after a change of sides until the next combo
+    /// (meter +0xB8).
+    max_rests: bool,
     /// The combo is open (OSD +0x468 bit 0) and the ring runs (bit 1).
     open: bool,
     ring: bool,
@@ -190,7 +193,7 @@ impl DriftOsd {
                 sink.show(COMBO, false);
             }
         }
-        self.meter(s.wrong_way, dt, sink);
+        self.meter(s.wrong_way, s.combo != 0, dt, sink);
         if s.combo_failed && self.open {
             self.end(false, s, sink);
         }
@@ -257,15 +260,19 @@ impl DriftOsd {
     }
 
     /// The meter [D 0x6B8D60]: the smoothed signed slip angle moves the car
-    /// needle; the bars split at the middle.
-    fn meter(&mut self, angle: f32, dt: f32, sink: &mut impl Sink) {
+    /// needle; the bars split at the middle. The max markers move only while a
+    /// combo runs (+0xB9, written by 0x6BB130 just before).
+    fn meter(&mut self, angle: f32, combo: bool, dt: f32, sink: &mut impl Sink) {
         let k = 1. - (1. - SMOOTHING).powf(dt * REFERENCE_HZ);
         let s = self.smoothed + (angle.clamp(-1., 1.) - self.smoothed) * k;
-        // The max markers reset when the drift swaps sides after a large
-        // angle [D 0x6B4AA0]; otherwise they follow the largest bar [I].
-        if s * self.previous < 0. && self.previous.abs() > 0.25 {
+        // The max markers follow the largest bar [D 0x6B4B90, 0x6B4C80]. They
+        // reset when the drift swaps sides after a large angle and then rest
+        // until the next combo [D 0x6B4AA0].
+        if combo && !self.max_rests && s * self.previous < 0. && self.previous.abs() > 0.25 {
             self.reset_max(sink);
+            self.max_rests = true;
         }
+        let raise = combo && !self.max_rests;
         self.previous = self.smoothed;
         self.smoothed = s;
         let p = ((s + 1.) / 2.).clamp(0., 1.);
@@ -279,7 +286,7 @@ impl DriftOsd {
                 sink.fraction(anim, bars[i]);
                 self.bars[i] = bars[i];
             }
-            if bars[i] > self.max[i] {
+            if raise && bars[i] > self.max[i] {
                 self.max[i] = bars[i];
                 sink.fraction(max_anim, bars[i]);
             }
@@ -288,6 +295,7 @@ impl DriftOsd {
 
     fn reset_max(&mut self, sink: &mut impl Sink) {
         self.max = [0., 0.];
+        self.max_rests = false;
         sink.fraction("meter_max_left", 0.);
         sink.fraction("meter_max_right", 0.);
     }
@@ -533,6 +541,7 @@ pub(crate) fn drive(
     osd: Option<ResMut<Osd>>,
     labels: Option<Res<crate::pause_menu::Labels>>,
     view: Res<crate::race_hud::HudView>,
+    cameras: Option<Res<crate::camera::Cameras>>,
     mut state: Local<DriftOsd>,
 ) {
     let Some(mut osd) = osd else {
@@ -545,7 +554,10 @@ pub(crate) fn drive(
         return;
     };
     let event = event.as_ref().expect("checked above");
-    osd.show(METER, true);
+    // The meter belongs to the bumper and bonnet views [D 0x6A6330]: every
+    // frame it is shown when the current view's class is 1, else hidden,
+    // unless the player wants it in every view (hud_layout.rs places it).
+    osd.show(METER, view.drift_meter_all || cameras.is_some_and(|c| c.mounted()));
     osd.show(POINTS, true);
     let fallback = crate::pause_menu::Labels(None);
     let labels = labels.as_deref().unwrap_or(&fallback);
@@ -713,6 +725,36 @@ mod tests {
         // 0.3 per 60 Hz frame: after one frame the needle is 30 % of the way.
         let (car, ..) = run(1. / 60., 1);
         assert!((car - 0.65).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_max_markers_move_only_while_a_combo_runs() {
+        let (settings, texts) = (settings(), texts());
+        let (mut osd, mut rec) = (DriftOsd::default(), Recorder::default());
+        let mut s = Scorer::new(false, None, true);
+        let mut run = |s: &Scorer, rec: &mut Recorder, frames: usize| {
+            for _ in 0..frames {
+                osd.update(s, &settings, &texts, 1. / 60., rec);
+            }
+        };
+        s.wrong_way = 0.8;
+        run(&s, &mut rec, 30);
+        assert!(rec.fractions["meter_right"] > 0.7);
+        assert!(!rec.fractions.contains_key("meter_max_right"), "no combo, no marker");
+        (s.combo, s.combo_timer, s.rating) = (1, 4., 1);
+        run(&s, &mut rec, 2);
+        assert!(rec.fractions["meter_max_right"] > 0.7);
+        // The marker stays when the angle falls.
+        s.wrong_way = 0.3;
+        run(&s, &mut rec, 30);
+        assert!(rec.fractions["meter_right"] < 0.4 && rec.fractions["meter_max_right"] > 0.7);
+        // A jump to the other side clears both markers until the next combo.
+        s.wrong_way = 1.;
+        run(&s, &mut rec, 30);
+        s.wrong_way = -1.;
+        run(&s, &mut rec, 60);
+        assert!(rec.fractions["meter_left"] > 0.9);
+        assert_eq!((rec.fractions["meter_max_left"], rec.fractions["meter_max_right"]), (0., 0.));
     }
 
     #[test]

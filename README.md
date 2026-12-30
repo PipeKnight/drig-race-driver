@@ -68,6 +68,8 @@ No game data is included. On desktop you need your own installed Steam or GOG co
 
 Put the program in a folder you can write to. DRIG keeps your settings, records, replays and the log in a `DRIG-data` folder next to it. To update, replace the program file; `DRIG-data` stays.
 
+Do you have the downloadable packs of GRID (8 Ball, Prestige or V8 Supercars)? [Put them into one folder and play](docs/PLAY_WITH_DLC.md): no settings and no command line.
+
 The builds are not signed by Microsoft or notarized by Apple, so the system may warn you the first time:
 
 - Windows SmartScreen: click "More info", then "Run anyway".
@@ -84,7 +86,7 @@ Early and experimental, but you can already race. What works today:
 - **AI opponents** that follow the original racing lines, overtaking and drift logic.
 - **Damage.** Body contacts, collision damage, wheel detachment, mechanical and handling damage.
 - **Audio.** Engine, gear changes, tyres and collisions.
-- **Career.** GRID World with its events, fields, payouts, head-to-heads, driver offers, eBay Motors and the Le Mans selection events. Start it with `--career`; it is not in the main menu yet, and its window is fixed at 1280x800 for now.
+- **Career.** GRID World with its events, fields, payouts, head-to-heads, driver offers, eBay Motors and the Le Mans selection events. Choose GRID World in the main menu. Not on Android yet.
 - **Front end.** The Race Day menu, pause menu, HUD, results screens and the options for sound, screen and wheel controls. Every screen fades through the loading screen into the next.
 - **Replays and Flashback.** Instant Replay with the race cameras and slow motion, and Flashback to rewind and jump back in. Some replay sounds are still missing.
 - **Records.** Time Trial records are saved.
@@ -397,43 +399,43 @@ membership, inputs or success criteria requires a new suite version so results r
 5. [Awesome Decomp Games RU](https://github.com/justxor/awesome-decomp-games-ru/blob/main/catalog/remeyki-dvizhkov.md)
 6. [Awesome Game Decompilations](https://github.com/CharlotteCross1998/awesome-game-decompilations#pc--computer)
 7. [Awesome Game Remakes](https://github.com/radek-sprta/awesome-game-remakes#racing)
-8. [Awesome Open Source Games (smshahbaj)](https://github.com/smshahbaj/awesome-open-source-games)
-9. [Awesome REA (yibie)](https://github.com/yibie/awesome-rea#static-recompilation--native-ports)
-10. [AwesomeREA.org](https://awesomerea.org/resources/drig-race-driver-grid-case/)
-11. [ByteMatch](https://bytematch.dev/PipeKnight/drig-race-driver)
-12. [decmp.dev](https://decmp.dev/PipeKnight/drig-race-driver)
-13. [decompilati.onl](https://decompilati.onl/projects/race-driver-grid-drig)
-14. [DroidPorts](https://droidports.com/games/race-driver-grid/)
-15. [EmuNews](https://www.emunews.fr/emulators/race-driver-grid-drig-race-driver.html)
-16. [Game Decompilations](https://github.com/SamidyFR/Game-Decompilations)
-17. [Gameport](https://gameport.games/projects/github-com-pipeknight-drig-race-driver)
-18. [GameWave Ports](https://gamewave.digital/biblioteca/ports/community-drig-race-driver-grid-2008-fdefb8e1)
-19. [Greates Games Decompilations List](https://github.com/Carter54git/Greates-Games-Decompilations-List#pc--dos)
-20. [OpenPortsGames](https://openportsgames.com/en/ports/drig-race-driver-grid/)
-21. [PlayPorted](https://playported.com/ports/2690-race-driver-grid/)
-22. [PortedGames](https://portedgames.com/?q=drig-race-driver) (search result)
-23. [Quiver Launcher](https://quiverlauncher.com/apps/race-driver-grid-drig-race-driver)
-24. [Recomp](https://recompsoftware.com/p/drig-race-driver/)
-25. [recomp.gg](https://recomp.gg/p/drig-race-driver)
-26. [Recompendium](https://recompendium.com/en/port/race-driver-grid-drig/)
-27. [RecompLauncher](https://recomplauncher.com/game/drig-race-driver)
-28. [rvs-everyth.ing](https://rvs-everyth.ing/projects/pipeknight-drig-race-driver/)
+8. [Awesome Open Source Games (michelpereira)](https://github.com/michelpereira/awesome-open-source-games#racing-1)
+9. [Awesome Open Source Games (smshahbaj)](https://github.com/smshahbaj/awesome-open-source-games)
+10. [Awesome REA (yibie)](https://github.com/yibie/awesome-rea#static-recompilation--native-ports)
+11. [Awesome Rebuilt Games](https://github.com/no7z/awesome-rebuilt-games/blob/main/games/drig-race-driver.md)
+12. [AwesomeREA.org](https://awesomerea.org/resources/drig-race-driver-grid-case/)
+13. [ByteMatch](https://bytematch.dev/PipeKnight/drig-race-driver)
+14. [decmp.dev](https://decmp.dev/PipeKnight/drig-race-driver)
+15. [decompilati.onl](https://decompilati.onl/projects/race-driver-grid-drig)
+16. [DroidPorts](https://droidports.com/games/race-driver-grid/)
+17. [EmuNews](https://www.emunews.fr/emulators/race-driver-grid-drig-race-driver.html)
+18. [Game Decompilations](https://github.com/SamidyFR/Game-Decompilations)
+19. [Gameport](https://gameport.games/projects/github-com-pipeknight-drig-race-driver)
+20. [GameWave Ports](https://gamewave.digital/biblioteca/ports/community-drig-race-driver-grid-2008-fdefb8e1)
+21. [Greates Games Decompilations List](https://github.com/Carter54git/Greates-Games-Decompilations-List#pc--dos)
+22. [OpenPortsGames](https://openportsgames.com/en/ports/drig-race-driver-grid/)
+23. [PlayPorted](https://playported.com/ports/2690-race-driver-grid/)
+24. [PortedGames](https://portedgames.com/?q=drig-race-driver) (search result)
+25. [Quiver Launcher](https://quiverlauncher.com/apps/race-driver-grid-drig-race-driver)
+26. [Recomp](https://recompsoftware.com/p/drig-race-driver/)
+27. [Recomp Haven](https://recomphaven.com/games/race-driver-grid/)
+28. [recomp.board](https://recomp.fyi/game/race-driver-grid-pc-windows)
+29. [recomp.gg](https://recomp.gg/p/drig-race-driver)
+30. [Recompendium](https://recompendium.com/en/port/race-driver-grid-drig/)
+31. [RecompLauncher](https://recomplauncher.com/game/drig-race-driver)
+32. [rvs-everyth.ing](https://rvs-everyth.ing/projects/pipeknight-drig-race-driver/)
 
 <details>
 <summary>Pending catalog submissions</summary>
 
 - [Awesome Open Source Games (djeada)](https://github.com/djeada/awesome-open-source-games-list/pull/2)
-- [Awesome Open Source Games (michelpereira)](https://github.com/michelpereira/awesome-open-source-games/pull/106)
 - [Awesome REA (kaixinbaba)](https://github.com/kaixinbaba/awesome-rea/issues/454)
 - [Awesome REA Games (HaozheH3)](https://github.com/HaozheH3/awesome-rea-games/pull/5)
-- [Awesome Rebuilt Games](https://github.com/no7z/awesome-rebuilt-games/issues/4)
 - [decomp.fun](https://github.com/PipeKnight/drig-race-driver/blob/main/docs/re/OBJDIFF_PILOT.md#submissions-7-december-2026) (submission recorded, status unconfirmed)
 - [Frogress](https://github.com/decompals/frogress/issues/39)
 - [Open Source Game Clones](https://github.com/opengaming/osgameclones/pull/5201)
 - [Open Source Games (bobeff)](https://github.com/bobeff/open-source-games/pull/164)
 - [Open Source Games List (Trilarion)](https://github.com/Trilarion/opensourcegames/issues/517)
-- [Recomp Haven](https://github.com/rikuwru/recomphaven/issues/117)
-- [recomp.board](https://github.com/neurocontrarian/recomp-board/issues/512) (Neon library only, eligibility inquiry)
 - [RemakeList](https://github.com/CharlexH/awesome-remakelist/issues/1)
 - [Reverse Engineering Atlas](https://github.com/jammyfu/reverse-engineering-atlas/pull/8)
 

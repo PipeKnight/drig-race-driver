@@ -32,6 +32,8 @@
 //!   counters across the frame. A thread that waited or was descheduled
 //!   shows CPU time far below its wall time; the switch and fault counts
 //!   tell which (docs/PERFORMANCE.md "Frame hitches").
+//! - A render frame that waits 380 ms or more for the GPU prints `gpu_wait`: the phase
+//!   counts of the last three frames and the pipelines (rows 667 and 903).
 //!
 //! `GRID_FRAME_OUTSIDE=1` also times the GPU work before the first and after
 //! the last marker (`outside.rs`).
@@ -65,7 +67,7 @@ use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::ui_render::{TransparentUi, ui_pass};
 use std::any::TypeId;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -347,6 +349,7 @@ fn point<const I: usize>() {
         drop(f);
         if let Some(done) = done {
             LAST_ACQUIRE_NS.store(done[2], Ordering::Relaxed);
+            note_gpu_wait(&done);
             {
                 let mut h = HITCH.lock().unwrap_or_else(|e| e.into_inner());
                 if h.render.is_none_or(|r| done[11] > r.stages[11]) {
@@ -381,6 +384,40 @@ fn point<const I: usize>() {
             });
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Long waits for the GPU (backlog rows 667 and 903).
+
+/// The phase counts of the last three render frames, the newest first: the
+/// frame that hangs the GPU is one of those submitted before the wait.
+static LAST_COUNTS: Mutex<[[u64; COUNTS.len()]; 3]> = Mutex::new([[0; COUNTS.len()]; 3]);
+
+/// A render frame that waits this long for the GPU prints a `gpu_wait` line.
+const GPU_WAIT_NS: u64 = 380_000_000;
+/// At most this many `gpu_wait` lines per run.
+const MAX_GPU_WAITS: u32 = 60;
+
+/// The driver throws a hanging frame away together with its timestamps. This
+/// line keeps what the CPU knows about it: what the last frames drew and how
+/// far the pipelines were. Frames without a long wait only store their counts.
+fn note_gpu_wait(stages: &[u64; 12]) {
+    static LINES: AtomicU32 = AtomicU32::new(0);
+    // acquire, r_present, r_cleanup: the stages that can wait for the GPU.
+    let wait = stages[2].max(stages[9]).max(stages[10]);
+    if wait < GPU_WAIT_NS || LINES.fetch_add(1, Ordering::Relaxed) >= MAX_GPU_WAITS {
+        return;
+    }
+    let counts = *LAST_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+    println!("{}", gpu_wait_line(wait, stages, &counts, crate::pipeline_warmup::pipelines()));
+}
+
+fn gpu_wait_line(wait: u64, stages: &[u64; 12], counts: &[[u64; COUNTS.len()]; 3], (waiting, total): (usize, usize)) -> String {
+    let mut s = format!("gpu_wait ms={:.0} rstages={} pipelines={total} waiting={waiting}", wait as f64 / 1e6, worst_field(stages));
+    for (i, name) in COUNTS.iter().enumerate() {
+        s += &format!(" {name}={}/{}/{}", counts[0][i], counts[1][i], counts[2][i]);
+    }
+    s
 }
 
 // ---------------------------------------------------------------------------
@@ -440,6 +477,11 @@ fn count_phases(
         allocators.as_ref().map_or(0, |a| resources_of::<StandardMaterial>(a)),
         allocators.map_or(0, |a| resources_of::<crate::car_reflection_overlay::Overlay>(&a)),
     ];
+    {
+        let mut last = LAST_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+        last.rotate_right(1);
+        last[0] = counts;
+    }
     with_acc(|a| {
         a.count_frames += 1;
         for (sum, v) in a.counts.iter_mut().zip(counts) {
@@ -503,7 +545,7 @@ fn count_transparent(
 /// Short name of a material type for [`dump_transparent`].
 fn material_name(t: TypeId) -> &'static str {
     use crate::*;
-    let names: [(TypeId, &str); 16] = [
+    let names: [(TypeId, &str); 17] = [
         (TypeId::of::<StandardMaterial>(), "std"),
         (TypeId::of::<car_reflection_overlay::Overlay>(), "overlay"),
         (TypeId::of::<pane_slab::Pane>(), "pane"),
@@ -511,6 +553,7 @@ fn material_name(t: TypeId) -> &'static str {
         (TypeId::of::<tyre_smoke::SmokeMaterial>(), "smoke"),
         (TypeId::of::<skid_marks::SkidMaterial>(), "skid"),
         (TypeId::of::<tree_cards::CardMaterial>(), "card"),
+        (TypeId::of::<tree_fog::TreeMaterial>(), "tree"),
         (TypeId::of::<crowd_preview::CrowdMaterial>(), "crowd"),
         (TypeId::of::<track_surface::SurfaceMaterial>(), "surface"),
         (TypeId::of::<light_shafts::ShaftMaterial>(), "shaft"),
@@ -1522,7 +1565,15 @@ fn splits_before_opaque(type2: bool, order: isize) -> bool {
     type2 || (order == 0 && !cfg!(target_os = "macos"))
 }
 
-#[cfg(target_os = "macos")]
+/// Which views also finish their opaque draws while the transparent ones are
+/// recorded (row 689): the same views on Windows and Linux. macOS has its own
+/// rule; Android is not measured and keeps the one split.
+fn splits_before_transparency(type2: bool, order: isize) -> bool {
+    cfg!(any(windows, target_os = "linux")) && splits_before_opaque(type2, order)
+}
+
+/// `GRID_TRANSPARENT_OVERLAP=0` leaves the split around the transparent draws
+/// out, for review.
 fn overlap_transparency() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::dev::var("GRID_TRANSPARENT_OVERLAP").as_deref() != Ok("0"))
@@ -1553,6 +1604,13 @@ fn view_marker<const K: u8>(
         if overlap {
             ctx.split_view_encoder_with_overlap(true);
         }
+    }
+    if K == K_C3_TRANSPARENT
+        && splits_before_transparency(type2, camera.order)
+        && overlap_transparency()
+        && overlap_view_encoding()
+    {
+        ctx.split_view_encoder_with_overlap(true);
     }
     #[cfg(target_os = "macos")]
     if matches!(K, K_C3_MAIN | K_C3_TRANSPARENT | K_C3_POST)
@@ -1768,41 +1826,9 @@ fn usage() -> Option<Usage> {
 }
 
 #[cfg(windows)]
-#[repr(C)]
-#[derive(Default)]
-struct FileTime {
-    low: u32,
-    high: u32,
-}
-
-#[cfg(windows)]
-impl FileTime {
-    fn ticks(self) -> u64 {
-        (u64::from(self.high) << 32) | u64::from(self.low)
-    }
-}
-
-#[cfg(windows)]
 fn usage() -> Option<Usage> {
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetCurrentProcess() -> isize;
-        fn GetProcessTimes(
-            process: isize,
-            creation: *mut FileTime,
-            exit: *mut FileTime,
-            kernel: *mut FileTime,
-            user: *mut FileTime,
-        ) -> i32;
-    }
-    let [mut c, mut e, mut k, mut u] = std::array::from_fn(|_| FileTime::default());
-    // SAFETY: this process's pseudo handle and four out-pointers to locals.
-    let ok = unsafe { GetProcessTimes(GetCurrentProcess(), &mut c, &mut e, &mut k, &mut u) } != 0;
-    if !ok {
-        return None;
-    }
     Some(Usage {
-        cpu_ns: (k.ticks() + u.ticks()) * 100,
+        cpu_ns: crate::win32::process_ticks()? * 100,
         faults: crate::fixed_ticks::page_faults()?,
         major: None,
         ivcsw: None,
@@ -1820,6 +1846,7 @@ fn usage() -> Option<Usage> {
 /// in kernel time and only covers the calling group on multi-group systems.
 #[cfg(windows)]
 fn system_busy_ticks() -> Option<u64> {
+    use crate::win32::FileTime;
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetActiveProcessorGroupCount() -> u16;
@@ -2395,6 +2422,21 @@ mod tests {
     }
 
     #[test]
+    fn a_gpu_wait_names_the_last_frames_and_the_pipelines() {
+        let mut stages = [0u64; 12];
+        stages[10] = 1_905_000_000;
+        let mut counts = [[0u64; COUNTS.len()]; 3];
+        for (frame, c) in counts.iter_mut().enumerate() {
+            c[0] = 600 + frame as u64;
+            c[3] = 40 - frame as u64;
+        }
+        let s = gpu_wait_line(stages[10], &stages, &counts, (12, 187));
+        assert!(s.starts_with("gpu_wait ms=1905 rstages=0.0/"), "{s}");
+        assert!(s.contains(" pipelines=187 waiting=12 d_opaque=600/601/602 "), "{s}");
+        assert!(s.contains(" d_transp=40/39/38 "), "{s}");
+    }
+
+    #[test]
     fn memory_fields_print_megabytes_or_dashes() {
         let m = crate::fixed_ticks::ProcessMemory { faults: 7, resident: 3 << 30, private: 4_400 << 20 };
         assert_eq!(memory_fields(Some(m)), " ws_mb=3072 priv_mb=4400");
@@ -2582,6 +2624,14 @@ mod tests {
         assert_eq!(splits_before_opaque(false, 0), !cfg!(target_os = "macos"));
         // A mirror and the first reflection face.
         assert!(!splits_before_opaque(false, -1) && !splits_before_opaque(false, -20));
+    }
+
+    #[test]
+    fn the_same_views_are_split_before_transparency_on_windows_and_linux() {
+        for (type2, order) in [(true, 0), (false, 0), (true, -1), (false, -1), (false, -20)] {
+            let desktop = cfg!(any(windows, target_os = "linux"));
+            assert_eq!(splits_before_transparency(type2, order), desktop && splits_before_opaque(type2, order));
+        }
     }
 
     #[cfg(target_os = "macos")]

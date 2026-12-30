@@ -93,8 +93,8 @@ pub(crate) fn install_player_screens(
     front_font::install(app, root);
     button_art::install(app, root);
     pause_menu::install(app, menu, labels);
-    if let Err(error) = race_start::install_intro_panels(app, root, profile, driving) {
-        warn!("Staged intro panels unavailable for {}: {error}", route.path());
+    if let Err(error) = race_start::install_letters(app, root, route, profile, driving, career_result.as_deref()) {
+        warn!("Race intro lettering unavailable for {}: {error}", route.path());
     }
     perf_test::install(app);
     adpf::install(app);

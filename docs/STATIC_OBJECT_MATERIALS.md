@@ -947,8 +947,9 @@ program. Cloth, light shafts, the laser and the animated signs have materials of
 `mapped_ornament refused=N ...` names what still keeps the engine's material.
 `GRID_PLAIN_SCENERY=legacy` restores the old selection for matched pictures.
 
-Left out: the forced-night routes of Haruna, which skip all of these programs; Le Mans barriers
-whose maps are in another bank; and the headlights' share of the cat's eyes map.
+Left out: Le Mans barriers whose maps are in another bank. The night routes of Haruna run these
+programs too, with the light of lamps and headlights added, except on phones
+([NIGHT_LIGHTS.md](NIGHT_LIGHTS.md), "Scenery, terrain and road").
 
 ### Broken sections run the same pixel programs (row 671)
 

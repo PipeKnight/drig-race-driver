@@ -10,6 +10,9 @@
 //! the frame before in lockstep and needs them sorted; out of order, one
 //! caster less made it queue the casters behind the next twin again.
 //!
+//! Values kept from the frame before settle most casters, eight at a time
+//! (`kept_bounds`); only those near a cascade's limit take the exact test.
+//!
 //! `GRID_SUN_LISTS=0` keeps the four systems (comparisons).
 use crate::cockpit::{focus_lod::ComponentCaster, ownership::{ExteriorCaster, FocusCaster}};
 use crate::pipeline_warmup::WarmSpecimen;
@@ -20,7 +23,7 @@ use crate::source_trees::{ShadowTwin, TwinOf};
 use bevy::camera::primitives::{Aabb, CascadesFrusta, Frustum};
 use bevy::camera::visibility::{
     CascadesVisibleEntities, NoCpuCulling, NoFrustumCulling, RenderLayers, SetViewVisibility,
-    VisibilityRange, VisibilitySystems,
+    VisibilitySystems,
 };
 use bevy::ecs::schedule::ScheduleCleanupPolicy;
 use bevy::light::{
@@ -30,6 +33,8 @@ use bevy::light::{
 use bevy::math::{Affine3A, Vec3A, Vec4};
 use bevy::prelude::*;
 use bevy::utils::Parallel;
+
+use crate::kept_bounds::{self, Columns, Kept, Lens, Parts, ROWS};
 
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -58,7 +63,7 @@ pub(crate) fn install(app: &mut App) {
             other => println!("sun_lists replaced={other:?}"),
         }
     });
-    app.insert_resource(Setup {
+    app.init_resource::<Kept>().insert_resource(Setup {
         cull: crate::shadow_cull::enabled(),
         layout: crate::shadow_layout::enabled(),
     })
@@ -168,10 +173,7 @@ fn collect(
     // A twin casts only in its part's place.
     casters: Query<
         (
-            Entity,
-            &InheritedVisibility,
-            Option<&RenderLayers>,
-            (Option<&Aabb>, Option<&GlobalTransform>, Option<&VisibilityRange>, Has<NoFrustumCulling>),
+            kept_bounds::Components,
             Option<&ShadowTwin>,
             (Has<WarmSpecimen>, Has<FocusCaster>, Has<ComponentCaster>, Has<ExteriorCaster>),
         ),
@@ -189,7 +191,7 @@ fn collect(
     cameras: Query<(&GlobalTransform, &Projection)>,
     eyes: Query<&GlobalTransform, With<Camera>>,
     mut queues: Local<Parallel<Queue>>,
-    mut frusta: Local<Frusta>,
+    (mut frusta, mut kept): (Local<Frusta>, ResMut<Kept>),
 ) {
     if let Some(car) = car.as_deref_mut() {
         car.start();
@@ -224,77 +226,110 @@ fn collect(
                 queue.lists.resize_with(view_frusta.len(), Vec::new);
             }
             let (frusta, slices, boxes) = (&*frusta, &slices, &twins.as_readonly());
+            // Without an eye every caster takes the exact test.
+            let lenses: Vec<_> = frusta.cascades.iter()
+                .map(|planes| Lens::new(&planes.map(|(plane, _)| plane), eye.unwrap_or(Vec3A::NAN), mask, true, false))
+                .collect();
             // By columns, as in `camera_lists`.
-            let tables: Vec<_> = casters.contiguous_iter().expect("components in columns").collect();
+            let (tables, others): (Vec<Columns>, Vec<_>) = casters
+                .contiguous_iter()
+                .expect("components in columns")
+                .map(|(columns, twin, kinds)| (columns, (twin, kinds)))
+                .unzip();
+            let mut held = kept.take(&tables);
+            let parts = Parts::new(&mut held);
+            // The cascades a caster reaches by Bevy's own tests, one bit each.
+            let exactly = |table: &Columns, row: usize| {
+                let (_, _, _, layers, (aabb, _, place), unculled, range) = table;
+                let (aabb, place) = (aabb.as_ref().map(|a| &a[row]), &place[row]);
+                let ranged = range.as_ref().is_none_or(|range| {
+                    eye.is_some_and(|eye| crate::camera_lists::in_range(&range[row], place, aabb, eye))
+                });
+                if !ranged || !mask.intersects(layers.as_ref().map(|l| &l[row]).unwrap_or_default()) {
+                    return 0;
+                }
+                match aabb {
+                    Some(aabb) if !unculled => frusta.meets(aabb, &place.affine()),
+                    _ => all,
+                }
+            };
+            // Lists the caster in a table's row, which reaches the cascades `met`.
+            let cast = |queue: &mut Queue, number: usize, row: usize, met: u32| {
+                let (entities, _, _, _, (aabb, _, place), unculled, _) = &tables[number];
+                let (twin, (specimen, focus, component, outside)) = others[number];
+                let (entity, twin) = (entities[row], twin.map(|t| &t[row]));
+                let bounds = aabb.as_ref().map(|aabb| (aabb[row], place[row].affine()));
+                queue.seen.push(entity);
+                let part = owned.is_some_and(|c| c.owns(entity));
+                // What casts, and its box unless nothing may cull it.
+                let (caster, bounds) = match twin {
+                    Some(twin) => {
+                        queue.twins.push(twin.entity);
+                        let bounds = boxes.get(twin.entity).ok().and_then(|(_, aabb, place, unculled)| {
+                            let (aabb, place) = aabb.zip(place)?;
+                            (!unculled).then(|| (*aabb, place.affine()))
+                        });
+                        (twin.entity, bounds)
+                    }
+                    None => (entity, bounds.filter(|_| !unculled)),
+                };
+                // The twin that takes the place is no specimen.
+                let specimen = specimen && twin.is_none();
+                let mut swept = None;
+                for i in (0..view_frusta.len()).filter(|i| met & (1 << i) != 0) {
+                    if owned.is_some() {
+                        if i == 0 {
+                            if shell && part && outside {
+                                queue.envelope.push(entity);
+                            }
+                            let casts = specimen || part && if cockpit { focus || component } else { !component };
+                            if !active || !casts {
+                                continue;
+                            }
+                        } else if part {
+                            continue;
+                        }
+                    }
+                    if let (Some(Some(slice)), Some((aabb, affine))) = (slices.get(i), &bounds) {
+                        let (centre, axes) = swept.get_or_insert_with(|| {
+                            let m = affine.matrix3;
+                            let half = aabb.half_extents;
+                            (affine.transform_point3a(aabb.center), [m.x_axis * half.x, m.y_axis * half.y, m.z_axis * half.z])
+                        });
+                        if !reaches(&slice.planes, forward, *centre, axes, slice.margin) {
+                            continue;
+                        }
+                    }
+                    queue.lists[i].push(caster);
+                }
+            };
             crate::columns::each_block(
                 &crate::columns::blocks(tables.iter().map(|table| table.0.len())),
                 &queues,
                 |queue| queue.lists.resize_with(view_frusta.len(), Vec::new),
-                |queue, table, rows| for row in rows {
-                    let (entities, shown, layers, (aabb, place, range, unculled), twin, (specimen, focus, component, outside)) = tables[table];
-                    if !shown[row].get() || !mask.intersects(layers.map(|l| &l[row]).unwrap_or_default()) {
-                        continue;
-                    }
-                    let (entity, aabb, place) = (entities[row], aabb.map(|a| &a[row]), place.map(|p| &p[row]));
-                    let (range, twin) = (range.map(|r| &r[row]), twin.map(|t| &t[row]));
-                    if let Some(range) = range
-                        && !eye.zip(place).is_some_and(|(eye, place)| crate::camera_lists::in_range(range, place, aabb, eye))
-                    {
-                        continue;
-                    }
-                    let bounds = aabb.zip(place).map(|(aabb, place)| (*aabb, place.affine()));
-                    let met = match &bounds {
-                        Some((aabb, affine)) if !unculled => frusta.meets(aabb, affine),
-                        _ => all,
-                    };
-                    if met == 0 {
-                        continue;
-                    }
-                    queue.seen.push(entity);
-                    let part = owned.is_some_and(|c| c.owns(entity));
-                    // What casts, and its box unless nothing may cull it.
-                    let (caster, bounds) = match twin {
-                        Some(twin) => {
-                            queue.twins.push(twin.entity);
-                            let bounds = boxes.get(twin.entity).ok().and_then(|(_, aabb, place, unculled)| {
-                                let (aabb, place) = aabb.zip(place)?;
-                                (!unculled).then(|| (*aabb, place.affine()))
-                            });
-                            (twin.entity, bounds)
-                        }
-                        None => (entity, bounds.filter(|_| !unculled)),
-                    };
-                    // The twin that takes the place is no specimen.
-                    let specimen = specimen && twin.is_none();
-                    let mut swept = None;
-                    for i in (0..view_frusta.len()).filter(|i| met & (1 << i) != 0) {
-                        if owned.is_some() {
-                            if i == 0 {
-                                if shell && part && outside {
-                                    queue.envelope.push(entity);
-                                }
-                                let casts = specimen || part && if cockpit { focus || component } else { !component };
-                                if !active || !casts {
-                                    continue;
-                                }
-                            } else if part {
-                                continue;
+                |queue, number, block| {
+                    let table = &tables[number];
+                    parts.each(number, block, |eight, first| {
+                        // The cascades each row reaches for certain; the rows
+                        // that reach any; those with an open question.
+                        let (mut met, mut any, mut open) = ([0u32; ROWS], 0, 0);
+                        kept_bounds::test(eight, table, first, lenses.iter(), |cascade, verdict, _| {
+                            any |= verdict.sure | verdict.ask;
+                            open |= verdict.ask;
+                            for row in kept_bounds::rows(verdict.sure) {
+                                met[row] |= 1 << cascade;
+                            }
+                        });
+                        for row in kept_bounds::rows(any) {
+                            let met = if open >> row & 1 == 0 { met[row] } else { exactly(table, first + row) };
+                            if met != 0 {
+                                cast(queue, number, first + row, met);
                             }
                         }
-                        if let (Some(Some(slice)), Some((aabb, affine))) = (slices.get(i), &bounds) {
-                            let (centre, axes) = swept.get_or_insert_with(|| {
-                                let m = affine.matrix3;
-                                let half = aabb.half_extents;
-                                (affine.transform_point3a(aabb.center), [m.x_axis * half.x, m.y_axis * half.y, m.z_axis * half.z])
-                            });
-                            if !reaches(&slice.planes, forward, *centre, axes, slice.margin) {
-                                continue;
-                            }
-                        }
-                        queue.lists[i].push(caster);
-                    }
+                    });
                 },
             );
+            kept.put(&tables, held);
             for list in lists.iter_mut() {
                 list.entities.clear();
             }
@@ -357,8 +392,9 @@ fn slices(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::camera::visibility::ViewVisibility;
+    use bevy::camera::visibility::{ViewVisibility, VisibilityRange};
     use bevy::light::cascade::Cascade;
+    use bevy::math::Mat3A;
     use std::collections::BTreeSet;
 
     struct Scene {
@@ -379,6 +415,7 @@ mod tests {
         let mut app = App::new();
         // The same resources in both: the entities get the same numbers.
         app.init_resource::<CarCasters>()
+            .init_resource::<Kept>()
             .init_resource::<bevy::camera::visibility::VisibleEntityRanges>()
             .insert_resource(Setup { cull: true, layout: crate::shadow_layout::enabled() });
         if one_pass {
@@ -507,18 +544,18 @@ mod tests {
         (sets.to_vec(), seen, [set(&car.envelope), set(&car.exterior)], car.envelope_light)
     }
 
-    /// 60 scenes, each for two frames: the pass leaves what Bevy's check, the
+    /// 60 scenes, each for five frames with changes in between: the pass leaves what Bevy's check, the
     /// twin swap, the cull and the car layer leave, and its lists are sorted.
     #[test]
     fn one_pass_equals_the_four_systems() {
         let (mut casters, mut twins, mut shells) = (0, 0, 0);
         for seed in 0..60 {
             let (mut new, mut old) = (scene(seed, true), scene(seed, false));
-            for _ in 0..2 {
+            for frame in 0..5 {
                 new.app.update();
                 old.app.update();
                 let (a, b) = (result(&mut new), result(&mut old));
-                assert_eq!(a, b, "scene {seed}");
+                assert_eq!(a, b, "scene {seed} frame {frame}");
                 shells += usize::from(a.3.is_some());
                 let world = new.app.world();
                 for list in new.views.iter().flat_map(|v| &world.get::<CascadesVisibleEntities>(new.sun).unwrap().entities[v]) {
@@ -526,9 +563,42 @@ mod tests {
                     casters += list.entities.len();
                     twins += list.entities.iter().filter(|e| world.get::<TwinOf>(**e).is_some()).count();
                 }
+                if frame != 0 {
+                    change(&mut new.app, seed * 10 + frame);
+                    change(&mut old.app, seed * 10 + frame);
+                }
             }
         }
         assert!(casters > 10_000 && twins > 1_000 && shells > 10, "{casters} {twins} {shells}");
+    }
+
+    /// The same change to both worlds: every fifth object or so moves, gets
+    /// another box or range, a shear, or is hidden or shown.
+    fn change(app: &mut App, seed: u32) {
+        let mut state = seed.wrapping_mul(2654435761).wrapping_add(5);
+        let mut random = move |n: u32| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 8) % n
+        };
+        let world = app.world_mut();
+        let mut all: Vec<Entity> = world.query_filtered::<Entity, With<Mesh3d>>().iter(world).collect();
+        all.sort();
+        for id in all {
+            let at = Vec3::new(random(120) as f32 - 60., random(9) as f32, random(120) as f32 - 60.);
+            let mut entity = world.entity_mut(id);
+            match random(30) {
+                0 | 1 => *entity.get_mut::<GlobalTransform>().unwrap() = Transform::from_translation(at).into(),
+                2 => _ = entity.insert(Aabb { center: Vec3A::ZERO, half_extents: Vec3A::splat(random(90) as f32 / 10.) }),
+                3 => {
+                    let shear = Mat3A::from_cols(Vec3A::X, Vec3A::new(2., 1., 0.), Vec3A::new(0., 3., 1.));
+                    *entity.get_mut::<GlobalTransform>().unwrap() = Affine3A { matrix3: shear, translation: at.into() }.into();
+                }
+                4 => _ = entity.insert(InheritedVisibility::HIDDEN),
+                5 => _ = entity.insert(InheritedVisibility::VISIBLE),
+                6 => _ = entity.insert(VisibilityRange { start_margin: 0.0..0., end_margin: 40.0..40., use_aabb: random(2) == 0 }),
+                _ => {}
+            }
+        }
     }
 
     /// In the app's own schedule the pass takes the place of Bevy's system.

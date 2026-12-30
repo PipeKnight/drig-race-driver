@@ -249,7 +249,7 @@ IDs match the per-area work tables. Rows were grouped when several guards share 
 | A32 | `candidate_grid.rs:78`, `packed_candidates.rs:235`, `packed_contacts.rs:288` | first 25 shapes per ray; 4096 candidates; 16 per pair | silent drop | yes | L | 25 [V] original (96B7F0); 16 port (original 20) |
 | A33 | `collision_mesh.rs:68-802` (rebuild via `body_geometry.rs:147`) | deformed triangle area² ∉ [1e-20, 1e20], adjustment > 1e5 | pause | yes (deforming cars) | **L–M** (heavy crush or rollover) | port normal-range guard; original B44E80/9B8B70 unknown |
 | A34 | `wheel_contacts.rs:24-166` | 4-slot pool, ownership, shapes 1..=512 | pause / silent drop | yes | None | WHEEL_PHYSICAL_HANDOFF.md 513-shape adapter |
-| A35 | `vehicle_world.rs:35-384` | single-car world ownership; contacts > 4/64/256; shapes ≤ 513 | pause | yes (solo) | None/L (A01 fires first) | port |
+| A35 | `vehicle_world.rs:35-384` | single-car world ownership; contacts > 4 without a geometry provider, else > 10000 (64 for a lone car until [F2049](../log/F2049.md)); shapes ≤ 513 | pause | yes (solo) | None/L (A01 fires first) | port |
 | A36 | `vehicle_bridge.rs:77,101` | shapes > 64 | startup Err | no | None | port |
 | A37 | `body_impact.rs:60-82` | impact ∉ [0, 1e9], parameter ∉ [0, 0.1], velocity > 1e4 | pause | yes | L | port domain (original A726B0) |
 | A38 | `collision_damage.rs:19-139`, `damage_region.rs:47` | damage gains, thresholds, divisor | pause | yes | None for Lacetti data; other cars data-dependent | port (LOCALIZED_COLLISION_DAMAGE.md) |

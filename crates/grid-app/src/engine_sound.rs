@@ -431,11 +431,10 @@ impl Decodable for EngineSource {
         }
     }
 }
-/// A car's engine control after its tick: a car that lost a wheel has no
-/// throttle.
+/// A car's engine control after its tick: a wrecked car has no throttle.
 pub(crate) fn vehicle_control(car: &grid_tools::source_vehicle::Runtime, audible: bool, generation: u32) -> Control {
     let vehicle = &car.state.car.owner.vehicle;
-    let throttle = if car.terminal_wheel().is_some() { 0. } else { Control::applied_throttle(vehicle) };
+    let throttle = if car.wrecked() { 0. } else { Control::applied_throttle(vehicle) };
     Control::vehicle(vehicle, throttle, audible, generation)
 }
 

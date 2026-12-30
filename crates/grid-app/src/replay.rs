@@ -1067,7 +1067,7 @@ pub fn effects(runtime: &Runtime) -> frame::Effects {
     let byte = |o: usize| (b[o / 4] >> (o % 4 * 8)) & 255;
     let w = runtime.angular_velocity();
     // The engine sound's control as engine_sound builds it for a live car.
-    let throttle = if runtime.terminal_wheel().is_some() {
+    let throttle = if runtime.wrecked() {
         0.
     } else {
         grid_tools::engine_audio::Control::applied_throttle(b)
@@ -1625,6 +1625,11 @@ pub(crate) fn drawn_pose(replay: Option<&Replay>, driving: &crate::Driving, car:
 #[derive(Component)]
 pub struct Panel;
 
+/// A root node that a replay does not hide: the scene's own picture when it is drawn smaller than the
+/// window (render_scale.rs), and the touch buttons, which know themselves what a replay shows.
+#[derive(Component, Default)]
+pub struct StaysInReplay;
+
 type PartQuery<'w, 's> = Query<
     'w,
     's,
@@ -1704,7 +1709,7 @@ pub fn present(
     >,
     mut ui: Query<
         (Entity, &mut Visibility),
-        (With<Node>, Without<ChildOf>, Without<Panel>, Without<crate::transition::Overlay>, Without<crate::dynamic_props::IntactProp>, Without<crate::dynamic_props::PropPiece>),
+        (With<Node>, Without<ChildOf>, Without<Panel>, Without<StaysInReplay>, Without<crate::transition::Overlay>, Without<crate::dynamic_props::IntactProp>, Without<crate::dynamic_props::PropPiece>),
     >,
     mut panel: Query<(&mut Text, &mut Visibility), (With<Panel>, Without<crate::dynamic_props::IntactProp>, Without<crate::dynamic_props::PropPiece>)>,
     viewer: Query<Entity, With<crate::ViewerCamera>>,
@@ -1712,6 +1717,7 @@ pub fn present(
     mut presentation: ResMut<crate::DeformationPresentation>,
     labels: Option<Res<crate::pause_menu::Labels>>,
     damage: Option<Res<crate::damage_parts::DamageParts>>,
+    touch: Option<Res<crate::touch_controls::Mobile>>,
 ) {
     let replay = &mut *replay;
     // A replay that ended: the live view and HUD come back.
@@ -1779,7 +1785,7 @@ pub fn present(
         clock(p.time - p.start),
         clock(p.end - p.start)
     );
-    if session.idle < INTERFACE_TIMEOUT {
+    if session.idle < INTERFACE_TIMEOUT && !touch.is_some_and(|t| t.shows()) {
         text.push_str("\nF1 pause   F2/F3 seek   F4/F5 lap   F6 slow   ,/. step   F7/F8 camera   Esc exit");
     }
     // The Flashback icon and count show while a jump-in is possible.

@@ -23,6 +23,7 @@ use crate::graphics_options::Opt;
 use crate::input::Action;
 use crate::menu_panel::{Applies, Key, Kind, Line, Page, Prompt};
 use crate::pause_menu::{Field, Labels, Options};
+use grid_tools::extra_content::{Content, Pack};
 use grid_tools::source_vehicle::assists::Assists;
 
 /// The hub's name: "PC" says nothing on a phone.
@@ -48,7 +49,7 @@ pub const CATEGORIES: [(Category, &str, &str); 7] = [
     (Category::Audio, "Audio", "Volumes, speakers and headphones."),
     (Category::Controls, "Controls", "Driver aids, the input device, force feedback and dead zones."),
     (Category::Keys, "Buttons and keys", "Your own keys and buttons for driving, for each device."),
-    (Category::System, "System", "What the race shows, the units, the game version, and reset to default."),
+    (Category::System, "System", "Your packs and extra content, what the race shows, the units, the game version, and reset to default."),
 ];
 
 /// The hub row of a category.
@@ -104,8 +105,76 @@ pub enum Setting {
     Bind(Class, Action),
     Version,
     File,
+    /// A pack that this start found, by its place in the list; the first line
+    /// also says that there is none.
+    Pack(usize),
+    /// Opens the folder for packs and mods.
+    PacksFolder,
     ResetPage,
     ResetAll,
+}
+
+/// The packs that this start found ([`grid_tools::extra_content::report`]).
+/// Phones do not take packs yet.
+fn packs() -> Vec<Pack> {
+    grid_tools::extra_content::report().unwrap_or_default().packs
+}
+
+/// What a choice of extra content changes.
+fn content_help(content: Content) -> &'static str {
+    match content {
+        Content::Off => "The original game with nothing added. Packs in your folder are not used.",
+        Content::Packs => "The original game, and the downloadable packs if you have them.",
+        Content::All => {
+            "Your packs, and what the original game holds but never offered: the Porsche 911 GT3 and more words from your engineer."
+        }
+    }
+}
+
+fn pack_now(at: usize) -> (String, String, String) {
+    pack_line(at, grid_tools::extra_content::report().as_ref(), &crate::game_root::mods_report().archives)
+}
+
+/// What the page says of the packs: the line's name and value, and its help.
+/// `report` is None when nobody looked for them.
+fn pack_line(
+    at: usize,
+    report: Option<&grid_tools::extra_content::Report>,
+    archives: &[String],
+) -> (String, String, String) {
+    const FOLDER: &str = "Choose \"Open the packs folder\", put the unpacked pack there and start DRIG again.";
+    let Some(report) = report else {
+        return ("Packs found".into(), "Not looked for".into(), "Extra content was set to the original game when DRIG was started.".into());
+    };
+    let Some(pack) = report.packs.get(at) else {
+        let (value, help) = if let Some(file) = report.damaged.first() {
+            ("Damaged".into(), format!("This file of a pack cannot be read: {file}. Unpack the pack again."))
+        } else if let Some(archive) = archives.first() {
+            ("Not unpacked".into(), format!("{archive} is still packed. Unpack it (right-click, Extract), then start DRIG again."))
+        } else {
+            ("None".into(), FOLDER.into())
+        };
+        return ("Packs found".into(), value, help);
+    };
+    let cars = match pack.cars {
+        0 => None,
+        1 => Some("1 car".into()),
+        n => Some(format!("{n} cars")),
+    };
+    let mut parts: Vec<String> = cars.into_iter().chain(pack.tracks.iter().cloned()).collect();
+    if !pack.left_out.is_empty() {
+        parts.push(format!("{} damaged", pack.left_out.len()));
+    }
+    let value = match parts.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => parts.concat(),
+    };
+    let help = if pack.left_out.is_empty() {
+        "In use. Its cars and tracks are in Race Day, its events in GRID World and its cars in the career's shop.".into()
+    } else {
+        format!("Files are missing or damaged, so these are left out: {}. Unpack the pack again.", pack.left_out.join(", "))
+    };
+    (pack.name.clone(), value, help)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,6 +212,8 @@ pub fn entries(category: Category) -> Vec<Entry> {
         Category::Audio => [
             vec![Header("Volume")],
             fields(&crate::pause_menu::SOUND),
+            vec![Header("Speech")],
+            fields(&crate::pause_menu::VOICES),
             vec![Header("Race"), Row(S::Option(Field::ExtraDamage))],
             vec![Header("Output"), Row(S::Option(Field::Speakers)), Row(S::Option(Field::Hrtf))],
         ]
@@ -173,12 +244,18 @@ pub fn entries(category: Category) -> Vec<Entry> {
             page
         }
         Category::System => [
+            // First, so that a player with a pack sees at once what was found.
+            vec![Header("Extra content")],
+            fields(&crate::pause_menu::CONTENT),
+            if cfg!(target_os = "android") {
+                Vec::new()
+            } else {
+                (0..packs().len().max(1)).map(|i| Row(S::Pack(i))).chain([Row(S::PacksFolder)]).collect()
+            },
             vec![Header("Shown in the race")],
             fields(&crate::pause_menu::SCREEN),
             fields(&crate::pause_menu::HUD),
-            vec![Header("This game")],
-            fields(&crate::pause_menu::CONTENT),
-            vec![Row(S::Version), Row(S::File)],
+            vec![Header("This game"), Row(S::Version), Row(S::File)],
         ]
         .concat(),
     };
@@ -236,7 +313,12 @@ impl Setting {
             Setting::Aid(aid) => aid.copy(&from.aids, &mut to.aids),
             Setting::Input(row) => row.copy((&from.input, &from.options), (&mut to.input, &mut to.options)),
             Setting::Bind(class, action) => to.input.bindings.copy(class, action, &from.input.bindings),
-            Setting::Version | Setting::File | Setting::ResetPage | Setting::ResetAll => {}
+            Setting::Version
+            | Setting::File
+            | Setting::Pack(_)
+            | Setting::PacksFolder
+            | Setting::ResetPage
+            | Setting::ResetAll => {}
         }
     }
 
@@ -252,6 +334,8 @@ impl Setting {
             Setting::Bind(..)
             | Setting::Version
             | Setting::File
+            | Setting::Pack(_)
+            | Setting::PacksFolder
             | Setting::ResetPage
             | Setting::ResetAll => {}
         }
@@ -330,6 +414,8 @@ impl Setting {
             Setting::Bind(_, action) => bindings::label(action).0,
             Setting::Version => "Version",
             Setting::File => "Settings file",
+            Setting::Pack(at) => return pack_now(at).0,
+            Setting::PacksFolder => "Open the packs folder",
             Setting::ResetPage => "Reset this page",
             Setting::ResetAll => "Reset all settings",
         };
@@ -352,7 +438,8 @@ impl Setting {
             Setting::Input(row) => labels.get(&row.value(&values.input, &values.options)).to_owned(),
             Setting::Version => env!("CARGO_PKG_VERSION").into(),
             Setting::File => "settings.ini".into(),
-            Setting::ResetPage | Setting::ResetAll => String::new(),
+            Setting::Pack(at) => pack_now(at).1,
+            Setting::PacksFolder | Setting::ResetPage | Setting::ResetAll => String::new(),
         }
     }
 
@@ -373,6 +460,11 @@ impl Setting {
                 "Every setting is kept in this file: {}",
                 crate::settings::data_dir().join("settings.ini").display()
             ),
+            Setting::Pack(at) => pack_now(at).2,
+            Setting::PacksFolder => match crate::settings::mods_dir() {
+                Some(dir) => format!("Put an unpacked pack or mod here, then start DRIG again. The folder: {}", dir.display()),
+                None => "Mods are off in settings.ini.".into(),
+            },
             Setting::ResetPage => "Sets everything on this page to its default value.".into(),
             Setting::ResetAll => {
                 "Sets everything in all the categories to its default value. Careers and records stay.".into()
@@ -382,9 +474,9 @@ impl Setting {
 
     fn line(self, values: &Values, context: Context, labels: &Labels, selected: bool) -> Line {
         let kind = match self {
-            Setting::ResetPage | Setting::ResetAll | Setting::Bind(..) => Kind::Button,
+            Setting::PacksFolder | Setting::ResetPage | Setting::ResetAll | Setting::Bind(..) => Kind::Button,
             Setting::Input(crate::input_options::Row::Layout) => Kind::Button,
-            Setting::Version | Setting::File => Kind::Info,
+            Setting::Version | Setting::File | Setting::Pack(_) => Kind::Info,
             _ => self.slider(values).map_or(Kind::Choice, Kind::Slider),
         };
         Line {
@@ -436,7 +528,10 @@ pub fn page(category: Category, row: usize, values: &Values, context: Context, l
         Some(Entry::Row(setting)) => {
             let parts = [
                 setting.off(values).unwrap_or_default().to_owned(),
-                setting.help(labels),
+                match setting {
+                    Setting::Option(Field::ExtraContent) => content_help(values.options.extra_content).to_owned(),
+                    _ => setting.help(labels),
+                },
             ];
             parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" ")
         }
@@ -549,7 +644,7 @@ mod tests {
         for (row, ..) in crate::picture::ROWS {
             assert!(all.contains(&Setting::Picture(row)), "{row:?}");
         }
-        for (_, field) in crate::pause_menu::SOUND.iter().chain(&crate::pause_menu::SCREEN) {
+        for (_, field) in crate::pause_menu::SOUND.iter().chain(&crate::pause_menu::SCREEN).chain(&crate::pause_menu::VOICES) {
             assert!(all.contains(&Setting::Option(*field)), "{field:?}");
         }
         for (aid, ..) in crate::front_end::AIDS {
@@ -593,6 +688,8 @@ mod tests {
                     Setting::Bind(..)
                         | Setting::Version
                         | Setting::File
+                        | Setting::Pack(_)
+                        | Setting::PacksFolder
                         | Setting::ResetPage
                         | Setting::ResetAll
                         | Setting::Input(crate::input_options::Row::Layout)
@@ -634,10 +731,16 @@ mod tests {
         };
         let contexts = [Context::default(), Context { auto_rows: Some(1440), feedback: true, ..Context::default() }];
         let (mut seen, mut least, mut tight) = (std::collections::BTreeSet::new(), 20f32, 0f32);
-        for (row, context) in rows().flat_map(|r| contexts.map(|c| (r, c))) {
+        // The spoken names are other lists in each language.
+        let voices = |r: Setting| {
+            let of = grid_tools::voices::Voices::ALL.map(Some);
+            if r == Setting::Option(Field::AudioName) { of.to_vec() } else { vec![None] }
+        };
+        for (row, context, voices) in rows().flat_map(|r| contexts.map(|c| (r, c))).flat_map(|(r, c)| voices(r).into_iter().map(move |v| (r, c, v))) {
             for up in [false, true] {
                 let mut values = Values::defaults();
-                for _ in 0..60 {
+                values.options.voices = voices;
+                for _ in 0..if voices.is_some() { 100 } else { 60 } {
                     let line = row.line(&values, context, &labels, true);
                     let size = fit(&line, 20.);
                     let width = needs(&line, size, text);
@@ -738,10 +841,46 @@ mod tests {
     }
 
     #[test]
+    fn the_page_says_in_words_what_was_found_of_the_packs() {
+        use grid_tools::extra_content::Report;
+        let pack = |name: &str, cars, tracks: &[&str], left_out: &[&str]| Pack {
+            name: name.into(),
+            cars,
+            tracks: tracks.iter().map(|t| (*t).into()).collect(),
+            left_out: left_out.iter().map(|t| (*t).into()).collect(),
+        };
+        let report = Report {
+            packs: vec![pack("8 Ball Pack", 8, &[], &[]), pack("Prestige Pack", 9, &["Bathurst"], &["cars/lgt"]), pack("X", 1, &[], &[]), pack("Y", 0, &[], &["cars/abc"])],
+            damaged: Vec::new(),
+        };
+        let line = |at| pack_line(at, Some(&report), &[]);
+        assert_eq!((line(0).0.as_str(), line(0).1.as_str()), ("8 Ball Pack", "8 cars"));
+        assert_eq!(line(1).1, "9 cars, Bathurst and 1 damaged");
+        assert!(line(1).2.contains("cars/lgt"));
+        assert_eq!((line(2).1.as_str(), line(3).1.as_str()), ("1 car", "1 damaged"));
+        // Each choice says what it changes, on the page.
+        let at = entries(Category::System).iter().position(|e| *e == Entry::Row(Setting::Option(Field::ExtraContent))).unwrap();
+        let mut values = Values::defaults();
+        let mut helps = std::collections::BTreeSet::new();
+        for _ in Content::ALL {
+            helps.insert(page(Category::System, at, &values, Context::default(), &Labels::default()).help);
+            Setting::Option(Field::ExtraContent).step(&mut values, true);
+        }
+        assert_eq!((helps.len(), values), (3, Values::defaults()), "{helps:?}");
+        // None found: why, as far as DRIG can tell.
+        let none = Report::default();
+        assert_eq!(pack_line(0, None, &[]).1, "Not looked for");
+        assert_eq!(pack_line(0, Some(&none), &[]).1, "None");
+        assert_eq!(pack_line(0, Some(&none), &["Pack.rar".into()]).1, "Not unpacked");
+        let damaged = Report { damaged: vec!["database/dlc-database-a1.bin".into()], ..none };
+        assert_eq!(pack_line(0, Some(&damaged), &[]).1, "Damaged");
+    }
+
+    #[test]
     fn the_cursor_skips_headers_and_wraps() {
         let page = entries(Category::Audio);
         assert_eq!(first_row(&page), 1);
-        assert_eq!(step_row(&page, 3, false), 5, "over Race");
+        assert_eq!(step_row(&page, 3, false), 5, "over Speech");
         assert_eq!(step_row(&page, 5, true), 3);
         assert_eq!(step_row(&page, 1, true), page.len() - 1);
         assert_eq!(step_row(&page, page.len() - 1, false), 1);

@@ -391,6 +391,7 @@ pub(super) fn install(app: &mut App, art: Art, textures: &HashMap<String, Handle
         let make = |chosen: bool| {
             Fe3dMaterial {
                 cull_back_faces: fe3d::one_sided(source),
+                two_sided: false,
                 solid,
                 sort_bias: piece.layer,
                 reflection: reflection.clone(),

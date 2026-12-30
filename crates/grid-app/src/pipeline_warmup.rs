@@ -439,9 +439,19 @@ fn cover_cameras(
     *was_on = on;
 }
 
+/// Waiting and all pipelines at the end of the last render frame, for the
+/// `gpu_wait` line (`frame_split.rs`).
+static LAST: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+
+pub fn pipelines() -> (usize, usize) {
+    (LAST[0].load(Ordering::Relaxed), LAST[1].load(Ordering::Relaxed))
+}
+
 fn count(cache: Res<PipelineCache>, counters: Res<Counters>) {
-    counters.0[0].store(cache.waiting_pipelines().count(), Ordering::Relaxed);
-    counters.0[1].store(cache.pipelines().count(), Ordering::Relaxed);
+    for (i, n) in [cache.waiting_pipelines().count(), cache.pipelines().count()].into_iter().enumerate() {
+        counters.0[i].store(n, Ordering::Relaxed);
+        LAST[i].store(n, Ordering::Relaxed);
+    }
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -589,9 +599,13 @@ fn step(
                                 specimens.stock_optic(mesh.clone(), stock.clone(), lamp);
                             }
                         }
-                        // A hidden opponent level keeps its reflection child on
-                        // layer 30 even when the cover forces visibility. Draw a
-                        // detached copy on the viewer layer for each pairing.
+                    }
+                    // A hidden opponent level keeps its reflection child on
+                    // layer 30 even when the cover forces visibility. Draw a
+                    // detached copy on the viewer layer for each pairing
+                    // (every backend: row 785 found these compiling mid-race
+                    // on Vulkan, Donington and Le Mans 24 by night).
+                    {
                         let mut seen = std::collections::HashSet::new();
                         for (mesh, overlay, tag, parent, layers) in &overlays {
                             if crate::car_batch::hidden(Some(layers))
@@ -1258,7 +1272,8 @@ mod tests {
             }
         }
         assert!(app.world().resource::<Warmup>().ready());
-        assert_eq!(copies, usize::from(cfg!(target_os = "macos")));
+        // One detached copy for the shared pairing, on every backend (row 785).
+        assert_eq!(copies, 1);
     }
 
     #[test]

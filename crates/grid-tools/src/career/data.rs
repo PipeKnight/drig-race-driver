@@ -62,7 +62,7 @@ pub fn parse_list<T: std::str::FromStr>(list: &str) -> Result<Vec<T>> {
 }
 
 /// `career_region` [D]: 1 europe, 2 united_states, 3 japan, 4 international,
-/// 5 le_mans.
+/// 5 le_mans; the port's own 6 holds the extra content's championships.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Region {
     Europe,
@@ -70,9 +70,13 @@ pub enum Region {
     Japan,
     International,
     LeMans,
+    /// The championships of the extra content (`crate::extra_content`), outside
+    /// the original's five regions: no licence, reputation or season.
+    Extra,
 }
 
 impl Region {
+    /// The original's regions, each with a reputation.
     pub const ALL: [Region; 5] = [
         Region::Europe,
         Region::UnitedStates,
@@ -87,15 +91,16 @@ impl Region {
 
     pub fn from_id(id: i32) -> Result<Self> {
         Self::ALL
-            .get((id - 1) as usize)
-            .copied()
+            .into_iter()
+            .chain([Self::Extra])
+            .nth((id - 1) as usize)
             .filter(|_| id >= 1)
             .ok_or_else(|| Error(format!("career region id {id}")))
     }
 
     /// The `career_region.name_string_id`.
     pub fn key(self) -> &'static str {
-        ["europe", "united_states", "japan", "international", "le_mans"][self as usize]
+        ["europe", "united_states", "japan", "international", "le_mans", "extra"][self as usize]
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
@@ -224,6 +229,10 @@ pub struct Event {
     pub name: String,
     pub tier_id: i32,
     pub discipline_id: i32,
+    /// `discipline.name_string_id` and `podium_image_file_string`, for the
+    /// career podium.
+    pub discipline: String,
+    pub podium_picture: String,
     pub competition_format_id: i32,
     pub head_to_head: bool,
     pub use_lemans_selection: bool,
@@ -327,6 +336,8 @@ pub struct DriverOffer {
     pub objective_team_id: i32,
     pub objective_money_bonus: i64,
     pub objective_reputation_bonus: i64,
+    /// `race_intro_speech`: the speech over the race's intro (0x4CF680), empty for none.
+    pub intro_speech: String,
     /// `target_time_secs`: the lap time to beat per difficulty star level
     /// 0..5 (six values, e.g. `108, 107, 106, 105, 104, 103`) [D].
     pub target_times: Vec<f32>,
@@ -611,6 +622,14 @@ impl Catalogue {
                 *name = local.trim().to_owned();
             }
         }
+        // AUTHORED: the packs give most of their drivers a key and no text;
+        // these race under the name of their team.
+        for driver in self.drivers.values_mut().filter(|d| d.first_name.contains('_') && d.surname.contains('_')) {
+            if let Some(team) = self.teams.get(&driver.team_id).and_then(|t| text(&format!("db_{t}"))) {
+                driver.first_name = team.replace('\u{a0}', " ").trim().to_owned();
+                driver.surname.clear();
+            }
+        }
     }
 
     /// Stored money as the pages write it (`FEMoney`, 0x4DF4A0) [V].
@@ -776,6 +795,10 @@ impl Catalogue {
             event_offers.entry(offer.event_id).or_default().push(offer);
         }
         let livery = |r: &Row<'_>, c: &str| r.int(c).filter(|n| *n > 0);
+        let disciplines = table(db, "discipline")?
+            .rows()
+            .map(|r| Ok((int(&r, "id")?, text(&r, "name_string_id")?)))
+            .collect::<Result<BTreeMap<_, _>>>()?;
         let mut events = BTreeMap::new();
         for r in table(db, "event")?.rows() {
             let id = int(&r, "id")?;
@@ -791,6 +814,8 @@ impl Catalogue {
                     name: text(&r, "name_string_id")?,
                     tier_id: int(&r, "tier_id")?,
                     discipline_id: int(&r, "discipline")?,
+                    discipline: disciplines.get(&int(&r, "discipline")?).cloned().unwrap_or_default(),
+                    podium_picture: r.text("podium_image_file_string").unwrap_or_default().to_owned(),
                     competition_format_id: int(&r, "competition_format_id")?,
                     head_to_head: int(&r, "head_to_head")? != 0,
                     use_lemans_selection: int(&r, "use_lemans_selection")? != 0,
@@ -900,6 +925,7 @@ impl Catalogue {
                     objective_team_id: int(&r, "objective_team_id")?,
                     objective_money_bonus: int(&r, "objective_money_bonus")? as i64,
                     objective_reputation_bonus: int(&r, "objective_reputation_bonus")? as i64,
+                    intro_speech: r.text("race_intro_speech").unwrap_or("").trim().to_owned(),
                     target_times: targets("target_time_secs")?,
                     target_speeds_mph: targets("target_speed_mph")?,
                     races,
@@ -1146,6 +1172,15 @@ impl Catalogue {
             le_mans_teams,
             leaderboard_setup: super::leaderboard::Setup::default(),
         })
+    }
+
+    /// The vehicle of the model `stem` that `event_id` allows. An event can
+    /// list a model more than once, among them rows that are not for sale; the
+    /// one on sale comes first, so that Buy New has it.
+    pub fn event_vehicle(&self, event_id: i32, stem: &str) -> Option<&Vehicle> {
+        let event = self.event(event_id)?;
+        let rows = event.vehicles.iter().filter_map(|id| self.vehicles.get(id)).filter(|v| v.stem == stem);
+        rows.min_by_key(|v| !v.purchasable)
     }
 
     pub fn event(&self, id: i32) -> Option<&Event> {

@@ -436,6 +436,15 @@ impl Runtime {
         let b = &self.state.car.owner.vehicle;
         matches!(b[0xd234 / 4], 3 | 4).then_some((b[0xd238 / 4] & 255) as usize)
     }
+    /// Out by an engine failure (status 5): a body impact above
+    /// `terminalDamageSpeed` (0xA032F5, `deformation_publication`).
+    pub fn engine_failed(&self) -> bool {
+        self.state.car.owner.vehicle[0xd234 / 4] == 5
+    }
+    /// Terminal damage of any kind: a wheel (3, 4) or the engine (5).
+    pub fn wrecked(&self) -> bool {
+        matches!(self.state.car.owner.vehicle[0xd234 / 4], 3..=5)
+    }
     /// Disqualify the car: 0x9E64E0(6, 0) sets the handling status +0x444 to
     /// 6 (from a running car, status 7) and its argument byte +0x448 to 0;
     /// the next synchronisation disables the controls as for terminal
@@ -457,7 +466,7 @@ impl Runtime {
     }
     /// The car is out of the running: its handling status +0x444 is not 7
     /// (0x99A720 `[ecx+0x444] != 7`): terminal wheel damage (3), a lost
-    /// wheel (4), an engine failure (5, not ported) or a disqualification
+    /// wheel (4), an engine failure (5) or a disqualification
     /// (6). The original copies it into the AI car-state byte +0xE3 every
     /// update (0x401080, from 0x406F50) [V].
     pub fn not_running(&self) -> bool {
@@ -1718,7 +1727,7 @@ impl Runtime {
 
     /// The windscreen's glass rule at the car's dents of this tick (9D12B0,
     /// car +C8A0); an undented car costs one flag read.
-    fn windscreen_smashed(&self) -> bool {
+    pub fn windscreen_smashed(&self) -> bool {
         use crate::loose_parts::{Glass, WINDOWS, glass_state};
         let Some(rest) = self.panel_nodes.as_ref().and_then(|n| n.windscreen) else { return false };
         let points = rest.map(|[x, y, z]| [x, y, z, 1.]);
@@ -2695,6 +2704,61 @@ mod tests {
         }).unwrap().join().unwrap();
     }
 
+    /// Row 767: an impact strong enough for the car's body destroys the engine
+    /// (status 5), the car loses its drive for good, and a reset repairs it.
+    /// The Lacetti's walls near the grid are hit at 15 to 20 m/s, so the test
+    /// lowers the speed the impact needs (`policy_global_factor`, +D22C); the
+    /// same drive with the game's value keeps the car running.
+    #[test]
+    #[ignore = "requires purchased sources and private contact/event/deformation parameters"]
+    fn a_strong_impact_destroys_the_engine_until_a_reset() {
+        std::thread::Builder::new().stack_size(16 * 1024 * 1024).spawn(|| {
+            let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+            let root = Path::new(&root);
+            let read_env = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
+            let table = read_env("GRID_CONTACT_DIRECTIONS");
+            let (limit, bulk) = crate::deformation_parameters::read(&read_env("GRID_DEFORMATION_PARAMETERS")).unwrap();
+            let events = crate::body_impact_parameters::read(&read_env("GRID_BODY_EVENT_PARAMETERS")).unwrap();
+            let start = |factor: f32| {
+                let mut bulk = bulk.clone();
+                bulk.policy_global_factor *= factor;
+                let mut car = Runtime::lacetti(root, "slot_00", 200679).unwrap();
+                let mut geometry = car.prepare_body_geometry(root, &table).unwrap();
+                car.enable_deformation(root, &mut geometry).unwrap();
+                car.body_events = Some(events);
+                car.register_deformation_callbacks(limit, bulk, 1).unwrap();
+                (car, geometry)
+            };
+            let speed = |car: &Runtime| car.velocity().iter().map(|v| v * v).sum::<f32>().sqrt();
+            let full = Controls { throttle: 1., steering: 0.25, ..Default::default() };
+            let (mut car, mut geometry) = start(0.05);
+            while !car.engine_failed() {
+                assert!(car.ticks < 600, "no impact destroyed the engine");
+                car.tick_with_deforming_body_geometry(full, &mut geometry).unwrap();
+            }
+            let (tick, before) = (car.ticks, speed(&car));
+            assert_eq!(car.state.car.owner.vehicle[0xc7a0 / 4], 1, "the impact is active");
+            assert!(car.wrecked() && car.not_running() && car.terminal_wheel().is_none());
+            for _ in 0..600 {
+                car.tick_with_deforming_body_geometry(full, &mut geometry).unwrap();
+                assert!(car.engine_failed());
+            }
+            println!("engine destroyed at tick {tick}, {before} m/s, {} m/s ten seconds later", speed(&car));
+            assert!(speed(&car) < 1.0_f32.max(before * 0.5), "the car drives on at {} m/s", speed(&car));
+            car.reset();
+            assert!(!car.wrecked() && !car.not_running());
+            for _ in 0..60 {
+                car.tick_with_deforming_body_geometry(Controls { steering: 0., ..full }, &mut geometry).unwrap();
+            }
+            assert!(!car.wrecked());
+            let (mut car, mut geometry) = start(1.);
+            while car.ticks < tick + 60 {
+                car.tick_with_deforming_body_geometry(full, &mut geometry).unwrap();
+            }
+            assert!(!car.wrecked(), "the game's own limit");
+        }).unwrap().join().unwrap();
+    }
+
     /// Row 144: a dented body packed at a race end (0x98A5E0) comes back in
     /// the next race's fresh car (0x9A73D0) to a seventh of each axis's
     /// largest dent, with the hull rebuilt, and a restart keeps it.
@@ -3646,6 +3710,29 @@ mod tests {
             "donington_shallow_road ticks=20 contacts={generated} responses={responses} velocity={:?}",
             enabled.velocity()
         );
+    }
+
+    /// The pool keeps the contacts of a crash for the next tick. More than 64
+    /// of them stopped a car that drives alone.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
+    fn a_lone_car_drives_on_after_a_crash_with_many_contacts() {
+        let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
+        let root = Path::new(&root);
+        let mut car = Runtime::lacetti(root, "slot_00", 200679).unwrap();
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let ned = read(root, "cars/lac/lac.ned", 16 * 1024 * 1024).unwrap();
+        let offset = std::array::from_fn(|j| f32::from_bits(car.state.car.owner.vehicle[0x1630 / 4 + j]));
+        let geometry = crate::body_geometry::BodyGeometry::read(&ned, offset, &table).unwrap();
+        let mut lowered = car.state.car.owner.physical;
+        lowered[0x1c4 / 4] = (f32::from_bits(lowered[0x1c4 / 4]) - 0.5).to_bits();
+        let one = geometry.contacts(&car.track, &car.surfaces, &[lowered], 1).unwrap()[0];
+        car.reserve_geometry_pool(20).unwrap();
+        for count in [70, 0, 0] {
+            car.tick_with_geometry(Controls::default(), |_, _| Ok(vec![one; count]))
+                .unwrap_or_else(|e| panic!("{count} contacts: {e:?}"));
+        }
+        assert!(car.velocity().iter().all(|v| v.is_finite()));
     }
 
     #[test]

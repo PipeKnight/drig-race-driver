@@ -20,7 +20,7 @@ The setting `[game] mods` in `settings.ini` changes it:
 - `off`: no mods, even when the folder exists;
 - a folder: that folder; a relative one is relative to the data dir.
 
-A missing folder is the same as an empty one.
+On computers DRIG makes the folder at its first start, and PC Settings > System opens it. A missing folder is the same as an empty one.
 
 ## 2. Layout and priority
 
@@ -37,7 +37,10 @@ Rules (`grid_formats::game_fs`):
 - Paths match without regard to case and `\` versus `/`, as on Windows. On Android, where storage is case-sensitive, `Cars/LAC/...` in a mod still shadows `cars/lac/...`.
 - Mods apply in ascending order of their folder names, compared in lower case. When two mods supply the same file, the later name wins; the startup line counts this as a conflict. Prefix a name with a number (`10-…`, `20-…`) to set the order.
 - A folder whose name starts with `.` or `-` is disabled: rename `my-mod` to `-my-mod` to switch it off without deleting it.
-- Loose files directly in `mods/` (for example a downloaded archive) are ignored and counted as `skipped`. Extract the archive into a subfolder first.
+- Loose files directly in `mods/` (for example a downloaded archive) are ignored and counted as `skipped`. Extract the archive into a subfolder first. The startup line and PC Settings name archives that are still packed.
+- An archive may bring folders of its own: when a mod's folder holds none of the installation's folders (`cars`, `tracks`, `database`, …), the nearest ones below that do are read, up to three folders down. A mod's `backup/cars` beside its `cars` is therefore not read.
+- The game's folders directly in `mods/` (`mods/cars/...`) count as one mod, `loose`, which applies first.
+- A folder in the game's own folder that holds a downloadable pack (`database/dlc-database-*.bin`, one or two folders down) counts as a mod too, and applies before all others.
 - A file whose path the install does not have is added: the game sees it as if the install had it. A new `cars/<stem>/livery_NN` folder past the car's last original livery is an extra livery the player can choose (section 5).
 - `drig-mod.ini` at the top of a mod folder is the mod's own settings file, never a game file (section 5).
 - Directory listings are not merged. Nothing in the game reads game data through listings today.
@@ -91,7 +94,7 @@ Not done yet:
 - Importing mods through the Android picker.
 - Packs as single archives: the folder takes extracted files only.
 
-A folder with a downloadable pack of the original (its `database`, `cars`, `tracks` and other folders) is read as a pack when "Extra content" is on ([DLC_PACKS.md](DLC_PACKS.md) section 4). The liveries of its cars are their own, not extra liveries.
+A folder with a downloadable pack of the original (its `database`, `cars`, `tracks` and other folders) is read as a pack unless "Extra content" is off ([DLC_PACKS.md](DLC_PACKS.md) section 4). The liveries of its cars are their own, not extra liveries.
 
 ## 6. Policy
 

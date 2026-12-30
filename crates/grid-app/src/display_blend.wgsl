@@ -32,6 +32,24 @@ fn display_blend_between(rgb: vec3<f32>, alpha: f32, dark: f32, bright: f32) -> 
     return vec4<f32>(max(over_low - kept * low, vec3<f32>(0.0)), 1.0 - kept);
 }
 
+// The same line for each colour by itself, where the pipeline can keep another
+// share of the background in each (dual-source blending). One share for all
+// takes the red out of a white wall behind a yellow light.
+struct DisplayLayer {
+    light: vec3<f32>,
+    kept: vec3<f32>,
+}
+
+fn display_layer(rgb: vec3<f32>, alpha: f32, dark: f32) -> DisplayLayer {
+    let bright = 0.9;
+    let low = to_linear(vec3<f32>(dark));
+    let high = to_linear(vec3<f32>(bright));
+    let over_low = to_linear(mix(vec3<f32>(dark), rgb, alpha));
+    let over_high = to_linear(mix(vec3<f32>(bright), rgb, alpha));
+    let kept = clamp((over_high - over_low) / (high - low), vec3<f32>(0.0), vec3<f32>(1.0));
+    return DisplayLayer(max(over_low - kept * low, vec3<f32>(0.0)), kept);
+}
+
 // `background + light` of display values as a premultiplied blend of the
 // linear target, right over a background of the display value `behind`.
 fn display_add(light: vec3<f32>, behind: f32) -> vec4<f32> {

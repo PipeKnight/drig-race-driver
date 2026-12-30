@@ -12,6 +12,9 @@
 #else
 #import bevy_pbr::{forward_io::{VertexOutput, FragmentOutput}, pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing}}
 #import bevy_pbr::{pbr_types::{PbrInput, STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT}, mesh_view_bindings::lights, mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT, mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT, shadows::fetch_directional_shadow}
+#ifdef GRID_SOURCE_NIGHT
+#import grid::night_lights_vehicle::view_projected_rgb
+#endif
 #ifdef GRID_ROAD_SUN_SHADOW_ONCE
 #import bevy_pbr::pbr_functions::{grid_sun_shadow_light, grid_sun_shadow}
 #endif
@@ -402,7 +405,11 @@ fn infield_colour(pbr: PbrInput, albedo: vec3<f32>, alpha: f32, ao: f32) -> vec3
         let lobe = phong_lobe(pbr, infield.specular_direction.xyz);
         highlight = lobe * infield.specular.rgb * alpha * infield.specular.w * visibility;
     }
-    return to_linear(max((albedo * (sun + back + infield.ambient.rgb) + highlight) * ao, vec3(0.0)));
+    var light = sun + back + infield.ambient.rgb;
+#ifdef GRID_SOURCE_NIGHT
+    light += view_projected_rgb(pbr.frag_coord.xy, pbr.world_position, pbr.world_normal);
+#endif
+    return to_linear(max((albedo * light + highlight) * ao, vec3(0.0)));
 }
 
 // track_surface_simple.cg.fp (and the infield programs): the direct specular
@@ -514,13 +521,16 @@ fn fragment(
     // The nonreflective source samples UV0 independently of road blend/skids.
     // DXT5nm uses A/G, with positive reconstructed Z. Both vectors are
     // authored; they can legitimately be parallel or vary independently.
+    // track_infield_wsm.cg.fp reads its normal map at UV1; its UV0 is unused
+    // and not finite in places.
+    let normal_uv = select(in.uv, in.uv_b, surface.controls.w > 0.0);
 #ifdef GRID_TRACK_NORMAL_SAMPLER
-    let xy = sample_normal(in.uv, mip_bias).ag * 2.0 - 1.0;
+    let xy = sample_normal(normal_uv, mip_bias).ag * 2.0 - 1.0;
 #else
     // Both samples occur before selection to keep implicit derivatives uniform.
     // Reflective normal and macro use the same repeat/trilinear/2× sampling.
-    let ordinary_xy = sample_normal_first(in.uv, mip_bias).ag;
-    let reflective_xy = sample_normal_macro(in.uv, mip_bias).ag;
+    let ordinary_xy = sample_normal_first(normal_uv, mip_bias).ag;
+    let reflective_xy = sample_normal_macro(normal_uv, mip_bias).ag;
     let xy = select(ordinary_xy, reflective_xy, reflective_base) * 2.0 - 1.0;
 #endif
     normal_offset = xy;

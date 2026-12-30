@@ -1018,17 +1018,18 @@ fn shard_assets(
 }
 
 /// Per-car simulation readings for one tick.
-struct Reading {
+struct Reading<'a> {
     pose: Mat4,
     mass: f32,
     velocity: Vec3,
     /// The car's parts object after the tick (9EC9B0 in the simulation).
-    parts: grid_tools::loose_parts::Parts,
+    parts: &'a grid_tools::loose_parts::Parts,
     /// Car +22E4..+22E7 after the tick (grid_tools::loose_parts wheel rule).
     detached: [bool; 4],
     /// Each wheel's presented world frame (pose x wheel motion) and hub.
     wheel_frames: [Mat4; 4],
-    /// The same without the spin phase: where each brake caliper is drawn.
+    /// The same without the spin phase, of a detached wheel: where its brake
+    /// caliper is drawn.
     caliper_frames: [Mat4; 4],
     anchors: [Vec3; 4],
     /// Wheel spins +104 (rad/s).
@@ -1037,7 +1038,7 @@ struct Reading {
     strength: Option<f32>,
 }
 
-fn reading(runtime: &grid_tools::source_vehicle::Runtime) -> Reading {
+fn reading(runtime: &grid_tools::source_vehicle::Runtime) -> Reading<'_> {
     let owner = &runtime.state.car.owner;
     let f = |o: usize| f32::from_bits(owner.vehicle[o / 4]);
     let v = runtime.velocity();
@@ -1047,13 +1048,16 @@ fn reading(runtime: &grid_tools::source_vehicle::Runtime) -> Reading {
     let wheels = runtime.wheels();
     let anchors = wheels.map(|w| Vec3::from_array(w.anchor));
     let wheel_frames = wheels.map(|w| pose * crate::wheel_motion(w));
-    let caliper_frames = wheels.map(|w| pose * crate::caliper_motion(w));
+    let detached = runtime.detached_wheels();
+    let caliper_frames = std::array::from_fn(|i| {
+        if detached[i] { pose * crate::caliper_motion(wheels[i]) } else { Mat4::IDENTITY }
+    });
     Reading {
         pose,
         mass: f32::from_bits(owner.physical[0x3f0 / 4]),
         velocity: Vec3::new(v[0], v[1], v[2]),
-        parts: runtime.parts().clone(),
-        detached: runtime.detached_wheels(),
+        parts: runtime.parts(),
+        detached,
         anchors,
         wheel_frames,
         caliper_frames,
@@ -1126,7 +1130,8 @@ pub(crate) fn tick(
     // Every fixed step, also one that does not advance: what each part was
     // drawn at before it.
     for car in &mut damage.cars {
-        for part in car.parts.values_mut() {
+        // An attached part is always at its default, which was drawn there.
+        for part in car.parts.values_mut().filter(|p| p.state != State::Attached) {
             part.before = (part.angle, part.world(), part.hung);
         }
         for wheel in car.wheels.iter_mut().flatten() {
@@ -1265,7 +1270,13 @@ pub(crate) fn tick(
                 *glass = forced.windows[w];
             }
         }
-        let states = r.parts.states.iter().map(|(&name, &state)| (name, state));
+        // In most ticks no state is new. Both tables are sorted by the same
+        // names, so a look at each pair tells, without searching by name.
+        let same = |((a, part), (b, state)): ((&&str, &Part), (&&str, &State))| std::ptr::eq(*a, *b) && part.state == *state;
+        let news = !forced.parts.is_empty()
+            || car.parts.len() != r.parts.states.len()
+            || !car.parts.iter().zip(&r.parts.states).all(same);
+        let states = r.parts.states.iter().filter(|_| news).map(|(&name, &state)| (name, state));
         let states = states
             .filter(|(name, _)| !forced.parts.iter().any(|(f, _)| f == name))
             .chain(forced.parts.iter().copied());
@@ -1970,6 +1981,10 @@ fn present_lost_wheels(
     >,
 ) {
     let _timer = grid_tools::perf::Timer::start(grid_tools::perf::Stage::DamageParts);
+    // Nearly always every car has all its wheels, and no part moves here.
+    if damage.cars.iter().all(|car| car.wheels.iter().all(Option::is_none)) {
+        return;
+    }
     let alpha = driving.shown.alpha;
     let place = |car: usize, wheel: Option<usize>, flies: bool, caliper: Option<&crate::Caliper>| {
         let wheels = &damage.cars.get(car)?.wheels;
@@ -2151,7 +2166,7 @@ mod tests {
             pose,
             mass: 1140.,
             velocity: Vec3::new(0., 0., 20.),
-            parts: Default::default(),
+            parts: &Default::default(),
             detached: [false, false, true, false],
             wheel_frames: [pose; 4],
             caliper_frames: [pose; 4],

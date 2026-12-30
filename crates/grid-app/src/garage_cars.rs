@@ -18,6 +18,23 @@ pub(crate) struct Team {
 }
 
 impl Team {
+    /// What both cars wear in a team livery.
+    pub(crate) fn wear(
+        choices: &grid_tools::career::LiveryChoices,
+        livery: grid_tools::career::TeamLivery,
+    ) -> Result<crate::garage_repaint::Wear, Box<dyn std::error::Error>> {
+        let design = team_livery::Design::from_choice(choices, livery).ok_or("the team livery is not in the database")?;
+        Ok((design, numbers(&choices.numbers, livery.number)?))
+    }
+
+    /// Lets the parked cars be painted anew. Call it after the last step of
+    /// their pictures.
+    pub(crate) fn repaintable(&self, app: &mut App, root: &Path, car: &Car, shading: Option<&mut car_baked_shading::SunTint>) {
+        let keys = [0, MATE].map(|m| format!("{}{}", model_prefix(m), self.car.texture("main"))).to_vec();
+        let shading = shading.map(car_baked_shading::SunTint::take_bodies).unwrap_or_default();
+        crate::garage_repaint::install(app, root, &self.car, (self.design.clone(), self.numbers), keys, car, shading);
+    }
+
     /// The newest car of `career` in the team's livery. Before the player has
     /// a team: the career's first car (`career_global_settings`) in the livery
     /// of a new profile.
@@ -31,12 +48,8 @@ impl Team {
             .and_then(|career| career.team_livery)
             .or_else(|| catalogue.start_livery())
             .ok_or("no livery for the team")?;
-        let choices = &catalogue.livery_choices;
-        Ok(Self {
-            car: CarModel::new(&vehicle.stem)?,
-            design: team_livery::Design::from_choice(choices, livery).ok_or("the team livery is not in the database")?,
-            numbers: numbers(&choices.numbers, livery.number)?,
-        })
+        let (design, numbers) = Self::wear(&catalogue.livery_choices, livery)?;
+        Ok(Self { car: CarModel::new(&vehicle.stem)?, design, numbers })
     }
 
     /// Paints the player's car, already in `car`, in the team's livery.
@@ -75,10 +88,17 @@ impl Team {
 }
 
 /// Where a car stands on a slot: 0x915270's mode 2, the middle of its hull on
-/// the middle of the slot's rectangle, at the marker's height
-/// (docs/START_FORMATION.md section 2). A race's cars line up by their fronts.
+/// the middle of the slot's rectangle (docs/START_FORMATION.md section 2). A
+/// race's cars line up by their fronts. Its wheels stand on the floor as on a
+/// race's grid: in the first garage the marker lies 7 cm lower than that.
 pub(crate) fn parked(root: &Path, route: &Route, car: &CarModel, slot: &str) -> Result<Mat4, Box<dyn std::error::Error>> {
-    let mut place = grid_slot(root, route, slot)?;
+    let mut place = match grid_tools::source_vehicle::Runtime::load(root, route, car, slot, 0) {
+        Ok(runtime) => Mat4::from_cols_array(&runtime.pose()) * model_offset(&runtime),
+        Err(error) => {
+            eprintln!("garage_car slot={slot} stands at the marker's height: {error}");
+            grid_slot(root, route, slot)?
+        }
+    };
     let hull = grid_formats::car_collision::read(&grid_formats::binxml::read(&read(&root.join(car.file(".ned")))?)?)?;
     let grids = read(&root.join(route.file("grids.pssg")))?;
     let marker = grid_formats::grid::read_slot(&pssg::read_tree(&grids)?, slot.as_bytes(), route.subroute())?;
@@ -106,13 +126,21 @@ mod tests {
     fn a_parked_car_stands_in_the_middle_of_its_slot() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
         let car = CarModel::new("bos").unwrap();
-        for (phase, slot, middle) in [(1, "slot_00", 0.37265), (3, "slot_01", 2.12411), (4, "slot_01", 2.03815)] {
+        // The hubs of the original's car in the first garage stand 0.445 m high,
+        // 0.06 m more than on the marker [M]; the lifts' markers are right.
+        for (phase, slot, middle, raised) in
+            [(1, "slot_00", 0.37265, 0.07), (3, "slot_01", 2.12411, 0.), (4, "slot_01", 2.03815, 0.)]
+        {
             let (route, _) = garage_world::prepare_preview(&root, phase).unwrap();
             let ned = read(&root.join(car.file(".ned"))).unwrap();
             let hull = grid_formats::car_collision::read(&grid_formats::binxml::read(&ned).unwrap()).unwrap();
+            let start = std::time::Instant::now();
             let place = parked(&root, &route, &car, slot).unwrap();
+            println!("{phase} {slot} placed in {:?}", start.elapsed());
             let [rear, front] = [hull.bounds.min[2], hull.bounds.max[2]].map(|z| place.transform_point3(Vec3::Z * z));
             assert!(((rear.x + front.x) / 2. - middle).abs() < 1e-3, "{phase} {slot} {rear:?} {front:?}");
+            let marker = grid_slot(&root, &route, slot).unwrap().w_axis.y;
+            assert!((place.w_axis.y - marker - raised).abs() < 0.01, "{phase} {slot} {} {marker}", place.w_axis.y);
         }
     }
 
@@ -131,7 +159,7 @@ mod tests {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
         let team = Team::load(&Catalogue::load(&root).unwrap(), None).unwrap();
         assert_eq!(team.car.stem(), "bos");
-        assert_eq!(team.design.write(), "blank.pssg,d99126,2a2a2a,fcfcfc");
+        assert_eq!(team.design.write(), "blank.pssg,d99126,2a2a2a,fcfcfc,07");
         assert_eq!(team.numbers, [Number::parse("07").unwrap(), Number::parse("08").unwrap()]);
     }
 }

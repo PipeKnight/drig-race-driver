@@ -2484,10 +2484,28 @@ keeps Bevy's `check_visibility_cpu_culling` and `check_visibility_ranges`.
   object costs a look at its flag. 23-35 % fewer main-thread instructions for the cameras, about 30 % for the sun.
 - With the phone preset at Donington: 6.5-6.7 % of the main thread's instructions instead of 9.7-9.8 %.
 
+#### Bounds kept from frame to frame (F2037)
+
+`crates/grid-app/src/kept_bounds.rs` serves both passes. For each visible object it keeps the world-space centre and radius of its
+box, its drawing range and its layers, beside the entity and the change ticks of the components they came from. Eight rows of a
+table are compared at once; a row is worked out again only when its entity or a tick differs.
+
+- A code path that changes `GlobalTransform`, `Aabb`, `RenderLayers`, `VisibilityRange` or `VisibilityClass` must leave its change
+  tick (no `bypass_change_detection`), or the object is culled at its old place.
+- The kept values decide only what is clear by 5 cm. Objects nearer to a limit, sheared ones, those beyond 10 km or with a radius
+  above 1 km, and those with more than 64 layers take the exact test, so the lists stay Bevy's.
+- For the sun, a right-angled object's radius bounds its box in every direction; Bevy's test there has no sphere part.
+- Tests: `kept_bounds_follow_every_change` (cameras), `one_pass_equals_the_four_systems` (sun), both with moves, new boxes, ranges,
+  layers, hidden and removed objects between the frames.
+
 ### Moved objects by whole columns (F1918)
 
 `crates/grid-app/src/moved_things.rs` replaces Bevy's `mark_dirty_trees` and `sync_simple_transforms` in `PostUpdate`.
 `GRID_MOVED_THINGS=0` keeps them.
+
+Bevy's three visibility passes work the same way in the patched `third_party/bevy_camera` (F1988):
+0.4-0.5 instead of 1.6-1.7 M main-thread instructions a frame. By night the patched `bevy_light` keeps the
+bounding spheres of the lamp clusters from frame to frame.
 
 - The change ticks of `Transform`, `GlobalTransform` (added) and `ChildOf` lie side by side in the tables. One pass compares
   them (`columns.rs`) and lists what moved; only that is visited. About 2,000 of 22,000 objects move in a frame.
@@ -6298,7 +6316,7 @@ schedules itself, the same way, to time each. Every window of frames it prints:
 - `main_systems window=N frames= main_ms=`: wall time of `Main` per frame (`frame_stats` `main_ms`).
 - `main_schedules window=N First= PreUpdate= StateTransition= RunFixedMainLoop= Update= SpawnScene= PostUpdate= Last=`: wall time per schedule per frame.
 - `main_system window=N rank= name=<schedule>/#<index> ms= main_thread_ms= runs=`: the 40 busiest
-  systems by summed run time per frame. Systems of one schedule run in parallel, so they add up
+  systems (`GRID_MAIN_SYSTEMS_TOP=1000`: all) by summed run time per frame. Systems of one schedule run in parallel, so they add up
   to more than the schedule's wall time.
 - `main_tail window=N sched=<schedule> rank= name= end_ms= ms=`: for Update, PostUpdate and
   PreUpdate, the 12 systems that finish last (the critical path ends among them).
@@ -6421,6 +6439,9 @@ Le Mans and Milan 5000 ticks, Haruna 3000, same settings as above (`local/mainsy
   batch patch path are unchanged: nothing is merged or dropped. A shown part (not batched) and
   `restore` still send the event, which they need for extraction. `GRID_DENT_QUIET=0` restores
   the event.
+  Since [F2021](../log/F2021.md)
+  (rows 605 and 611) a dented batched part keeps its render copy, and `restore` streams the vertices
+  over it without an event. `GRID_DENT_KEEP=0` drops the copy and uploads the whole mesh as before.
 - **Row 457, materials written every frame [O], no change.** Every material write met in a race
   is either guarded by a value change (`foundation_backing` and `mapped_ornament`
   `apply_timeline`, `track_surface`, `start_lights`, `sky`, `object_materials` night emissive,

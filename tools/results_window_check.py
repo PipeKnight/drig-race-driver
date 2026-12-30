@@ -111,7 +111,7 @@ def main():
     if args.profile:
         text = Path(args.profile).read_text(encoding='utf-8')
         race.write_text(re.sub(r'(?m)^laps = .*$', f'laps = {args.laps}', text) if args.laps else text)
-    env = dict(os.environ, GRID_AUDIO='off', GRID_AUTOPILOT='1', GRID_RESULTS_SHOT=str(args.shot_after),
+    env = dict(os.environ, GRID_EXTRA_CONTENT='off', GRID_AUDIO='off', GRID_AUTOPILOT='1', GRID_RESULTS_SHOT=str(args.shot_after),
                GRID_RESULTS_CONTINUE=str(args.shot_after + 6.))
     env.pop('GRID_RESULTS_ART_OFF', None)
     if args.art_off:

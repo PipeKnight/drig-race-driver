@@ -290,14 +290,14 @@ the repository. Private evidence: worktree `local/race-hud-look/` (`dial2-tree.t
 - Minimap [D] (F777): a chase-camera view of the flat track inside the
   `track_mask` ring, the player arrow fixed below the centre pointing up, one opponent disc per car
   projected from the same camera ("Minimap [D]" below). The port hides the mask quad and draws the
-  ribbon itself (`race_osd::minimap`, `race_osd::MapView`).
+  parts itself, each through the mask's texture (`race_osd::minimap`, `MapView`, `MapLine`).
 - The OSD is off while the pause menu, a post-race screen, a replay or the front end is up
   (`post_race_entry` turns it off [D]; pause and replay from the original's pause frame [I]).
 - Screen Setup still hides the four groups.
 - Wider than 16:9 (AUTHORED): the original keeps its 16:9 layout. The port continues the layout's
   own slope (`anim_right` X 0 at 16:9, -52.82 at 16:10: 297 units per aspect unit) so the groups
   stay near the edges.
-- Touch controls (P11, AUTHORED): the minimap and the dial stand above the buttons (section 6.9),
+- Touch controls (P11, AUTHORED): the minimap and the dial stand in the upper corners (section 6.10),
   and the app's help strip moves under the top buttons. Without touch the help strip is a small
   bottom-centre line (it used to cover the lap group).
 - Independent driving UI roots (help, endurance clock and fallback drift score) follow
@@ -424,7 +424,8 @@ reading, I meaning]:
   severity; `race_osd::brake_light` seeks that fraction of the `brake_light` animation [I: what slot
   0x2C does with the value is not traced; the needle blur seeks a fraction the same way] and flashes
   the node. Speed is the velocity's magnitude [I: the original reads car+0x1648]. Unit tests on a
-  synthetic pack; an ignored test checks every route with a touring table against its AI line.
+  synthetic pack; an ignored test checks every route with a touring table against its AI line. Classes
+  that only an extra content pack adds: docs/DLC_PACKS.md section 4.1.
 
 Minimap [D]: a camera view of the track drawn by the `rd4minimap` attach.
 - Values: the HUD (0x6BA460) reads the DB `track` columns `minimap_zoom`, `minimap_dist_behind`,
@@ -444,12 +445,31 @@ Minimap [D]: a camera view of the track drawn by the `rd4minimap` attach.
   billboards on the camera axes, size·zoom) and the player (0x6AB1A0).
 - Ribbon 0x6B1610: per route node (closed routes add a closing pair) two vertices at
   node ± side·w with y 0, w = 0.03·zoom (Donington 6 m each side), vertex colour from the ARGB.
+- The nodes are the points of the route's `progress_track.xml` (record 0x40 bytes, parsed by
+  0x9163E0), closed when its `track type` is `circuit` (route object +0x44, 0x909EF0). It is the
+  middle of the road, not the racing line of `ai_track.xml`.
+- Start and finish [D] (0x6A4D10): a circuit with one route shows its start line, a point-to-point
+  track the start and the finish. The mark is a quad from −1 to 1 (0x6A4940) scaled by 0.0742·zoom
+  across and 0.0099·zoom along the track, in 0xFF212121. The markers are such quads too (0x6A40E0,
+  with the texture mirrored left to right), so at zoom 200 the player's is 52 m wide.
+- Compositing [D]: the ribbon's program writes its vertex colour, blended by its alpha into a cleared
+  target with colour and alpha alike. The target, icons included, is laid over the frame through
+  `minimap_mask.tga` (`osd_minimap`: colour of the target, product of both alphas) with the
+  material's `alphaScaler` 0.9. The ribbon therefore arrives as 0.772 grey at 0.79 opacity, 158 of
+  255 over a dark ground [V: measured 158 in three recordings], the white arrow as 229 [V: 227 to
+  230], and all of it fades out between about 0.72 and 0.94 of the ring's radius.
 - Port: `race_osd::MapView` reads the three columns through `track_model` (route key, venue
-  fallback; defaults 500/116/110 otherwise) and builds the same view and a 60° projection; the
-  ribbon runs along the AI line [I: the original's node list is the route; the AI line follows it],
-  clipped to the near plane and to a 64-gon of the ring (AUTHORED), in the 0xEFD2D2D2 colour. The
-  arrow keeps its dial2 size and stays upright; opponent discs keep theirs, scaled with the inverse
-  depth (AUTHORED: the original draws them at 0.1513·zoom world size).
+  fallback; defaults 500/116/110 otherwise) and builds the same view and a 60° projection.
+  `race_osd::MapLine` holds the points and the marks. Ribbon and marks are cut to the near plane and
+  to a 64-gon of the ring (AUTHORED) and drawn in the overlay with the mask's texture (`osd.wgsl`
+  mode 9); the markers have the original's size in the world and fade as a whole by their middle
+  (AUTHORED fit of the mask). Without a target of their own, parts that overlap blend one by one: a
+  sharp bend is up to 12 levels lighter where the ribbon covers itself. The original's target also
+  has fewer pixels than the screen, so its map is softer and about 1.5 pixels further right and down
+  at 1080p [I: half a texel]; the port's is sharp.
+- Order: ribbon, start line, opponents, player, as the original draws them. The panel is tilted against
+  the camera, so all parts sort at the ring's centre by their own depth (`map_sort_centre`). Sorted by
+  their own middles, the ribbon covered the player's arrow on some bends.
 - `minimap_file_string` [I: a per-track model; its loader is not traced, and the camera draw does
   not use it].
 
@@ -542,7 +562,8 @@ Driver name tags [D: bind 0x6B0540, update 0x6BF070]:
   - for race index 0 with more than two cars the rival is chosen every frame: provider slot 0x40(0),
     the car in race position 1, or slot 0x40(1) when that car is the player.
 - T 2 with a driver offer of objective type 2 (0x6BD480, 0x6BD6B0): up to seven cars of the named
-  team, nearest first, on tags 0..6.
+  team (0x6AA900, by the driver's team), nearest first along the track, on tags 0..6. Port:
+  `[game] rival_team`, `name_tag::TeamToBeat` (F1985).
 - T 3 (0x6BD900; probably online, it also drives the chat box [I]): the two nearest cars on one
   side and the nearest on the other; the `wrongway` tags when the car's byte +0x1550 is set. Skipped
   for F 3 and 9; the distance is Euclidean for F 4, else signed along the track (0x90BDB0).
@@ -556,13 +577,17 @@ Driver name tags [D: bind 0x6B0540, update 0x6BF070]:
   −1 or a cell outside 0..1 hides the flag. Anchor (0x6B0820): the car position raised by
   1.5 + 0.04 |d| m, projected; behind the camera it goes off screen, with no edge clamp. The tag
   plays the "expand" range (`driver_id_team`'s range also animates the name pill's colour).
-- Open: what T and game mode 2 are, the sources of the parameters +0x2B0/+0x2B4.
+- Depth: the constructor (0x6AA780) sets −20, −40, −60 and −80 at +0x2B0. The nearest car's tag gets the
+  first, the next nearest the second and so on, in all three modes. So a nearer tag covers a further one
+  (the size differs by 0.6 % a step: the layout's camera is far away). Nothing moves tags apart that overlap. With five or more tagged cars T 2
+  reads past the four values. Port: `name_tag::depth`, which goes on in steps of 20 (F2000).
+- Open: what T and game mode 2 are.
 - Port (name_tag.rs, F782): the team-mate's tag in a race with `[game] teammate` (the career
   field's team-mate, F771). d is the signed distance along the AI racing line (the route's
   `reset_line`, wrapped the short way round a closed circuit), |d| for the fade and the lift;
   Euclidean without a line. The lift is along world up [I: the original's up vector is not
   traced]. The anchor is projected with the 3D camera and placed where the OSD camera's ray
-  through the same screen point meets the tag group's plane (its authored depth −20 under the
+  through the same screen point meets the tag group's plane (at its depth under the
   layout). Each part gets its own material copy for the faded alpha and the flag cell
   (`Osd::fade`, `Osd::scroll_x`/`scroll_y`).
 - Port, rival (name_tag.rs, F785): the race takes `[game] rival = leader | K`
@@ -653,7 +678,7 @@ Not traced yet: the post-race art.
 
 The original drives three groups from the player's drift scorer (`grid_tools::drift::Scorer`,
 field offsets as in that file). The race OSD's per-frame bridge 0x6BB130 runs while the scorer
-exists and an OSD flag is set [D; who sets the flag is not traced, I: the drift formats F 2..4].
+exists and an OSD flag is set [D] (+0x444, set by 0x69E3E0 at the first frame with a scorer).
 It posts small commands that the combo attach executes later; the port calls them in the same
 order (`drift_osd::DriftOsd::update`).
 
@@ -662,7 +687,12 @@ order (`drift_osd::DriftOsd::update`).
   `meter_left` to clamp(1 − 2p), `meter_right` to clamp(2p − 1). A side swap after a value above
   0.25 resets `meter_max_left/right` (0x6B4AA0), as does a new combo. The port applies the 0.3 at
   a 60 Hz reference, 1 − 0.7^(60·dt), so the meter does not depend on the frame rate [I]. The
-  raise of the max markers (0x6B4C80/0x6B4B90) is not decompiled; the port keeps the highest bar.
+  max markers (0x6B4C80/0x6B4B90) rise with the highest bar only while a combo runs, and after a
+  side swap they rest until the next combo.
+- The meter shows only in Mounted views, the bumper and the bonnet [D, V] (F1987): 0x6A6330 shows it
+  each frame while the current view's class (+0x6C) is 1 and hides it otherwise, whatever the car
+  does. In the chase and cockpit views the original has no
+  meter; in the chase view that is also seen during a slide that counts.
 - Points box (`object/points_main=points`, bind 0x6BB650) [D]: titles get `osd_points`, the
   total starts at "0" and `points_anim` plays `out`. A new combo plays `in`, hides
   `multiplier_bag` and writes "X1"; each multiplier change writes "X%d" into `multiplier_text`
@@ -1128,6 +1158,12 @@ the others (0x82C550).
   first zone is set at once [I]. [I] The port blends the ambient colour too, which 0x4D0100 leaves;
   no `ingame` zone sets it. Tests: `material_cue_reads_zone_and_timing`,
   `zone_blend_waits_eases_and_lands`, game data `screens_enter_their_lighting_zones`.
+- The locked lights turn with the glyph a cue names, not with the camera (FRONT_END_FLOW.md section 2).
+  On these screens that is the same [V fePersistentDatabase.pssg]: `post_race_stats`, `titles`,
+  `title_01` and `terminal_damage` stand unturned in the pause world (`title_01` is turned by 90° inside
+  its `titles`, which is turned back by 90°), every rotation track of `Anim!96` on the screens is zero, and
+  the camera at the frames used (0 s, 1.333 s, 6.333 s) stands at (0, 0 or -0.296, 0) and looks at
+  (0, 0, -64.0 or -48.8): 0.35° at most. The port may therefore give them the camera's matrix.
 - Not ported: +0x1A4 = 30.0 set by the enter (meaning not traced); the ghost-car details and the
   pages of the other stat ids.
 
@@ -1546,8 +1582,18 @@ compute on the stored (sRGB) values, without decoding:
   at 16:9 and wider and 107 % at 5:4, where the original's groups already fill most of the width.
   A touge (the penalties) takes 145 % at 16:9 and 101 % at 5:4, a drift event (the combo and
   the hint) 134 % and 100 %. At 0 % there is more room: a race takes 140 % at 5:4.
-- With touch controls the HUD gives way to the buttons as they are drawn (`Mobile::buttons`), also to
-  the ones the player moved. The upper groups shrink until no button lies on them. The minimap stands
+- `[osd] drift_meter = all` (F2013, owner's wish) shows the drift meter in every view; the default,
+  `original`, keeps the original's two. From the bumper and the bonnet it stands where the original has
+  it. That place, the bottom middle, is the steering wheel in the cockpit and the car in the chase
+  views, so there it stands right of the minimap, on its lower edge and at its scale
+  (`meter_aside`). Where buttons, other groups or a narrow screen take that place, it takes the
+  nearest free one left of the middle, smaller if need be. The other groups do not move or change
+  their size when the view changes.
+- With touch buttons on the screen the drift meter stands between two of them, in the middle of the lower
+  edge, in every view that shows it (section 6.10).
+- With touch controls the HUD has a standard arrangement (section 6.10). Where the player moved buttons, so that
+  it does not fit or belongs to an older layout, the HUD gives way to the buttons as they are drawn
+  (`Mobile::buttons`), as follows. The upper groups shrink until no button lies on them. The minimap stands
   under the lap times and the dial under the names, both above the highest button under them, and the
   drift angle above the buttons in the middle. Where the space between is too low, they shrink, and
   the upper groups grow over 100 % only as long as that costs the lower ones nothing. The countdown's
@@ -1570,3 +1616,43 @@ Tests: `hud_layout.rs` runs every allowed combination in every kind of event at 
 20:9 and 21:9 for the screen edges and for overlaps. `no_touch_button_and_no_group_lies_on_another` does
 the same with the touch buttons of every way to steer, for both hands and both gearboxes, at 4:3, 16:9,
 19.5:9 and 20:9.
+
+### 6.10 The phone's race screen on one grid (AUTHORED, [F2048](../log/F2048.md))
+
+With touch buttons the race HUD and the buttons stand on one grid (`touch_grid.rs`, `hud_layout.rs`
+`Screen::on_grid`). Lengths are half screen heights.
+
+| Line | Where |
+|---|---|
+| Margin | 0.12 from every edge to pedals, map, dial and texts |
+| Pedal columns | a pedal is 0.46 x 0.82; two round buttons (0.36) with their gap (0.10) are as high as a pedal |
+| Lower row | camera, drift meter, look back, the handbrake and the lowest gear button share one middle line |
+| Small buttons | camera and look back 0.40 left and right of the middle; tilt centring and pause above them on the same two axes |
+| Rings | the rings of map and dial are as wide as a pedal and stand on the axes of the outer pedal columns, in the upper corners |
+| Texts | lap, times and points right of the map, place and names left of the dial, on the same upper margin |
+
+- **One place.** Nothing moves with the view, the kind of event, the gearbox or the way to steer: camera, look
+  back, pause, gas, map, dial, texts and meter have the same place for tilt, drag, buttons and stick. Hidden gear
+  buttons keep their room. A left-handed layout swaps the two sides of pedals and steering; the small buttons, map and dial
+  stay.
+- **The drift meter** stands between camera and look back, also from the views in which the original
+  has none (`drift_meter = all`). In the chase views it covers a part of the car there, in the
+  cockpit a part of the steering wheel; the owner chose that place.
+- **The tilt steering's bar** lies under the lower row and is as wide as the row.
+- **Narrow screens.** Up to 20:9 everything has its full size. Below, the gaps between the columns shrink first, then the
+  columns, so that three of them and the small buttons fit side by side; the same for every way to steer. The size of the
+  columns is 0.82 at 16:9 and 0.53 at 4:3, where a tablet makes up for it. The rings follow the pedals, the texts their room.
+- **Size and margins.** `hud_scale` over 100 % makes map, dial and texts larger as far as the row has room: 102 %
+  at 20:9, 111 % at 21:9. The drift meter takes up to 145 %, the messages at the top as much as leaves the buttons
+  free. A margin in percent moves map, dial and texts; one that would cost them more than a fifth of their size gives way.
+- **Cutout and corners.** The columns move in from the side of a camera hole as before (`safe_area.rs`); map, dial and texts
+  keep at least the hole's distance.
+- **Layouts moved by hand.** A saved change is a way from the button's standard place, so a way to steer that was changed
+  before the grid keeps the places of that time for all its buttons (`layout_before`), and the HUD gives way
+  to them as in section 6.9. Reset in **Edit touch layout** goes to the grid. What is changed from then on is saved with the
+  mark `stick.grid` and counts from there.
+
+Tests: `everything_stands_on_the_grid_and_nothing_on_anything_else` runs every way to steer, both hands, all events,
+seven shapes from 4:3 to 21:9, five camera holes, three sizes and six margins, and compares the places between the ways
+to steer; `touch_grid.rs` checks the lines above and the saved layouts; `the_fps_counter_stands_on_nothing` runs on the grid too.
+

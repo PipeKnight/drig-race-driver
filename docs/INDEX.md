@@ -673,7 +673,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 ## Rendering and graphics
 
 - [BODY_DEFORMATION_PRESENTATION.md](BODY_DEFORMATION_PRESENTATION.md) Experimental body dents from the source deformation grid — The clean **d221dc28f774** refresh now passes all ten source/five Bevy checks, collision and straight-road renders.
-- [CAR_LIVERY_DECALS.md](CAR_LIVERY_DECALS.md) Source car livery decals and missing race number — Owner noticed the Lacetti roof differs from the original-game recording: the prototype has a conspicuous empty white …
+- [CAR_LIVERY_DECALS.md](CAR_LIVERY_DECALS.md) Race numbers on the cars — Every car wears its race number since 28 December 2026 (row 738); `--numbers off` leaves them out.
 - [CAR_REFLECTIONS.md](CAR_REFLECTIONS.md) Car reflections: the original's environment map and the port plan — Backlog row 100 (owner playtest F657).
 - [CAR_SHADER_MASKS.md](CAR_SHADER_MASKS.md) Original car normal and scratch masks — Original program bytecode/disassembly and metadata remain in ignored `local/graphics/`; source code in `tools/` is …
 - [CLEARCOAT_PREPASS.md](CLEARCOAT_PREPASS.md) Clearcoat normal-prepass investigation — 19.1 pinned.
@@ -956,6 +956,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [DLC_PACKS.md](DLC_PACKS.md) Downloadable packs of Race Driver: GRID (2008) — What the three downloadable packs hold, how the original loads them, what DRIG can already read, and the steps to play …
 - [EDGE_ATLAS_DRY_RESPONSE.md](EDGE_ATLAS_DRY_RESPONSE.md) Optional dry response in mixed edge atlases — 19October2026.
 - [EGO_MODDING_TOOLS.md](EGO_MODDING_TOOLS.md) EGO engine modding tools (community index) — Recorded 27 November 2026 (F970) at the owner's request: a pointer to the community's list of EGO engine modding tools …
+- [EXTRA_SPEECH.md](EXTRA_SPEECH.md) Engineer lines the original never plays — 27 December 2026, Claude Code (audio-prop-sounds).
 - [FLOATING_AUDIT.md](FLOATING_AUDIT.md) Floating and untextured track pieces: the all-route audit (row 102) — Owner's request (F657): on Washington some pieces hang in the air and part of a kerb seems slightly above the road.
 - [FRONT_END_FLOW.md](FRONT_END_FLOW.md) Front-end flow: menu, loading, race, results — 9 November 2026, Claude Code.
 - [gamefaqs-achievements/achievements.csv](gamefaqs-achievements/achievements.csv) achievements.csv — data file
@@ -1029,6 +1030,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [PER_VIEW_FOLIAGE.md](PER_VIEW_FOLIAGE.md) Per-view foliage in shadows, reflections and temporal inputs — 19October2026.
 - [PERF_L03_SOAK_ANALYSIS.md](PERF_L03_SOAK_ANALYSIS.md) L03 nightly soak: frame rate, Le Mans 24 and the timeline material rewrite — 7 December 2026, Claude Code (F1183).
 - [PIPELINE_WARMUP.md](PIPELINE_WARMUP.md) Pipeline warm-up: objects missing while their pipeline compiles (row 113) — Owner's report on prototype 170678e6ce36 (Washington race start): the frame sometimes seemed to blink.
+- [PLAY_WITH_DLC.md](PLAY_WITH_DLC.md) Play the downloadable cars and Bathurst in DRIG — Race Driver: GRID had three downloadable packs.
 - [PLAYER_README.md](PLAYER_README.md) DRIG for Windows and Android: player notes — Source of the Windows and Android sections of the release notes.
 - [progress/badge-code.json](progress/badge-code.json) badge-code.json — data file
 - [progress/badge-documented.json](progress/badge-documented.json) badge-documented.json — data file

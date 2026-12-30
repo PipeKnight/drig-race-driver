@@ -66,6 +66,12 @@ A point is written every 10 seconds to `~/.local/share/dev-dashboard/history` an
 
 - `background`: a cgroup whose CPU time is drawn in a lighter colour. `cores` is `all` or `performance`.
 - `topics` name a job by the start of its ID, `purposes` by a pattern in its command. Your lists replace the defaults.
+- `more_queues`: other queues on the same machine, listed below your own. Their jobs use the same files (`ID.pid`, `ID.rc`, `ID.log`), and the log says near its start for what a job waits and what it got. `waiting` and `running` are patterns for these lines with two groups, the slot's name and an ISO time; the later line counts:
+
+  ```json
+  "more_queues": [{"title": "Other project", "jobs_dir": "~/other/jobs", "topics": [["web-", "Website"]],
+    "waiting": "^\\[queue\\] waiting for a (\\w+) slot since (\\S+)", "running": "^\\[queue\\] (\\w+) slot \\d+, started (\\S+)"}]
+  ```
 - `soak`: counts passed and failed lines of one log, for a test series that never ends.
 
 ### Jobs

@@ -89,21 +89,22 @@ pub(crate) fn skin_vertex(
     joints: &[u8; 4],
     palette: &[[f32; 16]],
 ) -> AnyResult<([f32; 3], [f32; 3])> {
-    if weights.iter().any(|v| !v.is_finite()) || joints.iter().any(|&j| j as usize >= palette.len())
+    if !Vec4::from_array(*weights).is_finite() || joints.iter().any(|&j| j as usize >= palette.len())
     {
         return Err("invalid retained influence".into());
     }
-    let mut q = Vec3::ZERO;
-    let mut normal = Vec3::ZERO;
+    // A matrix row at a time, in the order of `scene::transform_point`, so
+    // that the result has the same bits; the fourth lane is not used.
+    let ([px, py, pz], [nx, ny, nz]) = (p.map(Vec4::splat), n.map(Vec4::splat));
+    let mut q = Vec4::ZERO;
+    let mut normal = Vec4::ZERO;
     for (&w, &j) in weights.iter().zip(joints) {
         let m = &palette[j as usize];
-        q += Vec3::from_array(scene::transform_point(m, p)) * w;
-        normal += Vec3::new(
-            n[0] * m[0] + n[1] * m[4] + n[2] * m[8],
-            n[0] * m[1] + n[1] * m[5] + n[2] * m[9],
-            n[0] * m[2] + n[1] * m[6] + n[2] * m[10],
-        ) * w;
+        let [x, y, z, origin] = [0, 4, 8, 12].map(|row| Vec4::from_slice(&m[row..row + 4]));
+        q += (px * x + py * y + pz * z + origin) * w;
+        normal += (nx * x + ny * y + nz * z) * w;
     }
+    let (q, normal) = (q.truncate(), normal.truncate());
     let normal_length = normal.length_squared();
     if !q.is_finite()
         || !normal.is_finite()
@@ -815,6 +816,37 @@ mod normal_repair_tests {
             )
             .is_err()
         );
+    }
+    /// `skin_vertex` has the bits of the component by component sums.
+    #[test]
+    fn skinning_by_rows_has_the_bits_of_single_sums() {
+        let mut state = 77u32;
+        let mut random = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 8) as f32 / 8388608. - 1.
+        };
+        for round in 0..2000 {
+            let palette: Vec<[f32; 16]> = (0..5).map(|_| std::array::from_fn(|i| random() * if i > 11 { 3. } else { 1. })).collect();
+            let (p, n): ([f32; 3], [f32; 3]) = (std::array::from_fn(|_| random() * 2.), std::array::from_fn(|_| random()));
+            let weights: [f32; 4] = std::array::from_fn(|i| if i > round % 5 { 0. } else { random() });
+            let joints: [u8; 4] = std::array::from_fn(|_| ((random() + 1.) * 2.4) as u8);
+            let (mut q, mut normal) = (Vec3::ZERO, Vec3::ZERO);
+            for (&w, &j) in weights.iter().zip(&joints) {
+                let m = &palette[usize::from(j)];
+                q += Vec3::from_array(scene::transform_point(m, p)) * w;
+                normal += Vec3::new(
+                    n[0] * m[0] + n[1] * m[4] + n[2] * m[8],
+                    n[0] * m[1] + n[1] * m[5] + n[2] * m[9],
+                    n[0] * m[2] + n[1] * m[6] + n[2] * m[10],
+                ) * w;
+            }
+            if let Ok((a, b)) = skin_vertex(p, n, &weights, &joints, &palette) {
+                assert_eq!(a.map(f32::to_bits), q.to_array().map(f32::to_bits), "round {round}");
+                assert_eq!(b.map(f32::to_bits), normal.normalize_or_zero().to_array().map(f32::to_bits), "round {round}");
+            } else {
+                assert!(normal.length_squared() < 1e-12, "round {round}");
+            }
+        }
     }
     #[test]
     fn normal_repair_refuses_bad_geometry_and_mixed_cardinality() {

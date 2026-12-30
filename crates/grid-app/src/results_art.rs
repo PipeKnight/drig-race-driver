@@ -271,6 +271,15 @@ impl LoadingBoard {
         }
     }
 
+    /// The lighting zone the page's state sits in: `l_zone_straight_view` 4,
+    /// `l_zone_screen` 2 [D flow.bin, states.bin].
+    pub(crate) fn zone(&self) -> u8 {
+        match self {
+            Self::Drivers(_) | Self::Teams(_) | Self::HallOfFame(_) => 4,
+            Self::Sponsors(_) => 2,
+        }
+    }
+
     fn def(&self) -> Def {
         match self {
             Self::Drivers(_) => loading_def("screen/leaderboards=driver_standings", &[("null=event_standings", Variant::Any)]),
@@ -291,6 +300,14 @@ impl LoadingBoard {
     fn player_row(&self) -> Option<usize> {
         match self {
             Self::Drivers(v) | Self::Teams(v) | Self::HallOfFame(v) => v.player_row,
+            Self::Sponsors(_) => None,
+        }
+    }
+
+    /// The texture of the flag beside the driver of `row`.
+    fn flag(&self, row: usize) -> Option<&str> {
+        match self {
+            Self::Drivers(v) | Self::Teams(v) | Self::HallOfFame(v) => v.identities.get(row)?.flag.as_deref(),
             Self::Sponsors(_) => None,
         }
     }
@@ -384,13 +401,27 @@ const ROW_ARROW: &str = "{30}component/leaderboard_arrow=arrow";
 
 /// How far behind its place a loading table's part sorts: the front end
 /// blends without a depth test, and the far side of the tilted panel sorts
-/// behind the panel's centre. First the panel, then the row pill, then text.
-fn table_layer(shape: &Shape, row: bool) -> f32 {
-    match (shape, row) {
+/// behind the panel's centre. First the panel's face, then its frame, then
+/// the rows' bars and the scroll bar, then the flags, then text.
+fn table_layer(item: &Item, backdrop: bool) -> f32 {
+    match (&item.shape, item.gate) {
         (Shape::Text { .. }, _) => 0.,
-        (Shape::Static(_), true) => -1e4,
-        (Shape::Static(_), false) => -2e4,
+        (_, Gate { badge: true, .. }) => -5e3,
+        (_, Gate { row: true, .. } | Gate { scrollbar: true, .. }) => -1e4,
+        (_, Gate { track: true, .. }) => -1.5e4,
+        _ if backdrop => -3e4,
+        _ => -2e4,
     }
+}
+
+/// The scroll bar of a table that shows `visible` of `rows`: its place at the
+/// top, shortened to that share of its track, and how far one row moves it.
+fn thumb(world: Mat4, bounds: &[f32; 6], visible: usize, rows: usize) -> (Mat4, Vec3) {
+    let (low, high) = (bounds[1], bounds[4]);
+    let share = visible as f32 / rows as f32;
+    let top = Vec3::Y * high;
+    let place = world * Mat4::from_translation(top) * Mat4::from_scale(Vec3::new(1., share, 1.)) * Mat4::from_translation(-top);
+    (place, world.transform_vector3(Vec3::Y * (low - high)) / rows as f32)
 }
 
 const fn loading_def(screen: &'static str, content: &'static [(&'static str, Variant)]) -> Def {
@@ -404,7 +435,7 @@ const fn loading_def(screen: &'static str, content: &'static [(&'static str, Var
         content,
         title: &["title_1"],
         body: &["table_title"],
-        hidden: &["text=timer", "text=title_0", "null=scrollbar", "component/leaderboard_noscroll=noscroll", "library/image_flag=flag", ROW_ARROW],
+        hidden: &["text=timer", "text=title_0", ROW_ARROW],
         lighting: Lighting::Enter("titles"),
         play: SCREEN_PLAY,
         settled: &[],
@@ -560,6 +591,8 @@ struct Gate {
     header: bool,
     player_only: bool,
     scrollbar: bool,
+    /// What the scroll bar runs in.
+    track: bool,
     badge: bool,
     /// Which background component the row count selects (true = scroll).
     chrome_scroll: Option<bool>,
@@ -591,8 +624,9 @@ fn gate(names: &[&str], def: &Def) -> Gate {
         // The row cursor pill; the drift statistics' pills are always lit.
         player_only: row && any("null=track_info_pill"),
         scrollbar: any("null=scrollbar"),
-        badge: def.screen == DEFS[0].screen && row && (image_flag || any("library/le_mans_class=class")),
-        chrome_scroll: if def.screen == DEFS[0].screen {
+        track: any("{+1}null=scrollbar_bg"),
+        badge: def.rows == DEFS[0].rows && row && (image_flag || any("library/le_mans_class=class")),
+        chrome_scroll: if def.rows == DEFS[0].rows {
             if any(CHROME_SCROLL) {
                 Some(true)
             } else if any(CHROME_FIXED) {
@@ -878,7 +912,7 @@ fn visible(gate: &Gate, slot: Option<usize>, board: &Board) -> bool {
         && !gate.hidden
         && row.is_none_or(|r| r < rows)
         && (!gate.player_only || (row.is_some() && row == player))
-        && (!gate.scrollbar || rows > shown)
+        && (!(gate.scrollbar || gate.track) || rows > shown)
         && gate.chrome_scroll.is_none_or(|scroll| scroll == (rows > shown))
         && gate.page.is_none_or(|big| board.view.stat.as_ref().is_some_and(|p| p.big == big))
 }
@@ -1552,33 +1586,33 @@ fn layout_items(
 pub(crate) fn event_values(s: &osd::Scene, id: &str, base: fe3d::Values) -> [Option<fe3d::Values>; 2] {
     let mut best: Option<(f32, [Option<fe3d::Values>; 2])> = None;
     for a in &s.animations {
-        let channels: Vec<(&str, &osd::Channel)> = a
-            .channels
-            .iter()
-            .filter(|c| c.semantic == osd::Semantic::Parameter)
-            .filter_map(|c| c.target.split_once('#').filter(|(m, _)| *m == id).map(|(_, p)| (p, c)))
-            .collect();
-        let (Some(on), Some(off)) = (a.event("activate"), a.event("deactivate")) else {
-            continue;
-        };
-        if channels.is_empty() {
-            continue;
-        }
-        let at = |e: &osd::Event| {
-            let frame = e.at(a.default_frame, f32::MAX).0;
-            let mut v = base;
-            for (p, c) in &channels {
-                let x: Vec<f32> = c.components.iter().map(|k| k.sample(frame)).collect();
-                set_parameter(&mut v, p, &x);
-            }
-            v
-        };
+        let Some(values) = animation_values(a, id, base) else { continue };
         let length = a.duration();
         if best.as_ref().is_none_or(|b| length < b.0) {
-            best = Some((length, [Some(at(on)), Some(at(off))]));
+            best = Some((length, values.map(Some)));
         }
     }
     best.map_or([None; 2], |b| b.1)
+}
+
+/// The same from one animation; `None` when it does not change the material.
+pub(crate) fn animation_values(a: &osd::Animation, id: &str, base: fe3d::Values) -> Option<[fe3d::Values; 2]> {
+    let (on, off) = (a.event("activate")?, a.event("deactivate")?);
+    let at = |e: &osd::Event| values_at(a, id, base, e.at(a.default_frame, f32::MAX).0);
+    Some([at(on)?, at(off)?])
+}
+
+/// The material's values at `frame` of the animation; `None` when it does
+/// not change the material.
+pub(crate) fn values_at(a: &osd::Animation, id: &str, base: fe3d::Values, frame: f32) -> Option<fe3d::Values> {
+    let mut values = None;
+    for c in a.channels.iter().filter(|c| c.semantic == osd::Semantic::Parameter) {
+        if let Some((_, parameter)) = c.target.split_once('#').filter(|(material, _)| *material == id) {
+            let x: Vec<f32> = c.components.iter().map(|k| k.sample(frame)).collect();
+            set_parameter(values.get_or_insert(base), parameter, &x);
+        }
+    }
+    values
 }
 
 /// Sets the parameter `name` of `v` (the names [`fe3d::values`] reads).
@@ -2068,6 +2102,29 @@ fn sponsor_images(root: &Path, persistent: &pssg::Tree<'_>, boards: &[LoadingBoa
     Ok(images)
 }
 
+/// The reputation page is a page of the loading screen too, but no table: it
+/// has no zone here.
+#[cfg(test)]
+#[test]
+fn a_page_after_the_tables_leaves_their_light_alone() {
+    use bevy::ecs::system::RunSystemOnce;
+    let timing = crate::loading_screen::BoardTiming::default();
+    let mut app = App::new();
+    app.init_resource::<Time>()
+        .init_resource::<Assets<Fe3dMaterial>>()
+        .insert_resource(crate::loading_screen::Progress::new(true, vec![("reputation", timing)]))
+        .insert_resource(LoadingLayouts {
+            layouts: Vec::new(),
+            materials: Vec::new(),
+            zones: Vec::new(),
+            lit: None,
+            blend: fe3d::ZoneBlend::default(),
+            pulse: fe3d::Pulse::default(),
+        });
+    app.world_mut().run_system_once(update_loading_boards).unwrap();
+    assert_eq!(app.world().resource::<LoadingLayouts>().blend, fe3d::ZoneBlend::default());
+}
+
 #[cfg(test)]
 #[test]
 #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
@@ -2110,6 +2167,7 @@ fn loading_tables_bind_shipped_columns_and_assets() {
         &[Column::Position, Column::Team, Column::Points][..],
         &[Column::Position, Column::Driver, Column::Team, Column::Points][..],
     ]) {
+        assert!(layout.lift.is_some());
         for field in [Field::Title, Field::Body].into_iter()
             .chain(required.iter().flat_map(|&column| [Field::Header(column), Field::Cell(column)]))
         {
@@ -2120,12 +2178,29 @@ fn loading_tables_bind_shipped_columns_and_assets() {
                 "{field:?} outside loading camera: {clip:?}");
         }
         assert!(layout.pitch.length() > 0.);
-        // The panel, the player's pill, the text; no arrow of a row's move.
-        let mut layers: Vec<_> = layout.items.iter().map(|i| table_layer(&i.shape, i.gate.row)).collect();
+        // The panel's face and frame, the bars, the text, and the drivers'
+        // flags; no arrow of a row's move.
+        let mut layers: Vec<_> = layout.items.iter().map(|i| table_layer(i, layout.materials[i.material].backdrop)).collect();
         layers.sort_by(f32::total_cmp);
         layers.dedup();
-        assert_eq!(layers, [-2e4, -1e4, 0.]);
-        assert!(layout.items.iter().filter(|i| i.gate.row && matches!(i.shape, Shape::Static(_))).all(|i| i.gate.player_only));
+        let flags = layout.items.iter().any(|i| i.gate.badge);
+        assert_eq!(layers, if flags { vec![-3e4, -2e4, -1.5e4, -1e4, -5e3, 0.] } else { vec![-3e4, -2e4, -1.5e4, -1e4, 0.] });
+        assert!(layout.items.iter().filter(|i| i.gate.row && matches!(i.shape, Shape::Static(_))).all(|i| i.gate.player_only || i.gate.badge));
+        // The bar of a row is dark, and the player's light.
+        let bar = layout.items.iter().find(|i| i.gate.player_only).unwrap();
+        let [player, other] = layout.materials[bar.material].states.map(|state| state.unwrap());
+        assert!(player.x > 0.5 && (other.x - 0.1).abs() < 0.01, "{player:?} {other:?}");
+        // The panel follows the rows, with and without a scroll bar.
+        for scroll in [false, true] {
+            assert!(layout.items.iter().any(|i| i.gate.chrome_scroll == Some(scroll) && i.chrome_world.first() != i.chrome_world.last()));
+        }
+        let bar = layout.items.iter().find(|i| i.gate.scrollbar).unwrap();
+        let (place, travel) = thumb(bar.world, &bar.bounds, 12, 20);
+        let y = |world: Mat4, at: usize| world.transform_point3(Vec3::Y * bar.bounds[at]).y;
+        assert!((y(place, 4) - y(bar.world, 4)).abs() < 1e-3);
+        assert!((y(place, 1) + travel.y * 8. - y(bar.world, 1)).abs() < 1e-2, "the last row brings it to the track's end");
+        let track = (y(bar.world, 4) - y(bar.world, 1)) / layout.pitch.length();
+        assert!((10. ..13.).contains(&track), "a track of {track} rows");
         assert!(play_seconds(&layout.motions, Play::Enter) > 0.);
         assert!(play_seconds(&layout.motions, Play::Exit) > 0.);
     }
@@ -2168,34 +2243,47 @@ fn loading_tables_bind_shipped_columns_and_assets() {
     assert!(kept.offset(&own, 1, Play::Exit, 0.).unwrap().length() < 0.01);
 }
 
-/// Mount the career pages in the loading world and share its camera,
-/// textures and reflection. No separate post-race camera or render target.
+/// Mount the career pages in the loading world, seen by its camera, with its
+/// textures and reflection; `cues` are the light changes of their zones.
+/// No separate post-race camera or render target.
 pub(crate) fn install_loading_boards(
     app: &mut App,
     root: &Path,
-    camera: Entity,
     assets: &crate::fe_world::WorldAssets<'_>,
     boards: &[LoadingBoard],
+    cues: Vec<Option<fe3d::ZoneCue>>,
 ) -> Result<Vec<crate::loading_screen::BoardTiming>, String> {
     let layouts = loading_layouts(&assets.scene, boards)?;
     let images = layout_textures(&layouts, &assets.bundle)?;
-    let sponsor_images = sponsor_images(root, &assets.bundle, boards)?;
+    let mut row_images = sponsor_images(root, &assets.bundle, boards)?;
+    let mut flags: Vec<&str> = boards.iter().flat_map(|b| (0..b.rows()).filter_map(|row| b.flag(row))).collect();
+    flags.sort_unstable();
+    flags.dedup();
+    row_images.extend(textures_any_case(&assets.bundle, &flags)?);
     let fonts = layout_fonts(root, &layouts)?;
     let spec = &crate::fe_world::LOADING;
     let cubes = osd::read_cubemaps(&assets.bundle).map_err(|e| e.to_string())?;
     let cube = cubes.iter().find(|c| c.id == spec.reflection).ok_or("loading reflection missing")?;
     let mut cube = osd_scene::cube(cube);
     cube.texture_descriptor.format = TextureFormat::Rgba8Unorm;
-    let lights = fe3d::Lights::read(assets.params, spec.lights, spec.zone).unwrap_or_default();
+    let zones: Vec<_> = cues
+        .into_iter()
+        .map(|cue| {
+            let cue = cue?;
+            let spec = crate::fe_world::Spec { zone: Some(&cue.zone), ..crate::fe_world::LOADING };
+            let lights = crate::fe_world::lights(&assets.scene, assets.params, &spec)?;
+            Some((cue, lights))
+        })
+        .collect();
     fe3d::plugin(app);
     let world = app.world_mut();
     let mut image_assets = world.resource_mut::<Assets<Image>>();
     let reflection = image_assets.add(cube);
     let white = image_assets.add(white());
     let named: HashMap<_, _> = images.into_iter().map(|(name, image)| (name, image_assets.add(image))).collect();
-    let sponsor_named: HashMap<_, _> = sponsor_images.into_iter().map(|(name, image)| (name, image_assets.add(image))).collect();
+    let row_named: HashMap<_, _> = row_images.into_iter().map(|(name, image)| (name, image_assets.add(image))).collect();
     let texture = |name: &Option<String>| name.as_ref().and_then(|n| named.get(n)).cloned().unwrap_or_else(|| white.clone());
-    let constants = lights.constants(None, None, 0.);
+    let constants = zones.first().and_then(Option::as_ref).map_or_else(fe3d::Constants::default, |(_, l)| l.constants(None, None, 0.));
     let mut board_materials = Vec::new();
     let mut timings = Vec::new();
     let mut kept = Vec::new();
@@ -2211,18 +2299,26 @@ pub(crate) fn install_loading_boards(
             enter: play_seconds(&layout.motions, Play::Enter).max(last),
             exit: play_seconds(&layout.motions, Play::Exit),
             max_scroll: rows.saturating_sub(visible),
+            blocked: false,
         });
         let mut handles: HashMap<(usize, bool, u32), Handle<Fe3dMaterial>> = HashMap::new();
+        // The pile of title and table keeps its middle, as on the results;
+        // the hidden top line lifts nothing here [M].
+        let pile = Mat4::from_translation(layout.lift.map_or(Vec3::ZERO, |_| pile_shift(Vec3::ZERO, layout.pitch, rows, false)));
         for item in &layout.items {
-            if item.strip.is_some() {
+            if item.strip.is_some()
+                || (item.gate.scrollbar || item.gate.track) && rows <= visible
+                || item.gate.chrome_scroll.is_some_and(|scroll| scroll != (rows > visible))
+            {
                 continue;
             }
             for row in 0..if item.gate.row { rows } else { 1 } {
                 let player = item.gate.row && Some(row + 1) == board.player_row();
-                if item.gate.player_only && !player {
+                // The other rows of a table wear the cursor's dark state [M].
+                if sponsors && item.gate.player_only && !player {
                     continue;
                 }
-                let layer = if sponsors { 0. } else { table_layer(&item.shape, item.gate.row) };
+                let layer = if sponsors { 0. } else { table_layer(item, layout.materials[item.material].backdrop) };
                 let mut material = handles.entry((item.material, player, layer.to_bits())).or_insert_with(|| {
                     let m = &layout.materials[item.material];
                     let mut values = m.values;
@@ -2230,8 +2326,11 @@ pub(crate) fn install_loading_boards(
                         values.colour = colour.extend(values.colour.w);
                     }
                     let handle = world.resource_mut::<Assets<Fe3dMaterial>>().add(Fe3dMaterial {
+                        two_sided: false,
                         cull_back_faces: m.one_sided,
-                        solid: m.solid,
+                        // The panel hides the inner sides of its frame by depth, as
+                        // every in-game `feig3d_*` pass does [D].
+                        solid: m.solid || !sponsors,
                         sort_bias: layer,
                         reflection: reflection.clone(),
                         dirt: texture(&m.dirt),
@@ -2243,29 +2342,39 @@ pub(crate) fn install_loading_boards(
                     board_materials.push(handle.clone());
                     handle
                 }).clone();
+                let mut shown = None;
                 if let LoadingBoard::Sponsors(s) = board && let Some(line) = s.lines.get(row) {
-                    let shown = match item.sponsor {
+                    shown = match item.sponsor {
                         Some(SponsorPart::Pill(met)) if met != line.met => continue,
                         Some(SponsorPart::Mark) => Some(MARKS[usize::from(line.met)].to_owned()),
                         Some(SponsorPart::Logo) => Some(line.logo.to_lowercase()),
                         _ => None,
                     };
-                    if let Some(name) = shown {
-                        let Some(image) = sponsor_named.get(&name) else {
-                            warn!("Sponsor page: no texture {name}");
-                            continue;
-                        };
-                        let mut materials = world.resource_mut::<Assets<Fe3dMaterial>>();
-                        let Some(mut own) = materials.get(&material).cloned() else { continue };
-                        own.diffuse = image.clone();
-                        material = materials.add(own);
-                        board_materials.push(material.clone());
-                    }
+                }
+                if item.gate.badge {
+                    let Some(flag) = board.flag(row) else { continue };
+                    shown = Some(flag.to_lowercase());
+                }
+                if let Some(name) = shown {
+                    let Some(image) = row_named.get(&name) else {
+                        warn!("Loading page {}: no texture {name}", board.name());
+                        continue;
+                    };
+                    let mut materials = world.resource_mut::<Assets<Fe3dMaterial>>();
+                    let Some(mut own) = materials.get(&material).cloned() else { continue };
+                    own.diffuse = image.clone();
+                    material = materials.add(own);
+                    board_materials.push(material.clone());
                 }
                 // The total has one mesh for each sum it reaches.
                 let value = matches!(item.shape, Shape::Text { field: Field::Sponsor(SponsorText::Value), .. });
                 for step in 0..=if value { rows } else { 0 } {
-                    let mut place = item.world;
+                    let height = rows.saturating_sub(1).min(item.chrome_world.len().saturating_sub(1));
+                    let mut place = pile * item.chrome_world.get(height).copied().unwrap_or(item.world);
+                    let mut travel = Vec3::ZERO;
+                    if item.gate.scrollbar {
+                        (place, travel) = thumb(place, &item.bounds, visible, rows);
+                    }
                     let mesh = match &item.shape {
                         Shape::Static(mesh) => fe3d::mesh(mesh, &item.bounds, item.family),
                         Shape::Text { layout: text_layout, field } => {
@@ -2293,6 +2402,7 @@ pub(crate) fn install_loading_boards(
                             row: item.gate.row.then_some(row),
                             world: place,
                             motion: item.motion.clone(),
+                            travel,
                             step: value.then_some(step),
                         },
                         Mesh3d(mesh), MeshMaterial3d(material.clone()),
@@ -2309,7 +2419,7 @@ pub(crate) fn install_loading_boards(
         });
     }
     app.insert_resource(LoadingLayouts {
-        layouts: kept, materials: board_materials, lights, camera, pulse: fe3d::Pulse::default(),
+        layouts: kept, materials: board_materials, zones, lit: None, blend: fe3d::ZoneBlend::default(), pulse: fe3d::Pulse::default(),
     }).add_systems(
         Update, update_loading_boards.after(crate::loading_screen::ProgressUpdate),
     );
@@ -2340,6 +2450,8 @@ struct LoadingItem {
     row: Option<usize>,
     world: Mat4,
     motion: Vec<usize>,
+    /// How far each scrolled row moves it (the scroll bar).
+    travel: Vec3,
     /// Shown while this many sponsors have turned up.
     step: Option<usize>,
 }
@@ -2348,8 +2460,11 @@ struct LoadingItem {
 struct LoadingLayouts {
     layouts: Vec<LoadingLayout>,
     materials: Vec<Handle<Fe3dMaterial>>,
-    lights: fe3d::Lights,
-    camera: Entity,
+    /// The zone each board changes the light to, where it changes it.
+    zones: Vec<Option<(fe3d::ZoneCue, fe3d::Lights)>>,
+    /// The board whose zone was asked for last.
+    lit: Option<usize>,
+    blend: fe3d::ZoneBlend,
     pulse: fe3d::Pulse,
 }
 
@@ -2388,16 +2503,21 @@ fn update_loading_boards(
     progress: Res<crate::loading_screen::Progress>,
     time: Res<Time>,
     mut boards: ResMut<LoadingLayouts>,
-    cameras: Query<&GlobalTransform>,
     mut materials: ResMut<Assets<Fe3dMaterial>>,
     mut items: Query<(&LoadingItem, &mut Visibility, &mut Transform)>,
 ) {
     let current = progress.board();
-    if current.is_some() {
+    if let Some(board) = current {
         let boards = &mut *boards;
-        boards.pulse.advance(time.delta_secs(), boards.lights.g_rate);
-        let camera = cameras.get(boards.camera).ok().map(GlobalTransform::to_matrix);
-        let constants = boards.lights.constants(camera.as_ref(), None, boards.pulse.value(boards.lights.g_swing));
+        if boards.lit.replace(board) != Some(board)
+            && let Some((cue, lights)) = boards.zones.get(board).and_then(Option::as_ref)
+        {
+            boards.blend.start(&cue.zone, *lights, cue.delay, cue.duration);
+        }
+        let lights = boards.blend.advance(time.delta_secs()).unwrap_or_default();
+        boards.pulse.advance(time.delta_secs(), lights.g_rate);
+        // The locked lights hang on `loading_root`, which is not turned.
+        let constants = lights.constants(None, None, boards.pulse.value(lights.g_swing));
         for handle in &boards.materials {
             if let Some(mut material) = materials.get_mut(handle) && material.constants != constants {
                 material.constants = constants;
@@ -2414,7 +2534,7 @@ fn update_loading_boards(
             if item.step.is_some_and(|step| step != revealed) {
                 return None;
             }
-            Some(slot + layout.offset(&item.motion, item.row.unwrap_or(0), play, t)?)
+            Some(slot + item.travel * progress.scroll() as f32 + layout.offset(&item.motion, item.row.unwrap_or(0), play, t)?)
         });
         let Some(offset) = shown else {
             visibility.set_if_neq(Visibility::Hidden);
@@ -2702,7 +2822,7 @@ fn spawn(
     let named: HashMap<String, Handle<Image>> = p.images.into_iter().map(|(k, v)| (k, images.add(v))).collect();
     let texture = |n: &Option<String>| n.as_ref().and_then(|n| named.get(n)).cloned().unwrap_or_else(|| white.clone());
     let lights = p.zones.first().map(|z| z.lights).unwrap_or_default();
-    let constants = lights.constants(None, None, 0.);
+    let constants = lights.constants(None, None, 0.).on_a_clear_picture();
     // Per material: the authored colour (the player's row) and the
     // `deactivate` state colour (the other rows and the fixed items).
     let mut handles_of = |l: &Layout| -> Vec<[Handle<Fe3dMaterial>; 4]> {
@@ -2710,6 +2830,7 @@ fn spawn(
         .iter()
         .map(|m| {
             let authored = Fe3dMaterial {
+                two_sided: false,
                 cull_back_faces: m.one_sided,
                 solid: m.solid,
                 sort_bias: if m.backdrop { f32::NEG_INFINITY } else { 0. },
@@ -3036,7 +3157,7 @@ fn update(
         live.lights = lights;
     }
     live.pulse.advance(dt, live.lights.g_rate);
-    let constants = live.lights.constants(Some(&live.camera_world), None, live.pulse.value(live.lights.g_swing));
+    let constants = live.lights.constants(Some(&live.camera_world), None, live.pulse.value(live.lights.g_swing)).on_a_clear_picture();
     for h in live.screens.iter().flat_map(|s| &s.materials).flatten().chain(live.badge_materials.values()) {
         if let Some(mut m) = materials.get_mut(h)
             && m.constants != constants
@@ -3392,7 +3513,7 @@ mod tests {
 
     #[test]
     fn visibility_by_variant_row_and_player() {
-        let race = Gate { hidden: false, variant: Variant::Race, row: true, header: false, player_only: false, scrollbar: false, badge: false, chrome_scroll: None, page: None };
+        let race = Gate { hidden: false, variant: Variant::Race, row: true, header: false, player_only: false, scrollbar: false, track: false, badge: false, chrome_scroll: None, page: None };
         let b = board(5, 2, false);
         assert!(visible(&race, Some(4), &b));
         assert!(!visible(&race, Some(5), &b), "past the last car");
@@ -3472,7 +3593,7 @@ mod tests {
         assert_eq!(text_of(Field::Stat(1, false), None, &b), "drift_time label");
         assert_eq!(text_of(Field::Stat(6, true), None, &b), "total value");
         assert_eq!(text_of(Field::Cell(Column::DriftType), Some(2), &b), "r2c0");
-        let row = Gate { hidden: false, variant: Variant::Any, row: true, header: false, player_only: false, scrollbar: false, badge: false, chrome_scroll: None, page: None };
+        let row = Gate { hidden: false, variant: Variant::Any, row: true, header: false, player_only: false, scrollbar: false, track: false, badge: false, chrome_scroll: None, page: None };
         assert!(visible(&row, Some(2), &b) && !visible(&row, Some(3), &b));
         let cursor = Gate { player_only: true, ..row };
         assert!(!visible(&cursor, Some(0), &b), "no player row on the scoreboard");

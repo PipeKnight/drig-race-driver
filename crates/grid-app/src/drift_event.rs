@@ -149,6 +149,14 @@ impl DriftEvent {
         self.solo.as_ref().map(|solo| &solo.standings)
     }
 
+    /// Whether the player's car touched a flag this tick, and whether it is near one.
+    pub(crate) fn speech_flags(&self) -> [bool; 2] {
+        let detector = self.entries.first().map(|e| &e.detector);
+        detector.map_or([false; 2], |d| {
+            [d.since_flag_touch <= f64::from(grid_tools::source_vehicle::DELTA), d.close]
+        })
+    }
+
     /// The player's scorer and its place in the field for the race engineer.
     pub(crate) fn speech_state(&self) -> Option<grid_tools::speech::DriftState> {
         let s = &self.entries.first()?.scorer;

@@ -9,7 +9,7 @@ The page listens on 127.0.0.1 alone; reach it through an ssh tunnel:
 
 `--once` prints the state as JSON after two samples and ends.
 """
-import argparse, collections, glob, json, os, re, shutil, subprocess, sys, threading, time
+import argparse, collections, datetime, glob, json, os, re, shutil, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -41,6 +41,7 @@ DEFAULTS = {
     'kinds': {'build': 'build slot', 'gpu': 'GPU', 'exclusive': 'whole machine', 'none': 'no queue'},
     'unpaused_kinds': ['exclusive'],
     'results': {'0': ['ok', 'ok'], '124': ['bad', 'timed out'], '143': ['dim', 'stopped']},
+    'more_queues': [],           # other queues on the same machine, only listed (docs/DEV_DASHBOARD.md)
     'soak': None,                # {"title", "log", "text", "pass": regex, "fail": regex with (what)(why), "ignore": [why]}
 }
 UNKNOWN = 'session script'
@@ -362,6 +363,24 @@ def jobs():
     by = lambda x: x['start']; return sorted(run, key=by), sorted(wait, key=by), any(x['kind'] == 'exclusive' for x in held.values())
 
 
+def more_queue(q):
+    """Another queue's jobs: ID.pid without ID.rc, whose log says at its start for what the job waits or what it holds."""
+    folder, run, wait = home(q['jobs_dir']), [], []
+    try: names = set(os.listdir(folder))
+    except OSError: names = set()
+    for name in sorted(n[:-4] for n in names if n.endswith('.pid') and n[:-4] + '.rc' not in names):
+        path = os.path.join(folder, name)
+        if not alive(read(path + '.pid').strip()): continue
+        text = read(path + '.log', 6000); w, r = [list(re.finditer(q[k], text, re.M)) for k in ('waiting', 'running')]
+        m = max(w[-1:] + r[-1:], key=lambda x: x.start(), default=None)
+        if not m: continue
+        try: start = datetime.datetime.fromisoformat(m[2]).timestamp()
+        except ValueError: continue
+        what = next((t for k, t in q.get('topics', []) if name.startswith(k)), '')
+        (run if r and m is r[-1] else wait).append(dict(job=name, topic=what, kind=m[1], start=start))
+    by = lambda x: x['start']; return dict(title=q['title'], run=sorted(run, key=by), wait=sorted(wait, key=by))
+
+
 def finished(since, everything, limit):
     """The rows of the table and its counts. Without `everything`, short jobs and those without a clear purpose are only counted."""
     late = sorted((x for x in list(ended.values()) if x['end'] >= since), key=lambda x: -x['end'])
@@ -390,14 +409,14 @@ def state(name='6h', everything=False, limit=25):
     disk = shutil.disk_usage('/'); run, wait, exclusive = jobs(); last = raw[-1] if raw else None
     return dict(now=now, range=name, hours=hours, first=first, up=number((sysread('/proc/uptime').split() or ['0'])[0]), age=now - last[0] if last else 0,
                 cpu=last and dict(all=last[1], fast=last[4], slow=last[6]), temp=cpu_temp(), gpu=gpu_now(), mem=memory(), disk=[disk.used / 1e9, disk.total / 1e9],
-                cost=cost(now), hist=window(hours, now), exclusive=exclusive, run=run, wait=wait, done=finished(0 if whole else now - hours * 3600, everything, limit), soak=soak())
+                cost=cost(now), hist=window(hours, now), exclusive=exclusive, run=run, wait=wait, done=finished(0 if whole else now - hours * 3600, everything, limit), more=[more_queue(q) for q in C['more_queues']], soak=soak())
 
 
 # ---- web ----
 
 def page():
     ui = dict(title=C['title'], ranges=[r for r, _ in RANGES], hint=C['reconnect_hint'], kinds=C['kinds'], unpaused=C['unpaused_kinds'], results=C['results'],
-              notes=C['core_notes'], hybrid=bool(core_groups()[1]), background=bool(C['background']), gpu=gpu_kind(), jobs=bool(C['jobs_dir'] or C['locks_dir']))
+              notes=C['core_notes'], hybrid=bool(core_groups()[1]), background=bool(C['background']), gpu=gpu_kind(), jobs=bool(C['jobs_dir'] or C['locks_dir'] or C['more_queues']))
     return read(os.path.join(HERE, 'dev_dashboard.html')).replace('/*UI*/null', json.dumps(ui, ensure_ascii=False).replace('<', '\\u003c'))
 
 

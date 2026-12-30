@@ -428,9 +428,13 @@ pub(crate) enum InfieldLighting {
 }
 
 impl InfieldLight {
-    fn fixed(environment: &Environment) -> Option<Self> {
-        if environment.mode() != Mode::None {
-            return None;
+    /// The one light of a day route, or of a forced night whose lamps the
+    /// authored programs take (`source_night`).
+    fn fixed(environment: &Environment, source_night: bool) -> Option<Self> {
+        match environment.mode() {
+            Mode::None => {}
+            Mode::ForcedNight if source_night => {}
+            _ => return None,
         }
         let raw = &environment.lighting;
         let [height_degrees, rotation_degrees] = raw.sun()?;
@@ -1183,7 +1187,10 @@ fn read_surfaces(
         let skids = texture_name(b"TSkidsMap");
         let normal_map = if matches!(
             group_ref,
-            b"#track_surface.fx" | b"#track_infield_dxt5nm.fx" | b"#track_surface_reflective.fx"
+            b"#track_surface.fx"
+                | b"#track_infield_dxt5nm.fx"
+                | b"#track_infield_wsm.fx"
+                | b"#track_surface_reflective.fx"
         ) {
             texture_name(b"TNormalMap")
         } else {
@@ -1209,7 +1216,11 @@ fn read_surfaces(
         };
         let definition = Definition {
             encoded_lighting: match group_ref {
-                b"#track_infield.fx" => Some(EncodedLighting::Infield),
+                // The three infield programs share one light sum; they differ
+                // in their diffuse coordinates and the normal map only.
+                b"#track_infield.fx" | b"#track_infield_dxt5nm.fx" | b"#track_infield_wsm.fx" => {
+                    Some(EncodedLighting::Infield)
+                }
                 b"#track_surface_simple.fx" | b"#track_surface.fx"
                     if crate::dev::var("GRID_SOURCE_ROAD_LIGHT").as_deref() != Ok("off") => Some(EncodedLighting::Road),
                 b"#track_surface_reflective.fx" => Some(EncodedLighting::ReflectiveRoad),
@@ -1447,6 +1458,10 @@ pub fn install(
             else { "live" };
         println!("track_surface reflective_base_control enabled={forward} definitions={reflective_base_definitions} reflection={reflection_mode}");
     }
+    // Even a disabled define leaves the shader's import to be resolved.
+    super::night_lights::install_vehicle_receiver(app)?;
+    let source_night = app.world().contains_resource::<super::night_lights::SourceNight>();
+    let mut defs = Vec::new();
     if forward && source.definitions.values().any(|definition| definition.encoded_lighting.is_some()) {
         // The ordinary road and infield use the same contact target as
         // reflective roads. A dry route does not need a mirror camera.
@@ -1456,10 +1471,20 @@ pub fn install(
         if app.world().contains_resource::<super::timeline_lighting::TimelineLighting>() {
             app.insert_resource(InfieldLighting::Timeline);
         } else if let Ok(environment) = Environment::for_route(root, route)
-            && let Some(light) = InfieldLight::fixed(&environment)
+            && let Some(light) = InfieldLight::fixed(&environment, source_night)
         {
             app.insert_resource(InfieldLighting::Fixed(light));
         }
+    }
+    if source_night
+        && let Ok(environment) = Environment::for_route(root, route)
+        && environment.mode() == Mode::ForcedNight
+        && let Some(light) = InfieldLight::fixed(&environment, true)
+    {
+        app.world_mut().resource_mut::<super::night_lights::SourceNight>().light = Some((light, 1.));
+    }
+    if source_night {
+        defs.push(super::night_lights::SOURCE_NIGHT_DEF.into());
     }
     // Fully replaced ordinary lighting is skipped on every platform (G465 on
     // macOS, issue 102 elsewhere); `GRID_ROAD_REPLACED_LIGHT=1` (or the older
@@ -1470,7 +1495,6 @@ pub fn install(
     // it out (`GRID_ROAD_KEEP_REFLECTIVE=1` keeps it, as the reference).
     let no_reflective = !reflective_enabled(settings)
         && !crate::dev::var("GRID_ROAD_KEEP_REFLECTIVE").is_ok_and(|v| v == "1");
-    let mut defs = Vec::new();
     if skip_replaced {
         defs.push("GRID_SKIP_REPLACED_ROAD_LIGHT".into());
     }
@@ -2067,8 +2091,14 @@ mod tests {
             );
             assert!(!source.draws.is_empty(), "{track}");
             assert!(source.draws.values().all(|d| d.uv.len() == d.masks.len()));
+            // No material falls back to the engine's own light: Haruna's rock
+            // walls did, two to three times too bright at night.
+            for (name, d) in &source.definitions {
+                assert!(d.encoded_lighting.is_some(), "{track} {name}");
+            }
             if track == "japan/haruna" {
                 assert_eq!(world_mapped, 36);
+                assert!(source.definitions.values().all(|d| d.controls.w <= 0. || d.normal_map.is_some()));
             }
             // Every route's own road (routesplit.pssg, docs/SKY.md section 8) on the track's
             // textures.
@@ -2287,6 +2317,27 @@ mod shared_infield_tests {
             dry.set_infield_light(sample(1., weight));
             assert_eq!(wet.bindings.infield_direction.w, 1.);
             assert_eq!(dry.bindings.infield_direction.w, weight);
+        }
+    }
+
+    /// A forced night has the authored light only where its lamps can reach
+    /// the authored programs; a day route keeps its light either way.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn forced_night_light_needs_the_lamps() {
+        use grid_tools::{environment::Environment, route::Route};
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        for (route, by_day) in [
+            ("tracks/japan/haruna/route_0", true),
+            ("tracks/japan/haruna/route_1", false),
+            ("tracks/japan/haruna/route_9", false),
+        ] {
+            let route = Route::new(route).unwrap();
+            let environment = Environment::for_route(&root, &route).unwrap();
+            assert_eq!(InfieldLight::fixed(&environment, false).is_some(), by_day);
+            let light = InfieldLight::fixed(&environment, true).unwrap();
+            assert_eq!(light.weight, 1.);
+            assert!(light.rgb.sun.iter().chain(&light.rgb.ambient).all(|c| c.is_finite()));
         }
     }
 

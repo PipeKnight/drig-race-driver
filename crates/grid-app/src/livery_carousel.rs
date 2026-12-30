@@ -80,7 +80,7 @@ pub enum Kind {
 impl Kind {
     const ALL: [Kind; 3] = [Kind::Colour, Kind::Pattern, Kind::Number];
 
-    fn glyph(self) -> &'static str {
+    pub(crate) fn glyph(self) -> &'static str {
         match self {
             Kind::Colour => "colour_pills",
             Kind::Pattern => "pattern_pills",
@@ -657,12 +657,13 @@ fn spawn(
             .cloned()
             .unwrap_or_else(|| white.clone())
     };
-    let constants = p.lights.constants(None, None, 0.);
+    let constants = p.lights.constants(None, None, 0.).on_a_clear_picture();
     let handles: Vec<Handle<Fe3dMaterial>> = l
         .materials
         .iter()
         .map(|m| {
             materials.add(Fe3dMaterial {
+                two_sided: false,
                 cull_back_faces: false,
                 solid: m.solid,
                 sort_bias: 0.,
@@ -914,7 +915,7 @@ fn update(
         Some(&live.camera_world),
         None,
         live.pulse.value(live.lights.g_swing),
-    );
+    ).on_a_clear_picture();
     for h in live.materials.iter().chain(live.tinted.values()) {
         if let Some(mut m) = materials.get_mut(h)
             && m.constants != constants

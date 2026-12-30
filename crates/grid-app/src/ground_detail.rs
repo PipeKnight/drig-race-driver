@@ -93,16 +93,19 @@ fn cover_material(
     } else {
         AlphaMode::AlphaToCoverage
     };
+    let mut base = StandardMaterial {
+        base_color_texture: Some(image),
+        alpha_mode,
+        perceptual_roughness: 1.,
+        reflectance: 0.,
+        double_sided: false,
+        cull_mode: None,
+        ..default()
+    };
+    // ground_cover_billboard.cg.fp takes 0.3 of the lamps' light.
+    crate::night_lights::mark_foliage(&mut base, 0.3, 0.);
     ExtendedMaterial {
-        base: StandardMaterial {
-            base_color_texture: Some(image),
-            alpha_mode,
-            perceptual_roughness: 1.,
-            reflectance: 0.,
-            double_sided: false,
-            cull_mode: None,
-            ..default()
-        },
+        base,
         extension: CoverFacing {
             view: CoverView {
                 fade: Vec4::new(fade_start, 0., 0., 0.),
@@ -512,15 +515,23 @@ pub(crate) fn install(
     app.add_plugins(MaterialPlugin::<CoverMaterial>::default())
         .init_resource::<MeshStream>()
         .insert_resource(PendingDetail(Some(loaded)))
-        .add_systems(Startup, start)
-        .add_systems(
-            Update,
-            present
-                .after(super::drive_present)
-                .after(super::update_orbit)
-                .after(super::ground_effect_assets::validation_camera),
-        );
+        .add_systems(Startup, start);
+    present_after_the_camera(app);
     Ok(())
+}
+
+/// The cover faces the view that is drawn: after every system that places the
+/// camera. Between the live shot and a replay's shot over it, the blades of
+/// that one frame faced the live camera, where the live car had stopped, and
+/// were seen edge-on or faded out from the replay's.
+fn present_after_the_camera(app: &mut App) {
+    app.add_systems(
+        Update,
+        present
+            .after(super::engine_sound::PlaceView)
+            .after(super::update_orbit)
+            .after(super::ground_effect_assets::validation_camera),
+    );
 }
 
 #[derive(Resource)]
@@ -872,6 +883,67 @@ fn present(
 mod tests {
     use super::*;
     use grid_formats::ground_cover::Sprite;
+
+    /// In a replay two systems place the camera in one frame, the live shot
+    /// and the replay's over it; the blades face the last. An order left to
+    /// chance between them and `present` fails the schedule's build here.
+    #[test]
+    fn the_blades_face_the_replays_camera_not_the_live_one() {
+        const REPLAY: Vec3 = Vec3::new(10., 2., 30.);
+        fn live(mut camera: Query<&mut Transform, With<crate::ViewerCamera>>) {
+            for mut t in &mut camera {
+                *t = Transform::from_xyz(588., 1., 253.);
+            }
+        }
+        fn replayed(mut camera: Query<&mut Transform, With<crate::ViewerCamera>>, mut frame: Local<f32>) {
+            *frame += 1.;
+            for mut t in &mut camera {
+                *t = Transform::from_translation(REPLAY + Vec3::X * *frame).looking_to(Vec3::X, Vec3::Y);
+            }
+        }
+        let mut app = App::new();
+        app.edit_schedule(Update, |s| {
+            s.set_build_settings(bevy::ecs::schedule::ScheduleBuildSettings {
+                ambiguity_detection: bevy::ecs::schedule::LogLevel::Error,
+                ..default()
+            });
+        });
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<CoverMaterial>>()
+            .init_resource::<MeshStream>();
+        present_after_the_camera(&mut app);
+        app.add_systems(Update, (live, replayed).chain().in_set(crate::engine_sound::PlaceView));
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(cover_mesh(&[], 1));
+        let material = cover_material(Handle::default(), 0.7, &crate::graphics::Settings::default(), false);
+        let material = app.world_mut().resource_mut::<Assets<CoverMaterial>>().add(material);
+        let entity = app.world_mut().spawn_empty().id();
+        app.insert_resource(GroundDetail {
+            cover: Arc::new(Cover {
+                instances: Vec::new(),
+                quads: Vec::new(),
+                buckets: HashMap::new(),
+                distances: Distances { lods: [40., 25., 14., 9.], fade_start: 0.7 },
+            }),
+            mesh,
+            material: material.clone(),
+            entity,
+            last: None,
+            blended: true,
+            gathered: Vec::new(),
+            gathered_at: None,
+            capacity: 0,
+            layout: None,
+            pending: None,
+            slots: Slots::default(),
+        });
+        app.world_mut().spawn((Transform::default(), crate::ViewerCamera));
+        for frame in 1..=3 {
+            app.update();
+            let view = app.world().resource::<Assets<CoverMaterial>>().get(&material).unwrap().extension.view;
+            assert_eq!(view.eye, (REPLAY + Vec3::X * frame as f32).extend(1.), "frame {frame}");
+            assert!((view.right.truncate() - Vec3::Z).length() < 1e-5, "frame {frame}: {}", view.right);
+        }
+    }
 
     /// What blended cover draws (the instances within their distance, in
     /// buffer order) is the same from a gather made up to `MARGIN` away as

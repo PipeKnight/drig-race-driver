@@ -1199,7 +1199,12 @@ impl FrontEnd {
                         Setting::ResetAll => Some(None),
                         _ => None,
                     };
-                    if let Setting::Bind(class, action) = setting {
+                    if setting == Setting::PacksFolder {
+                        if nav.select && let Some(dir) = crate::settings::mods_dir() {
+                            crate::update::open_folder(&dir);
+                            return None;
+                        }
+                    } else if let Setting::Bind(class, action) = setting {
                         if nav.select {
                             self.capture = Some(crate::bindings::Capture::new(class, action));
                             return None;

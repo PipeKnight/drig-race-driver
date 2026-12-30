@@ -4,9 +4,15 @@
 #ifdef OBJECT_COVERAGE_QUARTER
 #import bevy_pbr::pbr_bindings::material
 #import grid::object_cutout::{camera_mesh_alpha, CAMERA_CUTOUT}
+#ifdef GRID_RAW_TRIAL
+#import grid::object_cutout::{camera_mesh_alpha_safe, camera_mesh_extremes}
+#endif
 #endif
 #ifdef GRID_OBJECT_SAMPLE_RAIL
 #import grid::object_samples::{ObjectSampleOutput, object_sample_output}
+#endif
+#ifdef GRID_SOURCE_NIGHT
+#import grid::night_lights_vehicle::view_projected_rgb
 #endif
 
 // Forward raw4x / strict-quarter1x coverage adaptation. PBR RGB follows pinned Bevy0.19.1.
@@ -131,7 +137,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool)
 #else
     let source_uv = in.uv;
 #endif
+#ifdef GRID_RAW_TRIAL
+    // Row 903: parts of this shader in turn (hide_materials.rs raw_safe, raw_flat, raw_solid, raw_mark).
+    let trial = u32(timeline.extra.w);
+    if (trial & 1u) != 0u {
+        raw_alpha = material.base_color.a * camera_mesh_alpha_safe(source_uv, in.position.w);
+    } else {
+        raw_alpha = material.base_color.a * camera_mesh_alpha(source_uv, in.position.w);
+    }
+    if (trial & 4u) != 0u { raw_alpha = max(raw_alpha, 1.0); }
+#else
     raw_alpha = material.base_color.a * camera_mesh_alpha(source_uv, in.position.w);
+#endif
 #ifdef VERTEX_COLORS
     raw_alpha *= in.color.a;
 #endif
@@ -153,11 +170,39 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool)
     need_standard = unlit || light.direction.w != 1.0;
 #endif
 #endif
+#ifdef GRID_RAW_TRIAL
+#ifdef OBJECT_COVERAGE_QUARTER
+#ifdef VERTEX_UVS_A
+    if (trial & 10u) != 0u {
+        out.color = vec4f(0.3 * pbr.material.base_color.rgb, raw_alpha);
+        if (trial & 8u) != 0u {
+            let far = camera_mesh_extremes(source_uv, in.position.w);
+            var mark = vec3f(0.0);
+            if far.y > 1.0 { mark = vec3f(0.0, 0.0, 4.0); }
+            if far.x < 0.25 { mark = vec3f(0.0, 4.0, 0.0); }
+            if far.x < 0.01 && far.x > 0.0 { mark = vec3f(4.0, 0.0, 4.0); }
+            if far.x <= 0.0 { mark = vec3f(4.0, 0.0, 0.0); }
+            out.color = vec4f(mark, 1.0);
+        }
+#ifdef GRID_OBJECT_SAMPLE_RAIL
+        return object_sample_output(out.color);
+#else
+        return out;
+#endif
+    }
+#endif
+#endif
+#endif
     if need_standard {
         if unlit {
             out.color = pbr.material.base_color;
         } else {
+#ifdef GRID_RAW_TRIAL
+            if (u32(timeline.extra.w) & 64u) != 0u { out.color = pbr.material.base_color; }
+            else { out.color = apply_pbr_lighting(pbr); }
+#else
             out.color = apply_pbr_lighting(pbr);
+#endif
         }
         out.color = main_pass_post_lighting_processing(pbr, out.color);
     }
@@ -165,17 +210,31 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool)
     if light.direction.w > 0.0 && !unlit {
         let normal = select(-in.world_normal, in.world_normal, is_front);
         let angle = dot(normal, light.direction.xyz);
+#ifdef GRID_RAW_TRIAL
+        var visibility = 1.0;
+        if (u32(timeline.extra.w) & 16u) == 0u { visibility = mesh_sun_visibility(pbr); }
+#else
         let visibility = mesh_sun_visibility(pbr);
+#endif
         let direct = light.sun.rgb * saturate(angle) * mix(1.0, visibility, light.sun.w);
         let fill = light.controls.z * (light.ambient.rgb + light.back.rgb * (0.5 * (1.0 - angle)));
+#ifdef GRID_RAW_TRIAL
+        var specular = 0.0;
+        if (u32(timeline.extra.w) & 32u) == 0u { specular = textureSample(specular_map, specular_sampler, in.uv).g * light.lobe.w; }
+#else
         let specular = textureSample(specular_map, specular_sampler, in.uv).g * light.lobe.w;
+#endif
         let reflected = reflect(-pbr.V, normal);
         let highlight = light.specular.rgb * light.lobe.z * specular * visibility
             * pow(saturate(dot(reflected, light.specular_direction.xyz)), mix(light.lobe.x, light.lobe.y, specular));
         let albedo = mesh_colour::linear_to_srgb(max(pbr.material.base_color.rgb, vec3(0.0)));
         let range = distance(pbr.world_position.xyz, view.world_position.xyz);
         let haze = saturate((range - 30.0) * light.controls.x) * light.fog.w;
-        let colour = mix(albedo * (direct + fill) + highlight, light.fog.rgb, haze);
+        var lit_by = direct + fill;
+#ifdef GRID_SOURCE_NIGHT
+        lit_by += view_projected_rgb(in.position.xy, in.world_position, in.world_normal);
+#endif
+        let colour = mix(albedo * lit_by + highlight, light.fog.rgb, haze);
         pbr.material.flags &= ~STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
         let lit = main_pass_post_lighting_processing(pbr, vec4(mesh_colour::srgb_to_linear(max(colour, vec3(0.0))), raw_alpha));
         out.color = mix(out.color, lit, light.direction.w);

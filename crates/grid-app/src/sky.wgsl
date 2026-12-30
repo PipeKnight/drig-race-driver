@@ -42,6 +42,11 @@ fn fragment(input: SkyOutput) -> @location(0) vec4<f32> {
             let peak = max(toned.r, max(toned.g, toned.b));
             toned /= max(1.0, peak);
         }
+    } else if cube_radiance.y > 0.5 {
+        // The original's scene target ends at one. The tone curve makes most
+        // of a day sky brighter, and what is blended over it (light shafts,
+        // smoke, glass) would not show against 1.8.
+        toned = min(toned, vec3(1.0));
     }
     if sky_tone.w > 0.5 {
         // The saved curve operates on encoded DDS samples.

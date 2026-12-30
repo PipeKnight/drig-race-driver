@@ -138,9 +138,27 @@ fn spread<T: Sync, R: Send>(threads: usize, items: &[T], f: impl Fn(&T) -> R + S
 pub(crate) struct SunTint {
     materials: BTreeSet<String>,
     colour: Color,
+    bodies: BTreeMap<String, Body>,
+}
+
+/// What a body picture goes through here, kept for a car that is painted anew.
+pub(crate) struct Body {
+    packed: Vec<Map>,
+    owners: Owners,
+}
+
+impl Body {
+    pub(crate) fn shade(&self, key: &str, dds: &[u8]) -> Option<Vec<u8>> {
+        shade(key, dds, &self.packed, &self.owners)
+    }
 }
 
 impl SunTint {
+    /// The bodies that [`apply`] kept, by their pictures' keys.
+    pub(crate) fn take_bodies(&mut self) -> BTreeMap<String, Body> {
+        std::mem::take(&mut self.bodies)
+    }
+
     /// bevy_pbr multiplies the directional light by `attenuation_color`
     /// (third_party/README.md); nothing here lets light through.
     pub(crate) fn configure(&self, name: &str, material: &mut bevy::prelude::StandardMaterial) {
@@ -284,8 +302,8 @@ pub(crate) fn relief() -> bool {
 
 /// Darkens the cars' colour maps when the reflection layer is not drawn. Call
 /// it after the last use of the banks' original bytes. `normals` gives a
-/// model's body normal map.
-pub(crate) fn apply(car: &mut crate::Car, field: &crate::Field, normals: impl Fn(usize) -> Option<Vec<u8>>, light: Light, layer_drawn: bool) -> Option<SunTint> {
+/// model's body normal map. With `keep` the bodies can be shaded again.
+pub(crate) fn apply(car: &mut crate::Car, field: &crate::Field, normals: impl Fn(usize) -> Option<Vec<u8>>, light: Light, layer_drawn: bool, keep: bool) -> Option<SunTint> {
     if layer_drawn || crate::dev::var("GRID_BAKED_CAR_SHADING").as_deref() == Ok("0") {
         return None;
     }
@@ -314,13 +332,21 @@ pub(crate) fn apply(car: &mut crate::Car, field: &crate::Field, normals: impl Fn
     }
     let brightness = Brightness::new(&light);
     let sizes: Vec<_> = sizes.into_iter().collect();
-    let owners: BTreeMap<_, _> = spread(threads, &sizes, |&(key, (w, h), levels)| {
+    let mut owners: BTreeMap<_, _> = spread(threads, &sizes, |&(key, (w, h), levels)| {
         let first = crate::texture_upload::skipped_car_levels(key, w, h, levels);
         ((key, (w, h)), Owners::new(&wanted[key].uses, reliefs.get(key).map(Vec::as_slice), &brightness, ((w >> first).max(1), (h >> first).max(1))))
     }).into_iter().collect();
     let done: Vec<_> = spread(threads, &jobs, |(bank, key, size, dds, packed)| {
         Some((*bank, (*key).clone(), shade(key, dds, &Map::read(packed)?, owners.get(&(*key, *size))?)?))
     }).into_iter().flatten().collect();
+    let mut bodies_kept = BTreeMap::new();
+    for (key, want) in wanted.iter().filter(|(_, want)| keep && want.body.is_some()) {
+        let size = car.textures.get(key).and_then(|dds| header(dds)).map(|head| head.size);
+        let packed = car.textures.get(&want.packed).and_then(|dds| Map::read(dds));
+        if let Some((owners, packed)) = size.and_then(|size| owners.remove(&(key, size))).zip(packed) {
+            bodies_kept.insert(key.clone(), Body { packed, owners });
+        }
+    }
     let materials = sunlit(&wanted);
     println!("car_baked_shading warm={materials:?}");
     println!("car_baked_shading textures={:?}", wanted.keys().collect::<Vec<_>>());
@@ -331,7 +357,7 @@ pub(crate) fn apply(car: &mut crate::Car, field: &crate::Field, normals: impl Fn
             Some(i) => car.liveries[i].insert(key, dds),
         };
     }
-    let tint = SunTint { materials, colour: linear(light.sun()) };
+    let tint = SunTint { materials, colour: linear(light.sun()), bodies: bodies_kept };
     println!("car_baked_shading maps={count} of={total} reliefs={bodies} light={light:?} sun={:?} ms={:.0}", light.sun(), start.elapsed().as_secs_f64() * 1e3);
     relief().then_some(tint)
 }
@@ -701,7 +727,8 @@ mod tests {
         assert!(sun.x > 1.2 && sun.z < 0.6, "{sun}");
         assert!((luminance(sun) - 1.).abs() < 0.01);
         assert_eq!(Light::new(([Vec3::ZERO; 3], 0.)).sun(), Vec3::ONE, "a night without a sun");
-        let tint = SunTint { materials: BTreeSet::from(["car0/Bare Metal".into()]), colour: linear(sun) };
+        let materials = BTreeSet::from(["car0/Bare Metal".into()]);
+        let tint = SunTint { materials, colour: linear(sun), bodies: BTreeMap::new() };
         let colour = |name| {
             let mut material = bevy::prelude::StandardMaterial::default();
             tint.configure(name, &mut material);

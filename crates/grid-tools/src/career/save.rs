@@ -5,6 +5,8 @@
 //!
 //! Database rows are referred to by their database ids, as the original
 //! does.
+use std::collections::BTreeSet;
+
 use super::data::Region;
 use super::state::{Career, GarageScene, HiredTeamMate, MINOR_SLOTS, OwnedCar, SeasonEntry, SeasonTotals, TeamLivery};
 
@@ -47,7 +49,13 @@ pub fn write(c: &Career) -> Result<String, Error> {
     let mut put = |s: String| lines.push(s);
     put(format!("first_race_done {}", c.first_race_done as u8));
     if let Some(presented) = &c.presented {
-        put(presented.iter().fold("presented".to_owned(), |line, s| line + " " + s.flag()));
+        let flags = |key: &str, licences: bool| {
+            presented.iter().filter(|s| s.licence().is_some() == licences).fold(key.to_owned(), |line, s| line + " " + s.flag())
+        };
+        put(flags("presented", false));
+        if c.licence_scenes {
+            put(flags("licence_scenes", true));
+        }
     }
     let o = c.race_options;
     put(format!("race_options {} {} {}", o.star_level, o.pro_mode as u8, o.head_camera as u8));
@@ -92,6 +100,9 @@ pub fn write(c: &Career) -> Result<String, Error> {
     put(format!("previous_totals {} {} {}", p.event_wins, p.money, p.reputation));
     for o in &c.sponsor_offers {
         put(format!("sponsor_offer {o}"));
+    }
+    for o in &c.sponsors_seen {
+        put(format!("sponsor_seen {o}"));
     }
     if let Some(o) = c.major_sponsor {
         put(format!("major_sponsor {o}"));
@@ -234,18 +245,20 @@ pub fn read(text: &str) -> Result<Career, Error> {
     // Saves from before the offer slots have no `offer_slots` line.
     let mut c = Career { offer_slots: None, ..Career::new() };
     let mut first_race = None;
-    let mut presented = None;
+    // Saves from before the garage's scenes, or from before the licences' ones.
+    let mut presented: Option<BTreeSet<GarageScene>> = None;
+    c.licence_scenes = false;
     for line in lines {
         let (key, rest) = line.split_once(' ').unwrap_or((line, ""));
         let mut f = rest.split(' ');
         match key {
-            "presented" => {
-                presented = Some(
-                    f.filter(|flag| !flag.is_empty()).map(|flag| {
-                        GarageScene::ALL.into_iter().find(|s| s.flag() == flag).ok_or_else(|| Error(format!("no garage scene {flag}")))
-                    })
-                    .collect::<Result<_, _>>()?,
-                );
+            "presented" | "licence_scenes" => {
+                c.licence_scenes |= key == "licence_scenes";
+                let presented = presented.get_or_insert_default();
+                for flag in f.filter(|flag| !flag.is_empty()) {
+                    let scene = GarageScene::ALL.into_iter().find(|s| s.flag() == flag);
+                    presented.insert(scene.ok_or_else(|| Error(format!("no garage scene {flag}")))?);
+                }
             }
             "first_race_done" => first_race = Some(flag(f.next(), key)?),
             "race_options" => {
@@ -315,6 +328,9 @@ pub fn read(text: &str) -> Result<Career, Error> {
                 }
             }
             "sponsor_offer" => c.sponsor_offers.push(num(f.next(), key)?),
+            "sponsor_seen" => {
+                c.sponsors_seen.insert(num(f.next(), key)?);
+            }
             "major_sponsor" => c.major_sponsor = Some(num(f.next(), key)?),
             "minor_sponsor" => {
                 let slot: usize = num(f.next(), key)?;
@@ -493,6 +509,20 @@ mod tests {
         // Written now, the flag is what it is, and the options come back.
         c.race_options = super::super::state::RaceOptions { star_level: 5, pro_mode: true, head_camera: true };
         assert_eq!(read(&write(&c).unwrap()).unwrap(), c);
+    }
+
+    /// A save from the day the garage's scenes came knows no licences' scenes.
+    #[test]
+    fn older_saves_do_not_know_the_licence_scenes() {
+        let mut c = Career::new();
+        c.scene_shown(GarageScene::FirstGarage);
+        c.scene_shown(GarageScene::EuropePro);
+        let text = write(&c).unwrap();
+        assert!(text.contains("\npresented first_garage\nlicence_scenes europe_pro\n"), "{text}");
+        assert_eq!(read(&text).unwrap(), c);
+        let body = text[..text.rfind("checksum ").unwrap()].replace("licence_scenes europe_pro\n", "");
+        let old = read(&format!("{body}checksum {:016x}\n", fnv1a(body.as_bytes()))).unwrap();
+        assert!(!old.licence_scenes && old.scene_seen(GarageScene::FirstGarage) && !old.scene_seen(GarageScene::EuropePro));
     }
 
     /// A save written before the carry (row 144) ends its car line at the

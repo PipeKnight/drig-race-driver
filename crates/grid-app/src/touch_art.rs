@@ -79,6 +79,16 @@ fn size(button: Button) -> (f32, f32) {
     }
 }
 
+/// The picture's height as a share of its zone's.
+pub fn share(button: Button) -> f32 {
+    size(button).0 / 100.
+}
+
+/// The picture's width by its height.
+pub fn shape(button: Button) -> f32 {
+    size(button).1
+}
+
 /// The picture's place in its zone, which centres it.
 pub fn fit(button: Button) -> Node {
     let (height, aspect) = size(button);

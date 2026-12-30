@@ -91,6 +91,7 @@ mod body_occlusion;
 mod body_specular;
 mod camera;
 mod camera_lists;
+mod kept_bounds;
 mod moved_things;
 mod cine;
 mod columns;
@@ -122,6 +123,8 @@ mod window_response;
 mod window_phase_audit;
 mod window_transitions;
 mod car_numbers;
+mod career_podium;
+mod career_reputation;
 mod career_screen;
 mod clearcoat_prepass;
 mod reset_fade;
@@ -146,12 +149,17 @@ mod ffb;
 mod macos_pad;
 mod event_menu;
 mod front_end_host;
+mod start_watch;
+#[cfg(windows)]
+mod win32;
 mod loading_screen;
 mod loading_stats;
 mod camera_noise;
 mod camera_spring;
+mod fe_graft;
 mod fe_world;
 mod garage_cars;
+mod garage_repaint;
 mod garage_menu;
 mod metal_letters;
 mod garage_sound;
@@ -240,6 +248,7 @@ mod post_race;
 mod results_art;
 mod ornament_lod;
 mod osd_scene;
+mod scene_letters;
 mod own_sounds;
 mod shadow_cull;
 mod light_clusters;
@@ -270,10 +279,14 @@ mod night_lights;
 mod sky;
 mod sky_environment;
 mod sky_motion_projected;
+mod slow_stretch;
+mod smaa_display;
 mod source_trees;
 mod tree_cards;
+mod tree_fog;
 mod speech_sound;
 mod reverb_sound;
+mod voice_choice;
 mod voice_out;
 mod car_baked_shading;
 mod car_batch;
@@ -313,6 +326,7 @@ mod safe_area;
 mod touch_controls;
 mod touch_editor;
 mod touch_fingers;
+mod touch_grid;
 mod touch_layout;
 mod track_environment;
 mod track_grade;
@@ -474,6 +488,8 @@ fn main() {
         // No line waits for a launcher that does not read its pipe.
         #[cfg(not(target_os = "android"))]
         output_relay::install();
+        #[cfg(not(target_os = "android"))]
+        start_watch::probe();
         mobile::init_threads();
         #[cfg(not(target_os = "android"))]
         player::keep_full_speed();
@@ -1957,6 +1973,7 @@ fn scene_app(
     // Whether the player wears the team's user livery: the original carries
     // an owned car's wear only for a `_user` livery (0x60F950, row 144).
     let mut user_livery = false;
+    let mut team_painted = Vec::new();
     if let Some(design) = &profile.team_livery {
         // A mod livery the player chose for the car (docs/MODS.md section 5) stays on the player.
         let paint_player = !use_hero && player_livery < livery_count(&root, &player_car);
@@ -1966,7 +1983,8 @@ fn scene_app(
                 if user_livery {
                     result_liveries[0] = format!("{}_user", player_car.stem());
                 }
-                println!("team_livery_applied cars={painted}");
+                println!("team_livery_applied cars={}", painted.len());
+                team_painted = painted;
             }
             Err(error) => eprintln!("team livery skipped: {error}"),
         }
@@ -2033,12 +2051,19 @@ fn scene_app(
     if let Some(keys) = &texture_override_keys && let Some(origin) = &mut livery_origins[0] {
         origin.exclude_overrides(keys);
     }
-    if graphics.source_race_numbers || graphics.player_race_number.is_some() {
-        if !graphics.enhanced() { return Err("race-number pilot requires enhanced graphics".into()); }
-        if graphics.source_race_numbers {
-            car_numbers::apply_source(&root, &field, &mut car, graphics.player_race_number, &mut livery_origins)?;
-        } else if let Some(number) = graphics.player_race_number {
-            car_numbers::apply(&root, &player_car, &mut car, number, livery_origins[0].as_mut())?;
+    if garage_team.is_none() && (graphics.source_race_numbers || graphics.player_race_number.is_some()) {
+        let race = car_numbers::Race {
+            liveries: &result_liveries,
+            manual: graphics.player_race_number,
+            source: graphics.source_race_numbers,
+            team: profile.team_livery.as_ref().and_then(|design| design.number),
+            painted: team_painted,
+            mate: profile.teammate.filter(|mate| *mate > 0),
+            staged: drift_stage.as_ref().map(|stage| (stage.rival_livery.as_str(), stage.rival_model)),
+        };
+        match car_numbers::apply(&root, &field, &mut car, &race, &mut livery_origins) {
+            Ok(cars) => println!("car_race_numbers cars={cars}"),
+            Err(error) => eprintln!("race numbers skipped: {error}"),
         }
     }
     #[cfg(feature = "paint-specular")]
@@ -2241,6 +2266,7 @@ fn scene_app(
         &garage_camera,
     )?;
     sky_motion_projected::install(&app);
+    smaa_display::install(&app);
     #[cfg(feature = "dlaa")]
     native_dlaa::install(&mut app, !headless, graphics.native_aa_mode());
     #[cfg(feature = "dlaa")]
@@ -2666,7 +2692,10 @@ fn scene_app(
         && !app.world().get_resource::<perf_test::PerfTest>().is_some_and(|test| test.active().reflections);
     let car_light = car_reflection_overlay::start_light(app.world(), &root, &route)
         .map_or_else(Default::default, |light| car_baked_shading::Light::new(light.terms()));
-    let sun_tint = car_baked_shading::apply(&mut car, &field, |model| reflection_masks.normal(model), car_light, layer_drawn);
+    let mut sun_tint = car_baked_shading::apply(&mut car, &field, |model| reflection_masks.normal(model), car_light, layer_drawn, garage_car);
+    if let Some(team) = garage_team.as_ref().filter(|_| !mobile::enabled()) {
+        team.repaintable(&mut app, &root, &car, sun_tint.as_mut());
+    }
     if let Some(tint) = sun_tint {
         app.insert_resource(tint);
     }

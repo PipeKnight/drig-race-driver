@@ -634,7 +634,7 @@ def command(config, exe, game_root, scene, mode, reflection, request, data):
         if "--settings" not in argv:
             argv.extend(["--settings", str(Path(data) / "settings.ini")])
         argv.append("--fullscreen")
-    env = dict(config["environment"], **scene["environment"], WGPU_BACKEND=config["platforms"][SYSTEM]["backend"])
+    env = dict(config["environment"], **scene["environment"], GRID_EXTRA_CONTENT="off", WGPU_BACKEND=config["platforms"][SYSTEM]["backend"])
     return argv, env
 
 

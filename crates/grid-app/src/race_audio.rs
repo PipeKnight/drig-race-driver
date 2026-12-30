@@ -114,6 +114,7 @@ pub(crate) fn install_race_audio(
         } else {
             (false, false)
         };
+        let voice = speech_sound::Voice::of(profile, root);
         if (driving.opponents.is_some() || drift)
             && let Err(error) = speech_sound::install(
                 app,
@@ -121,7 +122,7 @@ pub(crate) fn install_race_audio(
                 mix.clone(),
                 player_slot,
                 speech_identities(root, opponent_drivers, profile.teammate),
-                speech_sound::audio_name(profile),
+                voice.clone(),
                 profile.career_speech.clone().map(|mut c| {
                     c.points = profile.points.clone().unwrap_or_default();
                     c
@@ -147,8 +148,13 @@ pub(crate) fn install_race_audio(
         // (0x59E021 in the grid intro, 0x5A24AE before the drift cues).
         let rival_team = profile.career_speech.as_ref().is_some_and(|race| race.head_to_head);
         let cue = if rival_team { Some("Ravenwest_H2H") } else { cue };
+        // A driver offer with an introduction of its own (0x59E302, 0x5A23F9). One of the names
+        // is not in the bank (docs/EXTRA_SPEECH.md): silent in the original too.
+        let intro = world.get_resource::<race_start::Presentation>().is_some_and(race_start::Presentation::has_intro);
+        let offer = profile.career_speech.as_ref().map(|race| race.offer_intro.as_str()).filter(|name| !name.is_empty());
+        let cue = offer.filter(|_| intro && !rival_team).or(cue);
         if let Some(cue) = cue
-            && let Err(error) = speech_sound::install_intro(app, root, mix.clone(), cue, series_seed(profile.series_seed))
+            && let Err(error) = speech_sound::install_intro(app, root, voice.language, mix.clone(), cue, series_seed(profile.series_seed))
         {
             warn!("Intro speech unavailable; starting without it: {error}");
         }

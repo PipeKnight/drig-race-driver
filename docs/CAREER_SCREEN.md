@@ -14,11 +14,12 @@ Since F771 the screen follows the original's GRID World page tree (`states.xml`/
 |---|---|---|---|
 | GRID World | `career_menu` | Race Events (n open), Driver Offers (n), My Team, View Cars (n), Event in progress, Main Menu; the status lines below | quit (`career_quit`) |
 | Race Events | `career_podium_choose_region` | Europe, USA, Japan, International, Le Mans, each with its open count | GRID World |
+| a pack of the extra content | none (AUTHORED) | its championships, with races and first prize; the line stands under the regions while the extra content is on ([DLC_PACKS.md](DLC_PACKS.md) section 4.2) | Race Events |
 | a region | `podium_choose_event_*` | its open events, sorted by tier `order_index`, then event `order_index`: "tier: event (n races, first $)" | Race Events |
 | event details | `career_podium_event_details` (Race Info tab) | Select Car; the info shows region, tier, prize for first, reputation pot, each race (route, laps) and the cars | the region |
 | Select Car | `event_vehicle_select`, `buy_vehicle_buttons` | each event car the team owns (starts the event with it), Buy New for each purchasable car it does not own, Buy On eBay | event details |
 | Driver Offers | `driver_offers_select` | the offers the port can run, with their car; the original's glyph `driver_offers` with its boards (`garage_menu_pages.rs`, F1974) | GRID World; the main menu until the team exists |
-| offer details | `driver_offers_details` | Accept the offer; the info shows team, car, track and objective | Driver Offers |
+| offer details | `driver_offers_details` | Enter accepts the offer. The camera goes to the chosen board; below it stands a pane with the tabs Event (series, track, length, route) and Car (the maker as heading, the model under it, six ratings), changed with Left and Right (F1996) | Driver Offers |
 | My Team | `team_management` | Team Mate, Sponsors, Change Name, Branding, Team Rankings, Driver Rankings (own team only) | GRID World |
 | Team Mate, Sponsors | team mate search, sponsor designer | as before (F466); Sponsors: eight slots, a slot's Replace / Remove / Swap (F808) | My Team |
 | View Cars | `view_vehicles` | the team's cars; Buy On eBay | GRID World |
@@ -28,7 +29,7 @@ Since F771 the screen follows the original's GRID World page tree (`states.xml`/
 | the event | (in-event state) | each race and its place, the standings so far, Next race / Abandon event | — (Escape: GRID World) |
 | rewards | the post-event screens (below) | Continue | — (Escape: Continue) |
 | Team name | `keyboard_title_enter` / `edit_team_name_pc_*` (PC keyboard entry) | OK with the typed name | My Team (none while the team is unnamed) |
-| Team Branding | `livery_designer` | Pattern, Primary, Secondary and Tertiary Colour, Number (Left/Right step, Select cycles), Randomise, Confirm | My Team |
+| Team Branding | `livery_designer` | In the garage: Pattern, Colours, Number, each with its ring of pills, Undo, Randomise, Toggle Free View; Back keeps the livery. As text: Pattern, Primary, Secondary and Tertiary Colour, Number (Left/Right step, Select cycles), Randomise, Confirm | My Team |
 | Le Mans | `lemans_select` | Driver Offers (n), Team Entry (n open), Skip Le Mans, GRID World | — |
 | Skip Le Mans? | `confirm_reject_lemans` | Yes (refuse), No | Le Mans |
 | End Of Season | `season_end_info` | Continue (Driver Rankings) | — |
@@ -45,7 +46,9 @@ The original shows the post-event results as a series of screens (`states.xml` `
 3. **Hall of Fame** (`hall_of_fame_*`): only when the win moved the player in it.
 4. **Sponsor Objectives** (`sponsor_objectives_update_title`): the last race's verdict and pay for the player, then a page for the team mate when he raced.
 5. **Driver Offer Update** (`do_update_screen_title`), after a driver offer instead of 1 to 4: objective, wages and reward.
-6. **Reputation Earned** (`eos_rep_earned_header`): only when points were earned.
+6. **Reputation Earned** (`eos_rep_earned_header`): only when points were earned. On the desktop the
+   loading screen shows it with the original's panel (FRONT_END_FLOW.md "The reputation page after an
+   event"); the text page is left for driver offers and Android.
 7. **Bank Account** (`bank_rewards_screen_title`): the bank rows, total, Balance, Season's Earnings.
 8. **New Sponsor Offers** (`rewards_sponsors_title`): name, objective and money of each.
 9. **Team News** (AUTHORED): the founded team, unlocked cars and the eBay sales and bids. The original has garage scenes and popups for them.
@@ -57,6 +60,8 @@ The standings and sponsor lines are computed before the event is paid (`apply_ev
 ## What the screen shows
 
 - Status (GRID World page; the money, the team and a licence stand on the bar over every page, `career_screen/status_bar.rs`, F1961): money, total reputation and overall rank, the five regional reputations with each region's rank (`Career::rank`), licences out of 7 (`Career::licences`) and the season (`season_number`, `season_state`, counted entries).
+  - Its glyphs [D `fePersistentDatabase.pssg`]: `overlay_info_player`, `overlay_info_rep`, before the team `overlay_info_cash_required`. Letters `swiss_black0`, 23 high; a longer text is squeezed into its box (`clampwidth`: 200 units for money and missing cash, 111.6 for reputation), so the plate never grows beyond 209.
+  - `overlay_pill_highlight`, white with an opacity of 0.13, lies over the upper half of plate and letters: both have two shades (F2027).
 - Open events: `Career::event_open` events that the port can run:
   - every competition format the port has a discipline for (row 182, F1370): single race (1, including head-to-heads, F478, and Le Mans selection events, F507, but not a Le Mans selection head-to-head), demolition (2), drift battle (3), Drift GP (4), drift freestyle (5), pro touge (6) and midnight touge (7). The route must suit the format by the event menu's rule (`event_menu::supported`); see "Career profiles by format" below;
   - at least one `event_vehicle` model the discipline runs (`event_menu::runs_car`: the stock car `stk` in a demolition, else `series::RACEABLE`) whose `cars/<stem>` folder exists. The first one is the player's car, and every one is used for the field;
@@ -312,7 +317,7 @@ The model is `grid_tools::career::leaderboard` (CAREER_RESEARCH §7): the lists 
 - Team Rankings: place, team, season earnings; table title `team_leaderboard_table_title` with `driver_leaderboard_table_title1` (After N Events, N = the season's counted entries [I]).
 - 12 rows on show (`IBLeaderboardList visible_items=12`); a page opens, and Find puts the found row, 7th from the top (`find_offset=6`) [D]. In the garage the table is the original's own (`garage_menu_rankings.rs`, F1961): the keys move the chosen entry, the wheel or a finger the list. On the text page Previous and Next stand in for the scrolling (AUTHORED). The player's row starts with `>`.
 - After End Of Season the two pages come before `Career::end_season`, which returns the team earnings to 0 (the original's flow: `season_end_info`, `eos_driver_leaderboard`, `eos_team_leaderboard`, `season_start_info` [D]).
-- **Hire driver** (F1134, [V 0x546ED0]): the in-season Driver Rankings show a Hire driver row while the team has a free team mate slot; it lists the drivers on show (not the player or the team mate). Picking one is turned down (`leaderboards_driver_not_hireable` with one of three lines), fails for money, or hires him at once as the Team Mate page does (the original confirms on its team mate screen). Rules: CAREER_RESEARCH §7.
+- **Hire driver** (F1134, [V 0x546ED0]): the in-season Driver Rankings show a Hire driver row while the team has a free team mate slot; it lists the drivers on show (not the player or the team mate). Picking one is turned down (`leaderboards_driver_not_hireable` with one of three lines), fails for money, or opens the Team Mate page on that driver alone, which asks before it hires, as in the original. Rules: CAREER_RESEARCH §7.
 - **Speech** (F1134, [V 0x59B3B0]): opening the in-season Driver Rankings picks the milestone or climbing line and saves the best place (`lb_best_driver`); the guide speaks it (CAREER_GUIDE_SPEECH.md).
 - **Livery** (F1134): the Car page of a model a mod adds liveries for has a Livery row stepping through the team livery and each mod livery; the choice is saved per model (`mod_livery` lines) and the player's car in that model wears it (docs/MODS.md section 5).
 - Checks: the ignored test `a_seeded_season_walks_le_mans_and_the_season_screens` walks End Of Season → Driver Rankings → Team Rankings → EndSeason; `tools/career_loop_smoke.ps1 -Season` expects `page=rankings:drivers:` and `page=rankings:teams:`.
@@ -337,11 +342,18 @@ The model is `grid_tools::career::leaderboard` (CAREER_RESEARCH §7): the lists 
 
 Two home-page rows once the team exists: "Team mate: NAME" and "Sponsors: N received, M placed".
 
-**Team mate page** (`Career::can_hire`, `search`, `hire_driver`):
+**Team mate page** (`Career::can_hire`, `team_mate_search`, `hire_driver`):
 - **When** [V recorded]: hiring opens with the first Pro licence (two garages). Once, after the second garage's scene, the way to GRID World leads over this page (`force_buy_team_mates`); hiring or Back goes on to GRID World. Before that the page says "We're not ready to hire a team mate yet…" (`team_mate_noccess_subtitle` [D]).
 - **Applicants** [V 0x662850, 0x662AB0]: the `driver` rows with `can_be_hired` of the ranks and regions the licences opened (`Career::team_mate_pool`; 131 at the founding, 345 in all). The `team_mate` table is not read by the original.
-- **Filters** [V filter 0x638A60]: Region (Any, Europe, United States, Japan) and Signing fee (Any or one `team_mate_fee_range` row). AUTHORED: the list is sorted by fee, then driver id, and capped to the rows that fit.
+- **Search** [D 0x551270, 0x4E6F40, 0x6630D0; filter 0x638A60 V] (`career::team_mates`, `Career::team_mate_search`): a signing fee range (`team_mate_fee_range`), a region or any, and a share of the winnings (0-10%, 11-20%, .. 71-80%). It shows the first three of the pool in the pool's order. When nobody fits, the fee range widens by 5,000 and the share by 5 percent on both sides until somebody does; at the widest the region is dropped too.
 - **Hiring** [V 0x6994E0]: pays the `signing_fee` once (only if affordable) and replaces any current team mate with no refund. The team mate keeps `winnings_percentage` % of his own prize money [V], so the team gets the rest (Teammate Prize Money).
+- **The page in the garage** (`team_management` glyph; `career_screen/team_mate.rs`, `garage_menu_pages.rs`) [D 0x54ECA0 and the glyph's events]:
+  - Without a team mate, or for a driver chosen in the Driver Rankings, it opens on the applicants (`first_enter`). With one it opens on his card and chart (`enter`).
+  - Button 3 "Fire and Replace" brings the three filters (`search`); Left and Right or their arrows change the chosen one; Select searches and the three results come in (`results`); Back leads one step back (`search_cancel`, `search`). While button 4 is held at the results the chart is that of the present team mate; a click on its hint turns that on and off (AUTHORED).
+  - Select on a result asks (`team_mate_hire_confirm_*`, `team_mate_replace_confirm_*`); Yes hires, and the card moves up to the present mate's place (`select_1` to `_3`).
+  - A card shows the name, flag, rank, best discipline (`favourite_discipline_id`), signing fee and share of the winnings (0x526220) [D].
+  - **Chart** [D 0x641FB0]: five slices of 0 to 100. Aggression is `ai_driver.Aggression`, Reactions the mean of `Speed_In` and `Speed_Out`, Awareness the mean of `Reaction` and `Variance`, Consistency `Mistakes`, Skill `driver.skill`, each with a random step of -5 to 5. Which value a slice shows is read off one picture of the original [I]. The original draws the step when it makes the profile; here it depends on the driver alone, so the save needs no place for it (AUTHORED).
+  - A slice's points farther than `ScaleThreshold` from its tip are moved out by `Scale` (`fe3d_colour_scale`); `Scale` and the colour come from the event `pie_size` (`FEEVENTPLAYTOFRAC`): the value's share of its 10/3 frames, 0.1 to 1.0 of the full size, over 0.7 s [D].
 - **In the race:** since F474 the team mate drives the second car of the player's team in the career field, under his own name. The result marks it `Entrant::TeamMate` (token `t`), so his prize share, the team standings and his sponsor objectives count. Event files from F466 keep the AI car 1 rule (`TEAMMATE_CAR`). Driver offers have no own team mate [V 0x674020].
 
 **Sponsors page** (the sponsor designer since F808, `sponsor_designer` [V static]):
@@ -352,10 +364,22 @@ Two home-page rows once the team exists: "Team mate: NAME" and "Sponsors: N rece
 - **Remove** (0x522940 → 0x522490, link `empty_slot`): the `s_d_clear_confirm` Yes/No popup (`sponsor_empty_slot_confirm_title` / `_subtitle`, `overlay_on` / `overlay_off`); Yes empties the slot (flag +0x494 from `StateSponsorDesignerUndo` 0x5792F0, acted on by 0x509030 with 0x4E4A80). `Career::clear_sponsor_slot`.
 - **Swap** (0x522970 → 0x522530, link `swap`, then `s_d_swap_view`): pick another slot; the two slots exchange their offers, an empty one included (0x5317E0, two 0x4E6EE0 calls). `Career::swap_sponsor_slots`.
 - **Best-sponsor fill** (`StateApplyBestSponsor`, enter 0x509930): with nothing on the car the best available offer goes in Major. The flow runs it in the first sponsor presentation (`*_first_sponsor_speech` → `apply_first_sponsor`); the port runs it in `apply_event` when an event brings the career's first offers ([I] when the presentation plays). `Career::apply_best_sponsor`.
-- Not ported: the logo variant per slot (root +0x4A4, clamped to the sponsor's `num_logos` by 0x4CB560), the logos on the car (0x4E6DF0 hands each slot to `LiveryEditorPlugin`), the carousel's 3D pills and flip animation (`replace_sponsor`, 0x509550).
+- **In the garage** (`career_screen/designers.rs`, LIVERY_CAROUSEL.md "In the garage") the page is the original's: the slots are a ring of pills, Select lists four offers at a time, button 3 removes, button 4 swaps. The rows above are the text page of devices without the garage. An offer has the mark `sponsor_new` until the list has shown it once (AUTHORED: when the original takes it off is not known; save line `sponsor_seen`).
+- Not ported: the logo variant per slot (root +0x4A4, clamped to the sponsor's `num_logos` by 0x4CB560) with the arrows beside the logo, and the logos on the car (0x4E6DF0 hands each slot to `LiveryEditorPlugin`).
 - Tests: `sponsor_designer_slots_place_swap_and_clear` (grid-tools), `the_sponsor_designer_lists_slots_replacements_remove_and_swap` (grid-app, purchased data).
 
 **Per-race sponsor pay**: after each race of an own-team event, the event page lists each placed sponsor's objective for the player and the team mate, and the money that race earned (`Career::sponsor_pay`, [V 0x66DB80, 0x652010]: `money_reward × 2 in the major slot × (player met + team mate met)`). The money is paid with the event, as Sponsorship Money on the payout page. The no-damage objectives fail when a damage icon of the HUD is lit at the end of the race [D].
+
+## The car cards' fan (F2034)
+
+Read for backlog row 782; the port does not draw it yet. View Cars, Select Car and the Le Mans team entry show their cars as cards of glyph `car_sel_panes` (feNonPersistentDatabase): 21 `car_select_fob` and 21 magnets `m0` to `m20`. `ScreenVehicleSelect*` in `states.xml` names their events in `pane_control`.
+
+- [D] The cards are a ring. Card `i` hangs on magnet `(i - front) mod count` (0x492580); a list longer than `max_pane_num` (21) is cut (0x484DE0).
+- [D] A press sends every card one event and a fraction (0x4924C0, 0x492420). The new front card gets `next_activate` or `prev_activate` with fraction 0. A card that passes the front on the way gets `..._activate_deactivate` (0x484E80), every other `play_to_pack`.
+- [D] The fraction of the k-th card behind the front is `1 - (k - 1) / (max_pane_num - 2)`, kept within 0 to 1: the first behind it is folded most.
+- [O] The events turn the card's `animhelper` within 0.3 s; `PLAYTOFRAC` runs to a frame between 0.5333 and 0.7333. [I] The fraction picks the frame linearly between the two.
+- [O] The whole fan opens in 0.5 s and closes in 0.25 s (`car_sel_panes_root`, magnets' places and turns).
+- [D] `flow.xml`: View Cars asks for the region first (`vehicle_region_select`; an empty one answers `no_vehicles_in_region`). eBay offers are reached only from a car the event sells (`buy_vehicle_buttons`), up to three of that one model. `wait_garage_car_load` loads the selected car into the garage before `view_vehicle` shows it.
 
 ## Window and race hand-off
 
@@ -393,8 +417,9 @@ A win also pays the rookie Team Win Bonus of 20,000 (§3.1), because each AI car
 - The in-app run of bmw_si_tour is recorded in PROJECT_LOG F424.
 - Unattended runs: diagnostics `results_continue = SECONDS` (or `GRID_RESULTS_CONTINUE`) makes a scripted run (`--drive-ticks` with `autopilot`) select Continue on the stats and results screens after that many seconds. A career race then runs and returns its result with no input.
 - Interactive loop smoke (F771): `tools/career_loop_smoke.ps1` runs grid-app without flags (`-Entry menu`, the player start; `-Entry career` runs `--career`) on a fresh career, picks GRID World on the main menu (`event=main_menu link=career`) with `GRID_CAREER_AUTO=offer` and checks, in order: open, fade in, Driver Offers, offer details, offer taken, fade out with code 22, hand-off, race shows and fades in, hand-off back with 21, career shows, race added, offer paid, rewards fade in, quit, Close, exit 0. `-PagesOnly` runs the screen alone (for window shots of the pages before the race), `-Shots` passes `GRID_WINDOW_SHOTS`. `-Season` runs the screen alone on a seeded season (`GRID_CAREER_SEED=season`: team founded, four events counted, Le Mans pending) with `GRID_CAREER_AUTO=season`, which names the team, opens Team Branding and changes the pattern, skips Le Mans, ends the season and quits.
-- Fully unattended career: `GRID_CAREER_AUTO=EVENT_ID` (or `o` and a driver offer id, e.g. `o15`, or `offer` for the first driver offer on show) with `GRID_AUTOPILOT=1` and `GRID_RESULTS_CONTINUE=3`, then `grid-app --career`. Each screen page acts by itself after 3 s, walking the page tree as a player would (GRID World → Race Events → the region → event details → Select Car → an owned car, else Buy New of the cheapest affordable one; or GRID World → Driver Offers → offer details → Accept): it enters the event, starts each next race, pages through the rewards and quits. The supervisor runs the races with `--drive-ticks 36000` (50000 for the Le Mans 24 Hours, whose 720 s limit outlasts 576 s; grid-app now allows up to 72000), so the autopilot drives. No keyboard or mouse input reaches the desktop. Driving is unchanged; it acts only on the post-race screens of scripted runs.
+- `tools/career_loop_smoke.ps1 -OwnEvent` walks an event of the own team the same way: Race Events, event 7, a car bought, both races on autopilot, the standings, sponsors, Reputation Earned and Race Licence on the loading screen, the bank, GRID World, quit. It writes its own small `career.save` and runs two cases, `finish` and `licence` (one point short of the Pro licence of Europe); `-AtOnce` runs them side by side. One verdict line at the end covers both.
+- Fully unattended career: `GRID_CAREER_AUTO=EVENT_ID` (or `o` and a driver offer id, e.g. `o15`, or `offer` for the first driver offer on show) with `GRID_AUTOPILOT=1` and `GRID_RESULTS_CONTINUE=3`, then `grid-app --career`. Each screen page acts by itself after 3 s, walking the page tree as a player would (GRID World → Race Events → the region → event details → Select Car → an owned car, else Buy New of the cheapest affordable one; or GRID World → Driver Offers → offer details → Accept): it enters the event, starts each next race, pages through the rewards, returns to GRID World and quits. The supervisor runs the races with `--drive-ticks 36000` (50000 for the Le Mans 24 Hours, whose 720 s limit outlasts 576 s; grid-app now allows up to 72000), so the autopilot drives. No keyboard or mouse input reaches the desktop. Driving is unchanged; it acts only on the post-race screens of scripted runs.
 
 ## Not done
 
-- Test offers cannot run unattended: the scripted autopilot exists only in races with opponents. The livery designer's car preview in the garage (the pill carousels are drawn since F816), its Undo, the sponsor designer's 3D carousel, logo variants and logos on the car, the leaderboard speech's audio (the line is chosen and logged), and the original's career look (3D garage backdrop, tiles, car turntable, the bar shutters of the transitions).
+- Test offers cannot run unattended: the scripted autopilot exists only in races with opponents. The sponsors' logo variants and logos on the car, the leaderboard speech's audio (the line is chosen and logged), and the original's career look (3D garage backdrop, tiles, car turntable, the bar shutters of the transitions).

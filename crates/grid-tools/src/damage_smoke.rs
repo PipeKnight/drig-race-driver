@@ -51,9 +51,7 @@ pub struct Levels {
 }
 
 impl Levels {
-    /// From a car's vehicle words. A wreck raises the turbo's level only on
-    /// a car with a turbo (+104D at 0xA032E3); the port's model raises it on
-    /// every car, so the others read 0 here.
+    /// From a car's vehicle words. A car without a turbo (+104D) reads 0.
     pub fn vehicle(words: &[u32]) -> Self {
         let f = |o: usize| words.get(o / 4).copied().map_or(0., f32::from_bits);
         Self {

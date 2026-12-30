@@ -3,7 +3,8 @@
 //! each way to steer, and the mirrored layout for left-handed players. Pure
 //! logic: `touch_controls` shows and presses what `placed` returns, and the
 //! editor changes it through `Editor`. AUTHORED, like the layout itself.
-use crate::touch_controls::{Button, Layer, Rect, Steering, Zone, layout};
+use crate::touch_controls::{Button, Layer, Rect, Steering, Zone, layout_before, menu_zones};
+use crate::touch_grid::Frame;
 use std::fmt;
 use std::ops::RangeInclusive;
 
@@ -28,9 +29,23 @@ impl Default for Change {
     }
 }
 
+/// Nothing changed for one way to steer.
+const NONE: [Change; NAMES.len()] = [Change { x: 0, y: 0, size: 100, opacity: 100 }; NAMES.len()];
+
 /// Every change of the player, by way to steer and button (`MODES`, `NAMES`).
+/// A change is a way from the button's standard place, so the ways to steer
+/// that were changed before the grid keep the places of that time for all
+/// their buttons (`layout_before`): nothing the player arranged moves. The
+/// others stand on the grid, and so does one that the editor sets back.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Changes([[Change; NAMES.len()]; MODES.len()]);
+pub struct Changes {
+    by: [[Change; NAMES.len()]; MODES.len()],
+    /// The changes of this way to steer are from the places on the grid.
+    grid: [bool; MODES.len()],
+}
+
+/// Marks such a way to steer in the settings file: `stick.grid`.
+const GRID: &str = "grid";
 
 /// The ways to steer, as in `[input] touch_steering`.
 const MODES: [&str; 4] = ["tilt", "drag", "buttons", "stick"];
@@ -78,6 +93,10 @@ impl Changes {
             let mut parts = item.split(':');
             let (steering, button) = parts.next().and_then(|key| key.split_once('.')).ok_or_else(wrong)?;
             let known = |list: &[&'static str], text: &str| list.iter().find(|name| **name == text).copied();
+            if let Some(mode) = MODES.iter().position(|m| *m == steering).filter(|_| button == GRID) {
+                changes.grid[mode] = true;
+                continue;
+            }
             let key = known(&MODES, steering).zip(known(&NAMES, button)).ok_or_else(wrong)?;
             let numbers: Vec<i16> = parts.map(str::parse).collect::<Result<_, _>>().map_err(|_| wrong())?;
             let [x, y, size, opacity] = numbers[..] else { return Err(wrong()) };
@@ -87,9 +106,21 @@ impl Changes {
             if x.abs() > 1000 || y.abs() > 1000 {
                 return Err(wrong());
             }
-            changes.set(key, Change { x, y, size: percent(size, SIZE)?, opacity: percent(opacity, OPACITY)? });
+            // Not `set`: that marks a way to steer as on the grid.
+            if let Some((mode, name)) = Self::at(key) {
+                changes.by[mode][name] = Change { x, y, size: percent(size, SIZE)?, opacity: percent(opacity, OPACITY)? };
+            }
+        }
+        for (grid, by) in changes.grid.iter_mut().zip(&changes.by) {
+            *grid &= *by != NONE;
         }
         Ok(changes)
+    }
+
+    /// The places of before the grid hold for this way to steer.
+    pub fn before(&self, steering: Steering) -> bool {
+        let at = MODES.iter().position(|m| *m == mode(steering)).unwrap_or(0);
+        !self.grid[at] && self.by[at] != NONE
     }
 
     fn at(key: (&str, &str)) -> Option<(usize, usize)> {
@@ -97,12 +128,16 @@ impl Changes {
     }
 
     fn get(&self, key: (&str, &str)) -> Change {
-        Self::at(key).map_or_else(Change::default, |(mode, name)| self.0[mode][name])
+        Self::at(key).map_or_else(Change::default, |(mode, name)| self.by[mode][name])
     }
 
     fn set(&mut self, key: (&str, &str), change: Change) {
         if let Some((mode, name)) = Self::at(key) {
-            self.0[mode][name] = change;
+            if self.by[mode] == NONE {
+                self.grid[mode] = true;
+            }
+            self.by[mode][name] = change;
+            self.grid[mode] &= self.by[mode] != NONE;
         }
     }
 }
@@ -110,7 +145,11 @@ impl Changes {
 impl fmt::Display for Changes {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let mut slash = "";
-        for (mode, changes) in MODES.iter().zip(&self.0) {
+        for ((mode, changes), grid) in MODES.iter().zip(&self.by).zip(self.grid) {
+            if grid {
+                write!(f, "{slash}{mode}.{GRID}")?;
+                slash = "/";
+            }
             for (name, c) in NAMES.iter().zip(changes).filter(|(_, c)| **c != Change::default()) {
                 write!(f, "{slash}{mode}.{name}:{}:{}:{}:{}", c.x, c.y, c.size, c.opacity)?;
                 slash = "/";
@@ -136,6 +175,12 @@ fn middle(r: &Rect) -> (f32, f32) {
     ((r.x0 + r.x1) / 2., (r.y0 + r.y1) / 2.)
 }
 
+/// A zone on a screen narrower by these shares at the left and the right.
+pub fn within(r: &Rect, (left, right): (f32, f32)) -> Rect {
+    let x = |x: f32| left + x * (1. - left - right);
+    Rect { x0: x(r.x0), x1: x(r.x1), ..*r }
+}
+
 /// The rectangle around `at`, `size` times as large and wholly on the screen.
 fn around(rect: &Rect, at: (f32, f32), size: f32) -> Rect {
     let (w, h) = (((rect.x1 - rect.x0) * size / 2.).min(0.5), ((rect.y1 - rect.y0) * size / 2.).min(0.5));
@@ -145,9 +190,13 @@ fn around(rect: &Rect, at: (f32, f32), size: f32) -> Rect {
 
 /// Every zone of the player's layout, in the order in which they take a finger
 /// where two overlap: the smaller one first, the steering areas last.
-pub fn placed(steering: Steering, changes: &Changes, mirrored: bool) -> Vec<Placed> {
-    let mut zones = layout(steering);
-    if mirrored {
+pub fn placed(steering: Steering, changes: &Changes, mirrored: bool, frame: Frame) -> Vec<Placed> {
+    let before = changes.before(steering);
+    let mut zones = if before { layout_before(steering) } else { frame.layout(steering, mirrored) };
+    if !before {
+        zones.extend(menu_zones(frame, zones.iter().find(|zone| zone.button == Button::Pause).map(|zone| zone.rect)));
+    }
+    if before && mirrored {
         for zone in zones.iter_mut().filter(|zone| zone.layer == Layer::Drive) {
             (zone.rect.x0, zone.rect.x1) = (1. - zone.rect.x1, 1. - zone.rect.x0);
         }
@@ -173,10 +222,19 @@ pub fn placed(steering: Steering, changes: &Changes, mirrored: bool) -> Vec<Plac
             let change = changes.get((mode(steering), name));
             let x = f32::from(if mirrored { -change.x } else { change.x }) / 1000.;
             let at = (home.0 + x, home.1 + f32::from(change.y) / 1000.);
-            zone.rect = around(&zone.rect, at, f32::from(change.size) / 100.);
+            // The buttons of the grid keep clear of the sides by themselves,
+            // and one that nobody moved or resized is where the grid has it.
+            if before || change.x != 0 || change.y != 0 || change.size != 100 {
+                zone.rect = around(&zone.rect, at, f32::from(change.size) / 100.);
+            }
             Placed { zone, opacity: f32::from(change.opacity) / 100., name, home }
         })
         .collect();
+    if before {
+        for p in &mut placed {
+            p.zone.rect = within(&p.zone.rect, frame.sides);
+        }
+    }
     let area = |r: &Rect| (r.x1 - r.x0) * (r.y1 - r.y0);
     placed.sort_by(|a, b| {
         let steers = a.zone.button.steers().cmp(&b.zone.button.steers());
@@ -190,6 +248,8 @@ pub fn placed(steering: Steering, changes: &Changes, mirrored: bool) -> Vec<Plac
 pub struct Editor {
     steering: Steering,
     mirrored: bool,
+    /// The screen the buttons are for.
+    pub frame: Frame,
     pub changes: Changes,
     chosen: Option<&'static str>,
     /// The finger that drags the chosen button, and the button's middle from it.
@@ -198,12 +258,15 @@ pub struct Editor {
 
 impl Editor {
     pub fn new(steering: Steering, changes: Changes, mirrored: bool) -> Self {
-        Self { steering, mirrored, changes, chosen: None, grip: None }
+        Self { steering, mirrored, frame: Frame::default(), changes, chosen: None, grip: None }
     }
 
     /// The driving buttons as they are now, the first one on top.
     pub fn shown(&self) -> Vec<Placed> {
-        let mut shown = placed(self.steering, &self.changes, self.mirrored);
+        // The way of a button from its place of before the grid counts in
+        // shares of the whole width.
+        let sides = if self.changes.before(self.steering) { (0., 0.) } else { self.frame.sides };
+        let mut shown = placed(self.steering, &self.changes, self.mirrored, Frame { sides, ..self.frame });
         shown.retain(|p| p.zone.layer == Layer::Drive);
         shown
     }
@@ -319,6 +382,11 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::touch_controls::layout;
+
+    fn placed(steering: Steering, changes: &Changes, mirrored: bool) -> Vec<Placed> {
+        super::placed(steering, changes, mirrored, Frame::default())
+    }
 
     const ALL: [Steering; 4] = [
         Steering::Tilt(crate::tilt::Settings { max_angle: 30., neutral: None, smoothing: 0.05 }),
@@ -400,11 +468,12 @@ mod tests {
         let none = Changes::default();
         for steering in ALL {
             let gas = rect(steering, &none, true, Button::Throttle);
-            near(gas, Rect { x0: 0., y0: 0.5, x1: 0.17, y1: 1. });
+            let other = rect(steering, &none, false, Button::Throttle);
+            near(gas, Rect { x0: 1. - other.x1, x1: 1. - other.x0, ..other });
         }
         let left = rect(Steering::Buttons, &none, true, Button::SteerLeft);
         let right = rect(Steering::Buttons, &none, true, Button::SteerRight);
-        assert!(left.x0 > 0.7 && left.x1 < right.x0 && right.x1 > 0.99, "{left:?} {right:?}");
+        assert!(left.x0 > 0.7 && left.x1 < right.x0 + 1e-4 && right.x1 > 0.98, "{left:?} {right:?}");
         // The menu keeps its places.
         let menu = |mirrored| placed(ALL[0], &none, mirrored).into_iter().filter(|p| p.zone.layer == Layer::Menu).collect::<Vec<_>>();
         assert_eq!(menu(true), menu(false));
@@ -466,7 +535,7 @@ mod tests {
         editor.fade(50);
         assert_eq!(editor.values(), Some((150, 50)));
         let gas = rect(Steering::Drag, &editor.changes, false, Button::Throttle);
-        assert!((gas.x1 - 1.).abs() < 1e-3 && (gas.x1 - gas.x0 - 0.255).abs() < 1e-3, "{gas:?}");
+        assert!((gas.x1 - 1.).abs() < 1e-3 && (gas.x1 - gas.x0 - 0.172).abs() < 1e-3, "{gas:?}");
         editor.resize(255);
         assert_eq!(editor.values().unwrap().0, 160);
         // Now it lies over the brake.

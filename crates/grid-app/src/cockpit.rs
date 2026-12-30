@@ -153,6 +153,13 @@ const MIRROR_CLEAR: Color = Color::srgb(0.14, 0.11, 0.06);
 /// reflection at half brightness.
 const MIRROR_TINT: f32 = 0.5;
 
+/// How far the glass wins over the plate of the outer mirror behind it, in
+/// steps of the depth buffer: about 1 mm at arm's length. The plate lies in
+/// the glass's own plane in the 787, the Saleen and the GT-R and 0.9 mm
+/// before it in spk; the original keeps the cockpit in a depth range of its
+/// own, before the bodywork [D: `mainIsolatedPartition`]. AUTHORED value.
+const MIRROR_BIAS: f32 = 30_000.;
+
 /// A cockpit mirror glass (int_reflection_l/m/r, mirror.fx).
 #[derive(Component)]
 pub struct MirrorGlass;
@@ -508,6 +515,7 @@ fn create_mirror(
         base_color: Color::linear_rgb(MIRROR_TINT, MIRROR_TINT, MIRROR_TINT),
         base_color_texture: Some(target.clone()),
         unlit: true,
+        depth_bias: MIRROR_BIAS,
         ..default()
     });
     for entity in &glass {

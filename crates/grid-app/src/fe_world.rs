@@ -4,17 +4,14 @@
 //! uses it for `loading_root` and `load_cam`; any other front-end world
 //! (another root, camera or lighting group) goes through the same [`Spec`].
 //!
-//! - Surfaces: the `fe3d_tracksurface` pixel program [D, shaderpack
-//!   disassembly, `local/front-end-flow/shaders/`]: colour = texture ×
-//!   instance colour × (ambient + Emmisive × (1 − ambient)), plus a
-//!   box-projected cube reflection (`r_min`/`r_max`, `r_gamma`, `r_scale`)
-//!   times a Fresnel term of at most `FresnelMax` and the texture's alpha;
-//!   alpha = the instance colour's. Its vertex program passes no lighting, so
-//!   the group's directional lights do not reach these surfaces [D]. Ported
-//!   whole in `fe_world.wgsl` ([`Surface`]), with the material's
-//!   `DiffuseColour` as the instance colour [I]; the box, gamma and scale
-//!   come from the parameter group and its zone ([`Spec::zone`]), the cube
-//!   from the bundle ([`Spec::reflection`]).
+//! - Surfaces: the original draws this world with the `pregarage` mapping of
+//!   `fe_shadersetup.xml`, so `fe3d_tracksurface` becomes
+//!   `feir3d_tracksurface` [D; that the loading world takes this mapping: V,
+//!   by the brightness in the original's pictures]. Its pixel program lights
+//!   the texture with the group's ambient, its overhead light and the
+//!   spotlight between `camera=lightsource` and `target=lightsource`
+//!   (`fe_world.wgsl`, [`Surface`], [`lights`]); the letters and boards in
+//!   the world get the same lights (`fe3d.rs`).
 //! - Camera: `camera=NAME` looks at `target=NAME` (the saved matrix's view
 //!   axis points at the target, roll free [D]); both follow their
 //!   `Translation` channels from the world's start (held before the first
@@ -62,7 +59,7 @@ pub struct Spec<'a> {
     /// The group's zone the world is seen in, whose values replace the
     /// group's own.
     pub zone: Option<&'a str>,
-    /// The bundle's cubemap its surfaces reflect.
+    /// The bundle's cubemap that the letters and boards in it reflect.
     pub reflection: &'a str,
     /// The `frontend/persistentdatarender.xml` `<camera_tweaks>` block
     /// whose `noise_tweaks` move its camera.
@@ -71,10 +68,10 @@ pub struct Spec<'a> {
 
 /// The loading screen's world [D fePersistentDatabase.pssg, b_persistent.pssg,
 /// fe_paramcontrol.xml]. Its stats screen sits in `l_zone_loading_stats`,
-/// zone 9 [D flow.xml]. The cube is the renderer's default one,
+/// zone 9 [D flow.bin, states.bin]; the career pages before it have zones of
+/// their own ([`zone_views`]). The cube is the renderer's default one,
 /// `reflection_load.dds` (loaded by 0x4E2750, chosen by 0x4DCFA0 outside the
-/// garage and track modes) [D]; that the tracksurface's `TR1` is that
-/// default is [I] (its materials name no cube).
+/// garage and track modes) [D].
 pub const LOADING: Spec<'static> = Spec {
     package: "frontend/fePersistentDatabase.pssg",
     bundle: "frontend/b_persistent.pssg",
@@ -86,29 +83,47 @@ pub const LOADING: Spec<'static> = Spec {
     tweaks: "loading",
 };
 
+/// The front end's camera styles and tweaks.
+const RENDER: &str = "frontend/persistentdatarender.xml";
+
 const SHADER: Handle<Shader> = uuid_handle!("3d1c6f0a-8b52-4e7d-9a41-5f2e0c7b9d18");
 
-/// A `fe3d_tracksurface` surface (`fe_world.wgsl`).
+/// A `feir3d_tracksurface` surface (`fe_world.wgsl`).
 #[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
 pub struct Surface {
     #[texture(0)]
     #[sampler(1)]
     diffuse: Handle<Image>,
-    #[texture(2, dimension = "cube")]
-    #[sampler(3)]
-    reflection: Handle<Image>,
-    #[uniform(4)]
+    #[uniform(2)]
     params: SurfaceParams,
 }
 
-/// The pixel program's constants: `_refMinGamma`, `_refMaxScale`, the
-/// texture factor (with the instance alpha) and FresnelMin/Max/Power.
+/// The pixel program's constants, as `fe_world.wgsl` names them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
 pub struct SurfaceParams {
-    min_gamma: Vec4,
-    max_scale: Vec4,
-    factor: Vec4,
-    fresnel: Vec4,
+    colour: Vec4,
+    ambient: Vec4,
+    overhead_dir: Vec4,
+    overhead: Vec4,
+    spot_place: Vec4,
+    spot_toward: Vec4,
+    spot_light: Vec4,
+}
+
+impl SurfaceParams {
+    fn new(material: &osd::Material, light: &crate::fe3d::Constants) -> Self {
+        let value = |name: &str, default: f32| material.floats(name).and_then(|v| v.first().copied()).unwrap_or(default);
+        let colour = material.floats("DiffuseColour").filter(|c| c.len() >= 3).map_or(Vec3::ONE, |c| Vec3::new(c[0], c[1], c[2]));
+        SurfaceParams {
+            colour: colour.extend(value("Alpha", 1.)),
+            ambient: light.ambient.truncate().extend(value("Emmisive", 0.)),
+            overhead_dir: light.d3dir.truncate().extend(value("SpecularPow", 1.)),
+            overhead: light.d3col.truncate().extend(value("SpecularLevel", 0.) * light.d1colss.w),
+            spot_place: light.spot_place,
+            spot_toward: light.spot_toward,
+            spot_light: light.spot_light,
+        }
+    }
 }
 
 impl Material for Surface {
@@ -140,6 +155,11 @@ pub(crate) struct Path3 {
 }
 
 impl Path3 {
+    /// A place that does not move.
+    pub(crate) fn fixed(at: Vec3) -> Self {
+        Self { curves: None, rest: at, parent: Mat4::IDENTITY }
+    }
+
     pub(crate) fn at(&self, t: f32) -> Vec3 {
         let local = match &self.curves {
             Some([x, y, z]) => Vec3::new(x.sample(t), y.sample(t), z.sample(t)),
@@ -149,6 +169,10 @@ impl Path3 {
     }
 }
 
+/// How long the noise takes to fade for a page's own view: as long as the
+/// camera's way there [V: half a second].
+const CALM: f32 = 0.5;
+
 /// The world's camera and its paths.
 #[derive(Component)]
 pub struct WorldCamera {
@@ -156,22 +180,53 @@ pub struct WorldCamera {
     target: Path3,
     noise: Option<crate::camera_noise::CameraNoise>,
     spring: Option<crate::camera_spring::CameraSpring>,
+    /// A page's own view in place of the world's: the eye and the target.
+    pub(crate) aim: Option<[Vec3; 2]>,
+    /// How far the noise is faded out for a page's own view, 0 to 1.
+    calm: f32,
+    /// The moves to other zones' cameras, and when each began.
+    moves: Vec<(ZoneView, f32)>,
 }
 
 impl WorldCamera {
+    /// Where the camera is and what it looks at now, without its noise.
+    pub(crate) fn looks(&self, t: f32) -> [Vec3; 2] {
+        self.aim.unwrap_or_else(|| self.place(t))
+    }
+
     /// The camera's transform `t` seconds into the world.
     pub fn transform(&self, t: f32) -> Transform {
-        Transform::from_translation(self.eye.at(t)).looking_at(self.target.at(t), Vec3::Y)
+        let [eye, target] = self.place(t);
+        Transform::from_translation(eye).looking_at(target, Vec3::Y)
+    }
+
+    /// Starts the move to another zone's camera, `t` seconds in.
+    pub(crate) fn go(&mut self, view: ZoneView, t: f32) {
+        self.moves.push((view, t));
+    }
+
+    /// Where the camera stands and looks `t` seconds in: each move blends
+    /// from the place before it, eased by its style's clock.
+    fn place(&self, t: f32) -> [Vec3; 2] {
+        self.moves.iter().fold([self.eye.at(t), self.target.at(t)], |[eye, target], (to, started)| {
+            let weight = if to.clock.duration == 0. { 1. } else { to.clock.progress((t - started) / to.clock.duration) };
+            [eye.lerp(to.eye.at(t), weight), target.lerp(to.target.at(t), weight)]
+        })
     }
 
     /// The transform `t` seconds in, `dt` after the last call, with the
     /// noise orbit on the path's place and then the spring's orbit for the
     /// stick `[Right − Left, Up − Down]` of this frame.
     pub fn advance(&mut self, t: f32, dt: f32, stick: [f32; 2]) -> Transform {
-        let (mut eye, target) = (self.eye.at(t), self.target.at(t));
+        let [mut eye, target] = self.looks(t);
         if let Some(noise) = &mut self.noise {
+            // A page's own camera stands still: three recordings of the
+            // reputation page keep it within 0.2 degrees for 6 s [V].
+            let way = if self.aim.is_some() { dt } else { -dt } / CALM;
+            self.calm = (self.calm + way).clamp(0., 1.);
+            let left = crate::camera_noise::fade(self.calm);
             let (pitch, yaw) = noise.angles(dt);
-            eye = crate::camera_noise::orbit(eye, target, Vec3::Y, pitch, yaw);
+            eye = crate::camera_noise::orbit(eye, target, Vec3::Y, pitch * left, yaw * left);
         }
         if let Some(spring) = &mut self.spring {
             spring.input(stick);
@@ -180,6 +235,62 @@ impl WorldCamera {
         }
         Transform::from_translation(eye).looking_at(target, Vec3::Y)
     }
+}
+
+/// What a front-end zone's event does to its world: the camera it goes to
+/// and the light it asks for.
+pub(crate) struct ZoneView {
+    pub(crate) camera: String,
+    eye: Path3,
+    target: Path3,
+    /// The clock of the `setcamera` cue's style.
+    clock: osd::Clock,
+    pub(crate) light: crate::fe3d::ZoneCue,
+}
+
+/// The views of the pages a front-end world shows one after another, by
+/// their zones; `None` where a page keeps the zone of the one before. The
+/// first zone's event is `enter_NN`, a change's `zone_AA_BB` (the zone
+/// states' entry 0x586CF0) [D].
+pub(crate) fn zone_views(
+    install_root: &Path,
+    scene: &osd::Scene<'_>,
+    database: &grid_formats::pssg::Tree<'_>,
+    root: &str,
+    zones: &[u8],
+) -> Result<Vec<Option<ZoneView>>, String> {
+    if zones.is_empty() {
+        return Ok(Vec::new());
+    }
+    let render = grid_formats::game_fs::read(install_root.join(RENDER)).map_err(|e| format!("{RENDER}: {e}"))?;
+    let styles = crate::garage_world::styles(&String::from_utf8_lossy(&render)).map_err(|e| format!("{RENDER}: {e}"))?;
+    let root = scene.node(root).ok_or(format!("no {root}"))?;
+    let animations = scene.root_animations(database, root).map_err(|error| error.to_string())?;
+    let view = |name: String| -> Result<ZoneView, String> {
+        let event = animations.iter().find_map(|a| a.event(&name)).ok_or(format!("no event {name}"))?;
+        let light = crate::fe3d::ZoneCue::of_event(event).pop().ok_or(format!("{name}: no material zone"))?;
+        let (_, cues, _) = event.sample(0., f32::INFINITY);
+        let cue = cues.into_iter().find(|c| c.name == "setcamera").ok_or(format!("{name}: no setcamera"))?;
+        let camera = cue.attribute("camera").ok_or(format!("{name}: no camera"))?;
+        let style = cue.attribute("style").unwrap_or("default");
+        let node = |kind| scene.node_in(root, &format!("{kind}={camera}")).ok_or(format!("{name}: no {kind}={camera}"));
+        Ok(ZoneView {
+            camera: camera.to_owned(),
+            eye: path(scene, &animations, node("camera")?),
+            target: path(scene, &animations, node("target")?),
+            clock: *styles.get(style).ok_or(format!("{name}: no camera style {style}"))?,
+            light,
+        })
+    };
+    let mut from = None;
+    zones
+        .iter()
+        .map(|&zone| match from.replace(zone) {
+            Some(from) if from == zone => Ok(None),
+            Some(from) => view(format!("zone_{from:02}_{zone:02}")).map(Some),
+            None => view(format!("enter_{zone:02}")).map(Some),
+        })
+        .collect()
 }
 
 /// The matrix of a saved row-vector array.
@@ -197,61 +308,36 @@ fn translation(animations: &[&osd::Animation], node: &osd::Node) -> Option<[osd:
 
 pub(crate) fn path(scene: &osd::Scene<'_>, animations: &[&osd::Animation], node: usize) -> Path3 {
     let n = &scene.nodes[node];
+    path_below(n, animations, n.parent.map_or(Mat4::IDENTITY, |p| mat(&scene.world(p))))
+}
+
+/// The path of a node that stands somewhere else than in its file.
+pub(crate) fn path_below(n: &osd::Node, animations: &[&osd::Animation], parent: Mat4) -> Path3 {
     Path3 {
         curves: translation(animations, n),
         rest: Vec3::new(n.local[12], n.local[13], n.local[14]),
-        parent: n.parent.map_or(Mat4::IDENTITY, |p| mat(&scene.world(p))),
+        parent,
     }
 }
 
-/// The `<Param name="NAME" … />` element of a parameter group: the zone's
-/// own when `zone` names one that sets it, else the group's own (before its
-/// first `Zone`). A zone replaces the group's value once the screen has
-/// entered it [I; the blend between zones is not ported].
-fn param<'x>(xml: &'x str, group: &str, zone: Option<&str>, name: &str) -> Option<&'x str> {
-    let start = xml.find(&format!("<ParameterGroup name=\"{group}\""))?;
-    let body = &xml[start..];
-    let body = &body[..body.find("</ParameterGroup>")?];
-    let find = |scope: &'x str| -> Option<&'x str> {
-        let at = scope.find(&format!("name=\"{name}\""))?;
-        Some(&scope[at..at + scope[at..].find("/>")?])
+/// The original opens the loading world, like the garages, at 1:100
+/// (0x4CD600 passes 0.01 to 0x4A7B70) [V]. The port draws it in the scene's
+/// own units.
+const WORLD_SCALE: f32 = 0.01;
+
+/// The world's lights: its group and zone, with the spotlight where the
+/// scene has its two nodes. The spotlight's reach is a length in the scaled
+/// world.
+pub(crate) fn lights(scene: &osd::Scene<'_>, params: &str, spec: &Spec) -> Option<crate::fe3d::Lights> {
+    let mut lights = crate::fe3d::Lights::read(params, spec.lights, spec.zone)?;
+    let root = scene.node(spec.root);
+    let place = |id: &str| {
+        let node = scene.node_in(root?, id)?;
+        Some(mat(&scene.world(node)).transform_point3(Vec3::ZERO))
     };
-    let zoned = zone.and_then(|zone| {
-        let z = &body[body.find(&format!("<Zone id=\"{zone}\""))?..];
-        find(&z[..z.find("</Zone>")?])
-    });
-    zoned.or_else(|| find(&body[..body.find("<Zone").unwrap_or(body.len())]))
-}
-
-/// The number in `key="…"` of a `Param` element.
-fn attr(line: &str, key: &str) -> Option<f32> {
-    let v = &line[line.find(&format!("{key}=\""))? + key.len() + 2..];
-    v[..v.find('"')?].trim().parse().ok()
-}
-
-/// An RGB parameter (`valueR`/`valueG`/`valueB`, 0–255) as 0–1.
-pub fn group_colour(xml: &str, group: &str, zone: Option<&str>, name: &str) -> Option<[f32; 3]> {
-    let line = param(xml, group, zone, name)?;
-    Some([attr(line, "valueR")? / 255., attr(line, "valueG")? / 255., attr(line, "valueB")? / 255.])
-}
-
-/// A scalar parameter (`value`).
-pub fn group_value(xml: &str, group: &str, zone: Option<&str>, name: &str) -> Option<f32> {
-    attr(param(xml, group, zone, name)?, "value")
-}
-
-/// A vector parameter (`valueX`/`valueY`/`valueZ`), read as x, y, z: the
-/// reader 0x4C9A70 stores them in that order, whatever the file's comment
-/// about swapped axes says [D].
-pub fn group_vector(xml: &str, group: &str, zone: Option<&str>, name: &str) -> Option<Vec3> {
-    let line = param(xml, group, zone, name)?;
-    Some(Vec3::new(attr(line, "valueX")?, attr(line, "valueY")?, attr(line, "valueZ")?))
-}
-
-/// The unlit factor of a `fe3d_tracksurface` surface per channel: instance
-/// colour × (ambient + emissive × (1 − ambient)).
-pub fn surface_factor(colour: [f32; 3], emissive: f32, ambient: [f32; 3]) -> [f32; 3] {
-    std::array::from_fn(|i| colour[i] * (ambient[i] + emissive * (1. - ambient[i])))
+    lights.spot.place = place("camera=lightsource").zip(place("target=lightsource")).map(<[Vec3; 2]>::from);
+    lights.spot.size /= WORLD_SCALE;
+    Some(lights)
 }
 
 /// Whether an instance node belongs to a front-end screen (`screen/…=…`).
@@ -299,17 +385,7 @@ pub fn install(
     database: &grid_formats::pssg::Tree<'_>,
 ) -> Result<Entity, String> {
     let WorldAssets { scene, bundle, params } = assets;
-    let lights = |name: &str| format!("no {} {name}", spec.lights);
-    let ambient = group_colour(params, spec.lights, spec.zone, "ambient").ok_or_else(|| lights("ambient"))?;
-    let value = |name: &str| group_value(params, spec.lights, spec.zone, name).ok_or_else(|| lights(name));
-    let vector = |name: &str| group_vector(params, spec.lights, spec.zone, name).ok_or_else(|| lights(name));
-    let min_gamma = vector("r_min")?.extend(value("r_gamma")?);
-    let max_scale = vector("r_max")?.extend(value("r_scale")?);
-    let cubes = grid_formats::osd::read_cubemaps(bundle).map_err(|e| format!("{}: {e}", spec.bundle))?;
-    let cube = cubes
-        .iter()
-        .find(|c| c.id == spec.reflection)
-        .ok_or(format!("{}: no {}", spec.bundle, spec.reflection))?;
+    let light = lights(scene, params, spec).ok_or_else(|| format!("no {} lights", spec.lights))?.constants(None, None, 0.);
     let root = scene.node(spec.root).ok_or(format!("no {}", spec.root))?;
     let (nodes, screens) = drawn(scene, root);
     let animations = scene.root_animations(database, root).map_err(|error| error.to_string())?;
@@ -323,9 +399,7 @@ pub fn install(
     let target = scene
         .node_in(root, &format!("target={}", spec.camera))
         .ok_or(format!("no target={} in {}", spec.camera, spec.root))?;
-    let render_path = "frontend/persistentdatarender.xml";
-    let render_bytes = grid_formats::game_fs::read(install_root.join(render_path))
-        .map_err(|e| format!("{render_path}: {e}"))?;
+    let render_bytes = grid_formats::game_fs::read(install_root.join(RENDER)).map_err(|e| format!("{RENDER}: {e}"))?;
     let render = String::from_utf8_lossy(&render_bytes);
     let tweaks = crate::camera_noise::Tweaks::read(&render, spec.tweaks).ok_or(format!("no {} camera tweaks", spec.tweaks))?;
     let spring = crate::camera_spring::Tweaks::read(&render, spec.tweaks).ok_or(format!("no {} spring tweaks", spec.tweaks))?;
@@ -334,6 +408,9 @@ pub fn install(
         target: path(scene, &animations, target),
         noise: Some(crate::camera_noise::CameraNoise::new(tweaks)),
         spring: Some(crate::camera_spring::CameraSpring::new(spring)),
+        aim: None,
+        calm: 0.,
+        moves: Vec::new(),
     };
     let start = world_camera.transform(0.);
     let projection = Projection::Perspective(PerspectiveProjection {
@@ -349,9 +426,8 @@ pub fn install(
     let world = app.world_mut();
     world
         .resource_mut::<Assets<Shader>>()
-        .insert(SHADER.id(), Shader::from_wgsl(include_str!("fe_world.wgsl"), "grid_fe_world.wgsl"))
+        .insert(SHADER.id(), Shader::from_wgsl(concat!(include_str!("fe_world.wgsl"), include_str!("fe_spot.wgsl")), "grid_fe_world.wgsl"))
         .map_err(|e| e.to_string())?;
-    let reflection = world.resource_mut::<Assets<Image>>().add(crate::osd_scene::cube(cube));
     let mut textures = HashMap::new();
     let mut materials = HashMap::new();
     let mut parts = Vec::new();
@@ -401,20 +477,10 @@ pub fn install(
                     Some(name) => textures[name].clone(),
                     None => None,
                 };
-                let colour = m.floats("DiffuseColour").filter(|c| c.len() >= 3).map_or([1.; 3], |c| [c[0], c[1], c[2]]);
-                let emissive = m.floats("Emmisive").and_then(|v| v.first().copied()).unwrap_or(0.);
-                let fresnel = |name: &str, default: f32| m.floats(name).and_then(|v| v.first().copied()).unwrap_or(default);
                 let handle = world.resource_mut::<Assets<Surface>>().add(Surface {
                     // No texture: white (the default image).
                     diffuse: texture.unwrap_or_default(),
-                    reflection: reflection.clone(),
-                    params: SurfaceParams {
-                        min_gamma,
-                        max_scale,
-                        // The instance colour is the material's DiffuseColour, opaque [I].
-                        factor: Vec3::from(surface_factor(colour, emissive, ambient)).extend(1.),
-                        fresnel: Vec4::new(fresnel("FresnelMin", 0.), fresnel("FresnelMax", 0.), fresnel("FresnelPower", 1.), 0.),
-                    },
+                    params: SurfaceParams::new(m, &light),
                 });
                 materials.insert(render.material, handle.clone());
                 handle
@@ -424,14 +490,12 @@ pub fn install(
         parts.push((Mesh3d(mesh), MeshMaterial3d(material), Transform::from_matrix(mat(&placed.world))));
     }
     println!(
-        "fe_world root={} parts={} grafted={grafted} screens_left={screens} materials={} textures={} reflection={} r_gamma={} r_scale={} camera={} fov={:.1}",
+        "fe_world root={} parts={} grafted={grafted} screens_left={screens} materials={} textures={} spotlight={} camera={} fov={:.1}",
         spec.root,
         parts.len(),
         materials.len(),
         textures.len(),
-        spec.reflection,
-        min_gamma.w,
-        max_scale.w,
+        light.spot_light.w > 0.,
         spec.camera,
         camera.fov_degrees
     );
@@ -446,7 +510,7 @@ pub fn install(
 /// Moves the camera along its paths by the app's clock (each loading screen
 /// is a new app, so the world starts at zero), turned by the Fe View Tweak
 /// stick when the app reads input.
-fn follow(
+pub(crate) fn follow(
     time: Res<Time>,
     actions: Option<Res<crate::input::Actions>>,
     mut cameras: Query<(&mut WorldCamera, &mut Transform)>,
@@ -493,38 +557,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn a_zone_replaces_only_the_values_it_sets() {
-        let xml = r#"<ParameterGroup name="loading" >
-            <Param name="ambient" valueR="5" valueG="20" valueB="36" />
-            <Param name="r_gamma" value="1.5" />
-            <!-- NOTE: valueY - max Z -->
-            <Param name="r_min" valueX="-5.139" valueY="0.132" valueZ="-7.832" />
-            <Zone id="zone_01"><Param name="ambient" valueR="15" valueG="36" valueB="58" /></Zone>
-            <Zone id="zone_09"><Param name="r_gamma" value="1.0" /></Zone>
-            </ParameterGroup>
-            <ParameterGroup name="ingame" ><Param name="r_scale" value="3" /></ParameterGroup>"#;
-        let c = group_colour(xml, "loading", None, "ambient").unwrap();
-        assert!((c[0] - 5. / 255.).abs() < 1e-6 && (c[2] - 36. / 255.).abs() < 1e-6);
-        assert_eq!(group_colour(xml, "loading", Some("zone_09"), "ambient"), Some(c));
-        assert!((group_colour(xml, "loading", Some("zone_01"), "ambient").unwrap()[0] - 15. / 255.).abs() < 1e-6);
-        assert_eq!(group_value(xml, "loading", None, "r_gamma"), Some(1.5));
-        assert_eq!(group_value(xml, "loading", Some("zone_09"), "r_gamma"), Some(1.));
-        assert_eq!(group_value(xml, "loading", Some("zone_01"), "r_gamma"), Some(1.5));
-        assert_eq!(group_vector(xml, "loading", Some("zone_09"), "r_min"), Some(Vec3::new(-5.139, 0.132, -7.832)));
-        assert!(group_value(xml, "loading", None, "r_scale").is_none(), "another group's value");
-        assert!(group_colour(xml, "other", None, "ambient").is_none());
-    }
-
-    #[test]
-    fn the_surface_factor_follows_the_pixel_program() {
-        // Emmisive 0.5 with no ambient halves the texture; full ambient keeps it.
-        assert_eq!(surface_factor([1.; 3], 0.5, [0.; 3]), [0.5; 3]);
-        assert_eq!(surface_factor([1.; 3], 0.5, [1.; 3]), [1.; 3]);
-        let f = surface_factor([1.; 3], 0.75, [0.2; 3]);
-        assert!((f[0] - 0.8).abs() < 1e-6);
     }
 
     fn node(id: &str, parent: Option<usize>, x: f32) -> osd::Node {
@@ -593,6 +625,9 @@ mod tests {
             target: fixed(Vec3::ZERO),
             noise: None,
             spring: Some(crate::camera_spring::CameraSpring::new(loading)),
+            aim: None,
+            calm: 0.,
+            moves: Vec::new(),
         };
         let entity = app.world_mut().spawn((camera, Transform::default())).id();
         let run = |app: &mut App, held: bool, frames: usize| {
@@ -620,6 +655,37 @@ mod tests {
         assert!(back.x.abs() < 1e-2, "{back:?}");
     }
 
+    /// A page's own camera stands still, even where it looks down and a sway
+    /// would lean the picture; the world's sways before and after it.
+    #[test]
+    fn a_pages_own_camera_does_not_sway() {
+        let (eye, target) = (Vec3::new(25.1, 68.4, 4.2), Vec3::new(25.15, 4.4, -7.5));
+        let noise = crate::camera_noise::Tweaks { rotation: [0.1; 3], rate: 0.066 };
+        let mut camera = WorldCamera {
+            eye: Path3::fixed(eye),
+            target: Path3::fixed(target),
+            noise: Some(crate::camera_noise::CameraNoise::new(noise)),
+            spring: None,
+            aim: None,
+            calm: 0.,
+            moves: Vec::new(),
+        };
+        let level = Transform::from_translation(eye).looking_at(target, Vec3::Y).rotation;
+        let lean = |own: bool, camera: &mut WorldCamera| {
+            camera.aim = own.then_some([eye, target]);
+            let turns = (0..120).map(|i| camera.advance(i as f32 / 60., 1. / 60., [0.; 2]).rotation.angle_between(level));
+            turns.collect::<Vec<_>>()
+        };
+        let world = lean(false, &mut camera);
+        let page = lean(true, &mut camera);
+        let after = lean(false, &mut camera);
+        let most = |angles: &[f32]| angles.iter().copied().fold(0., f32::max);
+        assert!(most(&world) > 0.01 && most(&after) > 0.01, "{} {}", most(&world), most(&after));
+        assert!(most(&page[31..]) < 3e-3, "{page:?}");
+        let jump = world.iter().chain(&page).chain(&after).collect::<Vec<_>>();
+        assert!(jump.windows(2).all(|w| (w[0] - w[1]).abs() < 0.06), "no jump");
+    }
+
     /// The loading world from the install: its six drawn meshes and the
     /// camera's saved start looking at its target.
     #[test]
@@ -640,6 +706,9 @@ mod tests {
             target: path(&scene, &animations, target),
             noise: None,
             spring: None,
+            aim: None,
+            calm: 0.,
+            moves: Vec::new(),
         };
         // Before its first key (1 s) the camera holds its saved place; its
         // forward axis matches the saved matrix's -Z.
@@ -678,18 +747,34 @@ mod tests {
         // halved, clamped input times final_scale 0.25.
         let spring = crate::camera_spring::Tweaks::read(&render, LOADING.tweaks).unwrap();
         assert_eq!((spring.user_tension, spring.limit, spring.final_scale, spring.dampen), (5., [0.35; 2], [0.25; 2], 0.5));
+        // The tables are seen straight on (zone 4), the sponsors and the
+        // facts from the loading camera: the pages' own events say so.
+        let views = zone_views(Path::new(&root), &scene, &tree, LOADING.root, &[4, 4, 2, 9]).unwrap();
+        let seen: Vec<_> = views.iter().map(|v| v.as_ref().map(|v| (v.camera.as_str(), v.light.zone.as_str(), v.clock.duration))).collect();
+        assert_eq!(seen, [Some(("zone_04", "zone_04", 0.)), None, Some(("load_cam", "zone_02", 0.5)), Some(("load_cam", "zone_09", 0.5))]);
+        let [straight, _, back, _] = <[_; 4]>::try_from(views).ok().unwrap();
+        let mut camera = WorldCamera { noise: None, moves: vec![(straight.unwrap(), 0.)], ..camera };
+        let level = camera.transform(5.);
+        camera.go(back.unwrap(), 5.);
+        assert_eq!(camera.transform(5.), level);
+        let [half, end] = [5.25, 6.].map(|t| camera.transform(t).translation);
+        assert!(end.distance(camera.eye.at(6.)) < 1e-3);
+        assert!(half.distance((level.translation + camera.eye.at(5.25)) / 2.) < 1e-2, "{half:?}");
         // The reflection: the bundle's one cube, and zone 9's gamma and
         // scale over the group's box.
         let cubes = grid_formats::osd::read_cubemaps(&bundle).unwrap();
         let ids: Vec<_> = cubes.iter().map(|c| (c.id.as_str(), c.size)).collect();
         assert_eq!(ids, [(LOADING.reflection, 128)]);
         let params = grid_formats::game_fs::read_to_string(Path::new(&root).join("frontend/fe_paramcontrol.xml")).unwrap();
-        let get = |name| group_value(&params, LOADING.lights, LOADING.zone, name);
-        assert_eq!((get("r_gamma"), get("r_scale")), (Some(1.), Some(1.)));
-        assert_eq!(group_value(&params, LOADING.lights, None, "r_gamma"), Some(1.5));
-        assert_eq!(group_vector(&params, LOADING.lights, LOADING.zone, "r_max"), Some(Vec3::new(3.737, 4.235, 9.674)));
-        let ambient = group_colour(&params, LOADING.lights, LOADING.zone, "ambient").unwrap();
-        assert!((ambient[2] - 36. / 255.).abs() < 1e-6, "zone 9 keeps the group's ambient");
+        // The spotlight stands behind the camera and reaches the whole
+        // world but the sky, warmer than white.
+        let lights = lights(&scene, &params, &LOADING).unwrap();
+        assert!(lights.d1.locked && lights.d2.locked && lights.d3_locked);
+        assert_eq!((lights.spot.falloff, lights.spot.intensity, lights.spot.size.round()), (150., 1.5, 300_000.));
+        let [from, to] = lights.spot.place.unwrap();
+        assert!(from.distance(Vec3::new(-306.231, 201.382, 334.895)) < 0.01 && to.distance(Vec3::new(-34.518, -105.294, -25.375)) < 0.01);
+        assert_eq!((lights.r_gamma, lights.r_scale), (1., 1.));
+        assert!((lights.ambient - Vec3::new(5., 20., 36.)).length() < 1e-3, "zone 9 keeps the group's ambient");
         // Every drawn material has the program's Fresnel constants.
         for p in &nodes {
             if let Some(r) = &scene.nodes[p.node].render {

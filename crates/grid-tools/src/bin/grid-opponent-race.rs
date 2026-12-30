@@ -1207,7 +1207,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let car = &multi.cars[0];
             let words = &car.state.car.owner.vehicle;
             let applied = grid_tools::engine_audio::Control::applied_throttle(words);
-            let throttle = if car.terminal_wheel().is_some() { 0. } else { applied };
+            let throttle = if car.wrecked() { 0. } else { applied };
             let c = grid_tools::engine_audio::Control::vehicle(words, throttle, true, 0);
             let voice = whine.frame(0.016, grid_tools::engine_audio_whine::Input::vehicle(words));
             writeln!(
@@ -1499,7 +1499,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         for (i, (driver, car)) in drivers.iter().zip(&multi.cars).enumerate() {
             let removed = match driver {
                 Driver::Ai(ai) => ai.removal_requested(),
-                Driver::Pursuit(_) => car.terminal_wheel().is_some(),
+                Driver::Pursuit(_) => car.wrecked(),
             };
             if !removed || standings.status(i) != Status::Racing {
                 continue;
@@ -1524,6 +1524,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 } else {
                     println!("retire tick={} car{i} reason=terminal-damage", multi.ticks);
                 }
+            } else if car.engine_failed() {
+                println!("retire tick={} car{i} reason=engine", multi.ticks);
             } else {
                 println!("retire tick={} car{i} reason=ai-failure", multi.ticks);
             }

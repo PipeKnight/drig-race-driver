@@ -2808,6 +2808,10 @@ MAE against native pre-Type2 falls from 12.383 to 9.714 (3,292 better,
 See `depth-check.json`, `tolerance-check.json`, `le-mans-margins.json`,
 `asphalt-ru.png`, `holdout-ru.png` and `le-mans-ru.png` in that replay.
 
+**Answered on 29 December 2026:** the original's ground casts no sun shadow on any installed
+track ([SUN_SHADOWS.md](SUN_SHADOWS.md#the-ground-casts-none)). The caution below was right
+for the evidence of its time.
+
 Do not generalise this to disabling ground shadows. An installed geometry
 screen found front-facing intersections 2–30 m above receivers along the
 track-level sun direction in 19/70 layouts for surfaces, 29/70 for

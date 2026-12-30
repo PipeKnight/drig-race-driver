@@ -92,7 +92,7 @@ shader disassembly or data; [I] inferred; [O] observed in the port.
   texel outward and mip filtering does not pull in undrawn texels. [I] The
   port runs it once; the pass count was not recovered.
 - [V] `replace_texture` and `clone_texture` (with `tintColour`) belong to the
-  later sponsor and number passes, which are not ported.
+  later sponsor and number passes. The sponsor pass is not ported.
 
 ## Port
 
@@ -103,11 +103,12 @@ shader disassembly or data; [I] inferred; [O] observed in the port.
   the mip chain with the race-number helper.
 - [I] The shader math is applied to raw 8-bit values (no sRGB conversion);
   the original render-target format was not recovered.
-- The race profile key `[game] team_livery = <pattern file>,RRGGBB,RRGGBB,RRGGBB`
+- The race profile key `[game] team_livery = <pattern file>,RRGGBB,RRGGBB,RRGGBB,<number>`
   turns it on for the player and the `teammate` car when their model has a
   `livery_user` package; other cars and models without one keep their shipped
   livery. Opponents of the player's model keep their own textures: missing
   keys in their livery bank are filled from the player's shipped livery
   before the team livery replaces it.
 - The career writes the key for own-team events once the team has a livery.
-- Not ported: sponsor and number passes, the livery page's 3D preview.
+- The team's number is drawn by `car_numbers` ([CAR_LIVERY_DECALS.md](CAR_LIVERY_DECALS.md)).
+- Not ported: the sponsor pass, the livery page's 3D preview.

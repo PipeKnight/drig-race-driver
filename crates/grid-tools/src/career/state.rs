@@ -119,6 +119,9 @@ pub struct Career {
     /// The garage's scenes that have played (the `presented_*` flags); `None`
     /// from a save written before them ([`Career::ensure_scenes`]).
     pub presented: Option<BTreeSet<GarageScene>>,
+    /// Whether `presented` knows the licences' scenes; not in a save written
+    /// before those ([`Career::ensure_scenes`]).
+    pub licence_scenes: bool,
     pub race_options: RaceOptions,
     /// Bank balance (main_career +0x15EC) [V].
     pub money: i64,
@@ -154,6 +157,9 @@ pub struct Career {
     pub previous_totals: SeasonTotals,
     /// Received sponsor offers (`event_sponsor_offer.id`), in arrival order.
     pub sponsor_offers: Vec<i32>,
+    /// Those the Sponsors page has listed: no longer marked as new
+    /// [AUTHORED: when the original takes the mark off is not known].
+    pub sponsors_seen: BTreeSet<i32>,
     pub major_sponsor: Option<i32>,
     pub minor_sponsors: [Option<i32>; MINOR_SLOTS],
     /// Remaining reputation pot per event id (0x65F130 records) [V].
@@ -237,10 +243,34 @@ pub enum GarageScene {
     ThirdGarage,
     /// The first sponsor offers.
     FirstSponsor,
+    /// The podium's International box comes into sight, with the fourth licence.
+    InternationalShown,
+    /// A licence's box on the podium opens.
+    EuropePro,
+    UsaPro,
+    JapanPro,
+    EuropeExpert,
+    UsaExpert,
+    JapanExpert,
+    International,
 }
 
 impl GarageScene {
-    pub const ALL: [Self; 5] = [Self::FirstGarage, Self::NewCar, Self::SecondGarage, Self::ThirdGarage, Self::FirstSponsor];
+    pub const ALL: [Self; 13] = [
+        Self::FirstGarage,
+        Self::NewCar,
+        Self::SecondGarage,
+        Self::ThirdGarage,
+        Self::FirstSponsor,
+        Self::InternationalShown,
+        Self::EuropePro,
+        Self::UsaPro,
+        Self::JapanPro,
+        Self::EuropeExpert,
+        Self::UsaExpert,
+        Self::JapanExpert,
+        Self::International,
+    ];
 
     /// The save's word for it.
     pub fn flag(self) -> &'static str {
@@ -250,7 +280,30 @@ impl GarageScene {
             Self::SecondGarage => "second_garage",
             Self::ThirdGarage => "third_garage",
             Self::FirstSponsor => "first_sponsor",
+            Self::InternationalShown => "international_shown",
+            Self::EuropePro => "europe_pro",
+            Self::UsaPro => "usa_pro",
+            Self::JapanPro => "japan_pro",
+            Self::EuropeExpert => "europe_expert",
+            Self::UsaExpert => "usa_expert",
+            Self::JapanExpert => "japan_expert",
+            Self::International => "international",
         }
+    }
+
+    /// The licence whose box on the podium the scene shows: its region and
+    /// rank (`StateNewPodiumLevelPresentation`) [D].
+    pub fn licence(self) -> Option<(Region, usize)> {
+        Some(match self {
+            Self::EuropePro => (Region::Europe, 1),
+            Self::UsaPro => (Region::UnitedStates, 1),
+            Self::JapanPro => (Region::Japan, 1),
+            Self::EuropeExpert => (Region::Europe, 2),
+            Self::UsaExpert => (Region::UnitedStates, 2),
+            Self::JapanExpert => (Region::Japan, 2),
+            Self::InternationalShown | Self::International => (Region::International, 3),
+            _ => return None,
+        })
     }
 
     /// The event of the garage's animation bank that plays it [D].
@@ -259,6 +312,8 @@ impl GarageScene {
             Self::FirstGarage | Self::SecondGarage | Self::ThirdGarage => "introduction",
             Self::NewCar => "car_unlock",
             Self::FirstSponsor => "first_sponsor",
+            Self::InternationalShown => "pan_02",
+            _ => "pan_01",
         }
     }
 }
@@ -270,6 +325,7 @@ impl Career {
         Self {
             first_race_done: false,
             presented: Some(BTreeSet::new()),
+            licence_scenes: true,
             race_options: RaceOptions::default(),
             money: 0,
             reputation: [0; 5],
@@ -287,6 +343,7 @@ impl Career {
             season_reputation: 0,
             previous_totals: SeasonTotals::default(),
             sponsor_offers: Vec::new(),
+            sponsors_seen: BTreeSet::new(),
             major_sponsor: None,
             minor_sponsors: [None; MINOR_SLOTS],
             reputation_pots: BTreeMap::new(),
@@ -343,7 +400,7 @@ impl Career {
         if thresholds.len() > 3 && self.total_reputation() >= thresholds[3] {
             return 3;
         }
-        if region == Region::LeMans || region == Region::International {
+        if matches!(region, Region::LeMans | Region::International | Region::Extra) {
             return 0;
         }
         let rep = self.reputation[region as usize];
@@ -526,7 +583,7 @@ impl Career {
                 Region::UnitedStates => slots[0] = 0,
                 Region::Europe => slots[1] = 0,
                 Region::Japan => slots[2] = 0,
-                Region::International | Region::LeMans => {}
+                Region::International | Region::LeMans | Region::Extra => {}
             }
             self.offer_slots = Some(slots);
         }
@@ -589,6 +646,7 @@ impl Career {
                 self.season_state() == SeasonState::LeMansPending
                     && self.overall_rank(catalogue) >= need
             }
+            Region::Extra => true,
             region => self.rank(catalogue, region) >= need,
         }
     }
@@ -990,19 +1048,24 @@ impl Career {
     /// The next scene the garage has to show the player who enters the career,
     /// in the flow's order (`present_f_main_decide_*`) [D]; each plays once.
     pub fn due_scene(&self, catalogue: &Catalogue) -> Option<GarageScene> {
+        GarageScene::ALL.into_iter().find(|&scene| self.scene_due(catalogue, scene))
+    }
+
+    fn scene_due(&self, catalogue: &Catalogue, scene: GarageScene) -> bool {
         let named = self.team_founded && !self.team_name.is_empty();
-        GarageScene::ALL.into_iter().find(|&scene| {
-            !self.scene_seen(scene)
-                && match scene {
-                    GarageScene::FirstGarage => self.first_race_done,
-                    // Between the name and the look of the new team.
-                    GarageScene::NewCar => named && self.team_livery.is_none(),
-                    _ if !named => false,
-                    GarageScene::SecondGarage => self.garages(catalogue) >= 2,
-                    GarageScene::ThirdGarage => self.garages(catalogue) >= 3,
-                    GarageScene::FirstSponsor => !self.sponsor_offers.is_empty(),
-                }
-        })
+        !self.scene_seen(scene)
+            && match scene {
+                GarageScene::FirstGarage => self.first_race_done,
+                // Between the name and the look of the new team.
+                GarageScene::NewCar => named && self.team_livery.is_none(),
+                _ if !named => false,
+                GarageScene::SecondGarage => self.garages(catalogue) >= 2,
+                GarageScene::ThirdGarage => self.garages(catalogue) >= 3,
+                GarageScene::FirstSponsor => !self.sponsor_offers.is_empty(),
+                GarageScene::InternationalShown => self.garages(catalogue) >= 3,
+                GarageScene::International => self.overall_rank(catalogue) == 3,
+                _ => scene.licence().is_some_and(|(region, rank)| self.rank(catalogue, region) >= rank),
+            }
     }
 
     pub fn scene_seen(&self, scene: GarageScene) -> bool {
@@ -1011,17 +1074,23 @@ impl Career {
 
     pub fn scene_shown(&mut self, scene: GarageScene) {
         self.presented.get_or_insert_default().insert(scene);
+        self.licence_scenes |= scene.licence().is_some();
     }
 
-    /// A save from before the scenes: what the career has already passed
-    /// does not play after the fact.
+    /// A save from before the scenes, or from before those of the licences:
+    /// what the career has already passed does not play after the fact.
     pub fn ensure_scenes(&mut self, catalogue: &Catalogue) {
         if self.presented.is_none() {
             self.presented = Some(BTreeSet::new());
             while let Some(scene) = self.due_scene(catalogue) {
                 self.scene_shown(scene);
             }
+        } else if !self.licence_scenes {
+            let passed: Vec<_> =
+                GarageScene::ALL.into_iter().filter(|s| s.licence().is_some() && self.scene_due(catalogue, *s)).collect();
+            passed.into_iter().for_each(|scene| self.scene_shown(scene));
         }
+        self.licence_scenes = true;
     }
 
     /// Whether the way to GRID World leads over the team mate page: once,
@@ -1030,28 +1099,6 @@ impl Career {
     /// only a save from before this rule can have.
     pub fn team_mate_due(&self, catalogue: &Catalogue) -> bool {
         !self.scene_seen(GarageScene::SecondGarage) && self.team_mate.is_none() && self.can_hire(catalogue)
-    }
-
-    /// The teammate search (0x638A60) [V filter] in the drivers the licences
-    /// opened ([`Career::team_mate_pool`]): fee within the chosen
-    /// `team_mate_fee_range` (all when `None`) and the region (any when
-    /// `None`). AUTHORED: sorted by fee, then driver id.
-    pub fn search<'a>(
-        &self,
-        catalogue: &'a Catalogue,
-        region: Option<Region>,
-        fee_range: Option<usize>,
-    ) -> Vec<&'a super::data::Hireable> {
-        let range = fee_range.and_then(|i| catalogue.fee_ranges.get(i)).copied();
-        let mut out: Vec<&super::data::Hireable> = catalogue
-            .hireable
-            .iter()
-            .filter(|h| range.is_none_or(|(lo, hi)| h.signing_fee >= lo && h.signing_fee <= hi))
-            .filter(|h| region.is_none_or(|r| h.region_id == r.id()))
-            .filter(|h| self.team_mate_pool.contains(&h.driver_id))
-            .collect();
-        out.sort_by_key(|h| (h.signing_fee, h.driver_id));
-        out
     }
 
     /// Hires a driver of the pool by id (0x6994E0) [V].
@@ -1120,6 +1167,7 @@ impl Career {
         catalogue
             .event(event_id)
             .and_then(|e| catalogue.tier(e.tier_id))
+            .filter(|t| t.region != Region::Extra)
             .and_then(|t| catalogue.rank_index(t.rank_id))
             .is_some_and(|r| self.guests_due[r] && !self.guests_raced[r])
     }
@@ -1229,6 +1277,14 @@ impl Career {
         let best = *self.available_sponsors(catalogue).first()?;
         self.place_sponsor(best, None).ok()?;
         Some(best)
+    }
+
+    /// Whether a sponsor on the car pays only for a race without damage.
+    pub fn sponsor_forbids_damage(&self, catalogue: &Catalogue) -> bool {
+        use super::data::SponsorObjective::{FinishNoDamage, FinishingPlaceNoDamage};
+        self.sponsor_slots()
+            .filter_map(|(offer, _)| catalogue.sponsor_offer(offer))
+            .any(|o| matches!(o.objective, FinishNoDamage | FinishingPlaceNoDamage))
     }
 
     fn sponsor_slots(&self) -> impl Iterator<Item = (i32, bool)> + '_ {
@@ -1413,7 +1469,10 @@ fn apply_event_outcome(
     };
     // 0x676C70 → 0x649B70 after the rewards; the flags touch nothing the
     // rewards read.
-    career.update_guests(catalogue, tier.rank_id, races);
+    let extra = tier.region == Region::Extra;
+    if !extra {
+        career.update_guests(catalogue, tier.rank_id, races);
+    }
 
     // Sponsors pay per race (0x66DB80, 0x652010) [V].
     for race in races {
@@ -1548,6 +1607,11 @@ fn apply_event_outcome(
         }
     }
     career.guide.finished(payout.position);
+    if extra {
+        // AUTHORED: an extra championship pays its money and nothing else.
+        payout.team_founded = career.add_money(catalogue, payout.money());
+        return Ok(payout);
+    }
     career.count_in_season(SeasonEntry::Event(event.id));
     career.add_reputation(catalogue, tier.region, payout.reputation());
     career.season_earnings += payout.money();

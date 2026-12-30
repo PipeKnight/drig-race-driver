@@ -47,6 +47,7 @@ audio/ImpactVarieties.bin
 audio/mec_lac.WIP
 cars/carlodsettings.xml
 cars/lac/cameras.xml
+cars/lac/decals.xml
 cars/lac/lac.csv
 cars/lac/lac.ned
 cars/lac/lac.ppts
@@ -75,6 +76,7 @@ cars/lac/livery_08/textures_high/lac_tex_high_08.pssg
 cars/lac/livery_08/textures_low/lac_tex_low_08.pssg
 cars/lac/livery_09/textures_high/lac_tex_high_09.pssg
 cars/lac/livery_09/textures_low/lac_tex_low_09.pssg
+cars/user_liveries/numbers/font0.pssg
 characters/anims/driver_anims.pssg
 characters/models/driver_model.pssg
 cutscene/prerace.xml

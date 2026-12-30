@@ -188,7 +188,6 @@ impl Arm {
             || g.source_body_occlusion
             || g.source_body_specular
             || g.white_body_specular
-            || g.source_race_numbers
             || g.player_race_number.is_some()
             || g.paint_environment != 0.
             || c.paint_response_explicit
@@ -198,7 +197,7 @@ impl Arm {
             || g.window_pilot != window_response::Mode::Off
         {
             return Err(
-                "native smoke requires legacy car/off normals/source tyres/stock prepass and no body masks/numbers/paint/lamps/windows pilots",
+                "native smoke requires legacy car/off normals/source tyres/stock prepass and no body masks/own number/paint/lamps/windows pilots",
             );
         }
         if g.smooth_wheel_motion
@@ -558,7 +557,7 @@ mod tests {
             |g| g.clearcoat_prepass_fix = true,
             |g| g.source_body_specular = true,
             |g| g.source_body_occlusion = true,
-            |g| g.source_race_numbers = true,
+            |g| g.race_number("7").unwrap(),
             |g| g.motion_shutter = Some(0.1),
             |g| g.dlaa_reset_every_frame = true,
             |g| g.source_land = true,

@@ -294,6 +294,11 @@ fn walk_seats(
                 cards[actor] = Some((standing_lod::far_fade(distance) * 255.) as u8);
                 continue;
             }
+            // Most seats: too far for a body, whatever the view.
+            if profile.whole_card(distance, seat.offset, policy.reach) {
+                cards[actor] = Some(u8::MAX);
+                continue;
+            }
             let coverage = profile.coverage_with(distance, seat.offset, policy.reach);
             let centre = delta + Vec3::Y;
             let candidate = coverage.mesh > 0

@@ -408,7 +408,7 @@ impl Spec {
     }
 
     /// The particle as a guest of the tyre smoke.
-    fn sprite(&self, p: &Particle, texture: usize) -> Sprite {
+    fn sprite(&self, p: &Particle, texture: usize, source: u64) -> Sprite {
         let [red, green, blue] = colour(p);
         Sprite {
             position: p.position.to_array(),
@@ -417,7 +417,8 @@ impl Spec {
             colour: [red, green, blue, p.alpha()],
             texture,
             frame: p.frame as u8,
-            horizon: false,
+            plane: None,
+            source,
         }
     }
 }
@@ -513,12 +514,18 @@ impl EffectSystems {
 
     /// The particles of one sheet.
     fn bits(&self, slot: usize) -> impl Iterator<Item = (&Spec, &Particle)> {
+        self.sourced(slot).map(|(_, spec, p)| (spec, p))
+    }
+
+    /// The same with the number of each particle's emitter. The top bit keeps
+    /// it apart from the tyres' own.
+    fn sourced(&self, slot: usize) -> impl Iterator<Item = (u64, &Spec, &Particle)> {
         self.running
             .iter()
             .filter_map(move |r| Some((r, self.systems.get(&r.effect)?)))
-            .flat_map(|(r, specs)| r.sources.iter().zip(specs))
-            .filter(move |(_, spec)| spec.look.slot == slot)
-            .flat_map(|(source, spec)| source.bits.iter().map(move |p| (spec, p)))
+            .flat_map(|(r, specs)| r.sources.iter().zip(specs).enumerate().map(move |(k, s)| (1 << 63 | r.id << 8 | k as u64, s)))
+            .filter(move |(_, (_, spec))| spec.look.slot == slot)
+            .flat_map(|(number, (source, spec))| source.bits.iter().map(move |p| (number, spec, p)))
     }
 }
 
@@ -641,7 +648,7 @@ pub(crate) fn present(
     for (i, slot) in slots.iter_mut().enumerate() {
         if let Some(texture) = slot.guest {
             if let Some(smoke) = &mut smoke {
-                smoke.guests().extend(effects.bits(i).map(|(spec, p)| spec.sprite(p, texture)));
+                smoke.guests().extend(effects.sourced(i).map(|(source, spec, p)| spec.sprite(p, texture, source)));
             }
             continue;
         }
@@ -724,7 +731,7 @@ mod tests {
         let library = grid_tools::tyre_smoke::Library::load(&root).unwrap();
         let own = library.texture_names().len();
         let groups = crate::tyre_smoke::textures(&library);
-        assert_eq!(groups.len(), crate::tyre_smoke::GROUPS);
+        assert_eq!(groups.len(), crate::tyre_smoke::SHEETS);
         let names: Vec<String> = std::fs::read_dir(root.join("effects/particle_systems"))
             .unwrap()
             .filter_map(|f| Some(f.unwrap().file_name().to_str()?.strip_suffix(".xml")?.to_owned()))
@@ -759,7 +766,7 @@ mod tests {
         let glow = effects.sheets.iter().position(|s| *s == ("SM38.tga".to_owned(), Draw::Smoke)).unwrap();
         assert!(effects.bits(glow).count() > 5);
         for (spec, p) in effects.bits(glow) {
-            let sprite = spec.sprite(p, 3);
+            let sprite = spec.sprite(p, 3, 0);
             assert_eq!((sprite.texture, sprite.position), (3, p.position.to_array()));
             assert!(sprite.size[0] > 0. && sprite.colour[0] > sprite.colour[2], "{sprite:?}");
         }

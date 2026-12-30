@@ -91,7 +91,7 @@ pub(crate) fn add_run_plugins(
         }
         let synchronous = !pipeline_warmup::capture_async();
         println!("capture_pipeline_compilation synchronous={synchronous} scope=offscreen-only");
-        app.add_plugins(with_profile(
+        app.add_plugins(start_watch::around(with_profile(
             DefaultPlugins
                 // A capture's frame counter must not outrun background shader
                 // compilation. Interactive windows keep Bevy's async default.
@@ -108,7 +108,7 @@ pub(crate) fn add_run_plugins(
                 .disable::<WinitPlugin>()
                 .disable::<bevy::audio::AudioPlugin>(),
             true,
-        ))
+        )))
         .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::from_secs_f64(
             1.0 / 60.0,
         )))
@@ -134,6 +134,11 @@ pub(crate) fn add_run_plugins(
                 Duration::from_secs_f64(1. / f64::from(fps)),
             ));
             println!("capture_render_clock virtual_fps={fps} measured_display_fps=false");
+            // A film above 60 frames a second shows the places between the ticks,
+            // as the window does.
+            if drive && dev::var_os("GRID_CAPTURE_BETWEEN").is_some_and(|v| v == "1") {
+                app.add_systems(RunFixedMainLoop, shown_alpha.in_set(RunFixedMainLoopSystems::AfterFixedMainLoop));
+            }
         }
     } else {
         // A race the front end's supervisor started opens the way the
@@ -178,6 +183,7 @@ pub(crate) fn add_run_plugins(
                 }),
              !in_hosted_garage,
         );
+        let plugins = start_watch::around(plugins);
         let plugins = if hosted {
             let gpu = if in_hosted_garage { front_end_host::Gpu::Ui } else { front_end_host::Gpu::Race };
             front_end_host::hosted(plugins, gpu)

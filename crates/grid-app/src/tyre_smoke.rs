@@ -1,7 +1,7 @@
 //! Tyre smoke presentation (TYRE_SMOKE_RESEARCH.md): the source-data particle
 //! simulation in `grid_tools::tyre_smoke` advances once per successful physics
 //! tick for the player and every opponent; this module draws its sprites as
-//! camera-facing (or horizon-aligned) quads, one alpha-blended mesh per shipped
+//! camera-facing (or plane-aligned) quads, one alpha-blended mesh per shipped
 //! texture, sorted back to front, lit once per particle as the original's
 //! particle shaders do (`tyre_smoke.wgsl`). Presentation only, never feeds
 //! physics.
@@ -36,14 +36,20 @@ const SHADER: Handle<Shader> = uuid_handle!("6d1f3b52-0c47-4a8e-9b1e-5f2a7c9d4e3
 /// steam is the one `smokeHalf` texture the tyres do not use. One frame each.
 const GUEST_TEXTURES: [&str; 1] = ["Smoke08.tga"];
 
-/// The smoke meshes, one per texture: what the boundary replays into the
-/// reduced buffer.
-pub(crate) const GROUPS: usize = SMOKE_TEXTURES.len() + GUEST_TEXTURES.len();
+/// The smoke's textures, the layers of its one image.
+pub(crate) const SHEETS: usize = SMOKE_TEXTURES.len() + GUEST_TEXTURES.len();
 
-/// The texture of each group: the tyre smoke's, then the guests'.
+/// The smoke meshes: what the boundary replays into the reduced buffer. One, so
+/// that the order of the sprites is that of its indices (`Slots`).
+pub(crate) const GROUPS: usize = 1;
+
+/// The texture of each layer: the tyre smoke's, then the guests'.
 pub(crate) fn textures(library: &Library) -> Vec<&str> {
     library.texture_names().into_iter().chain(GUEST_TEXTURES).collect()
 }
+
+/// The burnout rings' texture, the one without the sun's light.
+const RING: &str = "Wheel_spin.tga";
 
 /// An unlit material whose fragment applies the original particle light.
 pub(crate) type SmokeMaterial = ExtendedMaterial<StandardMaterial, SmokeLight>;
@@ -55,16 +61,21 @@ pub(crate) struct SmokeLight {
     /// burnout rings.
     #[uniform(100)]
     sun: Vec4,
-    /// `pfxPreMultipliedAmbientColour`.
+    /// `pfxPreMultipliedAmbientColour`; w = 1 with `sheets`.
     #[uniform(101)]
     ambient: Vec4,
-    /// `pfxUnlitAmbientColour`.
+    /// `pfxUnlitAmbientColour`; w = the layer of `sheets` with the fakelight.
     #[uniform(102)]
     unlit: Vec4,
     /// The reduced scene depth the reduced smoke pass fades against (F645,
     /// smoke_reduced.rs); unused by the full-size draw.
     #[texture(103, sample_type = "depth")]
     depth: Handle<Image>,
+    /// All smoke textures, one per layer; the vertices' u says which
+    /// (`on_sheet`). None: the material's own base colour texture.
+    #[texture(104, dimension = "2d_array")]
+    #[sampler(105)]
+    sheets: Option<Handle<Image>>,
 }
 
 impl MaterialExtension for SmokeLight {
@@ -78,12 +89,13 @@ impl SmokeLight {
     /// shader `pfx_unlit_half_depth` (fakelight); every other smoke emitter is
     /// `smokeHalf`, `pfx_half_smoke` with the lit stream (effects/config.xml).
     fn new(light: &ParticleLight, texture: &str, depth: Handle<Image>) -> Self {
-        Self::of(light, texture != "Wheel_spin.tga", depth)
+        Self::of(light, texture != RING, depth)
     }
 
     /// New colours for the same stream.
     fn set(&mut self, light: &ParticleLight) {
-        *self = Self::of(light, self.sun.w > 0.5, self.depth.clone());
+        let sheets = self.sheets.clone();
+        *self = Self::of(light, self.sun.w > 0.5, self.depth.clone()).with(sheets);
     }
 
     /// The lit stream of `effects/config.xml`, or the fakelight of its
@@ -94,7 +106,15 @@ impl SmokeLight {
             ambient: Vec3::from_array(light.ambient).extend(0.),
             unlit: Vec3::from_array(light.unlit_ambient).extend(0.),
             depth,
+            sheets: None,
         }
+    }
+
+    fn with(mut self, sheets: Option<Handle<Image>>) -> Self {
+        self.ambient.w = sheets.is_some() as u8 as f32;
+        self.unlit.w = SMOKE_TEXTURES.iter().position(|t| *t == RING).unwrap_or(SHEETS) as f32;
+        self.sheets = sheets;
+        self
     }
 }
 
@@ -146,6 +166,8 @@ pub(crate) struct TyreSmoke {
     shown: bool,
     /// Camera position of the last drawn frame (distance level of detail).
     eye: [f32; 3],
+    /// The draw order of the emitters.
+    slots: Slots,
     /// Sprites drawn in the last frame.
     drawn: usize,
     light: ParticleLight,
@@ -315,6 +337,7 @@ pub(crate) fn install(
                 hidden: Vec::new(),
                 shown: true,
                 eye: [0.; 3],
+                slots: Slots::default(),
                 drawn: 0,
                 light,
                 frames: 0,
@@ -368,28 +391,35 @@ fn setup(
     let Some((library, textures, light)) = pending.0.take() else {
         return;
     };
-    for name in self::textures(&library) {
-        let (dds, _) = &textures[name];
-        let image = match super::texture_upload::image(
-            dds,
-            ImageSampler::linear(),
-            RenderAssetUsages::RENDER_WORLD,
-        ) {
+    if let Some(pool) = &mut state.pool {
+        for name in self::textures(&library) {
+            let image = match super::texture_upload::image(
+                &textures[name].0,
+                ImageSampler::linear(),
+                RenderAssetUsages::RENDER_WORLD,
+            ) {
+                Ok(image) => images.add(image),
+                Err(error) => {
+                    warn!("tyre smoke texture {name}: {error}");
+                    Handle::default()
+                }
+            };
+            pool.materials.push(materials.add(smoke_material(image, SmokeLight::new(&light, name, depth.0.clone()))));
+        }
+    } else {
+        let layers: Vec<&[u8]> = self::textures(&library).into_iter().map(|name| &textures[name].0[..]).collect();
+        let image = match sheets(&layers) {
             Ok(image) => images.add(image),
             Err(error) => {
-                warn!("tyre smoke texture {name}: {error}");
-                Handle::default()
+                warn!("tyre smoke textures: {error}");
+                return;
             }
         };
-
-        let material = materials.add(smoke_material(image, SmokeLight::new(&light, name, depth.0.clone())));
-        if let Some(pool) = &mut state.pool {
-            pool.materials.push(material);
-            continue;
-        }
+        let light = SmokeLight::of(&light, true, depth.0.clone()).with(Some(image));
+        let material = materials.add(SmokeMaterial { base: unlit_base(None), extension: light });
         let mesh = meshes.add(empty_mesh());
         let entity = commands.spawn((
-            Name::new(format!("Tyre smoke {name}")),
+            Name::new("Tyre smoke"),
             Mesh3d(mesh.clone()),
             MeshMaterial3d(material),
             Transform::IDENTITY,
@@ -426,19 +456,148 @@ fn follow_light(
 }
 
 fn smoke_material(image: Handle<Image>, extension: SmokeLight) -> SmokeMaterial {
-    SmokeMaterial {
-        base: StandardMaterial {
-            base_color_texture: Some(image),
-            // Lit in the extension's fragment, once per particle.
-            unlit: true,
-            alpha_mode: AlphaMode::Blend,
-            double_sided: true,
-            cull_mode: None,
-            fog_enabled: false,
-            ..default()
-        },
-        extension,
+    SmokeMaterial { base: unlit_base(Some(image)), extension }
+}
+
+fn unlit_base(image: Option<Handle<Image>>) -> StandardMaterial {
+    StandardMaterial {
+        base_color_texture: image,
+        // Lit in the extension's fragment, once per particle.
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        double_sided: true,
+        cull_mode: None,
+        fog_enabled: false,
+        ..default()
     }
+}
+
+/// The DDS files of the smoke as the layers of one image. They come in two
+/// formats, so they are unpacked to RGBA8. A smaller file (Smoke08) keeps its
+/// own levels as the lower ones of its layer; those above are enlarged from it
+/// as the sampler would.
+fn sheets(files: &[&[u8]]) -> Result<Image, String> {
+    use bevy::render::render_resource::{
+        Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
+    };
+    use grid_formats::texture::Format;
+    let number = |f: &[u8], at: usize| f.get(at..at + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let shape = |f: &[u8]| [number(f, 16), number(f, 12), number(f, 28).max(1)];
+    let largest = files.iter().map(|f| shape(f)).max().ok_or("none")?;
+    let [width, height, levels] = largest;
+    let mut data = Vec::new();
+    for file in files {
+        let [w, h, l] = shape(file);
+        let above = levels.saturating_sub(l);
+        if above > 8 || [w << above, h << above, l + above] != largest || file.len() < 128 {
+            return Err(format!("{:?} beside {largest:?}", [w, h, l]));
+        }
+        let format = match &file[84..88] {
+            b"DXT1" => Format::Bc1,
+            b"DXT3" => Format::Bc2,
+            b"DXT5" => Format::Bc3,
+            _ => Format::Bgra8,
+        };
+        let own = super::texture_upload::decode_format_levels(&file[128..], w, h, l, format)
+            .ok_or("a texture is cut short")?;
+        let mut upper = Vec::new();
+        for k in 0..above {
+            let below = upper.last().map_or(&own[..(w * h * 4) as usize], |v: &Vec<u8>| &v[..]);
+            upper.push(doubled(below, (w << k) as usize, (h << k) as usize));
+        }
+        data.extend(upper.into_iter().rev().flatten());
+        data.extend(own);
+    }
+    let mut image = Image::new_uninit(
+        Extent3d { width, height, depth_or_array_layers: files.len() as u32 },
+        TextureDimension::D2,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.texture_descriptor.mip_level_count = levels;
+    image.data = Some(data);
+    image.sampler = ImageSampler::linear();
+    image.texture_view_descriptor =
+        Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..default() });
+    Ok(image)
+}
+
+/// An sRGB RGBA8 level at twice its size, filtered in linear light.
+fn doubled(level: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let texel = |x: usize, y: usize| -> LinearRgba {
+        let at = (y.min(height - 1) * width + x.min(width - 1)) * 4;
+        Srgba::from_u8_array([level[at], level[at + 1], level[at + 2], level[at + 3]]).into()
+    };
+    // Texel n of the large level lies at n / 2 - 1/4 of the small one.
+    let near = |n: usize| if n % 2 == 1 { (n / 2, n / 2 + 1) } else { (n / 2, (n / 2).saturating_sub(1)) };
+    let mut out = Vec::with_capacity(level.len() * 4);
+    for y in 0..height * 2 {
+        for x in 0..width * 2 {
+            let ((x0, x1), (y0, y1)) = (near(x), near(y));
+            let sum: LinearRgba = texel(x0, y0) * 0.5625 + texel(x1, y0) * 0.1875 + texel(x0, y1) * 0.1875 + texel(x1, y1) * 0.0625;
+            out.extend(Srgba::from(sum).to_u8_array());
+        }
+    }
+    out
+}
+
+/// The quad with its texture's layer in u: 2 x layer + u (`tyre_smoke.wgsl`).
+fn on_sheet(mut quad: Quad, layer: usize) -> Quad {
+    for uv in &mut quad.uvs {
+        uv[0] += 2. * layer as f32;
+    }
+    quad
+}
+
+/// The original's 160 emitter slots (`0x882940`, `0x886900`, `0x886AB0`): it
+/// draws slot after slot. An emitter takes the slot that was freed last, at
+/// first the lowest, and keeps it while it has particles, so nothing that is
+/// seen changes its place in the order.
+#[derive(Default)]
+struct Slots {
+    used: std::collections::BTreeMap<u64, (u32, bool)>,
+    free: Vec<u32>,
+    made: u32,
+}
+
+impl Slots {
+    /// The slot of every sprite's emitter; the slots of the others fall free.
+    fn of(&mut self, sprites: &[Sprite]) -> Vec<u32> {
+        let mut last = None;
+        let slots = sprites
+            .iter()
+            .map(|s| match last {
+                Some((source, slot)) if source == s.source => slot,
+                _ => {
+                    let (free, made) = (&mut self.free, &mut self.made);
+                    let used = self.used.entry(s.source).or_insert_with(|| {
+                        let next = *made;
+                        (free.pop().unwrap_or_else(|| { *made += 1; next }), true)
+                    });
+                    used.1 = true;
+                    last = Some((s.source, used.0));
+                    used.0
+                }
+            })
+            .collect();
+        let free = &mut self.free;
+        self.used.retain(|_, (slot, seen)| {
+            if !*seen {
+                free.push(*slot);
+            }
+            std::mem::take(seen)
+        });
+        slots
+    }
+}
+
+/// The original's order: by slot, in a slot the newest particle first
+/// (`0x898650` puts it before the others). `sprites` come in order of birth.
+fn in_order(slots: &mut Slots, sprites: Vec<Sprite>) -> Vec<Sprite> {
+    let slot = slots.of(&sprites);
+    let mut order: Vec<usize> = (0..sprites.len()).collect();
+    order.sort_unstable_by_key(|&i| (slot[i], std::cmp::Reverse(i)));
+    order.into_iter().map(|i| sprites[i]).collect()
 }
 
 fn empty_mesh() -> Mesh {
@@ -519,8 +678,45 @@ fn groups_shown(sprites: usize, frames: u64) -> bool {
     sprites > 0 || frames < WARM_FRAMES
 }
 
+/// The original's near fade of every particle (`0x887507..0x88758B`): the alpha
+/// goes from nothing 0.55 m before the camera (`0xCB0DC0`) to all of it at 1.7 m
+/// (`0xCC16A4`). Without it a sprite the camera flies through covers the picture
+/// and is gone in the next frame.
+fn near_fade(depth: f32) -> f32 {
+    ((depth - 0.55) / (1.7 - 0.55)).clamp(0., 1.)
+}
+
+/// `name=0` turns a part of the drawing off, for comparisons.
+fn part(name: &'static str, on: &std::sync::OnceLock<bool>) -> bool {
+    *on.get_or_init(|| crate::dev::var_os(name).is_none_or(|v| v != "0"))
+}
+
+/// The sprites as the camera sees them: between the last two ticks like the cars,
+/// faded near the camera, in the order they are drawn.
+fn seen(state: &mut TyreSmoke, camera: &GlobalTransform, driving: Option<&super::Driving>) -> Vec<Sprite> {
+    static BETWEEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static NEAR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if let Some(driving) = driving && part("GRID_SMOKE_BETWEEN", &BETWEEN) {
+        state.smoke.show(driving.shown.alpha);
+    }
+    let (eye, forward, near) = (camera.translation(), *camera.forward(), part("GRID_SMOKE_NEAR", &NEAR));
+    let sprites = state.smoke.sprites().iter().chain(&state.guests).copied();
+    let sprites = in_order(&mut state.slots, sprites.filter(|s| s.texture < SHEETS).collect());
+    if !near {
+        return sprites;
+    }
+    sprites
+        .into_iter()
+        .filter_map(|mut s| {
+            s.colour[3] *= near_fade((Vec3::from_array(s.position) - eye).dot(forward));
+            (s.colour[3] >= 0.001).then_some(s)
+        })
+        .collect()
+}
+
 fn draw(
     mut state: ResMut<TyreSmoke>,
+    driving: Option<Res<super::Driving>>,
     mut visibility: Query<&mut Visibility>,
     camera: Single<&GlobalTransform, With<crate::ViewerCamera>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -532,41 +728,23 @@ fn draw(
     let right = camera.right().as_vec3();
     let up = camera.up().as_vec3();
     let library = state.smoke.library().clone();
-    let mut groups: Vec<Vec<(f32, &Sprite)>> = vec![Vec::new(); state.meshes.len()];
-    for sprite in state.smoke.sprites().iter().chain(&state.guests) {
-        let p = Vec3::from_array(sprite.position);
-        if let Some(group) = groups.get_mut(sprite.texture) {
-            group.push((p.distance_squared(eye), sprite));
-        }
+    let sprites = seen(state, &camera, driving.as_deref());
+    if state.meshes.is_empty() {
+        return;
     }
-    let mut total = 0;
-    let mut quads = Vec::new();
-    for (k, group) in groups.iter_mut().enumerate() {
-        group.sort_by(|a, b| b.0.total_cmp(&a.0));
-        total += group.len();
-        if group.is_empty() && state.hidden[k] {
-            continue;
-        }
-        state.hidden[k] = group.is_empty();
-        quads.clear();
-        quads.extend(
-            group
-                .iter()
-                .map(|(_, s)| sprite_quad(s, right, up, library.frame_uv(s.texture, s.frame))),
-        );
-        state.quads[k].update(
-            &quads,
-            [0, 1, 2, 0, 2, 3],
-            &state.meshes[k],
-            &mut meshes,
-            &stream,
-        );
-        // The order between the groups (and other blended meshes) is that of
-        // a mesh holding only these sprites; an empty group was one
-        // transparent degenerate quad at the origin.
+    let total = sprites.len();
+    if total > 0 || !state.hidden[0] {
+        state.hidden[0] = total == 0;
+        let quads: Vec<Quad> = sprites
+            .iter()
+            .map(|s| on_sheet(sprite_quad(s, right, up, library.frame_uv(s.texture, s.frame)), s.texture))
+            .collect();
+        state.quads[0].update(&quads, [0, 1, 2, 0, 2, 3], &state.meshes[0], &mut meshes, &stream);
+        // Among other blended meshes the smoke stands at the middle of its
+        // sprites; in the reduced buffer it comes after all of them.
         let corners = quads.iter().flat_map(|q| q.positions.map(Vec3::from_array));
         let centre = Aabb::enclosing(corners).map_or(Vec3::ZERO, |aabb| aabb.center.into());
-        stream.sort_centre(state.entities[k], centre);
+        stream.sort_centre(state.entities[0], centre);
     }
     let shown = groups_shown(total, state.frames);
     if shown != state.shown {
@@ -688,13 +866,17 @@ pub(crate) fn ball_normals(axis_x: Vec3, axis_y: Vec3, back: Vec3) -> [[f32; 3];
         .map(|(sx, sy)| ((axis_x * sx + axis_y * sy + back) / 3f32.sqrt()).to_array())
 }
 
+/// The first two rows of the original's look-at frame (`0x4695B0`): the axes of
+/// a sprite in the plane with this normal.
+fn plane_axes(normal: Vec3) -> (Vec3, Vec3) {
+    let up = if normal.y.abs() > 0.9 { Vec3::Z } else { Vec3::Y };
+    let x = normal.cross(up).normalize_or(Vec3::X);
+    (x, normal.cross(x).normalize_or(Vec3::Y))
+}
+
 fn sprite_quad(s: &Sprite, right: Vec3, up: Vec3, uv: [f32; 4]) -> Quad {
     let centre = Vec3::from_array(s.position);
-    let (axis_x, axis_y) = if s.horizon {
-        (Vec3::X, Vec3::Z)
-    } else {
-        (right, up)
-    };
+    let (axis_x, axis_y) = s.plane.map_or((right, up), |normal| plane_axes(Vec3::from_array(normal)));
     // The original puts the corners at ±size (886BD0, 0x88B3DB): the
     // stored size is the half extent, so the drawn edge is 2 × size.
     let (sin, cos) = s.rotation.sin_cos();
@@ -707,10 +889,9 @@ fn sprite_quad(s: &Sprite, right: Vec3, up: Vec3, uv: [f32; 4]) -> Quad {
         positions: [-hx - hy, hx - hy, hx + hy, -hx + hy]
             .map(|corner| (centre + corner).to_array()),
         // The horizon-aligned rings use the unlit fakelight shader: no normal is read.
-        normals: if s.horizon {
-            [[0., 1., 0.]; 4]
-        } else {
-            ball_normals(unit_x, unit_y, right.cross(up))
+        normals: match s.plane {
+            Some(normal) => [normal; 4],
+            None => ball_normals(unit_x, unit_y, right.cross(up)),
         },
         uvs: [[u0, v1], [u1, v1], [u1, v0], [u0, v0]],
         colour: [c.red, c.green, c.blue, c.alpha],
@@ -720,6 +901,7 @@ fn sprite_quad(s: &Sprite, right: Vec3, up: Vec3, uv: [f32; 4]) -> Quad {
 fn draw_sprites(
     mut commands: Commands,
     mut state: ResMut<TyreSmoke>,
+    driving: Option<Res<super::Driving>>,
     camera: Single<&GlobalTransform, With<crate::ViewerCamera>>,
     mut meshes: ResMut<Assets<Mesh>>,
     stream: Res<MeshStream>,
@@ -729,13 +911,11 @@ fn draw_sprites(
     state.eye = eye.to_array();
     let right = camera.right().as_vec3();
     let up = camera.up().as_vec3();
+    let sprites = seen(state, &camera, driving.as_deref());
     let library = state.smoke.library();
     let Some(pool) = &mut state.pool else { return };
-    let quads: Vec<_> = state
-        .smoke
-        .sprites()
+    let quads: Vec<_> = sprites
         .iter()
-        .chain(&state.guests)
         .filter(|sprite| sprite.texture < pool.materials.len())
         .map(|s| {
             (
@@ -763,6 +943,125 @@ fn draw_sprites(
 mod sprite_pool_tests {
     use super::*;
 
+    fn puff(source: u64, z: f32) -> Sprite {
+        Sprite {
+            position: [0., 0., z], size: [1.; 2], rotation: 0., colour: [1.; 4],
+            texture: 0, frame: 0, plane: None, source,
+        }
+    }
+
+    /// What two pictures share stands in the same order in both, wherever the
+    /// puffs move and whichever others come and go (row 968: a cloud of dark
+    /// smoke jumped over white smoke when the layers changed places).
+    #[test]
+    fn no_puff_changes_its_place_in_the_order() {
+        let mut slots = Slots::default();
+        let mut living: Vec<(u32, u64)> = Vec::new();
+        let mut before: Vec<f32> = Vec::new();
+        let mut random = 7u32;
+        let mut next = move |n: u32| { random = random.wrapping_mul(1_103_515_245).wrapping_add(12_345); (random >> 16) % n };
+        for born in 0..2000 {
+            living.retain(|_| next(30) > 0);
+            // Emitters start one after the other and smoke at the same time.
+            living.push((born, u64::from(born / 40 + next(4))));
+            // The number of a puff travels as its place.
+            let drawn = in_order(&mut slots, living.iter().map(|&(n, source)| puff(source, n as f32)).collect());
+            let now: Vec<f32> = drawn.iter().map(|s| s.position[2]).collect();
+            let (a, b): (Vec<f32>, Vec<f32>) = (
+                before.iter().copied().filter(|n| now.contains(n)).collect(),
+                now.iter().copied().filter(|n| before.contains(n)).collect(),
+            );
+            assert_eq!(a, b, "after puff {born}");
+            before = now;
+        }
+        assert!(slots.made < 12, "slots are used again: {}", slots.made);
+    }
+
+    /// Slot 0 first and the newest puff of a slot first; the slot that fell
+    /// free last is the next one taken.
+    #[test]
+    fn the_order_is_that_of_the_original_slots() {
+        let mut slots = Slots::default();
+        let order = |slots: &mut Slots, s: &[(u64, f32)]| -> Vec<f32> {
+            in_order(slots, s.iter().map(|&(source, z)| puff(source, z)).collect()).iter().map(|s| s.position[2]).collect()
+        };
+        assert_eq!(order(&mut slots, &[(5, 1.), (9, 2.), (5, 3.)]), [3., 1., 2.]);
+        // 5 is gone; its slot 0 goes to 12, which is drawn before 9.
+        assert_eq!(order(&mut slots, &[(9, 2.)]), [2.]);
+        assert_eq!(order(&mut slots, &[(9, 2.), (12, 4.)]), [4., 2.]);
+    }
+
+    #[test]
+    fn the_layer_travels_in_u() {
+        let q = on_sheet(sprite_quad(&puff(0, 0.), Vec3::X, Vec3::Y, [0., 0., 1., 1.]), 4);
+        for (uv, u) in q.uvs.iter().zip([0., 1., 1., 0.]) {
+            let layer = (uv[0] * 0.5 + 0.25).floor();
+            assert_eq!((layer, uv[0] - 2. * layer), (4., u));
+        }
+    }
+
+    #[test]
+    fn the_layers_of_the_image_are_unpacked_one_after_the_other() {
+        let dds = |code: &[u8; 4], data: &[u8]| {
+            let mut f = vec![0u8; 128];
+            f[12] = 4; f[16] = 4; f[28] = 1;
+            f[84..88].copy_from_slice(code);
+            f.extend(data);
+            f
+        };
+        let plain = dds(&[0; 4], &[1, 2, 3, 4].repeat(16));
+        // BC3: alpha 200 everywhere, colour white.
+        let packed = dds(b"DXT5", &[200, 200, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0]);
+        let image = sheets(&[&plain, &packed]).unwrap();
+        assert_eq!(image.texture_descriptor.size.depth_or_array_layers, 2);
+        let data = image.data.unwrap();
+        assert_eq!((data.len(), &data[..4], &data[64..68]), (128, &[3, 2, 1, 4][..], &[255, 255, 255, 200][..]));
+        assert!(sheets(&[&plain[..140]]).is_err());
+    }
+
+    /// The game's own files fit together, or there is no smoke in any race.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn the_shipped_textures_make_one_image() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let library = Library::load(&root).unwrap();
+        let names = textures(&library);
+        let files = smoke::load_textures(&root, &names).unwrap();
+        let image = sheets(&names.iter().map(|n| &files[*n].0[..]).collect::<Vec<_>>()).unwrap();
+        assert_eq!(image.texture_descriptor.size.depth_or_array_layers as usize, SHEETS);
+        let bytes: u32 = (0..image.texture_descriptor.mip_level_count).map(|l| {
+            (image.texture_descriptor.size.width >> l).max(1) * (image.texture_descriptor.size.height >> l).max(1) * 4
+        }).sum();
+        assert_eq!(image.data.unwrap().len(), bytes as usize * SHEETS);
+    }
+
+    /// Smoke08 is half as large as the others: its own levels stay as they are,
+    /// one level below. (Refused at first, and then nothing smoked at all.)
+    #[test]
+    fn a_smaller_texture_is_enlarged_to_its_layer() {
+        let dds = |size: u8, levels: u8, data: &[u8]| {
+            let mut f = vec![0u8; 128];
+            f[12] = size; f[16] = size; f[28] = levels;
+            f.extend(data);
+            f
+        };
+        let large = dds(4, 3, &[9; (16 + 4 + 1) * 4]);
+        let small = dds(2, 2, &[[50, 50, 50, 0], [50, 50, 50, 200], [50, 50, 50, 0], [50, 50, 50, 200], [7; 4]].concat());
+        let data = sheets(&[&large, &small]).unwrap().data.unwrap();
+        let layer = &data[data.len() / 2..];
+        let alpha: Vec<u8> = layer[..16].iter().skip(3).step_by(4).copied().collect();
+        assert_eq!(alpha, [0, 50, 150, 200]);
+        assert!(layer[..64].chunks(4).all(|p| p[..3] == [50; 3]));
+        assert_eq!(&layer[64..], &small[128..]);
+        assert!(sheets(&[&large, &dds(3, 2, &[0; 80])]).is_err());
+    }
+
+    #[test]
+    fn particles_fade_near_the_camera() {
+        assert_eq!([-1., 0.55, 1.7, 30.].map(near_fade), [0., 0., 1., 1.]);
+        assert!((near_fade(1.125) - 0.5).abs() < 1e-6);
+    }
+
     #[derive(Resource, Default)]
     struct Frame(Vec<(usize, Quad)>);
 
@@ -776,7 +1075,7 @@ mod sprite_pool_tests {
         pool.update(&frame.0, &mut commands, &mut meshes, &stream);
     }
 
-    fn quad(frame: u8, horizon: bool) -> Quad {
+    fn quad(frame: u8, flat: bool) -> Quad {
         sprite_quad(
             &Sprite {
                 position: [13., 2., -27.],
@@ -785,7 +1084,8 @@ mod sprite_pool_tests {
                 colour: [0.8, 0.24, 0.03, 0.37],
                 texture: 0,
                 frame,
-                horizon,
+                plane: flat.then_some([0., 1., 0.]),
+                source: 0,
             },
             Vec3::X,
             Vec3::Y,
@@ -944,15 +1244,28 @@ mod sprite_pool_tests {
     }
 
     #[test]
-    fn horizon_quad_has_literal_original_size_uv_colour_and_normal() {
+    fn a_level_quad_has_literal_original_size_uv_colour_and_normal() {
         let q = sprite_quad(&Sprite {
             position: [3., 4., 5.], size: [2., 3.], rotation: 0.,
-            colour: [1., 0., 1., 0.25], texture: 0, frame: 0, horizon: true,
+            colour: [1., 0., 1., 0.25], texture: 0, frame: 0, plane: Some([0., 1., 0.]), source: 0,
         }, Vec3::Z, Vec3::Y, [0.125, 0.25, 0.5, 0.75]);
-        assert_eq!(q.positions, [[1., 4., 2.], [5., 4., 2.], [5., 4., 8.], [1., 4., 8.]]);
+        assert_eq!(q.positions, [[1., 4., 8.], [5., 4., 8.], [5., 4., 2.], [1., 4., 2.]]);
         assert_eq!(q.normals, [[0., 1., 0.]; 4]);
         assert_eq!(q.uvs, [[0.125, 0.75], [0.5, 0.75], [0.5, 0.25], [0.125, 0.25]]);
         assert_eq!(q.colour, [1., 0., 1., 0.25]);
+    }
+
+    /// Seen along the wheel's axis the ring is a full square, from behind the
+    /// car it is a line.
+    #[test]
+    fn a_ring_stands_in_the_plane_of_its_wheel() {
+        let q = sprite_quad(&Sprite {
+            position: [0.; 3], size: [0.4, 0.4], rotation: 0.5,
+            colour: [1.; 4], texture: 0, frame: 0, plane: Some([-1., 0., 0.]), source: 0,
+        }, Vec3::X, Vec3::Y, [0., 0., 1., 1.]);
+        for p in q.positions.map(Vec3::from_array) {
+            assert!(p.x.abs() < 1e-6 && (p.length() - 0.4 * 2f32.sqrt()).abs() < 1e-5, "{p}");
+        }
     }
 
     #[test]
@@ -960,7 +1273,7 @@ mod sprite_pool_tests {
         // Camera right +X, up +Y, so the billboard faces +Z; no spin.
         let q = sprite_quad(&Sprite {
             position: [0., 1., -6.], size: [1., 2.], rotation: 0.,
-            colour: [1.; 4], texture: 0, frame: 0, horizon: false,
+            colour: [1.; 4], texture: 0, frame: 0, plane: None, source: 0,
         }, Vec3::X, Vec3::Y, [0., 0., 1., 1.]);
         let k = 1. / 3f32.sqrt();
         assert_eq!(
@@ -974,7 +1287,7 @@ mod sprite_pool_tests {
         // A spun sprite keeps unit normals leaning to the spun corners.
         let spun = sprite_quad(&Sprite { rotation: 0.7, ..Sprite {
             position: [0.; 3], size: [1., 1.], rotation: 0.,
-            colour: [1.; 4], texture: 0, frame: 0, horizon: false,
+            colour: [1.; 4], texture: 0, frame: 0, plane: None, source: 0,
         } }, Vec3::X, Vec3::Y, [0., 0., 1., 1.]);
         for (p, n) in spun.positions.iter().zip(spun.normals) {
             let (p, n) = (Vec3::from_array(*p), Vec3::from_array(n));
@@ -1173,6 +1486,11 @@ mod sprite_visibility_reset_regression {
                     "fixture must exercise an active pool"
                 );
                 let mut app = app();
+                // The camera looks down on the car: smoke behind or at it is not drawn.
+                let car = Vec3::from_slice(&smoke::CarInput::read(&runtime, false).pose[12..15]);
+                let camera = app.world_mut().query_filtered::<Entity, With<crate::ViewerCamera>>().single(app.world()).unwrap();
+                let above = Transform::from_translation(car + Vec3::Y * 60.).looking_at(car, Vec3::Z);
+                app.world_mut().entity_mut(camera).insert(above);
                 // Use the actual presenter draw and tick, not Input/synthetic reset.
                 let pool = app.world_mut().remove_resource::<SpritePool>().unwrap();
                 app.insert_resource(TyreSmoke {
@@ -1185,6 +1503,7 @@ mod sprite_visibility_reset_regression {
                     hidden: vec![],
                     shown: true,
                     eye: [0.; 3],
+                    slots: Slots::default(),
                     drawn: 0,
                     light: Default::default(),
                     frames: 0,

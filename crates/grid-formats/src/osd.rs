@@ -1180,7 +1180,7 @@ pub fn read_scene<'a>(tree: &Tree<'a>) -> Result<Scene<'a>> {
 /// One glyph of an OSD font. The mesh's origin is the top-left corner of the
 /// glyph's physical box (+y up); metrics are in em (`NEGLYPHMETRICS` divided
 /// by the font's `scale`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Glyph {
     pub code: u32,
     pub mesh: Mesh,
@@ -1268,6 +1268,13 @@ pub fn read_font(tree: &Tree<'_>) -> Result<Font> {
                 .map(|p| p.iter().map(|&(c, o)| (c, o / scale)).collect())
                 .unwrap_or_default(),
         });
+    }
+    // A space has metrics and nothing to draw, so it has no node [D].
+    let space = u32::from(' ');
+    if let Some((advance, ..)) = metrics.get(&space)
+        && !font.glyphs.iter().any(|g| g.code == space)
+    {
+        font.glyphs.push(Glyph { code: space, advance: advance / scale, ..Glyph::default() });
     }
     Ok(font)
 }
@@ -1531,6 +1538,9 @@ mod tests {
             let glyphs = &parsed.glyphs;
             assert!(glyphs.len() >= 30, "{font}");
             assert!(parsed.ascender > 0.9 && parsed.descender < -0.2, "{font}");
+            // Some fonts have a node for the space, the others its metrics alone.
+            let space = glyphs.iter().filter(|g| g.code == u32::from(' ')).map(|g| g.advance).collect::<Vec<_>>();
+            assert_eq!(space, [if font == "swiss_time.pssg" { 0.263 } else { 0.245 }], "{font}");
             if font == "swiss_time.pssg" {
                 let dot = glyphs.iter().find(|g| g.code == u32::from('.')).unwrap();
                 assert_eq!((dot.advance, dot.bearing_x, dot.bearing_y), (0.264, 0.047, 0.172));

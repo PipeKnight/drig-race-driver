@@ -457,7 +457,6 @@ pub(crate) fn process_memory() -> Option<ProcessMemory> {
     }
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn GetCurrentProcess() -> isize;
         fn K32GetProcessMemoryInfo(process: isize, counters: *mut Counters, cb: u32) -> i32;
     }
     let mut counters = Counters {
@@ -466,7 +465,7 @@ pub(crate) fn process_memory() -> Option<ProcessMemory> {
     };
     // SAFETY: this process's pseudo handle and an out-pointer to a local of
     // the size the call is given (PROCESS_MEMORY_COUNTERS_EX).
-    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+    let ok = unsafe { K32GetProcessMemoryInfo(crate::win32::GetCurrentProcess(), &mut counters, counters.cb) };
     (ok != 0).then_some(ProcessMemory {
         faults: u64::from(counters.page_fault_count),
         resident: counters.working_set_size as u64,

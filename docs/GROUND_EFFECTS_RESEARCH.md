@@ -466,7 +466,7 @@ and the textures from `pfx_textures.pssg`. 11 systems; 5 texture/lighting slots.
 | Scatter | Original rules: cell grid, jitter, dominant-axis rasterisation, type pick and accept, sprite weights, scale ranges, UV mirroring, subset table | [D] |
 | Draw distances and fade | lod0..3 and fadestart per subset | [D]/[I] |
 | Per-cell RNG seed | Original seed sequence depends on regeneration order | AUTHORED |
-| Billboard mesh | One camera-facing mesh, rebuilt when the camera moves or turns (the original orients billboards in the vertex shader every frame) | AUTHORED |
+| Billboard mesh | One camera-facing mesh, rebuilt when the camera moves or turns (the original orients billboards in the vertex shader every frame), after every system that places the camera, a replay's too | AUTHORED |
 | Terrain-slope shear | Not reproduced | AUTHORED |
 | Fixed-mesh types (mode 1) | Not rendered | AUTHORED |
 | Fog | Not reproduced | AUTHORED |

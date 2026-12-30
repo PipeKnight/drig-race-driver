@@ -145,14 +145,15 @@ pub const SURVEYED_ROUTES: [&str; 56] = [
 ];
 
 /// Whether series and drift events run on `route`: a `route::CIRCUITS`
-/// route, a route of a [`SURVEYED_TRACKS`] track or a [`SURVEYED_ROUTES`]
-/// route.
+/// route, a route of a [`SURVEYED_TRACKS`] track, a [`SURVEYED_ROUTES`] route
+/// or a route of an installed pack (extra content, docs/DLC_PACKS.md).
 pub fn route_supported(route: &str) -> bool {
     crate::route::CIRCUITS.contains(&route)
         || SURVEYED_ROUTES.contains(&route)
         || SURVEYED_TRACKS
             .iter()
             .any(|t| route.starts_with(&format!("{t}/")))
+        || crate::extra_content::is_pack_route(route)
 }
 
 pub const SURVEYED_TRACKS: [&str; 5] = [

@@ -239,7 +239,8 @@ fn prepare_inputs(root: &Path, route: &Route, land: bool) -> Result<DecalInputs,
                 scalar(b"FresnelMin")?,
                 scalar(b"FresnelMax")?,
                 scalar(b"FresnelPower")?,
-                0.,
+                // The lamps' share: `decal_catseyes` multiplies it by its power.
+                if instance.group == b"decal_catseyes.fx" { scalar(b"CatseyesPower")? } else { 1. },
             );
             required.extend(keys.iter().cloned());
             definitions.insert(
@@ -317,6 +318,22 @@ fn ordinary_markings_keep_the_owning_textures_filters() {
             assert_eq!(s.address_mode_u, u);
             assert_eq!(s.address_mode_v, ImageAddressMode::Repeat);
         }
+    }
+}
+
+/// All of Haruna's markings are `decal_catseyes`: twice the lamps'
+/// light. The ordinary programs take it once.
+#[cfg(test)]
+#[test]
+#[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+fn cats_eye_markings_carry_their_lamp_gain() {
+    let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+    for (route, name, gain) in [
+        ("tracks/japan/haruna/route_1", "haruna_decals_01", 2.),
+        ("tracks/europe/le_mans/route_0", "lem_decals_01", 1.),
+    ] {
+        let (materials, _) = prepare_inputs(&root, &Route::new(route).unwrap(), false).unwrap();
+        assert_eq!(materials[name].fresnel.w, gain, "{name}");
     }
 }
 

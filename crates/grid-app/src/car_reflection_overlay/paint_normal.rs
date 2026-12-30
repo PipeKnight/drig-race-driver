@@ -38,7 +38,7 @@ pub(crate) fn materials<'a>(tree: &pssg::Tree<'a>) -> BTreeSet<&'a [u8]> {
         .unwrap_or_default()
         .into_iter()
         .filter(|shader| match (shader.group, shader.shader) {
-            (b"car.fx", b"Matt" | b"Tyre Tread") | (b"car_light_pod.fx", b"Discs") => true,
+            (b"car.fx", b"Matt" | b"Tyre Tread" | b"Shiny Metal" | b"Bare Metal" | b"Chrome") | (b"car_light_pod.fx", b"Discs") => true,
             (b"carpaint_metallic.fx", name) => body_atlas_role(name),
             _ => false,
         })

@@ -22,11 +22,12 @@ pub(crate) fn install_race_info(
         None
     });
     println!(
-        "speed_advice version=1 event=table route={} class={advice_class} loaded={}",
+        "speed_advice version=1 event=table route={} class={advice_class} loaded={}{}",
         route.path(),
-        advice.is_some()
+        advice.is_some(),
+        advice.as_ref().filter(|(_, from)| *from != advice_class).map(|(_, from)| format!(" from={from}")).unwrap_or_default()
     );
-    app.insert_resource(speed_advice::SpeedAdvice::new(advice));
+    app.insert_resource(speed_advice::SpeedAdvice::new(advice.map(|(table, _)| table)));
     // The minimap camera's per-track values (race_osd::MapView).
     let map_view = race_osd::MapView::load(root, route.path());
     println!(
@@ -37,6 +38,13 @@ pub(crate) fn install_race_info(
         map_view.above
     );
     app.insert_resource(map_view);
+    // The line it shows: the route's own points, whichever way a run goes.
+    match grid_tools::lap_progress::read_route(root, route) {
+        Ok(progress) => {
+            app.insert_resource(race_osd::MapLine::from_progress(&progress));
+        }
+        Err(e) => println!("osd_minimap version=1 event=line_error {e}"),
+    }
     // The world record the record pill compares a new best with.
     let world_record = race_hud::WorldRecord::load(root, route.path(), player_car.stem());
     println!(
@@ -63,5 +71,13 @@ pub(crate) fn install_race_info(
         let rival = name_tag::Rival::load(root, rule, opponent_drivers);
         println!("osd_tag version=1 event=rival rule={:?} flags={}", rival.rule, rival.flags.iter().flatten().count());
         app.insert_resource(rival);
+    }
+    // The team that a driver offer asks to beat (`[game] rival_team`, written by the career).
+    if let (Some(team), Some(teams)) = (profile.rival_team, &profile.opponent_teams)
+        && driving.opponents.is_some()
+    {
+        let team = name_tag::TeamToBeat::load(root, team, teams, opponent_drivers);
+        println!("osd_tag version=1 event=team_to_beat cars={:?}", team.cars);
+        app.insert_resource(team);
     }
 }

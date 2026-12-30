@@ -67,9 +67,13 @@ pub(crate) struct LowLod {
     pub(crate) smoke_nodes: Vec<(&'static str, Mat4)>,
 }
 
+/// The joint of every draw from a track's ground packages (`tracksplit`,
+/// `routesplit`, `land`).
+pub(crate) const GROUND: &str = "ground";
+
 pub(crate) struct Part {
     pub(crate) name: String,
-    /// Source joint (car draws only), e.g. `x0_bonnet`.
+    /// Source joint, e.g. `x0_bonnet`, on car draws; [`GROUND`] on the ground's.
     pub(crate) joint: String,
     pub(crate) material: String,
     pub(crate) mesh: Mesh,
@@ -375,7 +379,7 @@ fn read_package(
         }
         parts.push(Part {
             name: String::from_utf8(draw.id.to_vec())?,
-            joint: String::from_utf8(draw.joint.to_vec())?,
+            joint: if track { GROUND.into() } else { String::from_utf8(draw.joint.to_vec())? },
             material: String::from_utf8(draw.material.to_vec())?,
             mesh,
             matrices: vec![Mat4::from_cols_array(&draw.transform)],

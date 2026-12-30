@@ -390,7 +390,8 @@ The win and the unlock [V, 20 October 2026; research notes `H2H_REWARD.md`]:
   - Each candidate has `signing_fee`, `winnings_percentage`, rank, region and the linked
     `ai_driver.Virtual_Performance` (0x649320).
   - Search (0x638A60) filters by fee range (`team_mate_fee_range`), percentage range and region
-    (or Any).
+    (or Any), shows the pool's first three in its order (0x6630D0) and widens the ranges while nobody
+    fits (0x67F140); [CAREER_SCREEN.md](CAREER_SCREEN.md) "Team mate and sponsors".
 - **Hiring** (0x6994E0): the signing fee is paid once and added to a spend total. Firing and replacing
   give no refund.
 - [I] The teammate screen is forced right after the first licence and the second-garage presentation.
@@ -979,7 +980,7 @@ rules and compares amounts, slots, pool sizes and a digest of both ranking lists
 | Reputation of an offer | on the list and on Race Options, with the factor | not shown | on the offer's page and on Race Options; the list is row 781 |
 | eBay sale | the seller sets length (one event), start price (40 % of the price as new) and Buy It Now (the price as new) | four events at fixed prices | as the original |
 | Wash Car | on the car's page | missing | as the original |
-| Garage scenes | first, second and third garage, team founded, licences, first sponsor; the second one asks for a team mate | none | as the original, but for the licences: row 614. No car is ever won (GARAGE_WORLD.md "Presentations") |
+| Garage scenes | first, second and third garage, team founded, licences, first sponsor; the second one asks for a team mate | none | as the original. No car is ever won (GARAGE_WORLD.md "Presentations") |
 | Season count | when the race starts | when it pays | row 853 |
 | Team mate page | three results and the current one; also searched by winnings | the whole list | row 854 |
 | Event page | tabs for history, Hall of Fame and tracks | one page | row 856 |

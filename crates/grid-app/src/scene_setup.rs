@@ -32,6 +32,7 @@ pub(crate) struct PaintMaskResources<'w> {
     pub(crate) reflection: ResMut<'w, car_reflection_overlay::Masks>,
     pub(crate) lamp_prepared: Option<Res<'w, lamp_signals::Prepared>>,
     pub(crate) lamp_optics: Option<Res<'w, car_reflection_overlay::lamp_linear_trial::Settings>>,
+    pub(crate) foliage: Option<Res<'w, crate::night_lights::Foliage>>,
     pub(crate) scenery_environment: Option<Res<'w, car_reflections::SceneryEnvironment>>,
     pub(crate) water_cubes: Option<Res<'w, water_probe::WaterCubes>>,
     pub(crate) scenery_loading_light: Option<Res<'w, mapped_ornament::LoadingLight>>,
@@ -164,6 +165,17 @@ pub(crate) fn setup(
             println!("texture_override_image key={name:?} format={:?} size={:?} mip_levels={} scope=after-device-selection-shared-helper",image.texture_descriptor.format,image.texture_descriptor.size,image.texture_descriptor.mip_level_count);
         }
         texture_handles.insert(name.clone(), images.add(image));
+    }
+    // The garage paints its cars anew while a livery is designed.
+    if car.track {
+        let bodies: BTreeMap<_, _> = texture_handles.iter()
+            .filter(|(key, _): &(&String, _)| key.ends_with("_main.tga"))
+            .map(|(key, image): (&String, &Handle<Image>)| (key.clone(), image.clone())).collect();
+        commands.queue(move |world: &mut World| {
+            if let Some(mut repaint) = world.get_resource_mut::<garage_repaint::Repaint>() {
+                repaint.bind(&bodies);
+            }
+        });
     }
     let mut encoded_views = mapped_ornament::Views::default();
     if let Some(bindings) = mesh_light.as_deref_mut()
@@ -383,6 +395,9 @@ pub(crate) fn setup(
                     }
                 }
                 source_trees::configure_material(name, &mut material);
+                if let Some(&(lamps, density)) = paint_masks.foliage.as_ref().and_then(|f| f.0.get(name)) {
+                    night_lights::mark_foliage(&mut material, lamps, density);
+                }
                 if graphics.enhanced()
                     && graphics.layered_car
                     && (!track || part.material.starts_with("car0/"))
@@ -681,6 +696,10 @@ pub(crate) fn setup(
                 && let Some(entity) = &mut entity
             {
                 entity.insert(bevy::light::NotShadowCaster);
+            } else if part.joint == scene_load::GROUND && !static_batch::ground_casts()
+                && let Some(entity) = &mut entity
+            {
+                entity.insert((bevy::light::NotShadowCaster, static_batch::Ground));
             }
             let no_env_pass = env_pass_rule
                 && (!source_trees::has_env_pass(&part.name)

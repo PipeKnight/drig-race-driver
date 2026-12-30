@@ -8,7 +8,6 @@
 //! Team and Race Events. The licences' logos are read from the player's
 //! installation when the app starts; nothing of them is shipped.
 use super::*;
-use crate::menu_panel::overlay_scale;
 use crate::transition::{BARS_Z, bar_fit};
 
 const LOGOS: &str = "frontend/b_garage.pssg";
@@ -25,34 +24,54 @@ const TURN: f32 = 2.;
 /// The two ends of the line from the middle of the picture.
 const LEFT: f32 = 573.3;
 const RIGHT: f32 = 570.2;
-/// A plate, its rounding, and a licence's plate with its logo.
+/// A plate, its rounding, its end pieces beside the text [D], and a licence's
+/// plate with its logo.
 const PLATE: f32 = 26.8;
 const ROUND: f32 = 3.;
+const END: f32 = 4.52;
 const BADGE: f32 = 208.8;
+/// The boxes of the texts on the plates: money or missing cash, and a
+/// licence's reputation. A longer text is squeezed into its box
+/// (`clampwidth`) [D].
+const MONEY_BOX: f32 = 200.;
+const POINTS_BOX: f32 = 111.6;
+/// The letters' height (`swiss_black0`) [D].
+const LETTERS: f32 = 23.;
 const LOGO: Vec2 = Vec2::new(86.2, 21.6);
 
 fn grey(v: u8) -> Color {
     Color::srgb_u8(v, v, v)
 }
 
-/// A plate's upper and lower half, and what stands on it.
+/// A plate and what stands on it, as its lower half shows them.
 struct Paint {
-    halves: [Color; 2],
-    text: Color,
+    plate: [u8; 3],
+    text: [u8; 3],
 }
 
+impl Paint {
+    /// The upper halves of plate and letters lie under a bright band, white
+    /// with an opacity of 0.13 (`overlay_pill_highlight`) [D].
+    fn half([r, g, b]: [u8; 3], lower: bool) -> Color {
+        let shown = |v: u8| if lower { v } else { (f32::from(v) * 0.87 + 255. * 0.13).round() as u8 };
+        Color::srgb_u8(shown(r), shown(g), shown(b))
+    }
+}
+
+/// Grey 0.7 with an opacity of 0.6, and black with 0.8 on it
+/// (`overlay_money_pill`, `overlay_black_text`) [D].
 fn money_paint() -> Paint {
-    Paint { halves: [grey(126), grey(107)], text: grey(16) }
+    Paint { plate: [107; 3], text: [21; 3] }
 }
 
 fn paint(region: Region) -> Paint {
-    let rgb = Color::srgb_u8;
-    match region {
-        Region::Europe => Paint { halves: [rgb(33, 54, 137), rgb(3, 25, 120)], text: rgb(172, 164, 79) },
-        Region::UnitedStates => Paint { halves: [rgb(133, 35, 33), rgb(116, 2, 1)], text: rgb(207, 172, 170) },
-        Region::Japan => Paint { halves: [rgb(141, 141, 139), rgb(124, 124, 122)], text: rgb(145, 47, 41) },
-        Region::International | Region::LeMans => Paint { halves: [rgb(110, 111, 116), rgb(89, 89, 97)], text: grey(208) },
-    }
+    let (plate, text) = match region {
+        Region::Europe => ([3, 25, 120], [153, 150, 49]),
+        Region::UnitedStates => ([116, 2, 1], [199, 154, 153]),
+        Region::Japan => ([124, 124, 122], [139, 49, 50]),
+        Region::International | Region::LeMans | Region::Extra => ([89, 89, 97], [186; 3]),
+    };
+    Paint { plate, text }
 }
 
 #[derive(Component, Clone, Copy, PartialEq)]
@@ -62,11 +81,13 @@ enum Part {
     Plate(bool),
     /// Half of a plate; the second flag is true for the lower one.
     Half(bool, bool),
-    Money,
+    /// The place of a plate's text within a half.
+    Box(bool, bool),
+    /// A plate's text, cut to a half.
+    Words(bool, bool),
     Player,
     Team,
     Logo,
-    Points,
 }
 
 /// What the line says; `badge` is the licence, or none before the team.
@@ -85,8 +106,10 @@ impl Screen {
         let of = |i: usize| self.offers.get(i).and_then(|o| self.event_region(o.event_id));
         match &self.page {
             Page::Events(region) => Some(*region),
+            Page::ExtraEvents(_) => Some(Region::Extra),
             Page::Regions => match self.actions().into_iter().nth(self.cursor)?.1 {
                 Action::Go(Page::Events(region)) => Some(region),
+                Action::Go(Page::ExtraEvents(_)) => Some(Region::Extra),
                 _ => None,
             },
             Page::Details(i) | Page::Cars(i) | Page::Ebay(Some(i)) => of(*i),
@@ -99,12 +122,12 @@ impl Screen {
     /// The line over the page `seconds` after the start; none on the pages
     /// the original has without it.
     fn status(&self, seconds: f32) -> Option<Status> {
-        if !self.career.first_race_done || self.page.saved_event_prompt() {
+        if !self.career.first_race_done || self.page.saved_event_prompt() || self.designing() {
             return None;
         }
         let dollars = |v: i64| self.cat.money(v);
         let badge = self.career.team_founded.then(|| match self.page_region() {
-            Some(Region::LeMans) => Region::International,
+            Some(Region::LeMans | Region::Extra) => Region::International,
             Some(region) => region,
             None if self.page == Page::Home => LICENCES[(seconds / TURN) as usize % LICENCES.len()].0,
             None => Region::International,
@@ -185,14 +208,27 @@ fn spawn(mut commands: Commands, viewer: Single<Entity, With<crate::ViewerCamera
                                 width: percent(100.),
                                 height: percent(50.),
                                 top: percent(if lower { 50. } else { 0. }),
+                                overflow: Overflow::clip(),
                                 ..default()
-                            }));
+                            }))
+                            .with_children(|half| {
+                                // As high as the plate: each half shows its part of the same letters.
+                                half.spawn((Part::Box(right, lower), Node {
+                                    position_type: PositionType::Absolute,
+                                    height: percent(200.),
+                                    top: percent(if lower { -100. } else { 0. }),
+                                    align_items: AlignItems::Center,
+                                    justify_content: JustifyContent::Center,
+                                    ..default()
+                                }))
+                                .with_children(|place| {
+                                    let (.., node) = one(Part::Player);
+                                    place.spawn(one(Part::Words(right, lower))).insert(crate::text_layers::Halved).insert(Node { flex_shrink: 0., ..node });
+                                });
+                            });
                         }
                         if right {
                             plate.spawn((Part::Logo, ImageNode::default(), Node { position_type: PositionType::Absolute, ..default() }));
-                            plate.spawn(one(Part::Points));
-                        } else {
-                            plate.spawn(one(Part::Money));
                         }
                     });
                     if !right {
@@ -217,6 +253,7 @@ type Drawn<'a> = (
     Option<&'a mut BackgroundColor>,
     Option<&'a mut ImageNode>,
     Option<&'a mut Visibility>,
+    &'a mut UiTransform,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -225,6 +262,7 @@ fn draw(
     logos: Res<Logos>,
     camera: Option<Res<crate::garage_world::GarageCamera>>,
     options: Option<Res<crate::front_end::FrontEnd>>,
+    fonts: Option<Res<crate::front_font::FrontFonts>>,
     viewer: Single<&Camera, With<crate::ViewerCamera>>,
     time: Res<Time<Real>>,
     mut last: Local<Option<(Option<Status>, f32)>>,
@@ -250,7 +288,7 @@ fn draw(
     }
     let shown = status.is_some();
     let Some(status) = status.or_else(|| screen.status(0.)) else {
-        for (part, .., visibility) in &mut parts {
+        for (part, .., visibility, _) in &mut parts {
             if let (Part::Line, Some(mut v)) = (part, visibility) {
                 *v = Visibility::Hidden;
             }
@@ -260,7 +298,13 @@ fn draw(
     let money = money_paint();
     let badge = status.badge.map_or_else(money_paint, paint);
     let logo = status.badge.and_then(|region| logos.0[LICENCES.iter().position(|(r, _)| *r == region)?].clone());
-    for (part, mut node, text, font, colour, ground, image, visibility) in &mut parts {
+    // How long the text of a plate would be, and what its box leaves of it.
+    let room = |right: bool| {
+        let words = if right { &status.points } else { &status.money };
+        let long = LETTERS * fonts.as_ref().map_or(0.5 * words.chars().count() as f32, |f| f.text.width(words));
+        (long, long.min(if right && status.badge.is_some() { POINTS_BOX } else { MONEY_BOX }))
+    };
+    for (part, mut node, text, font, colour, ground, image, visibility, mut turned) in &mut parts {
         let (words, tint) = match part {
             Part::Line => {
                 node.top = Val::Vh(100. * fit.top);
@@ -272,9 +316,7 @@ fn draw(
             }
             Part::Plate(right) => {
                 node.height = u(PLATE);
-                node.padding = UiRect::horizontal(u(4.3));
-                node.width = if *right && status.badge.is_some() { u(BADGE) } else { Val::Auto };
-                node.justify_content = if *right { JustifyContent::FlexEnd } else { JustifyContent::Center };
+                node.width = u(if *right && status.badge.is_some() { BADGE } else { room(*right).1 + 2. * END });
                 continue;
             }
             Part::Half(right, lower) => {
@@ -282,7 +324,7 @@ fn draw(
                 node.left = px(0.);
                 node.border_radius = if *lower { BorderRadius::bottom(round) } else { BorderRadius::top(round) };
                 if let Some(mut ground) = ground {
-                    ground.0 = if *right { &badge } else { &money }.halves[usize::from(*lower)];
+                    ground.0 = Paint::half(if *right { &badge } else { &money }.plate, *lower);
                 }
                 continue;
             }
@@ -296,8 +338,15 @@ fn draw(
                 }
                 continue;
             }
-            Part::Money => (&status.money, money.text),
-            Part::Points => (&status.points, badge.text),
+            Part::Box(right, _) => {
+                (node.right, node.width) = (u(END), u(room(*right).1));
+                continue;
+            }
+            Part::Words(right, lower) => {
+                let (long, kept) = room(*right);
+                turned.scale.x = if long > 0. { kept / long } else { 1. };
+                if *right { (&status.points, Paint::half(badge.text, *lower)) } else { (&status.money, Paint::half(money.text, *lower)) }
+            }
             Part::Player => {
                 node.margin = UiRect::left(u(9.2));
                 (&status.player, grey(170))
@@ -309,7 +358,7 @@ fn draw(
         };
         if let (Some(mut text), Some(mut font), Some(mut colour)) = (text, font, colour) {
             text.0.clone_from(words);
-            font.font_size = FontSize::Vh(20. * overlay_scale(aspect) / 7.2);
+            font.font_size = FontSize::Vh(100. * share * LETTERS);
             colour.0 = tint;
         }
     }
@@ -355,5 +404,26 @@ mod tests {
         }
         s.career.team_founded = false;
         assert!(!s.garage_words());
+    }
+
+    /// A label longer than its box is squeezed into it, and each half of a
+    /// plate has its own shade for plate and letters, as in the original's
+    /// pictures (126 over 107 and about 50 over 21).
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn the_missing_cash_fits_its_box_and_shines_above() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let mut app = App::new();
+        app.init_resource::<Assets<Font>>();
+        crate::front_font::install_faces(&mut app, &root);
+        let text = &app.world().resource::<crate::front_font::FrontFonts>().text;
+        assert!(LETTERS * text.width("CASH REQUIRED: $80,000") > MONEY_BOX);
+        assert!((18. ..25.).contains(&(LETTERS * text.width("$0"))));
+        // The font's own space.
+        assert!((text.width("A A") - 2. * text.width("A") - 0.263).abs() < 0.03, "{}", text.width("A A"));
+        let shades = |rgb| [false, true].map(|lower| Paint::half(rgb, lower));
+        assert_eq!(shades(money_paint().plate), [grey(126), grey(107)]);
+        assert_eq!(shades(money_paint().text), [grey(51), grey(21)]);
+        assert_eq!(shades(paint(Region::Japan).text)[0], Color::srgb_u8(154, 76, 77));
     }
 }

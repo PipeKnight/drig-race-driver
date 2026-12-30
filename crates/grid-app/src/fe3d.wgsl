@@ -3,12 +3,19 @@
 // programs of shaderpack.pssg (docs/RACE_HUD.md §6.7). The arithmetic runs
 // on raw (gamma-space) texture values as the original's does; the result is
 // converted for the sRGB target at the end.
-#import bevy_pbr::{mesh_functions, view_transformations::position_world_to_clip, mesh_view_bindings::view}
+#import bevy_pbr::{
+    mesh_functions,
+    mesh_view_bindings::{view, lights},
+    mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
+    shadows::fetch_directional_shadow,
+    view_transformations::position_world_to_clip,
+}
+#import grid::display_blend::{display_blend, display_layer}
 
 struct Material {
     // DiffuseColour, Alpha
     colour: vec4<f32>,
-    // GlowAmount, family (0 generic, 1 GD, 2 GPD, 3 I, 4 GMPD, 5 ramp, 6 IGMD), Emmisive, SpecularLevel
+    // GlowAmount, family (0 generic, 1 GD, 2 GPD, 3 I, 4 GMPD, 5 ramp, 6 IGMD, 7 IGM, 8 IGD, 9 particle), Emmisive, SpecularLevel
     a: vec4<f32>,
     // FresnelMin, FresnelMax, FresnelPower, SpecularPow
     b: vec4<f32>,
@@ -37,11 +44,18 @@ struct Constants {
     grade_tint: vec4<f32>,
     // x: 1 for a reflection cube with linear light, 0 for one with raw
     // (gamma-space) texels. y: 1 for letters, which see only the corner
-    // of the dirt map. z: how many of the game's units one unit of the
-    // drawn world is, for the scale of dirt and pattern (0: one).
+    // of the dirt map, -1 for letters in the race's scene: their mesh brings
+    // each letter's own place on it, and the scene's shadows fall on them. z: how many of the game's units one unit of the drawn
+    // world is, for the scale of dirt and pattern (0: one). w: 1 to
+    // blend on display values, as the original does, 2 to do so for each
+    // colour by itself where the device can (PER_COLOUR).
     letters: vec4<f32>,
     // How the race camera is turned (a quaternion), for the reflection.
     turn: vec4<f32>,
+    // The spotlight (fe_spot.wgsl); zero: none.
+    spot_place: vec4<f32>,
+    spot_toward: vec4<f32>,
+    spot_light: vec4<f32>,
 }
 
 fn turned(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
@@ -81,6 +95,17 @@ struct Out {
     @location(5) uv: vec2<f32>,
 }
 
+// Where a vertex lies on the dirt map, before the scale of its node. Most
+// meshes count from their own place. The original's letters all show one point
+// of the map, its corner [M]: docs/PAUSE_MENU.md section 3. Letters in the
+// race's scene count from their own corners, which their mesh brings in the
+// place of texture coordinates.
+fn dirt_place(letters: vec4<f32>, position: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    let own = select(position, vec3(uv, position.z), letters.y < 0.0);
+    let place = own * select(1.0, letters.z, letters.z > 0.0);
+    return select(place, vec3(0.0), letters.y > 0.0);
+}
+
 @vertex
 fn vertex(v: Vertex) -> Out {
     let model = mesh_functions::get_world_from_local(v.instance_index);
@@ -92,14 +117,33 @@ fn vertex(v: Vertex) -> Out {
         length(vec3(model[0].y, model[1].y, model[2].y)),
         length(vec3(model[0].z, model[1].z, model[2].z)),
     );
-    // The original's letters all show one point of the dirt map, its corner
-    // [M]: docs/PAUSE_MENU.md section 3.
-    let scaled = select(rows * v.position * select(1.0, k.letters.z, k.letters.z > 0.0), vec3(0.0), k.letters.y > 0.0);
-    return Out(position_world_to_clip(world.xyz), world.xyz, linear * v.normal, v.normal, scaled, v.bounds, v.uv);
+    let scaled = rows * dirt_place(k.letters, v.position, v.uv);
+    // Lines that were moved into the picture may reach into the car beside
+    // them (scene_letters.rs, `IN_FRONT`): their depth counts as nearer, the
+    // picture stays. Depth is reversed.
+    var clip = position_world_to_clip(world.xyz);
+    if mesh_functions::get_tag(v.instance_index) == 1u {
+        clip.z = min(clip.z * 1.6, clip.w);
+    }
+    return Out(clip, world.xyz, linear * v.normal, v.normal, scaled, v.bounds, v.uv);
 }
 
 fn spec(dir: vec3<f32>, r: vec3<f32>) -> f32 {
     return pow(saturate(dot(dir, -r)), m.b.w);
+}
+
+// The share of the race's sun that reaches a letter in the race's scene. The
+// original's programs read the scene's shadow mask (`TShadowMask`) [D]: a title
+// in the shade of a grandstand has no sunlit edges.
+fn scene_shadow(i: Out, n: vec3<f32>) -> f32 {
+    let at = vec4(i.world, 1.0);
+    let depth = (view.view_from_world * at).z;
+    for (var k = 0u; k < lights.n_directional_lights; k += 1u) {
+        if (lights.directional_lights[k].flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
+            return fetch_directional_shadow(k, at, n, depth, i.clip.xy);
+        }
+    }
+    return 1.0;
 }
 
 // The colour balance of the race's final merge, as in track_grade.wgsl;
@@ -124,8 +168,45 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(pow((c1 + 0.055) / 1.055, vec3(2.4)), c1 / 12.92, c1 <= vec3(0.04045));
 }
 
+struct Painted {
+#ifdef PER_COLOUR
+    @location(0) @blend_src(0) light: vec4<f32>,
+    @location(0) @blend_src(1) kept: vec4<f32>,
+#else
+    @location(0) colour: vec4<f32>,
+#endif
+}
+
+// The display value behind an added light: the lit wall of the loading world.
+const BEHIND: f32 = 0.35;
+
 @fragment
-fn fragment(i: Out) -> @location(0) vec4<f32> {
+fn fragment(i: Out) -> Painted {
+    let shaded = shade(i);
+    // Clear parts of a picture must not hide what is drawn behind them later.
+    if shaded.a < 0.002 {
+        discard;
+    }
+#ifdef PER_COLOUR
+    let layer = display_layer(linear_to_srgb(shaded.rgb), shaded.a, 0.1);
+    return Painted(vec4(layer.light, shaded.a), vec4(layer.kept, 1.0 - shaded.a));
+#else
+    if u32(m.a.y + 0.5) == 9u {
+        // The original adds display values. Over a picture of BEHIND this is
+        // the same light; elsewhere it is close.
+        let behind = vec3(BEHIND);
+        let light = srgb_to_linear(min(behind + linear_to_srgb(shaded.rgb) * shaded.a, vec3(1.0))) - srgb_to_linear(behind);
+        return Painted(vec4(light, 0.0));
+    }
+    if k.letters.w > 0.0 && shaded.a < 1.0 {
+        let blend = display_blend(linear_to_srgb(shaded.rgb), shaded.a, 0.1);
+        return Painted(vec4(blend.rgb / max(blend.a, 1e-4), blend.a));
+    }
+    return Painted(shaded);
+#endif
+}
+
+fn shade(i: Out) -> vec4<f32> {
     let family = u32(m.a.y + 0.5);
     let n = normalize(i.normal);
     let v = normalize(view.world_position - i.world);
@@ -136,7 +217,11 @@ fn fragment(i: Out) -> @location(0) vec4<f32> {
     let mirrored = turned(k.turn, r);
     var env = textureSample(reflection, reflection_sampler, vec3(mirrored.x, -mirrored.y, mirrored.z)).rgb;
     if k.letters.x > 0.0 {
+        // The original's map holds the light divided by its peak where that
+        // passes 1. The cars and the water multiply it back, these programs
+        // do not [D].
         env = linear_to_srgb(env);
+        env = env / max(1.0, max(env.r, max(env.g, env.b)));
     }
     let refl = pow(max(env, vec3(1e-6)), vec3(k.ref_min_gamma.w)) * k.ref_max_scale.w;
     let f = saturate(m.b.x + fresnel_term * (m.b.y - m.b.x));
@@ -144,17 +229,24 @@ fn fragment(i: Out) -> @location(0) vec4<f32> {
         + spec(k.d1dirds.xyz, r) * k.d1colss.rgb * m.a.w * k.d1colss.w
         + spec(k.d2dirds.xyz, r) * k.d2colss.rgb * m.a.w * k.d2colss.w
         + spec(k.d3dir.xyz, r) * k.d3col.rgb * m.a.w * k.d1colss.w;
-    // No screen-space shadow mask: its sample is 1.
+    // The shadow mask: the scene's for letters in the race's, a stand-in in a
+    // world with a spotlight, else 1. d3dir.w: the least of it on this page
+    // (0: no limit).
+    var mask = max(k.d3dir.w, front_end_mask(distance(view.world_position, i.world), dot(k.d3dir.xyz, n), k.spot_light));
+    if k.letters.y < 0.0 {
+        mask = scene_shadow(i, n);
+    }
     var lit = k.ambient.rgb
         + saturate(dot(k.d1dirds.xyz, n)) * k.d1colss.rgb * k.d1dirds.w
         + saturate(dot(k.d2dirds.xyz, n)) * k.d2colss.rgb * k.d2dirds.w
-        + saturate(dot(k.d3dir.xyz, n)) * k.d3col.rgb * 6.0;
+        + mask * saturate(dot(k.d3dir.xyz, n)) * k.d3col.rgb * 6.0
+        + mask * front_end_spot(i.world, n, k.spot_place, k.spot_toward, k.spot_light);
     lit = lit + m.a.z * (1.0 - lit);
     let colour = m.colour;
     if family == 0u {
         return vec4(srgb_to_linear(colour.rgb * lit + specular), saturate(colour.a));
     }
-    if family == 3u {
+    if family == 3u || family == 9u {
         let t = textureSample(diffuse, diffuse_sampler, i.uv) * colour;
         return vec4(srgb_to_linear(t.rgb * lit + specular), saturate(t.a));
     }
@@ -186,6 +278,15 @@ fn fragment(i: Out) -> @location(0) vec4<f32> {
         let p = textureSample(pattern, pattern_sampler, uv / m.c.w);
         pattern_spec = gdp.z * (p.a - 1.0) + 1.0;
         tint = mix(vec3(1.0), p.rgb, gdp.z * m.d.x);
+    }
+    if family >= 7u {
+        // A picture that glows by its brightness; `IGD` with dirt over it.
+        let t = textureSample(diffuse, diffuse_sampler, i.uv) * colour;
+        let grime = select(0.0, d.a, family == 8u);
+        let shown = mix(t.rgb, d.rgb, grime * m.c.y) * lit + specular;
+        let far = 1.0 - saturate(dot(i.bounds, i.bounds) * 0.33);
+        let shine = far * colour.rgb * (t.r + t.g + t.b) * (1.0 - grime * m.c.z) * gdp.x + specular * 0.25;
+        return vec4(srgb_to_linear(graded(saturate(mix(shown, shine, m.a.x)))), saturate(t.a));
     }
     specular = specular * pattern_spec * (1.0 - dirt_amount * m.c.y);
     var alpha = colour.a;

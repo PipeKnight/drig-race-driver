@@ -293,8 +293,8 @@ pub(crate) fn drive_present(
         // changes. The parts are projected on the compute pool (the same
         // bits as one by one), and a projection equal to the mesh a part
         // has is not written: that would re-upload the mesh and rebuild its
-        // car batch for nothing. A batched part's mesh is written for the
-        // main world only (car_batch::Demoted).
+        // car batch for nothing. A batched part's own buffer is written when
+        // the part leaves its batch (car_batch::Demoted).
         let opponent_keys = &mut presentation.1;
         opponent_keys.resize(opponents.multi.cars.len(), None);
         let mut dirty = Vec::new();
@@ -509,6 +509,10 @@ pub(crate) fn drive_present(
     // car's fractional tick. Snapping to the latest tick for one frame
     // moves the camera ahead of the car, then back on the next frame.
     let shot = shots.show(shot, clock, cut_on_press && cameras.cut_history.is_none(), driving.shown.alpha);
+    let aspect = match camera.1.as_deref() {
+        Some(Projection::Perspective(lens)) => lens.aspect_ratio,
+        _ => 0.,
+    };
     let (shot, view) = if warmup.is_some_and(|warm| warm.cockpit())
         && let Some(interior) = cameras.warm_cockpit()
     {
@@ -520,14 +524,8 @@ pub(crate) fn drive_present(
         (results.shot(cameras.exterior_view().unwrap_or(shot)), "results_screen_camera_instant")
     } else if let Some(scene) = drift_scene {
         let _ = cameras.exterior_view();
-        (scene, "drift_results_sequence")
-    } else if let Some(reveal) = grid_presentation.and_then(|grid| {
-        let aspect = match camera.1.as_deref() {
-            Some(Projection::Perspective(lens)) => lens.aspect_ratio,
-            _ => 0.,
-        };
-        grid.framed_reveal(aspect)
-    }) {
+        (camera::front_end_scene(scene, aspect), "drift_results_sequence")
+    } else if let Some(reveal) = grid_presentation.and_then(|grid| grid.framed_reveal(aspect)) {
         // The reveal is outside the car even if the player saved head-cam.
         let _ = cameras.exterior_view();
         (reveal, "intro_reveal")
@@ -838,6 +836,9 @@ pub(crate) fn driving_overlay_visibility(
 }
 
 pub(crate) fn terminal_damage_message(runtime: &grid_tools::source_vehicle::Runtime) -> Option<String> {
+    if runtime.engine_failed() {
+        return Some("The engine is destroyed; controls disabled; R resets".into());
+    }
     runtime.terminal_wheel().map(|i| {
         let wheel = ["rear-left", "rear-right", "front-left", "front-right"]
             .get(i)

@@ -101,13 +101,18 @@ pub(crate) fn hosted(plugins: PluginGroupBuilder, gpu: Gpu) -> PluginGroupBuilde
     }
 }
 
+/// How long a screen change waits for the work of the screen before; what is
+/// not free then is freed at the next change.
+const RECLAIM_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Waits on every kept device so that wgpu frees what a dropped app left
 /// (buffers, textures, pipelines): a kept device outlives its apps, and wgpu
 /// reclaims dropped resources only when the device is polled.
 pub(crate) fn reclaim_devices() {
     let devices = DEVICES.lock().unwrap_or_else(|e| e.into_inner());
     for (gpu, resources) in devices.iter() {
-        if let Err(error) = resources.0.poll(bevy::render::render_resource::PollType::wait_indefinitely()) {
+        let wait = bevy::render::render_resource::PollType::Wait { submission_index: None, timeout: Some(RECLAIM_LIMIT) };
+        if let Err(error) = resources.0.poll(wait) {
             eprintln!("grid-app: polling the {gpu:?} device failed: {error}");
         }
     }
@@ -342,7 +347,7 @@ mod tests {
 pub use host::*;
 
 mod host {
-    use crate::event_menu;
+    use crate::{event_menu, start_watch};
     use bevy::app::{AppExit, PluginsState};
     use bevy::ecs::schedule::MainThreadExecutor;
     use bevy::input::gamepad::{
@@ -431,6 +436,7 @@ mod host {
             .name("front-end-build".into())
             .spawn(move || {
                 let started = std::time::Instant::now();
+                let _building = start_watch::begin(start_watch::Kind::Report, format!("{screen:?}"));
                 let result = (|| -> Result<App, Box<dyn std::error::Error>> {
                     let mut app = match screen {
                         Screen::Menu => event_menu::screen_app(&args, true)?,
@@ -447,7 +453,10 @@ mod host {
                     }
                     // `cleanup` (the render thread) runs at attach, on the
                     // main thread (`Host::attach`).
+                    // The driver's pipeline cache is opened here.
+                    let finishing = start_watch::begin(start_watch::Kind::Frame, format!("graphics setup of {screen:?}"));
                     app.finish();
+                    drop(finishing);
                     super::keep_device(screen.gpu(), &app);
                     Ok(app)
                 })();
@@ -477,7 +486,20 @@ mod host {
         pads: HashMap<Entity, Entity>,
         /// The window handle the app has (`follow_handle`).
         handle: Option<RawHandleWrapper>,
+        /// Updates so far, up to [`FIRST_FRAMES`].
+        updates: u32,
+        /// The loading screen's turn in the graphics setup, for its first
+        /// [`SURFACE_FRAMES`]: the screen behind it makes its device now.
+        turn: Option<start_watch::Turn>,
     }
+
+    /// Updates until the render thread has made the window's surface and
+    /// swap chain (it runs one frame behind).
+    const SURFACE_FRAMES: u32 = 3;
+
+    /// An app's updates that make its surface, swap chain and first pipelines,
+    /// each with a deadline (`start_watch`).
+    const FIRST_FRAMES: u32 = 10;
 
     struct Host {
         /// Flags every screen gets (`event_menu::passed_on`).
@@ -512,6 +534,8 @@ mod host {
         outer: crate::transition::OuterReady,
         /// Inner updates drawn while the window is still hidden.
         hidden_frames: Option<u32>,
+        /// Until the window shows: the host's frames have a deadline.
+        opening: Option<start_watch::Waiting>,
     }
 
     /// `GRID_MENU_LOOPS`: races to run and the samples at each menu.
@@ -644,6 +668,9 @@ mod host {
             Some(at) if handed => WindowPosition::At(at),
             _ => WindowPosition::default(),
         };
+        // Also the gamepad backend's and the window system's own start.
+        let opening = (hidden && !cfg!(target_os = "android"))
+            .then(|| start_watch::begin(start_watch::Kind::Loop, "window and event loop"));
         let mut app = App::new();
         // The host only owns the window, the event loop and the input
         // (gamepads included); the attached app renders. No renderer, assets
@@ -718,16 +745,22 @@ mod host {
             }),
             outer,
             hidden_frames: hidden.then_some(0),
+            opening,
         };
         // Race Day under the career screen's main menu: Back returns to it.
         #[cfg(not(target_os = "android"))]
         event_menu::UNDER_MAIN_MENU.store(home == Screen::Career, std::sync::atomic::Ordering::Relaxed);
         match race {
             Some(args) => host.build_screen(Screen::Race, args, None),
+            // Diagnostics `GRID_CAREER_RETURN`: open as after the race whose
+            // result waits in the data folder, for its reward pages.
+            #[cfg(not(target_os = "android"))]
+            None if first == Screen::Career && crate::dev::var_os("GRID_CAREER_RETURN").is_some() => host.return_to_career(true),
             None => host.start(first),
         }
         app.world_mut().insert_non_send(host);
         println!("front_end version=1 event=open window=one");
+        start_watch::simulate("loop");
         Ok(match app.run() {
             AppExit::Success => 0,
             AppExit::Error(code) => i32::from(code.get()),
@@ -752,6 +785,9 @@ mod host {
         let Some(mut host) = world.remove_non_send::<Host>() else {
             return;
         };
+        if let Some(opening) = &host.opening {
+            opening.beat();
+        }
         let exit = host.frame(world, outer, &events, &pads, &connected);
         world.insert_non_send(host);
         if let Some(code) = exit {
@@ -774,6 +810,14 @@ mod host {
                 .then(|| crate::career_screen::LoadingStandings::capture(&self.dir, false))
                 .flatten();
             self.build_screen(Screen::Race, args, Some(crate::loading_screen::CareerLoad { exit: false, standings }));
+        }
+
+        /// The race leads back to the career, over the pages of a `finished`
+        /// one's result.
+        #[cfg(not(target_os = "android"))]
+        fn return_to_career(&mut self, finished: bool) {
+            let standings = finished.then(|| crate::career_screen::LoadingStandings::capture(&self.dir, true)).flatten();
+            self.build_screen(Screen::Career, self.flags.clone(), Some(crate::loading_screen::CareerLoad { exit: true, standings }));
         }
 
         fn start(&mut self, screen: Screen) {
@@ -868,8 +912,8 @@ mod host {
             #[cfg(not(target_os = "android"))]
             let app = {
                 let mut app = app;
-                if screen == Screen::Career && loading.is_some_and(|s| crate::loading_screen::showed_exit_standings(&s.app)) {
-                    crate::career_screen::skip_reward_standings(&mut app);
+                if screen == Screen::Career && let Some(loading) = loading {
+                    crate::career_screen::skip_shown_rewards(&mut app, crate::loading_screen::shown_after_event(&loading.app));
                 }
                 app
             };
@@ -930,7 +974,18 @@ mod host {
             forward(shown.app.world_mut(), shown.window, events);
             forward_pads(world, shown, pads);
             sync_in(world, outer, shown, events);
+            let first = (shown.updates < FIRST_FRAMES).then(|| {
+                shown.updates += 1;
+                start_watch::begin(start_watch::Kind::Frame, format!("first frames of {:?}", shown.screen))
+            });
+            if first.is_some() {
+                start_watch::simulate("frame");
+            }
             shown.app.update();
+            drop(first);
+            if shown.updates >= SURFACE_FRAMES {
+                shown.turn = None;
+            }
             #[cfg(target_os = "macos")]
             forward_rumble(world, shown);
             sync_out(world, outer, shown);
@@ -992,9 +1047,7 @@ mod host {
                     }
                     #[cfg(not(target_os = "android"))]
                     if self.race_return == Screen::Career && code != crate::career_screen::CAREER_SAVE_EXIT {
-                        let standings = (code == event_menu::BACK_TO_MENU)
-                            .then(|| crate::career_screen::LoadingStandings::capture(&self.dir, true)).flatten();
-                        self.build_screen(Screen::Career, self.flags.clone(), Some(crate::loading_screen::CareerLoad { exit: true, standings }));
+                        self.return_to_career(code == event_menu::BACK_TO_MENU);
                     } else {
                         self.start(self.race_return);
                     }
@@ -1031,6 +1084,7 @@ mod host {
                 );
             } else if *frames > crate::transition::SHOW_FRAME {
                 self.hidden_frames = None;
+                self.opening = None;
                 if self.outer.waiting() {
                     self.outer.write();
                     println!("front_end version=1 event=handoff_ready");
@@ -1099,6 +1153,9 @@ mod host {
                 frozen: false,
                 pads: HashMap::new(),
                 handle: Some(handle),
+                updates: 0,
+                turn: (screen == Screen::Loading)
+                    .then(|| start_watch::turn_as(start_watch::Kind::Frame, "window surface of Loading")),
             };
             // The pads connected now, as gilrs reports them at startup.
             let connections: Vec<_> = connected
@@ -1459,7 +1516,6 @@ mod host {
         }
         #[link(name = "kernel32")]
         unsafe extern "system" {
-            fn GetCurrentProcess() -> isize;
             fn K32GetProcessMemoryInfo(process: isize, counters: *mut Counters, cb: u32) -> i32;
             fn GetProcessHandleCount(process: isize, count: *mut u32) -> i32;
         }
@@ -1471,7 +1527,7 @@ mod host {
         // SAFETY: the pseudo handle of this process and out-pointers to
         // locals of the sizes the calls are given.
         unsafe {
-            let process = GetCurrentProcess();
+            let process = crate::win32::GetCurrentProcess();
             K32GetProcessMemoryInfo(process, &mut counters, counters.cb);
             GetProcessHandleCount(process, &mut handles);
         }

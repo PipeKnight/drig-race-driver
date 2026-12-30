@@ -3924,7 +3924,8 @@ the shipped files, by panel:
 | `bank_account_list_items` | `postrace_bank_whooshes` per row | played |
 | `sponsor_objective`, `do_update_info` | `postrace_driveroffer_whack` with `postrace_bank_whooshes` | played |
 | `race_licence` `enter` | `postrace_bank_whooshes` | played |
-| `race_licence`, a new licence | the four `new_license_*` samples | open, row 614 |
+| `race_licence`, a new licence | the four `new_license_*` samples | played |
+| the podium's licence scene (GARAGE_WORLD.md "The podium") | `podium_climax`, `podium_rumble`, `fe_select`, `podium_open` | played |
 | `car_select` car change; `driver_offers`, event details tabs; `career_podium` | `car_select_left`/`_right`; `tab_slide_down`/`_up`; `podium_lower`/`_raise` | played |
 | `options_*`, tabs inside a panel, `car_region_select`, `comp_tree_name`, event slates | tab, zoom and slate moves | open, row 615 |
 | `list_items`, `new_sponsors` | fly-ins, sponsor offers | no code names these events [I: never played] |
@@ -3949,17 +3950,22 @@ first changes (0x49E2F0). At the end 0x49E510 stops it by name and plays the las
 | --- | --- | --- |
 | Sponsors (0x53EB80) | `postrace_driveroffer_ticks`, `_finish` | row n: whack at 0.573 + 0.6 n, count from 0.6 (n + 1) at 50,000 a second |
 | Driver offer (0x529A20) | the same | whacks at 0.873 and 1.973, the total from 2.9 to 4.4 |
-| Reputation (0x537740) | `postrace_rep_ticker_ticks`, `_finish` | whoosh at 0.677; count from 0.5 for 2.5 s below 1,000 points, 3.5 s below 10,000, else 4.5 s (0x520710) |
+| Reputation (0x537740) | `postrace_rep_ticker_ticks`, `_finish` | whoosh at 0.677; count from 1.1 (0.5 s of pause, 0.6 s for the line) for 2.5 s below 1,000 points, 3.5 s below 10,000, else 4.5 s (0x520710) |
 | Bank (0x538F80) | `postrace_bank_ticker_ticks`, `_finish` | row n: whoosh at 0.322 + 0.4 n, count from 0.4 (n + 1), 1.5 s after the last amount |
 
 The port shows these screens as text without the animation, so it counts the moments from the first
-frame the page takes input [I]. Leaving a page during a count stops its loop [I]. The original also
-slows the reputation count near a new licence and changes its sounds there (0x520BB0:
-`postrace_slowmo_bullet`, `postrace_slowmo_tick`, `postrace_sponsor_offer_whoosh`); that is not
-ported (row 614).
+frame the page takes input [I]. Leaving a page during a count stops its loop [I].
+
+The reputation page is the exception: `career_reputation` draws the original's panel and plays the
+sounds with it (FRONT_END_FLOW.md "The reputation page after an event"). Towards a licence the loop
+changes to `postrace_slowmo_tick` when the count slows down (0x508A00 [I: the moment]). When the bar
+bursts, `new_license_notification` comes with the licence's name, `postrace_slowmo_bullet` 0.2 s and
+`postrace_sponsor_offer_whoosh` 0.25 s later, in the player's time [D 0x5378BC, states.bin].
+`new_license_cam_move`, `new_license_insert` and `new_license_disappear` belong to the part after Select
+(FRONT_END_FLOW.md "Race Licence, the second part").
 
 **Open.** The race intro's samples (backlog row 214): they join the intro camera after its rework in
-rows 380-381. The new licence (row 614). The other panels marked open, the pause menu's Race
+rows 380-381. The other panels marked open, the pause menu's Race
 Positions table (row 615), the side-toggle and dolly-restart shots of 0x5977B0 (row 224), and
 the list hover sounds `leaderboard_ud_hover`
 (0x5003C0, 0x507CB0, 0x474AF4) and `v_scroll` (0x474920): the port's results have no list cursor.

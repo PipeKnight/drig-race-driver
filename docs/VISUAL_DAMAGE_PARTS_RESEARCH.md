@@ -349,6 +349,9 @@ its body, and replays record that frame.
   (root mean square) and back 3 times a second, by 0.0012 rad. The port's bonnets and doors are as calm. Its boot
   trembled until F1979, because its mass sat in its middle; now
   `loose_panel::balance` places it as above. A loose boot of the original was never recorded.
+  The hinge has no friction. One that took half of the lid's turning every tick (F1999) stopped the trembling near the
+  closed stop but also the visible swing, which the owner wants to keep; no smaller one damped only the trembling
+  (F2014).
 
 **Latching again** [D] (F1738). 9FF4F0 adds the tick to each part record's
 timer (+0x5C). For parts 0x16..0x19 (the four doors) in state 2 with a body it compares the

@@ -508,6 +508,12 @@ fn replayed_drivers_sit_in_their_cars() {
         assert!(apart(&app) < 1e-3, "live: {} m", apart(&app));
         assert_eq!(shows(&app), [false; 3], "the bumper view hides the player's driver");
         let live: Vec<Mat4> = bodies.iter().map(|&b| at(&app, b)).collect();
+        // A replay hides the race display, but not the scene's own picture.
+        let roots = [
+            app.world_mut().spawn(Node::default()).id(),
+            app.world_mut().spawn((Node::default(), crate::render_scale::DisplayImage)).id(),
+        ];
+        let seen = |app: &App| roots.map(|e| *app.world().get::<Visibility>(e).unwrap() != Visibility::Hidden);
         for kind in [Kind::Instant, Kind::Full] {
             app.world_mut().resource_mut::<Replay>().request(kind, Origin::PauseMenu);
             frame(&mut app);
@@ -520,6 +526,7 @@ fn replayed_drivers_sit_in_their_cars() {
                     frame(&mut app);
                     assert!(apart(&app) < 1e-3, "{kind:?} at {time}: {} m", apart(&app));
                     assert_eq!(shows(&app), [true, false, true], "{kind:?} at {time}");
+                    assert_eq!(seen(&app), [false, true], "{kind:?} at {time}");
                 }
                 let from_live = |(&b, l): (&Entity, &Mat4)| at(&app, b).w_axis.distance(l.w_axis);
                 moved = bodies[1..].iter().zip(&live[1..]).map(from_live).fold(moved, f32::max);
@@ -530,6 +537,7 @@ fn replayed_drivers_sit_in_their_cars() {
             frame(&mut app);
             assert!(apart(&app) < 1e-3, "after {kind:?}: {} m", apart(&app));
             assert_eq!(shows(&app), [false; 3], "after {kind:?}");
+            assert_eq!(seen(&app), [true; 2], "after {kind:?}");
         }
     });
 }

@@ -1,4 +1,48 @@
-# Source car livery decals and missing race number
+# Race numbers on the cars
+
+Every car wears its race number since 28 December 2026 (row 738); `--numbers off` leaves them out. The
+history of the first, optional version (October 2026) is below. Markers: [V] verified in the binary or
+the data, [O] observed, [I] inferred.
+
+## The original's rule
+
+- [V] The race loader (0x6138D0) gives every car a number with 0x5FF4D0 and hands it to the livery
+  plugin for every car of the race, whatever its livery.
+- [V] The number of a shipped livery is `vehicle_livery.number_on_livery` (0x62B240), read as an
+  integer. A negative number draws nothing: such a livery has its number in the artwork, or none.
+- [V] A car in the team livery (`<car>_user`) takes the number of the profile. When the player drives
+  one, the team-mate has the player's number plus one. A `_user` car without a team (civilian
+  traffic) has none.
+- [V] A number that another car already has moves on by one until it is free, 99 before 0. The
+  player comes first and keeps the number. Cars in the same livery are numbered after all others,
+  counting on from the first of them.
+- [V] The number always has two digits (0x6CF300: tens and ones of the number modulo 100), so 7 is
+  drawn as 07.
+- [V] The digits are textures of `cars/user_liveries/numbers/font0.pssg`, the only font. Each
+  `number` box of `cars/<car>/decals.xml` is cut into two equal cells, tens and ones (0x6C9930 sets a
+  grid of 2x1, 0x6C6CE0 places a cell).
+- [V] `player_livery_number` and `teammate_livery_number` of the career's event table are not names
+  the program knows: nothing reads them.
+- [O] A recording of the original (Milan, the red Lacetti, livery 00) shows 01 on the white roof panel, the
+  number of `lac_00`. The BMW's livery 00 (number -1) shows 42, which is in its texture.
+
+## Port
+
+- `car_numbers::assign` is the rule above. The original's one gap is not copied: a car that comes
+  before the player in the list and wears the player's livery would stay without a number, so the
+  port always puts the player first.
+- `car_numbers::stamp` draws the digits into the blocks of the compressed body livery that lie under
+  the boxes, on every mip level, and leaves all other bytes alone. A numbered livery is as large as
+  a plain one. (The first version unpacked the whole livery: 22 MB instead of 2.7 MB a car.)
+- The digits are filtered and laid over the paint in linear light [I]; the original draws them in the
+  display values of its livery. The difference is in the half-covered texels along a digit's edge.
+- The team's number is the last field of the race profile's `[game] team_livery`.
+- A car that cannot take a number (a body texture of another format, a missing file) races without
+  it and the log says why. A mod that replaces a livery's texture keeps the number of the livery;
+  a livery that a mod adds has no database row and no number.
+- `--race-number DIGITS` replaces the player's number, one to three digits as written.
+
+# The first version (October 2026)
 
 18 October 2026. Owner noticed the Lacetti roof differs from the original-game recording: the prototype has a conspicuous empty white rectangle, whereas the original has a dark race-number marking. This is a missing presentation layer, not evidence that the blank base texture was decoded incorrectly.
 

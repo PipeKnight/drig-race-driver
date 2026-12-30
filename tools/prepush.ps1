@@ -116,6 +116,19 @@ waits. The exception is a crate with no local test step (grid-probes, settings, 
 grid-tools CLI): its own Clippy stays, so it still compiles before the push. -Clippy (or
 GRID_PREPUSH_CLIPPY=1) restores the steps described in the next two paragraphs.
 
+Little memory: a test step's compile builds the grid-app binary and its test program at the same
+time, two compilers of about 7.5 GB each. With less than 24 GiB of free commit when the step
+starts, the binary is built first in a cargo call of its own (tools\build_order.ps1); the second
+call reuses it. The step's status says which way was taken.
+
+Compiler warnings: a build step whose log holds a warning from crates/ fails and names the first
+one (tools\crate_warnings.ps1). It only reads the log, so it costs no build time. Steps covered by
+a cached pass or skipped print nothing; the summary calls them unchecked.
+
+Programs that do not start: a step that fails only because Windows could not start a process
+(0xC0000142, too many processes in the session) says so in its status instead of looking like a
+build error (tools\start_failures.ps1). It still fails; run the gate again.
+
 Linux Clippy (F1461): the GitHub CI's Linux job runs `cargo clippy --release --workspace
 --all-targets -- -D warnings` on ubuntu-24.04. Desktop Clippy on Windows compiles away
 `cfg(windows)` code, so an item that only Windows code uses (row 198's DX12_LOSS static) is dead
@@ -149,7 +162,8 @@ its `probe` answers, the cargo, render smoke and soak steps run there on this wo
 this PC's locks, while the identity check (its hashes are Windows hashes) runs here. The gate stays
 completely local when the helper is off (-Local, GRID_GATE_HELPER=0, no such file) or does not
 answer, and when the change needs Windows (Get-WindowsReason): dependencies, manifests or the
-toolchain; sound, input and force feedback files; functions that hold Windows-only code. Helper
+toolchain; sound, input and force feedback files; functions that hold Windows-only code or stand in
+it (tools/windows_reason.py). Helper
 steps carry " @helper" in their command, so a pass there never covers a local step; a local pass
 covers the helper's step. The coordinator runs -Full -Local on main once a day.
 A gate or precheck on the helper also runs CI's Linux Clippy (`clippy --release --workspace --all-targets
@@ -204,6 +218,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'build_lock.ps1')
+. (Join-Path $PSScriptRoot 'crate_warnings.ps1')
+. (Join-Path $PSScriptRoot 'build_order.ps1')
+. (Join-Path $PSScriptRoot 'start_failures.ps1')
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH" }
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 Set-Location -LiteralPath $repo
@@ -518,24 +535,17 @@ function Get-WindowsReason {
         if ($p -match '^(third_party/(?!README\.md$)|Cargo\.|\.cargo/|rust-toolchain)|(^|/)(Cargo\.toml|build\.rs)$') { return "$p (dependencies, build settings)" }
         if ($p -match '^crates/(?!grid-probes/).*(sound|audio|speech|reverb|input|force_feedback|ffb|windows)[^/]*(\.rs$|/)') { return "$p (sound, input or Windows code)" }
     }
-    # -W: the whole function around every changed line. A hunk that changes only module declarations,
-    # one-line imports or comments does not count for the Windows-only lines beside them (F1712).
-    $win = '\b(cfg|cfg_attr)!?\(.*\bwindows\b|\bwindows(_sys)?::'
-    $file = ''; $seen = $false; $code = $false
-    foreach ($l in @(Invoke-Git diff --no-renames -W $mergeBase '--' 'crates/*.rs' ':!crates/grid-probes') + '@@') {
-        if ($l -like '@@*' -or $l -like 'diff --git *') {
-            if ($seen -and $code) { return "$file (Windows-only code in a changed function)" }
-            $seen = $false; $code = $false; continue
-        }
-        if ($l -like '+++ b/*') { $file = $l.Substring(6); continue }
-        if ($l -like '--- *' -or $l -like '+++ *') { continue }
-        $changedLine = $l -match '^[+-]'
-        if ($l -match $win) { $seen = $true; if ($changedLine) { $code = $true } }
-        if ($changedLine -and $l -notmatch '^[+-]\s*(//.*|(pub(\([a-z]+\))?\s+)?(mod\s+\w+|use\s+[^;{]+(\{[^{}]*\})?)\s*;\s*)?$') { $code = $true }
-    }
-    foreach ($p in @(Invoke-Git ls-files --others --exclude-standard '--' 'crates/*.rs')) {
-        if ($p -notlike 'crates/grid-probes/*' -and (Select-String -LiteralPath (Join-Path $repo $p) -Pattern '\b(cfg|cfg_attr)!?\(.*\bwindows\b|\bwindows(_sys)?::' -Quiet)) { return "$p (Windows-only code)" }
-    }
+    # Windows-only code in the changed functions or around them. Without a clear answer: this PC.
+    if (-not @($changed | Where-Object { $_ -like 'crates/*.rs' -and $_ -notlike 'crates/grid-probes/*' }).Count) { return $null }
+    $python = Get-Python
+    if (-not $python) { return 'no Python to look for Windows-only code (GRID_PYTHON)' }
+    $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    $json = & $python -I (Join-Path $repo 'tools\windows_reason.py') --repo $repo --base $mergeBase 2>$null
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $saved
+    try { $found = ($json -join "`n") | ConvertFrom-Json } catch { $found = $null }
+    if ($code -ne 0 -or -not $found -or $found.PSObject.Properties.Name -notcontains 'reason') { return "tools/windows_reason.py gave no answer ($(if ($found -and $found.error) { $found.error } else { "exit $code" }))" }
+    if ($found.reason) { return $found.reason }
     return $null
 }
 function Invoke-Helper([string[]]$HelperArgs, [int]$Seconds) {
@@ -948,6 +958,7 @@ function Receive-HelperStep($s, [string]$Log) {
 $coveredRun = @($cargoSteps | Where-Object { $covered.ContainsKey($_.Name) })
 $allCovered = ($cargoSteps.Count -gt 0 -and $coveredRun.Count -eq $cargoSteps.Count)
 $cachedNote = if ($coveredRun.Count) { "$($coveredRun.Count) of $($cargoSteps.Count) cargo steps covered by passes with the same code key ($(@($cached.tiers) -join ', '); last at $($cached.finished_local), run $($cached.out))" } else { $null }
+$warningsRead = New-Object System.Collections.Generic.List[string]
 try {
 foreach ($s in $steps) {
     $n++
@@ -956,7 +967,7 @@ foreach ($s in $steps) {
     if ($failedAny -and -not $KeepGoing) { $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = 'skipped'; Seconds = 0; Waited = 0; Lock = $s.Lock }); continue }
     if ($s.Kind -eq 'linux' -and $env:GRID_PREPUSH_LINUX -eq '0') { Write-Host "prepush: $($s.Name) skipped (GRID_PREPUSH_LINUX=0)"; $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = 'skipped (GRID_PREPUSH_LINUX=0)'; Seconds = 0; Waited = 0; Lock = $s.Lock }); continue }
     if ($s.Kind -eq 'android' -and $androidSkip) { Write-Host "prepush: $($s.Name) $androidSkip"; $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = $androidSkip; Seconds = 0; Waited = 0; Lock = $s.Lock }); continue }
-    $t0 = Get-Date; $waited = 0; $code = 1; $linuxSkip = $false
+    $t0 = Get-Date; $waited = 0; $code = 1; $linuxSkip = $false; $orderNote = ''
     # One hold per run of steps of the same lock kind; a different kind (or none) gives it back first.
     if ($gateLock -and $gateLock.Kind -ne $s.Lock) { Exit-BuildLock $gateLock -Outcome $(if ($failedAny) { 'failed' } else { 'ok' }); $gateLock = $null }
     if ($helper -and $s.Kind -ne 'sanity' -and -not $helperRun) { $helperRun = Start-HelperRun; $helperDeadline = (Get-Date).AddMinutes($HelperMinutes) }
@@ -986,7 +997,17 @@ foreach ($s in $steps) {
     if ($s.Lock -eq 'helper') { $code = Receive-HelperStep $s $log }
     else { switch ($s.Kind) {
         'sanity' { $code = Invoke-Sanity $log }
-        'cargo' { $code = Invoke-Logged $log $cargo $s.Command }
+        'cargo' {
+            # One 7 GB compiler at a time while memory is short ("Little memory" above).
+            $freeGiB = (Get-BuildLockCommit).Headroom / 1GB
+            $order = Get-AppBuildOrder $s.Command $freeGiB
+            if ($order) { $orderNote = "$(if ($order -eq 'apart') { 'grid-app binary first, then its tests' } else { 'grid-app binary and tests together' }), $([Math]::Round($freeGiB)) GiB free" }
+            if ($order -eq 'apart') {
+                Write-Host "prepush: $($s.Name): $orderNote"
+                $code = Invoke-Logged $log $cargo $AppBinaryCommand
+                if ($code -eq 0) { $code = Invoke-CmdLine "`"$cargo`" $($s.Command) >> `"$log`" 2>&1" }
+            } else { $code = Invoke-Logged $log $cargo $s.Command }
+        }
         'identity' { $code = Invoke-Identity $log }
         'render' { $code = Invoke-RenderSmoke $log }
         'android' { $code = Invoke-Logged $log 'powershell' "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $repo 'tools\build_android.ps1')`" -Clippy" }
@@ -1003,6 +1024,10 @@ foreach ($s in $steps) {
             Remove-Item Env:\GRID_AI_CHARACTERISTICS -ErrorAction SilentlyContinue
         }
     } }
+    # A warning from our own crates fails the step that compiled it ("Compiler warnings" above).
+    $crateWarnings = @(if ($code -eq 0 -and -not $stepTimedOut -and $s.Kind -eq 'cargo' -and $s.Lock -ne 'gpu') { Get-CrateWarnings $log })
+    if ($s.Name -like 'build-*' -and $s.Kind -eq 'cargo') { $warningsRead.Add($s.Name) }
+    if ($crateWarnings.Count) { $code = 1 }
     $secs = [int]((Get-Date) - $t0).TotalSeconds
     $status = if ($stepTimedOut) { 'TIMEOUT' } elseif ($linuxSkip) { 'skipped (no WSL Linux toolchain; see docs/LINUX.md)' } elseif ($code -eq 0) { 'pass' } else { 'FAIL' }
     if ($stepTimedOut) {
@@ -1013,10 +1038,16 @@ foreach ($s in $steps) {
         foreach ($l in $hang) { Write-Host "    $l" }
         $timeoutReport = @($verdict) + $hang
         Write-BuildLockTimeoutLine ("prepush: pid {0} in {1}: step {2} reached its deadline after {3} s ({4}); killed {5} process(es): {6}" -f $PID, $repo, $s.Name, $secs, $limitNote, $stepKilled.Count, ($stepKilled -join ' '))
+    } elseif ($crateWarnings.Count) {
+        $failedAny = $true
+        $status += " ($($crateWarnings.Count) compiler warning(s), first: $($crateWarnings[0]))"
+        Write-Host "prepush: $($s.Name) FAILED: $($crateWarnings.Count) compiler warning(s) in crates/; first: $($crateWarnings[0]); see $log"
     } elseif ($code -ne 0) {
         $failedAny = $true
         Write-Host "prepush: $($s.Name) FAILED (exit $code); last lines of $log"
         if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log -Tail 30 | ForEach-Object { Write-Host "    $_" } }
+        $noStart = Get-StartFailure $code $log
+        if ($noStart) { $status += " ($noStart)" }
     }
     if ($s.Kind -eq 'cargo' -and (Test-Path -LiteralPath $log)) {
         $summary = @(Get-Content -LiteralPath $log | Where-Object { $_ -match '^test result:' })
@@ -1043,6 +1074,7 @@ foreach ($s in $steps) {
             $status += " ($passed passed, $fails failed)"
         }
     }
+    if ($orderNote) { $status += " ($orderNote)" }
     # What the helper wants said about a step (a result it judged by its own rule), never silent.
     if ($s.Lock -eq 'helper' -and (Test-Path -LiteralPath $log)) { foreach ($l in @(Get-Content -LiteralPath $log | Where-Object { $_ -like 'helper: *' })) { $status += " [$l]" } }
     if ($s.Kind -eq 'soak' -and (Test-Path -LiteralPath $log)) {
@@ -1061,6 +1093,9 @@ $stepsDone = $true
     Remove-BuildLockGpuReservation $gpuPlace; if ($gateLock) { Exit-BuildLock $gateLock -Outcome $(if ($failedAny) { 'failed' } elseif ($stepsDone) { 'ok' } else { 'error' }); $gateLock = $null } }
 $total = [int]((Get-Date) - $started).TotalSeconds
 if ($cachedNote) { Write-Host "prepush: cargo steps skipped, $cachedNote" }
+$warningsUnread = @($steps | Where-Object { $_.Kind -eq 'cargo' -and $_.Name -like 'build-*' -and -not $warningsRead.Contains($_.Name) } | ForEach-Object { $_.Name })
+$warningsNote = if ($warningsRead.Count + $warningsUnread.Count) { "compiler warnings: $(if ($warningsRead.Count) { "checked in $($warningsRead -join ', ')" })$(if ($warningsRead.Count -and $warningsUnread.Count) { '; ' })$(if ($warningsUnread.Count) { "unchecked (skipped): $($warningsUnread -join ', ')" })" } else { $null }
+if ($warningsNote) { Write-Host "prepush: $warningsNote" }
 # Record the pass, unless files changed while the checks ran (the key is taken again).
 $recorded = $null
 $ranPassed = @($results | Where-Object { $_.Name -ne 'sanity' -and $_.Status -like 'pass*' })
@@ -1094,6 +1129,7 @@ $md.Add('')
 $md.Add("- HEAD $head, merge base $mergeBase, $Base $baseHead")
 $md.Add("- $tierLine")
 $md.Add("- total $total s")
+if ($warningsNote) { $md.Add("- $warningsNote") }
 if ($codeKey) { $md.Add("- code key $($codeKey.Key) ($($codeKey.Paths) paths)" + $(if ($recorded) { ", pass recorded in $recorded" } else { '' })) }
 if ($cachedNote) {
     $md.Add("- $cachedNote")

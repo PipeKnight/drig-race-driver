@@ -60,6 +60,8 @@ $items = @(
     'track_sponsors\tag_heuer\sponsor_minor.pssg',
     'track_sponsors\bridgestone\sponsor_event.pssg',
     'cars\lac',
+    # The digits of the race numbers, on every car since F1982.
+    'cars\user_liveries\numbers\font0.pssg',
     'Osd',                   # the original HUD scene (docs/RACE_HUD.md section 6)
     'frontend\fonts\microgramma_osd.PSSG',
     'frontend\fonts\swiss_bold_osd_2d.PSSG',

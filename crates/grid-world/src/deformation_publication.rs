@@ -69,6 +69,23 @@ fn squared(a: [f32; 4], b: [f32; 4]) -> f32 {
     let d: [f32; 3] = std::array::from_fn(|i| a[i] - b[i]);
     (d[1] * d[1] + d[0] * d[0]) + d[2] * d[2]
 }
+/// 0xA032B2..0xA032F5, on every publication while the car's mode +C7A0 is 1.
+/// Only a body impact above `terminalDamageSpeed` sets it (0xA06050,
+/// `contact_preparation`), and only a repair or a restart clears it. The engine
+/// temperature goes to 1, the turbo level too on a car with a turbo (+104D),
+/// and 0x9E64E0(5, 0) takes the car out of the race: status +444 = 5 whatever
+/// it was before, behind the gates +442 and 0xA14E40 (car +B13 and +B14). The
+/// wheel statuses 3 and 4 only replace 7, so they cannot undo it.
+fn wreck(b: &mut [u32]) {
+    b[0xcdfc / 4] = 1f32.to_bits();
+    if byte(b, 0x104d) != 0 {
+        b[0xcdf4 / 4] = 1f32.to_bits();
+    }
+    if byte(b, 0xd232) != 0 && byte(b, 0xb13) != 0 && byte(b, 0xb14) != 0 && b[0xd234 / 4] != 5 {
+        b[0xd234 / 4] = 5;
+        put_byte(b, 0xd238, 0);
+    }
+}
 pub fn calculate(input: &State, delta: f32) -> Result<State, Error> {
     calculate_owned(input.clone(), delta)
 }
@@ -103,8 +120,7 @@ pub fn calculate_owned(mut next: State, delta: f32) -> Result<State, Error> {
     vehicle_publication::update_in(&mut next, delta);
     let b = &mut next.vehicle;
     if b[0xc7a0 / 4] == 1 {
-        b[0xcdfc / 4] = 1f32.to_bits();
-        b[0xcdf4 / 4] = 1f32.to_bits();
+        wreck(b);
     }
     if byte(b, 4) == 0 {
         return Ok(next);
@@ -237,6 +253,26 @@ mod tests {
         bind_initial_lamp_anchors(&mut owner, &anchors).unwrap();
         assert_eq!(owner, damaged);
         assert_eq!(lamp_cluster_smashed(&owner, 3), Some(true));
+    }
+
+    #[test]
+    fn a_strong_impact_takes_the_car_out_by_its_engine() {
+        let car = |status: u32, turbo: u8, damage: u8| {
+            let mut b = vec![0; VEHICLE_WORDS];
+            b[0xd234 / 4] = status;
+            b[0xd238 / 4] = 0x0102_0302;
+            put_byte(&mut b, 0x104d, turbo);
+            put_byte(&mut b, 0xd232, 1);
+            put_byte(&mut b, 0xb13, 1);
+            put_byte(&mut b, 0xb14, damage);
+            wreck(&mut b);
+            (b[0xd234 / 4], b[0xd238 / 4], f(&b, 0xcdfc), f(&b, 0xcdf4))
+        };
+        assert_eq!(car(7, 1, 1), (5, 0x0102_0300, 1., 1.));
+        // A car already out by a wheel becomes an engine failure too.
+        assert_eq!(car(3, 0, 1), (5, 0x0102_0300, 1., 0.));
+        // Damage switched off (online only): no terminal damage.
+        assert_eq!(car(7, 0, 0), (7, 0x0102_0302, 1., 0.));
     }
 
     #[test]

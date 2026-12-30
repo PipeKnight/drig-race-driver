@@ -286,7 +286,7 @@ pub(crate) fn advance(app: &mut App) -> bool {
     let d = app.world().resource::<Driving>();
     assert!(d.failure.is_none(), "{:?}", d.failure);
     assert!(
-        d.runtime.terminal_wheel().is_some(),
+        d.runtime.wrecked(),
         "the player stopped ticking without terminal damage"
     );
     false
@@ -304,28 +304,30 @@ pub(crate) fn sounds_stopped(app: &mut App) -> bool {
 
 /// Backlog row 95: terminal damage retires the player (Wrecked), the race
 /// freezes, and its sounds stop with it; until then they held their last
-/// level. The terminal-damage word (vehicle +0xD234, `terminal_wheel`) is
-/// set directly.
+/// level. The terminal-damage word (vehicle +0xD234, `wrecked`: 3 a wheel,
+/// 5 the engine) is set directly.
 #[test]
 #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
 fn a_wreck_freezes_the_race_and_its_sounds() {
     use grid_tools::race::{Out, Status};
     big_stack(|| {
-        let mut app = race_app();
-        keys(&mut app).press(KeyCode::KeyW);
-        run_to(&mut app, 400, App::update);
-        assert!(!sounds_stopped(&mut app));
-        app.world_mut().resource_mut::<Driving>().runtime.state.car.owner.vehicle[0xd234 / 4] = 3;
-        let mut n = 0;
-        while advance(&mut app) {
-            n += 1;
-            assert!(n < 100, "the race did not freeze");
+        for status in [3, 5] {
+            let mut app = race_app();
+            keys(&mut app).press(KeyCode::KeyW);
+            run_to(&mut app, 400, App::update);
+            assert!(!sounds_stopped(&mut app));
+            app.world_mut().resource_mut::<Driving>().runtime.state.car.owner.vehicle[0xd234 / 4] = status;
+            let mut n = 0;
+            while advance(&mut app) {
+                n += 1;
+                assert!(n < 100, "the race did not freeze (status {status})");
+            }
+            let d = app.world().resource::<Driving>();
+            let o = d.opponents.as_ref().unwrap();
+            assert_eq!(o.standings.status(0), Status::Out(Out::Wrecked), "status {status}");
+            assert!(o.standings.over());
+            assert!(sounds_stopped(&mut app));
         }
-        let d = app.world().resource::<Driving>();
-        let o = d.opponents.as_ref().unwrap();
-        assert_eq!(o.standings.status(0), Status::Out(Out::Wrecked));
-        assert!(o.standings.over());
-        assert!(sounds_stopped(&mut app));
     });
 }
 

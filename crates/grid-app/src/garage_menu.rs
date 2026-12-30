@@ -18,6 +18,8 @@ use preview::PreviewPiece;
 pub(crate) mod rankings;
 #[path = "garage_menu_pages.rs"]
 pub(crate) mod pages;
+#[path = "garage_menu_designer.rs"]
+pub(crate) mod designer;
 
 /// The first screen of a zone is the one its camera shows unless a page is
 /// asked for ([`Menu::open`]): the main menu's Options and its Driving page,
@@ -330,10 +332,19 @@ fn row_animations(
             .cloned()
             .ok_or_else(|| format!("missing garage row activation {glyph}"))?)
     }).collect::<MenuResult<Vec<_>>>()?;
+    join_links(&mut animations, trees[1])?;
+    animations.into_iter().map(GlyphFocus::new).collect()
+}
+
+/// Adds the channels whose curves the animations keep in the persistent package.
+fn join_links(animations: &mut [osd::Animation], persistent: &pssg::Tree<'_>) -> MenuResult<()> {
     let external = animations.iter().flat_map(|animation| &animation.external)
         .map(|channel| channel.channel.clone()).collect::<HashSet<_>>();
-    let curves = osd::read_channel_curves(trees[1], external.iter().map(String::as_str))?;
-    for animation in &mut animations {
+    if external.is_empty() {
+        return Ok(());
+    }
+    let curves = osd::read_channel_curves(persistent, external.iter().map(String::as_str))?;
+    for animation in animations {
         for link in animation.external.drain(..) {
             if link.package != "fePersistentDatabase.pssg" {
                 return Err(format!("unloaded garage focus package {}", link.package).into());
@@ -345,7 +356,7 @@ fn row_animations(
             });
         }
     }
-    animations.into_iter().map(GlyphFocus::new).collect()
+    Ok(())
 }
 
 fn row_piece(
@@ -516,6 +527,7 @@ struct Prepared {
     pictures: preview::Pictures,
     rankings: Option<rankings::Art>,
     pages: Option<pages::Art>,
+    designer: Option<designer::Art>,
 }
 
 /// Reads `font` of the front end into `fonts`, once.
@@ -806,10 +818,17 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
             pages::read(path, scenes, (room, room_name), (common.as_str(), params.as_str()), &mut fonts)
         })
         .and_then(|art| art.inspect_err(|error| warn!("No glyph pages: {error}")).ok());
+    let designer = (!race_day)
+        .then(|| {
+            let scenes = [(&source, &source_tree), (&persistent, &persistent_tree)];
+            designer::read(path, scenes, (room, room_name), &params, &mut fonts)
+        })
+        .and_then(|art| art.inspect_err(|error| warn!("No designers: {error}")).ok());
     let texture_names: Vec<_> = materials
         .iter()
         .chain(rankings.iter().flat_map(|r| &r.materials))
         .chain(pages.iter().flat_map(|p| &p.materials))
+        .chain(designer.iter().flat_map(designer::Art::materials))
         .flat_map(|m| ["TDirt1", "TPattern", "TDiffuseMap"].map(|slot| m.texture(slot)))
         .flatten()
         .map(str::as_bytes)
@@ -827,10 +846,11 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
         Ok(())
     };
     take(&bundle, &texture_names)?;
-    if pages.is_some() {
+    if pages.is_some() || designer.is_some() {
         let bytes = read(pages::PICTURES)?;
         let tree = pssg::read_tree(&bytes)?;
         take(&tree, &pages::pictures(&tree))?;
+        take(&tree, &designer::pictures(&tree))?;
     }
     let cube_bytes = read(&format!("frontend/b_{room_name}.pssg"))?;
     let cube_tree = pssg::read_tree(&cube_bytes)?;
@@ -863,6 +883,7 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
         },
         rankings,
         pages,
+        designer,
     })
 }
 
@@ -1041,6 +1062,7 @@ pub(crate) fn install(
         pictures,
         rankings,
         pages,
+        designer,
     } = prepare(root, room, &Labels::load(root), race_day)?;
     fe3d::plugin(app);
     let world = app.world_mut();
@@ -1066,6 +1088,7 @@ pub(crate) fn install(
                     .unwrap_or_default()
             };
             let mut render_material = fe3d::Fe3dMaterial {
+                two_sided: false,
                 cull_back_faces: text.race_row.as_ref().is_some_and(|piece| piece.backplate),
                 solid: text.solid,
                 // The card's text is a foreground layer. Centre depth varies
@@ -1164,6 +1187,9 @@ pub(crate) fn install(
     }
     if let Some(art) = pages {
         pages::install(app, art, &textures, &reflection);
+    }
+    if let Some(art) = designer {
+        designer::install(app, art, &textures, &reflection);
     }
     if race_day {
         app.insert_resource(preview_bank)
@@ -1598,8 +1624,58 @@ mod tests {
             assert!(depth.is_some_and(|z| z.abs() < 0.2), "the rows rest on their default frame: {depth:?}");
             let boards = prepared.pages.as_ref().map(pages::Art::boards);
             assert_eq!(boards, Some([(1, 1); 3]), "each offer has a plate and a car's picture");
+            assert_eq!(prepared.pages.as_ref().map(pages::Art::signs), Some([9, 0]), "three boards' signs stay light");
+            let (panes, camera) = prepared.pages.as_ref().map(pages::Art::panes).expect("pages");
+            assert!(camera, "an open offer has its camera");
+            assert_eq!([panes[0][0], panes[1][0]], [1, 1], "a tab each: {panes:?}");
+            assert_eq!([panes[0][1], panes[1][1]], [0, 60], "ten dots for each of six rows: {panes:?}");
+            assert!(panes[0][2] > 50 && panes[0][3] == 2 && panes[1][3] == 1, "outlines, flag and grid, logo: {panes:?}");
             let cars = prepared.images.keys().filter(|name| name.starts_with(pages::OFFER_CARS)).count();
             assert!(cars > 40, "{cars} pictures of offered cars");
+            let [slices, labels_there, arrows] = prepared.pages.as_ref().map(pages::Art::team_mates).expect("pages");
+            assert_eq!(slices, 5, "the team mate's chart");
+            assert!(labels_there >= 5 * 4 && arrows >= 3 * 2, "its labels {labels_there}, the filters' arrows {arrows}");
+            let designer = prepared.designer.as_ref().expect("the two designers");
+            for (pills, pieces, front) in designer.rings() {
+                assert!(pieces >= 2 && front > 0., "{pills}: {pieces} pieces, the front one at {front}");
+            }
+            assert_eq!(designer.rings().len(), 4, "sponsors, colours, patterns and numbers");
+            // Both rings turn about the car's place.
+            let route = (1..=8).filter_map(|phase| crate::garage_world::prepare_preview(&install, phase).ok())
+                .map(|(route, _)| route)
+                .find(|route| route.track_name() == format!("garage_{room:02}"))
+                .expect("a garage's route");
+            let car = crate::CarModel::new("bos").unwrap();
+            let car = crate::garage_cars::parked(&install, &route, &car, "slot_00").unwrap().w_axis.truncate() / crate::garage_world::TRACK_SCALE;
+            for middle in designer.middles() {
+                let away = (middle - car).with_y(0.).length();
+                assert!(away < 60., "room {room}: the ring's middle {middle}, the car {car}");
+            }
+            let [border, text] = designer.border();
+            assert!(text > border && border > designer::IN_FRONT, "the text {text} on the border {border}");
+            // The first light falls on the plates' front, the second does not.
+            for lit in designer.lit() {
+                assert!(lit[0] > 0.6 && lit[1] < 0., "room {room}: the lights on the plates {lit:?}");
+            }
+            assert!(designer.answers("main/boarder/boarder", "activate") && designer.answers("main/pill_b/pill_boarder", "activate"));
+            for (part, event) in [
+                ("main/menu", "top_in"), ("main/menu", "title_in"), ("main/menu", "bottom_in"), ("main/boarder", "in"),
+                ("pills", "carousel_in"), ("main/menu/current/cursor", "replace_sponsor"), ("main/menu/available/3", "activate"),
+                ("main/liv_titles", "header_in"), ("main/liv_titles", "sub_header_in"), ("main/liv_titles", "sub_header_2_in"),
+                ("main/liv_titles/4_button", "menu_in"), ("main/liv_titles/4_c_button", "menu_in"), ("main/pill_b", "in"),
+                ("colour_pills", "carousel_in"), ("pattern_pills", "carousel_in"), ("number_pills", "carousel_in"),
+                ("main/liv_titles/4_button/3", "activate"),
+            ] {
+                assert!(designer.answers(part, event), "{part} has no {event}");
+            }
+            for text in ["main/menu/sponsors", "main/menu/current/sponsor_type", "main/menu/current/cursor/objective_value",
+                "main/menu/available/3/sponsor", "main/liv_titles/title", "main/liv_titles/sub_header", "main/liv_titles/sub_header1",
+                "main/liv_titles/4_button/1/header", "main/liv_titles/4_c_button/3/header"] {
+                assert!(designer.text(text), "no text {text}");
+            }
+            for name in ["sponsor_logo_empty", designer::NEW] {
+                assert!(prepared.images.contains_key(name), "no picture {name}");
+            }
             assert_eq!(links(team), ["team_name", "team_branding", "team_mates", "sponsors", "tleaderboard", "dleaderboard"]);
             assert_eq!(links(options), ["manageprofile", "driving", "osd", "graphicspc", "sound", PC_SETTINGS]);
             assert_eq!(links(driving), ["driveraids", "controllersetup"]);

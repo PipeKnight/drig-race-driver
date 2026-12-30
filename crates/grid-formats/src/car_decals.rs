@@ -28,6 +28,10 @@ impl Number {
             len: text.len() as u8,
         })
     }
+    /// 0 to 99 as the original draws it, always with two digits.
+    pub fn two_digits(number: u8) -> Self {
+        Self { digits: [b'0' + number / 10 % 10, b'0' + number % 10, 0], len: 2 }
+    }
     pub fn digits(&self) -> &[u8] {
         &self.digits[..self.len as usize]
     }

@@ -1980,24 +1980,29 @@ fn update_actors(
         }
         sections.mark(5);
     }
-    // A walker can first enter view well after the grid. Unlike standing
-    // crowds it uses neither the coverage discard nor the palette. One
-    // existing idle mesh covers the main view, prepass and cockpit mirror.
-    if cfg!(target_os = "macos")
-        && models.is_added()
-        && live.bodies.range(first_walker..first_skin).next().is_none()
-        && let Some(mut specimens) = specimens
-        && let Some((mesh, material)) = prepared.walkers.iter().find_map(|walker| {
-            let model = models.0.get(walker.model)?.as_ref()?.first()?;
-            Some((model.frames.warm_mesh()?, &model.material))
-        })
+    // Near people (walkers, standing figures, skins) can first come into view
+    // well after the grid, so their main and prepass pipelines would compile
+    // mid-race (row 785: Shibuya, Donington on the phone). One idle mesh of
+    // each model material covers the main view, prepass and cockpit mirror;
+    // standing materials carry the coverage discard, walkers do not.
+    if models.is_added()
+        && let Some(mut specimens) = specimens.filter(|s| s.open())
     {
-        specimens.add_bundle((
-            Mesh3d(mesh.clone()),
-            MeshMaterial3d(material.clone()),
-            bevy::mesh::MeshTag(255 | (1 << 22)),
-            NotShadowCaster,
-        ));
+        let mut seen = std::collections::HashSet::new();
+        for model in models.0.iter().flatten().flatten() {
+            let Some(mesh) = model.frames.warm_mesh() else { continue };
+            if !seen.insert(model.material.id()) {
+                continue;
+            }
+            specimens.add_bundle((
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(model.material.clone()),
+                bevy::mesh::MeshTag(255 | (1 << 22)),
+                NotShadowCaster,
+                // The phone preset gives walkers a size range (row 785).
+                crate::pipeline_warmup::Fades,
+            ));
+        }
     }
     sections.finish("crowd_actor_sections", ["standing", "gather", "select", "flags", "poses", "write"]);
 }

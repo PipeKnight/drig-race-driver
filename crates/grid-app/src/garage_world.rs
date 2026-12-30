@@ -110,7 +110,7 @@ impl CameraPath {
 }
 
 /// Camera style duration markup (0x47F0A0): braces flatten the end tangents.
-fn styles(xml: &str) -> Result<HashMap<String, osd::Clock>, Box<dyn Error>> {
+pub(crate) fn styles(xml: &str) -> Result<HashMap<String, osd::Clock>, Box<dyn Error>> {
     let block = xml
         .split_once("<camera>")
         .and_then(|(_, tail)| tail.split_once("</camera>"))
@@ -155,6 +155,86 @@ struct Playback {
     dispatched: usize,
 }
 
+/// A flight of the career podium's cameras past one of its boxes: the box's
+/// own event and the camera in it (career_podium.rs).
+pub(crate) struct Pan {
+    pub(crate) event: osd::Event,
+    /// The frame the box rests on.
+    pub(crate) rest: f32,
+    pub(crate) eye: Path3,
+    pub(crate) target: Path3,
+    pub(crate) up: Vec3,
+    /// Radians.
+    pub(crate) fov: f32,
+}
+
+/// The running [`Pan`].
+struct Flight {
+    glyph: String,
+    /// Where the garage's own animation stood.
+    frame: f32,
+    /// The cues for the box itself, for career_podium.rs.
+    cues: Vec<osd::Cue>,
+}
+
+/// `<camera_vibration>`: how far (in the garage's units), how often a second
+/// and how long the camera trembles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Vibration {
+    scale: f32,
+    rate: f32,
+    time: f32,
+}
+
+pub(crate) struct Shake {
+    noise: crate::camera_noise::CameraNoise,
+    left: f32,
+    time: f32,
+}
+
+impl Shake {
+    pub(crate) fn new(v: Vibration) -> Self {
+        let tweaks = crate::camera_noise::Tweaks { rotation: [v.scale, v.scale, 0.], rate: v.rate };
+        Self { noise: crate::camera_noise::CameraNoise::new(tweaks), left: v.time, time: v.time }
+    }
+
+    pub(crate) fn shaking(&self) -> bool {
+        self.left > 0.
+    }
+
+    /// The offset of this frame, dying away evenly (0x47E2A0) [D].
+    pub(crate) fn offset(&mut self, delta: f32) -> Vec3 {
+        let share = (self.left / self.time).max(0.);
+        self.left -= delta;
+        let (x, y) = self.noise.angles(delta);
+        Vec3::new(x, y, 0.) * share
+    }
+}
+
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let (_, tail) = tag.split_once(&format!("{name}=\""))?;
+    tail.split_once('"').map(|(value, _)| value.trim().trim_matches(['{', '}']))
+}
+
+/// The camera's shakes by style (`<camera_vibration>`).
+pub(crate) fn vibrations(xml: &str) -> HashMap<String, Vibration> {
+    let block = xml.split_once("<camera_vibration>").and_then(|(_, tail)| tail.split_once("</camera_vibration>"));
+    let styles = block.map_or("", |(block, _)| block).split("<style ").skip(1);
+    styles
+        .filter_map(|tag| {
+            let number = |name| attribute(tag, name)?.parse().ok();
+            let v = Vibration { scale: number("scale")?, rate: number("rate")?, time: number("time")? };
+            (v.scale > 0. && v.time > 0.).then_some((attribute(tag, "id")?.to_owned(), v))
+        })
+        .collect()
+}
+
+/// The named `<duration>`s of `persistentdatacommon.xml`, in seconds.
+fn durations(xml: &str) -> HashMap<String, f32> {
+    let tags = xml.split("<duration ").skip(1);
+    tags.filter_map(|tag| Some((attribute(tag, "id")?.to_owned(), attribute(tag, "timeperiod")?.parse().ok()?))).collect()
+}
+
 /// The share of the travelling picture effect, `feblur`, over the resting one.
 #[derive(Clone, Copy, Default)]
 struct TravelBlur {
@@ -192,10 +272,20 @@ pub(crate) struct GarageCamera {
     presenting: bool,
     fade: Fade,
     travel_blur: TravelBlur,
+    /// The share of `FE_pyrbeam`, the picture of an opening box.
+    beam: TravelBlur,
+    durations: HashMap<String, f32>,
+    vibrations: HashMap<String, Vibration>,
+    shake: Option<Shake>,
+    /// The podium's flights, by box and event.
+    pub(crate) pans: HashMap<(String, &'static str), Pan>,
+    flight: Option<Flight>,
     /// The `sfx` cues the zone moves fired, played by [`update_camera`].
     sounds: Vec<String>,
     /// The cars that stand in the garage; none if the team could not be read.
     pub(crate) team: Option<crate::garage_cars::Team>,
+    /// The designers' free view turns the picture about the car.
+    pub(crate) orbit: Option<Mat4>,
 }
 
 impl GarageCamera {
@@ -270,10 +360,17 @@ impl GarageCamera {
             active: Some(active),
             blends: Vec::new(),
             playback: None,
+            orbit: None,
             program: VecDeque::new(),
             presenting: false,
             fade: Fade::clear(),
             travel_blur: TravelBlur::default(),
+            beam: TravelBlur::default(),
+            durations: game_fs::read_to_string(install.join("frontend/persistentdatacommon.xml")).map(|xml| durations(&xml))?,
+            vibrations: vibrations(&xml),
+            shake: None,
+            pans: HashMap::new(),
+            flight: None,
             team: None,
             sounds: Vec::new(),
         })
@@ -285,6 +382,15 @@ impl GarageCamera {
 
     pub(crate) fn travel_blur(&self) -> f32 {
         self.travel_blur.at(self.now)
+    }
+
+    /// Whether it is on its way from one zone to another.
+    pub(crate) fn moving(&self) -> bool {
+        self.playback.is_some()
+    }
+
+    pub(crate) fn beam(&self) -> f32 {
+        self.beam.at(self.now)
     }
 
     pub(crate) fn phase(&self) -> i32 {
@@ -327,12 +433,44 @@ impl GarageCamera {
         true
     }
 
+    /// Shows a box of the career podium (`StateNewPodiumLevelPresentation`):
+    /// the box's own event moves its camera, then the page gets its view back.
+    pub(crate) fn present_box(&mut self, glyph: &str, animation: &'static str) -> bool {
+        let Some(enter) = self.animation.event(&format!("enter_{:02}", self.zone)).cloned() else { return false };
+        let Some(pan) = self.pans.remove(&(glyph.to_owned(), animation)) else { return false };
+        let path = CameraPath { eye: pan.eye, target: pan.target, saved_up: pan.up, fov: pan.fov, fov_curve: None, roll_curve: None };
+        self.cameras.insert(animation.to_owned(), path);
+        // The flow goes there with the picture black (`g_zone_force_podium`).
+        self.fade.cover();
+        self.flight = Some(Flight { glyph: glyph.to_owned(), frame: self.frame, cues: Vec::new() });
+        self.playback = Some(Playback { event: pan.event, from: pan.rest, started: self.now, dispatched: 0 });
+        self.frame = pan.rest;
+        self.program = VecDeque::from([enter]);
+        self.presenting = true;
+        println!("garage_camera presentation={animation} box={glyph}");
+        true
+    }
+
+    /// The box the podium's camera flies past, its frame, and the cues for it
+    /// since the last call.
+    pub(crate) fn flight(&mut self) -> Option<(&str, f32, Vec<osd::Cue>)> {
+        let frame = self.frame;
+        self.flight.as_mut().map(|f| (f.glyph.as_str(), frame, std::mem::take(&mut f.cues)))
+    }
+
+    pub(crate) fn in_flight(&self) -> bool {
+        self.flight.is_some()
+    }
+
     /// Whether a presentation runs; the pages wait for its end.
     pub(crate) fn presenting(&self) -> bool {
         self.presenting
     }
 
     fn next_event(&mut self) {
+        if let Some(flight) = self.flight.take() {
+            self.frame = flight.frame;
+        }
         let event = self.program.pop_front();
         self.presenting = event.is_some();
         if let Some(event) = event {
@@ -347,6 +485,23 @@ impl GarageCamera {
             "subzone",
             self.now,
         )
+    }
+
+    /// Goes over to a page's own camera (`setcamera` of its glyph), as one
+    /// goes to a sub-camera; [`Self::set_screen_camera`] comes back.
+    pub(crate) fn set_page_camera(&mut self, page: &crate::garage_menu::pages::PageCamera) -> bool {
+        const NAME: &str = "page";
+        self.cameras.insert(NAME.to_owned(), CameraPath {
+            eye: Path3::fixed(page.eye),
+            target: Path3::fixed(page.target),
+            saved_up: page.up,
+            fov: page.fov_degrees.to_radians(),
+            fov_curve: None,
+            roll_curve: None,
+        });
+        // `durationIntan` 1, `durationOuttan` 0 [D].
+        self.styles.insert(NAME.to_owned(), osd::Clock { duration: page.seconds, tangents: [1., 0.] });
+        self.queue(NAME, NAME, self.now)
     }
 
     fn queue(&mut self, camera: &str, style: &str, started: f32) -> bool {
@@ -383,7 +538,15 @@ impl GarageCamera {
                     self.sounds.extend(cue.attribute("sample").map(str::to_owned));
                     continue;
                 }
+                if cue.name == "camera_shake" {
+                    let style = cue.attribute("style").and_then(|style| self.vibrations.get(style));
+                    self.shake = style.map(|&v| Shake::new(v));
+                    continue;
+                }
                 if !matches!(cue.name.as_str(), "setcamera" | "overlay" | "postfx") {
+                    if let Some(flight) = &mut self.flight {
+                        flight.cues.push((*cue).clone());
+                    }
                     continue;
                 }
                 // Locate a cue inside this update, so both clocks agree when a
@@ -400,12 +563,11 @@ impl GarageCamera {
                 }
                 let started = play.started + hi;
                 if cue.name == "postfx" {
-                    self.travel_blur = TravelBlur {
-                        from: self.travel_blur.at(started),
-                        to: f32::from(cue.attribute("effect") == Some("feblur")),
-                        started,
-                        duration: cue.clock.duration.max(0.),
-                    };
+                    let named = cue.attribute("non_delaying_duration").and_then(|id| self.durations.get(id));
+                    let duration = named.map_or(cue.clock.duration.max(0.), |&seconds| seconds);
+                    let to = |effect| f32::from(cue.attribute("effect") == Some(effect));
+                    self.travel_blur = TravelBlur { from: self.travel_blur.at(started), to: to("feblur"), started, duration };
+                    self.beam = TravelBlur { from: self.beam.at(started), to: to("FE_pyrbeam"), started, duration };
                     continue;
                 }
                 if cue.name == "overlay" {
@@ -462,7 +624,13 @@ impl GarageCamera {
             self.active = Some(self.blends[latest].camera.clone());
             self.blends.drain(..=latest);
         }
-        self.pose_at(self.now)
+        let mut pose = self.pose_at(self.now);
+        self.shake = self.shake.take().filter(|shake| shake.left > 0.);
+        if let Some(shake) = &mut self.shake {
+            // [I] It moves what the camera looks at.
+            pose.target += shake.offset(delta) * TRACK_SCALE;
+        }
+        pose
     }
 
     fn pose_at(&self, now: f32) -> Pose {
@@ -510,6 +678,11 @@ pub(crate) fn prepare(
         .inspect_err(|error| eprintln!("garage cars unavailable: {error}"))
         .ok();
     Ok((route, camera))
+}
+
+/// The garage's name in the front end's packages (`garage_01`).
+pub(crate) fn room(database: &Database, phase: i32) -> Result<String, Box<dyn Error>> {
+    Ok(route_for_phase(database, phase)?.track_name().to_owned())
 }
 
 /// Race Day reuses the profile's garage without creating or changing it.
@@ -572,16 +745,6 @@ fn preview_keys(keys: Res<ButtonInput<KeyCode>>, mut garage: ResMut<GarageCamera
     }
 }
 
-/// The vertical view the original draws a front-end camera with (0x48F080):
-/// 0.954 of the authored one and, on screens wider than 14:9, no wider than
-/// 14:9 shows, up to 2:1. Its safe-area factor 0.9 / (1 - 0.1) is one.
-fn screen_fov(authored: f32, aspect: f32) -> f32 {
-    const NARROWING: f32 = 0.954;
-    const WIDEST: f32 = 14. / 9.;
-    let scale = NARROWING * (WIDEST / aspect.min(2.)).min(1.);
-    2. * ((authored * 0.5).tan() * scale).atan()
-}
-
 fn update_camera(
     mut commands: Commands,
     time: Res<Time>,
@@ -599,8 +762,11 @@ fn update_camera(
     let alpha = garage.fade.alpha();
     for (camera, mut transform, mut projection) in &mut viewer {
         *transform = pose.transform();
+        if let Some(orbit) = garage.orbit {
+            *transform = Transform::from_matrix(orbit * transform.to_matrix());
+        }
         if let Projection::Perspective(lens) = &mut *projection {
-            lens.fov = screen_fov(pose.fov, lens.aspect_ratio);
+            lens.fov = crate::camera::front_end_fov(pose.fov, lens.aspect_ratio);
         }
         if let Ok(mut colour) = overlays.single_mut() {
             colour.0 = Color::srgba(0., 0., 0., alpha);
@@ -618,16 +784,6 @@ fn update_camera(
 mod tests {
     use super::*;
     use std::{path::PathBuf, time::Duration};
-
-    #[test]
-    fn wide_screens_keep_the_horizontal_view_of_14_to_9() {
-        let size = |aspect| (30f32.to_radians()).tan() / (screen_fov(60f32.to_radians(), aspect) * 0.5).tan();
-        // Read off the original at 1280x1024 and 2560x1440: about 1.05 and 1.2.
-        assert!((size(5. / 4.) - 1.0482).abs() < 1e-3);
-        assert!((size(16. / 9.) - 1.1980).abs() < 1e-3);
-        assert_eq!(size(14. / 9.), size(1.));
-        assert_eq!(size(2.), size(21. / 9.));
-    }
 
     #[test]
     fn the_travel_blur_fades_from_where_it_stood() {
@@ -799,7 +955,7 @@ mod tests {
             else {
                 panic!("perspective")
             };
-            assert!((lens.fov - screen_fov(pose.fov, lens.aspect_ratio)).abs() < 0.0001);
+            assert!((lens.fov - crate::camera::front_end_fov(pose.fov, lens.aspect_ratio)).abs() < 0.0001);
         };
         check(&app, main);
         press(&mut app, KeyCode::Digit2);

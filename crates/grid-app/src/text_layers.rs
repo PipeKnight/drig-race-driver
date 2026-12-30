@@ -176,6 +176,11 @@ fn check(
     }
 }
 
+/// A text drawn in halves, each cut to its share of one plate on purpose: the
+/// check leaves it out.
+#[derive(Component)]
+pub(crate) struct Halved;
+
 type Laid<'w, 's> = Query<
     'w,
     's,
@@ -188,6 +193,7 @@ type Laid<'w, 's> = Query<
         Option<&'static CalculatedClip>,
         Option<&'static crate::metal_letters::CastArea>,
     ),
+    Without<Halved>,
 >;
 
 /// How far, in physical pixels, letters may reach over a neighbour or an

@@ -168,8 +168,17 @@ impl MaterialExtension for RawPass {
                 println!("source_coverage unsupported_variant samples={} reason={why:?} fallback=stock_descriptor", d.multisample.count);
             }
         }
+        // Developer trial (row 903): no standard lighting under the authored one at full weight, the same picture.
+        if crate::dev::var("GRID_RAW_SHADER").as_deref() == Ok("once")
+            && let Some(fragment) = d.fragment.as_mut().filter(|f| f.shader == SHADER)
+        {
+            fragment.shader_defs.push("DRIG_AUTHORED_RAIL".into());
+        }
         if shared_timeline && let Some(fragment) = d.fragment.as_mut().filter(|f| f.shader == SHADER) {
             fragment.shader_defs.push("GRID_SHARED_TIMELINE".into());
+            if crate::hide_materials::raw_trial() {
+                fragment.shader_defs.push("GRID_RAW_TRIAL".into());
+            }
         }
         Ok(())
     }
@@ -508,8 +517,12 @@ pub(crate) struct SourceAssets<'w, 's> {
 
 pub(crate) fn register_source_material(app: &mut App) -> Result<(), std::io::Error> {
     if app.is_plugin_added::<MaterialPlugin<RawMaterial>>() { return Ok(()); }
+    let raw = crate::night_lights::receiver_shader(
+        app, include_str!("foundation_backing.wgsl"), "foundation_backing_raw.wgsl",
+    ).map_err(|e| std::io::Error::other(e.to_string()))?;
+    app.world_mut().resource_mut::<Assets<Shader>>().insert(SHADER.id(), raw)
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
     for (handle, text, path) in [
-        (SHADER, include_str!("foundation_backing.wgsl"), "foundation_backing_raw.wgsl"),
         (AUX_SHADER, include_str!("object_coverage_aux.wgsl"), "object_coverage_aux.wgsl"),
         (CUTOUT_SHADER, include_str!("object_cutout.wgsl"), "object_cutout.wgsl"),
     ] {

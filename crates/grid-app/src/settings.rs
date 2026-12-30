@@ -5,6 +5,8 @@
 //! Order: built-in defaults, then `<data dir>/settings.ini` if present, then
 //! each `--settings FILE` in order, then the other command-line flags.
 //! Relative private-data paths resolve against the data dir.
+use grid_tools::extra_content::Content;
+use grid_tools::voices::{NameId, Voices};
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, PoisonError, RwLock};
 
@@ -459,13 +461,14 @@ impl DiagnosticsSlot {
 }
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 static MODS_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
-static EXTRA_CONTENT: OnceLock<bool> = OnceLock::new();
+static EXTRA_CONTENT: OnceLock<Content> = OnceLock::new();
 
-/// Whether this run offers content that the original does not
+/// What this run offers beyond the original
 /// (`[game] extra_content`, grid_tools::extra_content). The first settings of
-/// the run decide, so that its menus and races see the same cars.
-pub fn extra_content() -> bool {
-    EXTRA_CONTENT.get().copied().unwrap_or(false)
+/// the run decide, so that its menus and races see the same cars. The original's
+/// before any settings were read, as in tests.
+pub fn extra_content() -> Content {
+    EXTRA_CONTENT.get().copied().unwrap_or(Content::Off)
 }
 
 /// The mods folder of this run (`[game] mods`, docs/MODS.md): `<data dir>/mods`
@@ -640,9 +643,9 @@ pub struct Settings {
     /// `[game] mods`: the player's mods folder (docs/MODS.md). None: `<data dir>/mods`;
     /// an empty path: `off`. A relative path is relative to the data dir.
     pub mods: Option<PathBuf>,
-    /// `[game] extra_content = on|off`: cars and tracks that the original's
-    /// game mode does not offer (docs/DLC_PACKS.md). None: off.
-    pub extra_content: Option<bool>,
+    /// `[game] extra_content = off|packs|on`: the player's downloadable packs, and
+    /// with `on` what the original holds without offering it (docs/DLC_PACKS.md).
+    pub extra_content: Option<Content>,
     pub route: Option<String>,
     /// `[game] subroute`: a point-to-point route's direction, 0 (the
     /// `forwards` progress route) or 1 (`reverse`; docs/TOUGE.md).
@@ -674,7 +677,7 @@ pub struct Settings {
     /// `[game] career_event`: the career race's `event.id`, whose format, discipline and
     /// head-to-head flag set the AI difficulty (`grid_tools::ai_difficulty`).
     pub career_event: Option<i32>,
-    /// `[game] team_livery`: the player's team livery, `pattern file,RRGGBB,RRGGBB,RRGGBB`
+    /// `[game] team_livery`: the player's team livery, `pattern file,RRGGBB,RRGGBB,RRGGBB,number`
     /// (docs/TEAM_LIVERY.md). The player and the `teammate` car wear it when their model has a
     /// `livery_user` package.
     pub team_livery: Option<crate::team_livery::Design>,
@@ -689,6 +692,9 @@ pub struct Settings {
     /// `[game] rival`: the career rival whose name tag shows (`leader`, an opponent number
     /// from 1, or 0 for none; name_tag.rs `RivalRule`, docs/RACE_HUD.md "Driver name tags").
     pub rival: Option<crate::name_tag::RivalRule>,
+    /// `[game] rival_team`: the team (`team.id`, as in `opponent_teams`) that the driver offer
+    /// asks to beat; its cars carry the name tags (name_tag.rs `TeamToBeat`).
+    pub rival_team: Option<i32>,
     /// Generated Career profile: this event uses the generic grid reveal.
     pub career_grid_reveal: bool,
     /// The car a career race's grid intro introduces (port car index, 0 the
@@ -704,9 +710,13 @@ pub struct Settings {
     pub race_day_circuit_results: bool,
     /// `[game] audio_name`: the profile's audio name the race engineer says,
     /// `M_01`…`M_100`, `F_01`…`F_55` or `N_01`…`N_42` (language ids
-    /// `commentary_name_*`), or `off` ("Disable Audio Name"). Default `M_46`
-    /// (Jack, docs/SPEECH_AUDIO_RESEARCH.md §18).
-    pub audio_name: Option<String>,
+    /// `commentary_name_*`), or `off` ("Disable Audio Name"): `Some(None)`.
+    /// A name belongs to its language, English unless another stands before it
+    /// (`french M_12`). Absent: `speech_sound::Voice::of`.
+    pub audio_name: crate::voice_choice::AudioName,
+    /// `[game] speech_language`: the voices; `None` (`auto`) is the installed
+    /// game's own language.
+    pub speech_language: Option<Voices>,
     /// `[game] player_name`: the player's first and last name (the original
     /// profile's `Player_FirstName`, `Player_LastName`, docs/RACE_HUD.md),
     /// shown on the results, the standings and the race HUD. Empty or absent
@@ -799,6 +809,9 @@ pub struct Settings {
     pub osd_hud_scale: Option<u8>,
     pub osd_hud_margin_x: Option<crate::hud_layout::Margin>,
     pub osd_hud_margin_y: Option<crate::hud_layout::Margin>,
+    /// `[osd] drift_meter`: `all` shows the drift meter in every view, not
+    /// only in the original's two.
+    pub osd_drift_meter_all: Option<bool>,
     /// `[osd] fps`: the frame-rate counter (default on Android only).
     pub osd_fps: Option<bool>,
     /// `[update] check`: `ask`, `on` or `off` (docs/UPDATES.md; None: the
@@ -1008,11 +1021,8 @@ impl Settings {
                     }
                 }
                 ("game", "extra_content") => {
-                    self.extra_content = Some(match value {
-                        "on" => true,
-                        "off" => false,
-                        _ => return Err("[game] extra_content must be on or off".into()),
-                    })
+                    let content = Content::parse(value).ok_or("[game] extra_content must be off, packs or on")?;
+                    self.extra_content = Some(content);
                 }
                 ("game", "route") => self.route = Some(value.into()),
                 ("game", "subroute") => {
@@ -1078,6 +1088,10 @@ impl Settings {
                     self.rival = crate::name_tag::RivalRule::parse(value)
                         .ok_or_else(|| at("[game] rival needs leader or an opponent number".into()))?
                 }
+                ("game", "rival_team") => {
+                    self.rival_team =
+                        Some(value.parse().map_err(|_| at("[game] rival_team needs a team number".into()))?)
+                }
                 ("game", "career_dirt") => {
                     let dirt: f32 = value.parse().map_err(|_| at("[game] career_dirt needs a number".into()))?;
                     if !(0. ..=1.).contains(&dirt) {
@@ -1124,6 +1138,16 @@ impl Settings {
                     self.teammate =
                         Some(value.parse().map_err(|_| at("[game] teammate needs an opponent number".into()))?)
                 }
+                // Before the career's `speech_*` values.
+                ("game", "speech_language") => {
+                    self.speech_language = if value.trim().eq_ignore_ascii_case("auto") {
+                        None
+                    } else {
+                        Some(Voices::parse(value.trim()).ok_or_else(|| {
+                            at("[game] speech_language needs auto, english, french, german, italian or spanish".into())
+                        })?)
+                    };
+                }
                 ("game", key) if key.starts_with("speech_") => {
                     let c = self.career_speech.get_or_insert_with(Default::default);
                     let int = |v: &str| v.trim().parse::<i32>().map_err(|_| at(format!("[game] {key} needs a number")));
@@ -1134,6 +1158,8 @@ impl Settings {
                         "speech_head_to_head" => c.head_to_head = on(key, value).map_err(at)?,
                         "speech_one_two" => c.one_two = on(key, value).map_err(at)?,
                         "speech_no_damage" => c.no_damage = on(key, value).map_err(at)?,
+                        "speech_offer_intro" => c.offer_intro = value.to_string(),
+                        "speech_sponsor_no_damage" => c.sponsor_no_damage = on(key, value).map_err(at)?,
                         "speech_standing" => {
                             c.standing = value.split(',').filter(|v| !v.trim().is_empty()).map(int).collect::<Result<_, _>>()?
                         }
@@ -1171,15 +1197,13 @@ impl Settings {
                     self.player_name = (!name.is_empty()).then_some(name);
                 }
                 ("game", "audio_name") => {
-                    let name = value.trim();
-                    let valid = name == "off"
-                        || name.split_once('_').is_some_and(|(kind, n)| {
-                            matches!(kind, "M" | "F" | "N") && n.len() >= 2 && n.bytes().all(|b| b.is_ascii_digit())
-                        });
-                    if !valid {
-                        return Err(at("[game] audio_name needs M_nn, F_nn, N_nn or off".into()));
-                    }
-                    self.audio_name = Some(name.to_owned());
+                    let (language, name) = value.trim().rsplit_once(' ').unwrap_or(("english", value.trim()));
+                    let language = Voices::parse(language.trim());
+                    self.audio_name = Some(match (language, NameId::parse(name)) {
+                        _ if name == "off" => None,
+                        (Some(language), Some(id)) => Some((language, id)),
+                        _ => return Err(at("[game] audio_name needs M_nn, F_nn, N_nn (french M_nn for another language) or off".into())),
+                    });
                 }
                 ("game", "series") => {
                     // `scene_args::parse` checks the name: the extra content, whose
@@ -1360,6 +1384,13 @@ impl Settings {
                             .parse()
                             .map_err(|_| at("`refresh_hz_version` needs a number".into()))?,
                     )
+                }
+                ("osd", "drift_meter") => {
+                    self.osd_drift_meter_all = Some(match value.to_ascii_lowercase().as_str() {
+                        "original" => false,
+                        "all" => true,
+                        _ => return Err(at("`drift_meter` needs original or all".into())),
+                    })
                 }
                 ("osd", "speed_units") => {
                     self.osd_mph = Some(match value.to_ascii_lowercase().as_str() {
@@ -1823,7 +1854,7 @@ pub fn save_input(path: &Path, input: &crate::input::Settings) -> Result<(), Str
 /// (`<data dir>/settings.ini`), as the original autosaves its profile when
 /// a settings screen is left (`*_st_*_autosave`, docs/PAUSE_MENU.md):
 /// `[sound] effects / speech / music / speakers / hrtf / extra_damage` (`speakers` only when not `auto`),
-/// `[game] extra_content` (only when on), `[osd] lap_timer / position / minimap / dials /
+/// `[game] extra_content` (only when not the default), `speech_language` and `audio_name` (only when chosen), `[osd] lap_timer / position / minimap / dials /
 /// speed_units` and, with `tunes`, the `[input]` dead zones and saturations.
 pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) -> Result<(), String> {
     let old = match grid_formats::game_fs::read_to_string(path) {
@@ -1860,11 +1891,20 @@ pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) ->
             ("hud_scale", (o.hud.scale != original.scale).then(|| o.hud.scale.to_string())),
             ("hud_margin_x", (o.hud.margin_x != original.margin_x).then(|| o.hud.margin_x.text())),
             ("hud_margin_y", (o.hud.margin_y != original.margin_y).then(|| o.hud.margin_y.text())),
+            ("drift_meter", o.drift_meter_all.then(|| "all".to_owned())),
             ("speed_units", Some(if o.mph { "mph" } else { "kph" }.into())),
         ],
     );
-    // Off is the game as it is, and needs no line.
-    new = with_keys(&new, "game", &[("extra_content", o.extra_content.then(|| "on".to_owned()))]);
+    // A default needs no line; nor do voices without a choice.
+    new = with_keys(
+        &new,
+        "game",
+        &[
+            ("extra_content", (o.extra_content != Content::default()).then(|| o.extra_content.name().to_owned())),
+            ("speech_language", o.voices.map(|v| v.name().to_owned())),
+            ("audio_name", crate::voice_choice::name_text(o.audio_name)),
+        ],
+    );
     if tunes {
         let items: Vec<String> = TUNE_KEYS
             .iter()
@@ -2044,7 +2084,10 @@ pub fn load_race(args: &[String]) -> Result<Settings, Box<dyn std::error::Error>
 fn install_paths(args: &[String], settings: &Settings) {
     let _ = DATA_DIR.set(data_dir_flag(args));
     let _ = MODS_DIR.set(settings.mods.clone());
-    let _ = EXTRA_CONTENT.set(settings.extra_content.unwrap_or(false));
+    // `GRID_EXTRA_CONTENT` goes before the file, for the tools that compare with
+    // the original; the races that this program starts take it over.
+    let asked = std::env::var("GRID_EXTRA_CONTENT").ok().and_then(|v| Content::parse(&v));
+    let _ = EXTRA_CONTENT.set(asked.or(settings.extra_content).unwrap_or_default());
     crate::achievements::launcher::start(data_dir());
 }
 
@@ -2460,6 +2503,7 @@ display_mode_hz = 30
             "[osd]\nspeed_units = knots\n",
             "[osd]\nhud_scale = 45\n",
             "[osd]\nhud_margin_x = 21\n",
+            "[osd]\ndrift_meter = on\n",
         ] {
             assert!(Settings::default().apply(text, dir).is_err(), "{text}");
         }
@@ -2647,7 +2691,9 @@ display_mode_hz = 30
             mph: true,
             hrtf: true,
             extra_damage: false,
-            extra_content: true,
+            extra_content: Content::Packs,
+            voices: Some(Voices::German),
+            audio_name: Some(Some((Voices::German, NameId::parse("F_07").unwrap()))),
             speakers: crate::voice_out::Speakers::Mono,
             hud: crate::hud_layout::HudLayout { scale: 70, margin_x: Margin::Percent(4), ..Default::default() },
             ..Default::default()
@@ -2673,11 +2719,23 @@ display_mode_hz = 30
         assert_eq!((back.effects, back.speech, back.music), (40, 30, 0));
         assert_eq!((s.sound_hrtf, back.hrtf), (Some(true), true));
         assert_eq!((s.sound_extra_damage, back.extra_damage), (Some(false), false));
-        assert_eq!((s.extra_content, back.extra_content), (Some(true), true));
-        // Off, its line goes away.
-        let off = crate::pause_menu::Options { extra_content: false, ..o };
-        save_options(&file, &off, false).unwrap();
-        assert!(!grid_formats::game_fs::read_to_string(&file).unwrap().contains("extra_content"));
+        assert_eq!((s.extra_content, back.extra_content), (Some(Content::Packs), Content::Packs));
+        assert_eq!((back.voices, back.audio_name), (o.voices, o.audio_name));
+        assert!(text.contains("audio_name = german F_07"), "{text}");
+        for (name, line) in [(None, None), (Some(None), Some("off")), (Some(Some((Voices::English, NameId::parse("M_100").unwrap()))), Some("M_100"))] {
+            save_options(&file, &crate::pause_menu::Options { audio_name: name, voices: None, ..o }, false).unwrap();
+            let text = grid_formats::game_fs::read_to_string(&file).unwrap();
+            assert!(!text.contains("speech_language"), "{text}");
+            assert_eq!(text.lines().find_map(|l| l.strip_prefix("audio_name = ")), line);
+        }
+        // The default has no line; what the player chose instead stays, off too.
+        for content in Content::ALL {
+            save_options(&file, &crate::pause_menu::Options { extra_content: content, ..o }, false).unwrap();
+            let text = grid_formats::game_fs::read_to_string(&file).unwrap();
+            assert_eq!(text.contains("extra_content"), content != Content::default());
+            assert_eq!(crate::pause_menu::initial_options(&read(&text), None).extra_content, content);
+        }
+        assert_eq!(read("[game]\nextra_content = on\n").extra_content, Some(Content::All));
         std::fs::write(&file, &text).unwrap();
         assert_eq!((s.sound_speakers.as_deref(), back.speakers), (Some("mono"), crate::voice_out::Speakers::Mono));
         // Linearity belongs to the Advanced screen: still the default.
@@ -2688,6 +2746,13 @@ display_mode_hz = 30
         let s = read("[osd]\nhud_margin_x = Original\nhud_margin_y = 15\n");
         assert_eq!((s.osd_hud_margin_x, s.osd_hud_margin_y), (Some(Margin::Original), Some(Margin::Percent(15))));
         assert!(text.contains("hud_scale = 70") && !text.contains("hud_margin_y"), "{text}");
+        // The drift meter's line is there only for the player's own choice.
+        assert!(!text.contains("drift_meter") && !back.drift_meter_all, "{text}");
+        let all = crate::pause_menu::Options { drift_meter_all: true, ..o };
+        save_options(&file, &all, false).unwrap();
+        let kept = grid_formats::game_fs::read_to_string(&file).unwrap();
+        assert!(kept.contains("drift_meter = all") && crate::pause_menu::initial_options(&read(&kept), None).drift_meter_all, "{kept}");
+        std::fs::write(&file, &text).unwrap();
         // Advanced: the tunes replace the old items, the device stays.
         save_options(&file, &o, true).unwrap();
         let text = grid_formats::game_fs::read_to_string(&file).unwrap();
@@ -2835,6 +2900,23 @@ mod player_flag_tests {
             assert_eq!((s.player_name.as_deref(), s.player_label()), (None, "You"));
         }
         assert!(read(&format!("[game]\nplayer_name = {}\n", "x".repeat(PLAYER_NAME_MAX + 1))).is_err());
+    }
+
+    #[test]
+    fn a_spoken_name_keeps_its_language() {
+        let read = |text: &str| {
+            let mut s = Settings::default();
+            s.apply(&format!("[game]\n{text}\n"), Path::new(".")).map(|()| (s.speech_language, s.audio_name))
+        };
+        let named = |language, id: &str| Some(Some((language, NameId::parse(id).unwrap())));
+        assert_eq!(read("audio_name = F_03").unwrap().1, named(Voices::English, "F_03"));
+        assert_eq!(read("audio_name = French N_42").unwrap().1, named(Voices::French, "N_42"));
+        assert_eq!(read("audio_name = off").unwrap().1, Some(None));
+        assert_eq!(read("speech_language = italian").unwrap().0, Some(Voices::Italian));
+        assert_eq!(read("speech_language = auto").unwrap(), (None, None));
+        for wrong in ["audio_name = Jack", "audio_name = dutch M_01", "speech_language = dutch"] {
+            assert!(read(wrong).is_err(), "{wrong}");
+        }
     }
 
     fn with_flags(file: &str, flags: &str) -> Settings {

@@ -38,6 +38,11 @@ wgpu-core = { path = "third_party/wgpu-core" }
 # DRIG patch (F874): bevy_pbr 0.19.1 keeps GPU preprocessing and generated
 # environment-map bind groups while their inputs are unchanged (third_party/README.md).
 bevy_pbr = { path = "third_party/bevy_pbr" }
+# DRIG patch (F1988): bevy_light 0.19.1 keeps
+# the bounding spheres of the lamp clusters, bevy_camera 0.19.1 finds changed
+# visibility by whole columns (third_party/README.md).
+bevy_light = { path = "third_party/bevy_light" }
+bevy_camera = { path = "third_party/bevy_camera" }
 # DRIG patch (F927): wgpu-hal 29.0.4 and bevy_core_pipeline 0.19.1 add a Vulkan
 # swapchain pre-rotation test switch, off by default (third_party/README.md).
 wgpu-hal = { path = "third_party/wgpu-hal" }

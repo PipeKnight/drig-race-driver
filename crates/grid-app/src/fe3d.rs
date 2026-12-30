@@ -8,7 +8,8 @@
 //! read as `FE::MaterialLibrary` does (0x4D04B0 zones, 0x4D6EE0 values,
 //! defaults of 0x4CFA70) and turned into the shader's global constants as
 //! 0x4DFC00 does (light directions 0x4CFE40, the glow pulse). Shader
-//! arithmetic: the `feig3d_*` (in-game) programs of `shaderpack.pssg`, the
+//! arithmetic: the `feig3d_*` (in-game) programs of `shaderpack.pssg`, with
+//! the spotlight of `feir3d_*` where a world has one ([`Spot`]), the
 //! instance streams of `frontend/fe_shadersetup.xml` (`DiffuseColour` and
 //! `Alpha`, `GlowAmount`).
 //! Textures hold raw (gamma-space) values (`Rgba8Unorm`): the original's
@@ -21,16 +22,24 @@ use bevy::{
     mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef},
     pbr::{MaterialPipeline, MaterialPipelineKey},
     prelude::*,
-    render::render_resource::{
-        AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, CompareFunction,
-        Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, VertexFormat,
+    render::{
+        render_resource::{
+            AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState, CompareFunction,
+            Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, VertexFormat,
+        },
+        renderer::RenderDevice,
+        settings::WgpuFeatures,
     },
     shader::ShaderRef,
 };
 use grid_formats::osd;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 const SHADER: Handle<Shader> = uuid_handle!("3f1c9a7e-52b4-4d0e-9a61-8e2f4b7c1d95");
+/// The same program for a device that blends each colour by itself. Its
+/// `enable` line is an error on other devices, so they never see it.
+const PER_COLOUR: Handle<Shader> = uuid_handle!("5faa127e-18cc-496e-b5d3-e95ee8da56da");
 
 /// Per vertex: the position relative to its node's saved bounds,
 /// `2 (p − min) / (max − min) − 1` (0 on an axis without extent), for the
@@ -132,8 +141,42 @@ pub struct Directional {
     pub bearing: f32,
     pub diff_scale: f32,
     pub spec_scale: f32,
-    /// Camera-relative direction (0x4CFE40 with the camera node).
+    /// Whether the direction turns with the linked node ([`Lights::constants`]).
     pub locked: bool,
+}
+
+/// The spotlight (`s1_*`) of the worlds drawn with the `feir3d_*` programs:
+/// it stands at `camera=lightsource` and points at `target=lightsource`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    /// 0–255 per channel.
+    pub colour: Vec3,
+    /// The full cone in degrees.
+    pub falloff: f32,
+    pub intensity: f32,
+    /// Its reach.
+    pub size: f32,
+    /// Where it stands and what it points at. Without a place there is no
+    /// spot: the in-game and garage programs have none.
+    pub place: Option<[Vec3; 2]>,
+}
+
+impl Default for Spot {
+    /// The constructor's values (0x4CFA70).
+    fn default() -> Self {
+        Spot { colour: Vec3::new(60., 54., 46.), falloff: 120., intensity: 1.7, size: 1000., place: None }
+    }
+}
+
+impl Spot {
+    /// `_c1posfalloff`, `_c1dirsize` and `_c1colintesity` (0x4DFC00).
+    pub(crate) fn constants(&self) -> [Vec4; 3] {
+        self.place.map_or([Vec4::ZERO; 3], |[from, to]| [
+            from.extend(self.falloff),
+            (from - to).normalize_or_zero().extend(self.size),
+            (self.colour / 255.).extend(self.intensity),
+        ])
+    }
 }
 
 /// The lighting of one zone (FE::MaterialLibrary parameter block, +0x154 …
@@ -145,6 +188,7 @@ pub struct Lights {
     pub d2: Directional,
     pub d3_colour: Vec3,
     pub d3_locked: bool,
+    pub spot: Spot,
     pub r_min: Vec3,
     pub r_max: Vec3,
     pub r_gamma: f32,
@@ -158,14 +202,17 @@ pub struct Lights {
 }
 
 impl Default for Lights {
-    /// The constructor's values (0x4CFA70); colours and directions zero.
+    /// The constructor's values (0x4CFA70); colours and directions zero, the
+    /// first two lights locked (+0x16C, +0x184).
     fn default() -> Self {
+        let locked = Directional { locked: true, ..Directional::default() };
         Lights {
             ambient: Vec3::ZERO,
-            d1: Directional::default(),
-            d2: Directional::default(),
+            d1: locked,
+            d2: locked,
             d3_colour: Vec3::ZERO,
             d3_locked: false,
+            spot: Spot::default(),
             r_min: Vec3::ZERO,
             r_max: Vec3::ZERO,
             r_gamma: 0.,
@@ -189,7 +236,7 @@ impl Lights {
             bearing: p.scalar(&format!("{n}_bearing"), 0.),
             diff_scale: p.scalar(&format!("{n}_diff_scale"), 0.),
             spec_scale: p.scalar(&format!("{n}_spec_scale"), 0.),
-            locked: p.scalar(&format!("{n}_locked"), 0.) != 0.,
+            locked: p.scalar(&format!("{n}_locked"), 1.) != 0.,
         };
         Lights {
             ambient: p.vec3("ambient"),
@@ -197,6 +244,13 @@ impl Lights {
             d2: dir("d2"),
             d3_colour: p.vec3("d3_colour"),
             d3_locked: p.scalar("d3_locked", 0.) != 0.,
+            spot: Spot {
+                colour: p.get("s1_colour").map_or(d.spot.colour, |_| p.vec3("s1_colour")),
+                falloff: p.scalar("s1_falloff", d.spot.falloff),
+                intensity: p.scalar("s1_intensity", d.spot.intensity),
+                size: p.scalar("s1_size", d.spot.size),
+                place: None,
+            },
             r_min: p.vec3("r_min"),
             r_max: p.vec3("r_max"),
             r_gamma: p.scalar("r_gamma", d.r_gamma),
@@ -215,25 +269,29 @@ impl Lights {
         ParamSet::read(xml, group, zone).map(|p| Lights::from_params(&p))
     }
 
-    /// The shader's global constants (0x4DFC00). `camera` is the viewing
-    /// camera's world matrix (for locked lights), `sun` the race's sun
+    /// The shader's global constants (0x4DFC00). `node` is the
+    /// world matrix of the node that the locked lights turn with, `None` for
+    /// one that is not turned: the glyph that the `material` cue names, else
+    /// the glyph that plays the cue (0x4DCCE0 links it at +0x124) [D]. It is
+    /// not the camera, unless that glyph hangs on it. `sun` the race's sun
     /// (bearing, elevation) in turns, for an unlocked third light, `pulse`
     /// the glow phase's triangle value ([`Pulse::value`]).
-    pub fn constants(&self, camera: Option<&Mat4>, sun: Option<[f32; 2]>, pulse: f32) -> Constants {
+    pub fn constants(&self, node: Option<&Mat4>, sun: Option<[f32; 2]>, pulse: f32) -> Constants {
         let rgb = |c: Vec3| c / 255.;
         let light = |d: &Directional| {
             (
-                direction(d.bearing, d.elevation, d.locked.then_some(camera).flatten()).extend(d.diff_scale),
+                direction(d.bearing, d.elevation, d.locked.then_some(node).flatten()).extend(d.diff_scale),
                 rgb(d.colour).extend(d.spec_scale),
             )
         };
         let (d1dirds, d1colss) = light(&self.d1);
         let (d2dirds, d2colss) = light(&self.d2);
+        let [spot_place, spot_toward, spot_light] = self.spot.constants();
         let d3dir = if self.d3_locked {
             direction(0.25, 0.422_222_23, None)
         } else {
             match sun {
-                Some([bearing, elevation]) => direction(bearing, elevation, camera),
+                Some([bearing, elevation]) => direction(bearing, elevation, node),
                 None => direction(0.25, 0.422_222_23, None),
             }
         };
@@ -250,19 +308,22 @@ impl Lights {
             glowdirtpattern: Vec4::new(self.g_variance * pulse + self.g_level, self.dirt, self.pattern, 0.),
             grade: Vec4::ZERO,
             grade_tint: Vec4::ZERO,
-            letters: Vec4::ZERO,
+            letters: 2. * Vec4::W,
             turn: Quat::IDENTITY.into(),
+            spot_place,
+            spot_toward,
+            spot_light,
         }
     }
 }
 
 /// A light direction from its bearing and elevation in turns (0x4CFE40):
-/// `(sin 2πa cos πb, sin πb, cos 2πa cos πb)`, through the camera's world
-/// matrix when the light is camera-locked.
-pub fn direction(bearing: f32, elevation: f32, camera: Option<&Mat4>) -> Vec3 {
+/// `(sin 2πa cos πb, sin πb, cos 2πa cos πb)`, through the linked
+/// node's world matrix when the light is locked.
+pub fn direction(bearing: f32, elevation: f32, node: Option<&Mat4>) -> Vec3 {
     let (a, b) = (std::f32::consts::TAU * bearing, std::f32::consts::PI * elevation);
     let d = Vec3::new(a.sin() * b.cos(), b.sin(), a.cos() * b.cos());
-    match camera {
+    match node {
         Some(m) => m.transform_vector3(d).normalize_or_zero(),
         None => d,
     }
@@ -323,6 +384,13 @@ impl Lights {
             d2: dir(&self.d2, &to.d2),
             d3_colour: v(self.d3_colour, to.d3_colour),
             d3_locked: flag(self.d3_locked, to.d3_locked),
+            spot: Spot {
+                colour: v(self.spot.colour, to.spot.colour),
+                falloff: f(self.spot.falloff, to.spot.falloff),
+                intensity: f(self.spot.intensity, to.spot.intensity),
+                size: f(self.spot.size, to.spot.size),
+                place: self.spot.place.or(to.spot.place),
+            },
             r_min: v(self.r_min, to.r_min),
             r_max: v(self.r_max, to.r_max),
             r_gamma: f(self.r_gamma, to.r_gamma),
@@ -452,13 +520,21 @@ pub struct Constants {
     pub grade_tint: Vec4,
     /// x: 1 for a reflection cube with linear light (the race's own,
     /// `car_reflections::SceneryEnvironment`), 0 for the raw texels of a file.
-    /// y: 1 for letters, which see only the corner of the dirt map.
+    /// y: 1 for letters, which see only the corner of the dirt map, -1 for
+    /// letters in the race's scene ([`Constants::on_letters_in_the_race`]).
     /// z: how many of the game's units one unit of the drawn world is: the
     /// scales of dirt and pattern are in the game's (0: one).
+    /// w: 2 to blend on display values, as the original does, which never
+    /// encodes on write; 1 to do so with one share for all colours
+    /// ([`Constants::on_a_clear_picture`]).
     pub letters: Vec4,
     /// How the race camera is turned (a quaternion): the pause menu stands in
     /// the race's world before it and mirrors what is there.
     pub turn: Vec4,
+    /// The spotlight ([`Spot::constants`], fe_spot.wgsl); zero: none.
+    pub spot_place: Vec4,
+    pub spot_toward: Vec4,
+    pub spot_light: Vec4,
 }
 
 // ------------------------------------------------------------------ material
@@ -471,6 +547,11 @@ pub const I: u32 = 3;
 pub const GMPD: u32 = 4;
 pub const RAMP: u32 = 5;
 pub const IGMD: u32 = 6;
+/// A picture that glows by its own brightness; `M` as in [`GMPD`].
+pub const IGM: u32 = 7;
+pub const IGD: u32 = 8;
+/// [`I`] whose light is added to the picture.
+pub const PARTICLE: u32 = 9;
 
 /// The shader family of a front-end effect, `None` for effects this module
 /// does not draw.
@@ -483,7 +564,25 @@ pub fn family(effect: &str) -> Option<u32> {
         "fe3d_genericGMPD" => Some(GMPD),
         "fe3d_ramp" => Some(RAMP),
         "fe3d_genericIGMD" => Some(IGMD),
+        // The slices of a chart: the owner scales the mesh [D].
+        "fe3d_colour_scale" => Some(GENERIC),
         _ => None,
+    }
+}
+
+/// [`family`] with the effects only the career podium and the sponsor designer
+/// have: the other screens leave their pieces of these out.
+pub fn any_family(effect: &str) -> Option<u32> {
+    match effect.trim_end_matches(".fx") {
+        // Without a dirt map, which is then blended with nothing.
+        "fe3d_genericG" => Some(GD),
+        "fe3d_genericGP" => Some(GPD),
+        "fe3d_genericIGM" => Some(IGM),
+        "fe3d_genericIGD" => Some(IGD),
+        // The dust of the reputation page's burst [D: `fp_reflection` shades
+        // as `fe3d_genericI`; its passes blend `SRC_ALPHA`, `ONE`].
+        "fe3d_particle" => Some(PARTICLE),
+        _ => family(effect),
     }
 }
 
@@ -514,7 +613,7 @@ pub(crate) fn one_sided(m: &osd::Material) -> bool {
 
 /// The values of a scene material of a known family.
 pub fn values(m: &osd::Material) -> Option<Values> {
-    let family = family(&m.effect)? as f32;
+    let family = any_family(&m.effect)? as f32;
     let f = |n: &str, d: f32| m.floats(n).and_then(|v| v.first().copied()).unwrap_or(d);
     let colour = m.floats("DiffuseColour").filter(|v| v.len() >= 3).map_or(Vec3::ONE, |v| Vec3::new(v[0], v[1], v[2]));
     let ramp_colour = m.floats("RampColour").filter(|v| v.len() >= 3).map_or(colour, |v| Vec3::new(v[0], v[1], v[2]));
@@ -542,6 +641,8 @@ pub struct Fe3dMaterial {
     /// it: its walls follow its front in the file. The flat screens still
     /// use layers instead (FIDELITY_BACKLOG).
     pub(crate) solid: bool,
+    /// Whether a solid piece has both sides (`TwoSided`).
+    pub(crate) two_sided: bool,
     /// The front end blends without depth testing. Keep geometry sorting
     /// except for explicit background and foreground layers of a panel.
     pub(crate) sort_bias: f32,
@@ -572,19 +673,27 @@ pub struct Fe3dMaterial {
 pub struct Sides {
     cull: bool,
     solid: bool,
+    per_colour: bool,
+    adds: bool,
 }
 
 impl Sides {
     /// Whether depth is written, and its test. Bevy's depth is reversed:
     /// nearer is greater.
     fn depth(self) -> (bool, CompareFunction) {
-        (self.solid, if self.solid { CompareFunction::GreaterEqual } else { CompareFunction::Always })
+        (self.solid && !self.adds, if self.solid { CompareFunction::GreaterEqual } else { CompareFunction::Always })
     }
 }
 
 impl From<&Fe3dMaterial> for Sides {
     fn from(material: &Fe3dMaterial) -> Self {
-        Self { cull: material.cull_back_faces || material.solid, solid: material.solid }
+        let adds = material.values.a.y == PARTICLE as f32;
+        Self {
+            cull: (material.cull_back_faces || material.solid) && !material.two_sided,
+            solid: material.solid,
+            per_colour: material.constants.letters.w > 1. && EACH_COLOUR.load(Relaxed) && !adds,
+            adds,
+        }
     }
 }
 
@@ -640,6 +749,22 @@ impl Material for Fe3dMaterial {
                 },
             });
         }
+        if key.bind_group_data.adds
+            && let Some(target) = descriptor.fragment.as_mut().and_then(|f| f.targets.first_mut()).and_then(|t| t.as_mut())
+        {
+            let add = |src_factor| BlendComponent { src_factor, dst_factor: BlendFactor::One, operation: BlendOperation::Add };
+            target.blend = Some(BlendState { color: add(BlendFactor::One), alpha: add(BlendFactor::Zero) });
+        }
+        if key.bind_group_data.per_colour
+            && let Some(fragment) = descriptor.fragment.as_mut()
+        {
+            fragment.shader = PER_COLOUR;
+            fragment.shader_defs.push("PER_COLOUR".into());
+            if let Some(target) = fragment.targets.first_mut().and_then(|t| t.as_mut()) {
+                let add = |dst_factor| BlendComponent { src_factor: BlendFactor::One, dst_factor, operation: BlendOperation::Add };
+                target.blend = Some(BlendState { color: add(BlendFactor::Src1), alpha: add(BlendFactor::Src1Alpha) });
+            }
+        }
         Ok(())
     }
 }
@@ -655,7 +780,7 @@ pub fn mesh(m: &osd::Mesh, bounds: &[f32; 6], family: u32) -> Mesh {
         m.positions.iter().enumerate().map(|(i, _)| {
             [m.colors_argb.get(i).map_or(0., |argb| f32::from(argb[1]) / 255.), 0., 0.]
         }).collect()
-    } else if family == GMPD || family == IGMD {
+    } else if family == GMPD || family == IGMD || family == IGM {
         // [D] o8 = TEXCOORD1.xyz (GMPD; [I] IGMD, by its name's M); [I] zero
         // without the stream.
         if m.texcoord1.len() == m.positions.len() { m.texcoord1.clone() } else { vec![[0.; 3]; m.positions.len()] }
@@ -686,13 +811,91 @@ pub fn plugin(app: &mut App) {
         return;
     }
     app.add_plugins(MaterialPlugin::<Fe3dMaterial>::default());
-    let shader = Shader::from_wgsl(include_str!("fe3d.wgsl"), "grid_fe3d.wgsl");
-    let _ = app.world_mut().resource_mut::<Assets<Shader>>().insert(SHADER.id(), shader);
+    crate::display_blend::install(app).expect("display blend shader handle");
+    let source = concat!(include_str!("fe3d.wgsl"), include_str!("fe_spot.wgsl"));
+    let mut shaders = app.world_mut().resource_mut::<Assets<Shader>>();
+    let _ = shaders.insert(SHADER.id(), Shader::from_wgsl(source, "grid_fe3d.wgsl"));
+    let per_colour = Shader::from_wgsl(format!("enable dual_source_blending;\n{source}"), "grid_fe3d_per_colour.wgsl");
+    let _ = shaders.insert(PER_COLOUR.id(), per_colour);
+    app.add_systems(Startup, blend_per_colour);
+}
+
+impl Constants {
+    /// For a screen drawn into a clear picture of its own, which is laid over
+    /// the frame afterwards: the picture's alpha has to carry the share of the
+    /// background that is kept, and there is one for all colours.
+    pub fn on_a_clear_picture(mut self) -> Self {
+        self.letters.w = 1.;
+        self
+    }
+
+    /// For a page that nothing stands before: at least `share` of the light
+    /// that the shadow mask takes from, whatever its stand-in says
+    /// (`front_end_mask`, which was measured before the barrier).
+    pub fn in_the_open(mut self, share: f32) -> Self {
+        self.d3dir.w = share;
+        self
+    }
+
+    /// For the letters that stand in the race's scene: dirt counts from each
+    /// letter's own corner (`osd_scene::text_mesh_by_letter`), and they blend
+    /// with the scene's light, whose exposure and grade come after them.
+    pub fn on_letters_in_the_race(mut self) -> Self {
+        self.letters.y = -1.;
+        self.letters.w = 0.;
+        self
+    }
+}
+
+/// Whether materials that blend on display values do so for each colour by
+/// itself: where the device can.
+static EACH_COLOUR: AtomicBool = AtomicBool::new(false);
+
+fn blend_per_colour(device: Option<Res<RenderDevice>>) {
+    let can = device.is_some_and(|device| device.features().contains(WgpuFeatures::DUAL_SOURCE_BLENDING));
+    EACH_COLOUR.store(can, Relaxed);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spotlight_shines_only_where_a_world_places_one() {
+        let xml = r#"<ParameterGroup name="loading" >
+            <Param name="d1_bearing" value="0.25" /> <Param name="s1_colour" valueR="74" valueG="68" valueB="60" />
+            <Param name="s1_falloff" value="150.0" /> <Param name="s1_intensity" value="1.5" /> <Param name="s1_size" value="3000.0" />
+            <Zone id="zone_09"><Param name="d2_locked" value="false" /></Zone>
+            </ParameterGroup>"#;
+        let mut lights = Lights::read(xml, "loading", Some("zone_09")).unwrap();
+        // Locked unless the file says otherwise.
+        assert!(lights.d1.locked && !lights.d2.locked && !lights.d3_locked);
+        let none = lights.constants(None, None, 0.);
+        assert_eq!([none.spot_place, none.spot_toward, none.spot_light], [Vec4::ZERO; 3]);
+        lights.spot.place = Some([Vec3::new(0., 10., 0.), Vec3::ZERO]);
+        let c = lights.lerp(&Lights { spot: Spot { place: None, ..lights.spot }, ..lights }, 1.).constants(None, None, 0.);
+        assert_eq!(c.spot_place, Vec4::new(0., 10., 0., 150.));
+        assert_eq!(c.spot_toward, Vec4::new(0., 1., 0., 3000.));
+        assert!((c.spot_light - Vec4::new(74. / 255., 68. / 255., 60. / 255., 1.5)).length() < 1e-6);
+    }
+
+    /// The garages and the race name the lock of both lights in their group,
+    /// so the constructor's default reaches the loading world alone.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn only_the_loading_world_leaves_its_lights_to_the_default_lock() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let bytes = grid_formats::game_fs::read(root.join("frontend/fe_paramcontrol.xml")).unwrap();
+        let xml = String::from_utf8_lossy(&bytes);
+        let names = |group: &str| {
+            let p = ParamSet::read(&xml, group, None).unwrap();
+            p.get("d1_locked").is_some() && p.get("d2_locked").is_some()
+        };
+        for group in ["garage_01", "garage_02", "garage_03", "ingame"] {
+            assert!(names(group), "{group}");
+        }
+        assert!(!names("loading"));
+    }
 
     /// A letter's walls follow its front in the font's files (I, O, U, S), so
     /// a solid material hides what lies behind and what faces away [D].
@@ -702,13 +905,111 @@ mod tests {
         let solid = Sides::from(&material(false, true));
         assert!(solid.cull && solid.depth() == (true, CompareFunction::GreaterEqual));
         let flat = Sides::from(&material(false, false));
+        // A glowing particle hides nothing, but solid parts hide it.
+        let mut glowing = material(false, true);
+        (glowing.values.a.y, glowing.constants.letters.w) = (PARTICLE as f32, 2.);
+        let glowing = Sides::from(&glowing);
+        assert!(glowing.adds && !glowing.per_colour && glowing.depth() == (false, CompareFunction::GreaterEqual));
         assert!(!flat.cull && flat.depth() == (false, CompareFunction::Always));
+        // Every screen of the front end blends on display values.
+        let constants = Lights::default().constants(None, None, 0.);
+        assert_eq!((constants.letters.w, constants.on_a_clear_picture().letters.w), (2., 1.));
+        assert_eq!((constants.d3dir.w, constants.in_the_open(0.7).d3dir.w), (0., 0.7));
+        // Only letters in the race bring their own places on the dirt map: any
+        // other mesh would lose its dirt.
+        assert_eq!(constants.letters.y, 0.);
+        assert_eq!(constants.on_letters_in_the_race().letters, Vec4::NEG_Y);
         assert!(Sides::from(&material(true, false)).cull);
+    }
+
+    /// Each kind of page keeps its own way to the dirt map: runs the shader's
+    /// `dirt_place` on the GPU with the marks each of them sets. Before F2027
+    /// the pages in the garage lost their dirt to the letters of the race.
+    #[test]
+    fn every_kind_of_page_keeps_its_own_dirt() {
+        crate::gpu_test_process::in_own_process(check_dirt_places);
+    }
+
+    fn check_dirt_places() {
+        let page = Lights::default().constants(None, None, 0.);
+        let scaled = |mut constants: Constants, z| {
+            constants.letters.z = z;
+            constants
+        };
+        let mut pause = page.on_a_clear_picture();
+        pause.letters.y = 1.;
+        // A vertex at (2, 3, 4) whose texture coordinates are (5, 6).
+        let cases = [
+            ("the results", page.on_a_clear_picture(), [2., 3., 4.]),
+            ("the garage and the podium", scaled(page, 100.), [200., 300., 400.]),
+            ("menu letters in the garage", scaled(page.on_a_clear_picture(), 2.), [4., 6., 8.]),
+            ("menu letters in a race", pause, [0.; 3]),
+            ("letters in the race's scene", scaled(page.on_letters_in_the_race(), 100.), [500., 600., 400.]),
+        ];
+
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = bevy::tasks::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+            println!("no GPU adapter, skipped");
+            return;
+        };
+        let (device, queue) = bevy::tasks::block_on(adapter.request_device(&default())).unwrap();
+        let source = include_str!("fe3d.wgsl");
+        let body = &source[source.find("fn dirt_place(").unwrap()..];
+        let body = &body[..body.find("\n}").unwrap() + 2];
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(format!(
+                "@group(0) @binding(0) var<storage, read_write> rows: array<vec4<f32>>;\n{body}\n\
+                 @compute @workgroup_size(1) fn main(@builtin(global_invocation_id) i: vec3<u32>) {{\n\
+                 rows[i.x] = vec4(dirt_place(rows[i.x], vec3(2.0, 3.0, 4.0), vec2(5.0, 6.0)), 0.0);\n}}"
+            ).into()),
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: None,
+            layout: None,
+            module: &shader,
+            entry_point: Some("main"),
+            compilation_options: default(),
+            cache: None,
+        });
+        let bytes: Vec<u8> = cases.iter().flat_map(|(_, c, _)| c.letters.to_array()).flat_map(f32::to_ne_bytes).collect();
+        let buffer = |usage| device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: bytes.len() as u64,
+            usage,
+            mapped_at_creation: false,
+        });
+        let rows = buffer(wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST);
+        let result = buffer(wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ);
+        queue.write_buffer(&rows, 0, &bytes);
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: rows.as_entire_binding() }],
+        });
+        let mut encoder = device.create_command_encoder(&default());
+        {
+            let mut pass = encoder.begin_compute_pass(&default());
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.dispatch_workgroups(cases.len() as u32, 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&rows, 0, &result, 0, bytes.len() as u64);
+        queue.submit([encoder.finish()]);
+        let slice = result.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |status| status.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let read = slice.get_mapped_range();
+        let read: Vec<f32> = read.as_chunks::<4>().0.iter().map(|&b| f32::from_ne_bytes(b)).collect();
+        for ((name, _, expected), got) in cases.iter().zip(read.as_chunks::<4>().0) {
+            assert_eq!(&got[..3], expected, "{name}");
+        }
     }
 
     fn blank() -> Fe3dMaterial {
         let image = Handle::default;
         Fe3dMaterial {
+            two_sided: false,
             cull_back_faces: false,
             solid: false,
             sort_bias: 0.,
@@ -768,9 +1069,9 @@ mod tests {
         assert!((d - Vec3::X).length() < 1e-6);
         let d = direction(0., 0.5, None);
         assert!((d - Vec3::Y).length() < 1e-6);
-        // Locked: through the camera's rotation.
-        let cam = Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2) * Mat4::from_translation(Vec3::new(5., 0., 0.));
-        let d = direction(0., 0., Some(&cam));
+        // Locked: through the linked node's rotation.
+        let node = Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2) * Mat4::from_translation(Vec3::new(5., 0., 0.));
+        let d = direction(0., 0., Some(&node));
         assert!((d - Vec3::X).length() < 1e-5, "{d}");
     }
 
@@ -875,5 +1176,6 @@ mod tests {
         let got: Vec<_> = names.iter().map(|n| family(n)).collect();
         assert_eq!(got, [Some(GENERIC), Some(GD), Some(GPD), Some(I), Some(GMPD), Some(IGMD)]);
         assert_eq!(family("feov_colour.fx"), None);
+        assert_eq!([family("fe3d_genericG.fx"), any_family("fe3d_genericG.fx")], [None, Some(GD)]);
     }
 }

@@ -101,6 +101,9 @@ enum SourceSurface {
     Tread,
     Disc,
     Matte,
+    /// Bright parts without the paint program: the chrome bumpers of the old
+    /// Mustang, some grilles and mirrors.
+    Metal,
 }
 
 impl SourceSurface {
@@ -110,6 +113,7 @@ impl SourceSurface {
             ("Tyre Tread", b"car.fx") => Some(Self::Tread),
             ("Discs", b"car_light_pod.fx") => Some(Self::Disc),
             ("Matt", b"car.fx") => Some(Self::Matte),
+            ("Shiny Metal" | "Bare Metal" | "Chrome", b"car.fx") => Some(Self::Metal),
             _ => None,
         }
     }
@@ -120,6 +124,7 @@ impl SourceSurface {
             Self::Tread => 4.,
             Self::Disc => 5.,
             Self::Matte => 6.,
+            Self::Metal => 7.,
         }
     }
 }
@@ -359,7 +364,7 @@ impl Controls {
             diffuse_sampler: match surface {
                 SourceSurface::Sidewall | SourceSurface::Tread | SourceSurface::Disc =>
                     DiffuseSampler::RepeatTrilinear,
-                SourceSurface::Matte => DiffuseSampler::Paint,
+                SourceSurface::Matte | SourceSurface::Metal => DiffuseSampler::Paint,
             },
         })
     }
@@ -535,6 +540,12 @@ fn wheel_programs_route_their_own_packed_maps() {
     assert_eq!(name(wall.low_general_diffuse()), None);
     assert_eq!(name(matte.general_packed_map("Matt")), None);
     assert_eq!(name(wall.general_normal_map(true)), None);
+    // A chrome bumper takes the body's own maps and the reflecting program.
+    let metal = Controls::for_material("Shiny Metal", b"car.fx", &values, Some(tuning)).unwrap();
+    assert_eq!((metal.source_surface, metal.paint), (Some(SourceSurface::Metal), Some(0.49)));
+    assert_eq!(name(metal.general_packed_map("Shiny Metal")), None);
+    assert!(paint_normal::body_atlas_role(b"Shiny Metal"));
+    assert!(include_str!("car_reflection_overlay.wgsl").contains("program == 5.0 || program == 7.0"));
     assert!(Controls::for_material("Tyre Tread", b"custom.fx", &values, Some(tuning)).is_none());
     assert!(tread.ordinary_source_finish("Tyre Tread"));
     assert!(matte.ordinary_source_finish("Matt"));
@@ -1264,6 +1275,7 @@ pub fn install(
     )?;
     app.add_plugins(MaterialPlugin::<Overlay>::default())
         .init_resource::<Reflective>()
+        .init_resource::<OverlayCache>()
         .add_systems(
             PostUpdate,
             (
@@ -1447,10 +1459,17 @@ impl Environment {
     }
 }
 
-#[derive(Default)]
-struct OverlayCache {
+#[derive(Default, Resource)]
+pub(crate) struct OverlayCache {
     materials: HashMap<(AssetId<StandardMaterial>, bool), Handle<Overlay>>,
     encoded: HashMap<(AssetId<Image>, DiffuseSampler), Option<Handle<Image>>>,
+}
+
+impl OverlayCache {
+    /// The copies of a picture whose texels are read encoded.
+    pub(crate) fn of(&self, image: AssetId<Image>) -> impl Iterator<Item = AssetId<Image>> + '_ {
+        self.encoded.iter().filter(move |((of, _), _)| *of == image).filter_map(|(_, copy)| Some(copy.as_ref()?.id()))
+    }
 }
 
 fn encoded_diffuse(
@@ -1554,7 +1573,7 @@ fn follow(
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut overlays: ResMut<Assets<Overlay>>,
     mut images: ResMut<Assets<Image>>,
-    mut cache: Local<OverlayCache>,
+    mut cache: ResMut<OverlayCache>,
 ) {
     // A part whose layers were removed (car_batch drawing it on its own
     // again) is back on the default layer: a removal is not a change, and
@@ -1843,6 +1862,7 @@ mod tests {
             .init_resource::<Assets<Image>>()
             .init_resource::<Assets<Overlay>>()
             .init_resource::<Reflective>()
+            .init_resource::<OverlayCache>()
             .add_systems(Update, follow);
         let cube = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
         app.insert_resource(Environment::working(cube));
@@ -2051,6 +2071,7 @@ mod tests {
             .init_resource::<Assets<Mesh>>()
             .init_resource::<Assets<Overlay>>()
             .init_resource::<Reflective>()
+            .init_resource::<OverlayCache>()
             .add_systems(Update, follow);
         let cube = app
             .world_mut()
@@ -2254,6 +2275,7 @@ mod tests {
             .insert_resource(crate::lamp_materials::Prepared(None));
         app.add_systems(PostStartup, crate::lamp_materials::attach)
             .add_systems(Update, runtime::project)
+            .init_resource::<OverlayCache>()
             .add_systems(PostUpdate, follow);
         app.update();
         let current = |app: &App| {

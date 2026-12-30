@@ -62,6 +62,7 @@ pre{margin:0;padding:14px 16px;height:calc(80vh - 58px);overflow:auto;font:12px/
 <div id="work">
 <h2 id="h1">Running</h2><div class="card wrap"><table id="run"></table></div>
 <h2 id="h2">Waiting</h2><div class="card wrap"><table id="wait"></table></div>
+<div id="extra"></div>
 <div id="soak" hidden><h2 id="st"></h2><div class="card" id="fill"></div></div>
 <div class="hd"><h2 id="h3">Finished</h2><label class="dim" id="al" title="By default session scripts without a clear purpose and jobs shorter than a minute are hidden"><input type="checkbox" id="ops"> Show all operations</label></div>
 <div class="card wrap"><table id="done"></table></div><button id="more" hidden></button>
@@ -183,6 +184,12 @@ function draw(s) {
   }), 'No job.');
   $('h2').textContent = `Waiting: ${s.wait.length}`;
   fill($('wait'), ['Topic', 'What', 'Waits for', 'For'], s.wait.map(j => row(j, cell(j.topic), cell(j.what), cell(UI.kinds[j.kind] || j.kind, 'dim'), cell(dur(n - j.start), 'n'))), 'The queue is empty.');
+  $('extra').replaceChildren(...s.more.flatMap(q => {
+    const t = el('table'), list = [...q.run.map(j => [j, true]), ...q.wait.slice(0, 15).map(j => [j, false])], rest = q.wait.length - 15;
+    fill(t, ['State', 'Topic', 'Job', 'Queue', 'For'], list.map(([j, on]) => el('tr', {}, cell(on ? 'runs' : 'waits', on ? 'ok' : 'dim'), cell(j.topic), cell(j.job), cell(j.kind, 'dim'), cell(dur(n - j.start), 'n'))), 'No job.');
+    if (rest > 0) t.append(el('tr', {}, el('td', { cls: 'dim', colspan: 5 }, `and ${rest} more waiting`)));
+    return [el('h2', {}, `${q.title}: ${q.run.length} running, ${q.wait.length} waiting`), el('div', { cls: 'card wrap' }, t)];
+  }));
   const f = s.soak; $('soak').hidden = !f;
   if (f) { $('st').textContent = f.title; $('fill').replaceChildren(`Current series: ${f.ok} passed, ${f.bad} failed. ${tight(f.text)}`, ...f.fails.map(x => el('div', { cls: 'last bad' }, tight(x)))) }
   const D = s.done;

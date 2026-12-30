@@ -4,12 +4,14 @@ What the three downloadable packs hold, how the original loads them, what DRIG c
 
 Marks: **[O]** seen in the files, the database or the exe; **[D]** read in the disassembly; **[V]** tried with DRIG; **[I]** interpretation.
 
+How to install the packs, in everyday words: [PLAY_WITH_DLC.md](PLAY_WITH_DLC.md).
+
 The files belong to their owners. DRIG never contains, downloads or links to them; it only reads a folder that the player already has.
 
 ## Summary
 
 - [O] The packs hold 21 car folders and one track, Mount Panorama at Bathurst. **Every car and the track have all the files that the original's cars and tracks have.**
-- [V] DRIG plays the 18 cars of packs 1 and 2 and Bathurst from the player's own folder when **Extra content** is on (`[game] extra_content = on`, off by default; section 4). Off, it reads the original game only.
+- [V] DRIG plays the 18 cars of packs 1 and 2 and Bathurst from the player's own folder. That is so by default on computers since F2060 (`[game] extra_content`; section 4). Without a pack, or when it is off, DRIG reads the original game only.
 - [O] The third pack, with the two V8 Supercars, was never finished: cars, sounds, texts and AI data are there, but **no database row makes the cars selectable**.
 - [O] The two "cut Ferraris" of [CUT_CONTENT.md](CUT_CONTENT.md) are cars of the second pack. The base game holds their sounds, set-up and interior rows, the pack holds the models.
 
@@ -93,14 +95,28 @@ Details that a loader needs:
 
 ## 4. How DRIG reads the packs
 
-Put the pack's content (the folders `database`, `cars`, `tracks`, …) into one folder of the [mods folder](MODS.md) and turn on **Extra content** in PC Settings > System, or `[game] extra_content = on`. It applies when the game is started again. The packs also work when they lie in the game's folder itself, where the original looks for them. Off, no pack file is read, and the database is the original's.
+Put the pack's content (the folders `database`, `cars`, `tracks`, …) into one folder of the [mods folder](MODS.md); the folders that an archive puts around it may stay. The packs also work in the game's folder itself, where the original looks for them, or in a folder of their own there.
+
+**Extra content** in PC Settings > System (`[game] extra_content`) applies when the game is started again:
+
+| Value | Setting | What it offers |
+|---|---|---|
+| Original game | `off` | the original; no pack file is read. The default on Android |
+| Packs only | `packs` | the packs that the player has. Without a pack this is the same as the original game: nothing of the module runs, and the database, the race and the career take the original's path |
+| Packs and cut content | `on` | the packs, and what the original holds without offering it ([CUT_CONTENT.md](CUT_CONTENT.md)): the Porsche 911 GT3 and the engineer's unused lines. The default on computers (owner, 29 December 2026) |
+
+The headless race programs, the soak and the identity check never ask for extra content. A tool that starts the game and means the original sets `GRID_EXTRA_CONTENT=off`, which goes before the settings file and also reaches the races that the game starts.
+
+System also lists each pack with its cars and tracks, and has a button that opens the mods folder.
+
+**Damaged packs.** Every car of the original has the same 15 files, every track 19 and every route 17 [O]. A pack's car or track is used only when these are there, no PSSG file is shorter than its own header says, and the car's sound bank holds all its recordings. What fails is left out with its rows, and the page names it. A pack database that cannot be read leaves out that pack.
 
 `grid_tools::extra_content` does the work; no car or track is named in it.
 
 | Part | What it does |
 |---|---|
-| Database | `read_database` adds the rows of every `dlc-database-aN.bin`, except events, drivers and teams (row 869). A car or route whose folder is missing is left out with its rows, because a series with a missing car would disappear from Race Day |
-| Prices, career | AUTHORED: every car that counts as a model, has its folder and is not for sale gets the mean price of the cars on sale in its Race Day class, and joins the career events that take most of them and at least two. The Porsche 911 GT3 of the base game is such a car: 277,500 to buy, 167,500 to sell, with a place in Race Day GT2 and in the two GT2 events. Of the packs' 18 cars, 14 join career events; the F430, the Gallardo GT, the Jaguar and the Lotus do not (row 866) |
+| Database | `read_database` adds the rows of every `dlc-database-aN.bin`, its events, drivers and teams too (section 4.2). A car or route whose folder is missing is left out with its rows, because a series with a missing car would disappear from Race Day |
+| Prices, career | AUTHORED: every car of a pack (and with cut content every car of the base game that counts as a model and has its folder) that is not for sale gets the mean price of the cars on sale in its Race Day class, and joins the career events that take most of them and at least two. The packs' own events keep the cars that their rows name. The Porsche 911 GT3 of the base game is such a car: 277,500 to buy, 167,500 to sell, with a place in Race Day GT2 and in the two GT2 events. Of the packs' 18 cars, 14 join career events; the F430, the Gallardo GT, the Jaguar and the Lotus have their places in the packs' own events (section 4.2) |
 | Texts, pictures | `language_eng_dlc_N.lng` and the car pictures of `b_DLC_N.pssg` |
 | Track maps | the Race Day page takes the maps that the game's own menu file lacks from the `track_library` of `fe_DLC_N.pssg`, whichever track they show |
 | Sounds | a car that is not in the base `carsetup.bin` takes its set-up from `carsetup_N.xml`, and a bank that is not in the base list comes from `audio/DLCN/`. The Volvo's bank names one recording `up_exh` instead of `up_ex`; the one recording left over takes the one missing name [I: the original probably leaves it silent]. The Bugatti, the Lotus and the TVR have extra recordings (`dn_mx`, `up_mx`), which stay unused, and are two samples longer than their set-up says |
@@ -122,8 +138,21 @@ Pack 3 has everything for the Ford Falcon BF and the Holden Commodore VE except 
 - Each car has ten liveries of 2007 teams. The pack's texts name a team and a driver for each, and these names are painted on the cars. So a field here has a different livery for every car, each with its own driver. The original's fields repeat liveries and take 16 fixed drivers; they are unchanged. When the player takes a livery, its driver leaves the field.
 - The names are read from the player's own pack. The drivers' temperaments (`ai_driver`) are handed out in turn from those of the original's Race Day drivers and say nothing about the real people. The suits are the nearest of the original's.
 - Checked in full two-lap races against 11 opponents, without a picture, on Bathurst, San Francisco and Milan: all ran to the end. The best lap at Bathurst was 2:05.9 in the Falcon and 2:04.5 in a Touring Cars race with the Lacetti, both with the automatic driver.
-- The minimap's brake light stays off for these cars: no route has its table for the class `v8` (row 900).
-- The cars have no price and no career event: no car of their class is on sale (row 869 has the career part).
+- The minimap's brake light: no route has a table of recommended speeds for the class `v8`. The pack does give the class's corner speeds at every brake line of the AI, for each base route. So the light takes the table of the original class whose corner speeds are nearest, times their mean ratio (AUTHORED; `speed_advice::Table::nearest`). On 53 of the 70 routes with V8 braking data that is the classic muscle cars. The rule knows no car or class name; it serves every class that only a pack lists. At Bathurst no car has the light: the pack's `reducedmechanics.jpk` holds only an empty `dummy.rm`.
+- No car of their class is on sale, so the file gives a price: 150,000 to buy, 90,000 to sell, between the Touring Cars and GT2. Their career events are the three series of section 4.2.
+
+### 4.2 The online events as championships
+
+GRID World > Race Events lists the packs' events under the regions, one line for each pack: **8 BALL PACK** (18 events), **PRESTIGE PACK** (16, nine of them at Bathurst) and **V8 Supercars** (three series). They are open as soon as the player has a team. DRIG has no online play, so the AI drives them. What the rows do not say follows rules for all of them (AUTHORED):
+
+- **Rewards.** A championship pays money, sponsors and bonuses. It gives no reputation, does not count towards the season and does not enter the leaderboards, so the original's career keeps its course.
+- **Prizes.** The packs give nine prizes, and each is that of the career event with the same name [O]. An event without a prize pays as its namesake in the career; without one, it pays for each race the lowest prize for a race in its discipline, to the nearest 500.
+- **Fields.** Online, players took the free places, so some events name only three or four AI cars. A circuit event is filled to 12 cars with drivers of other events: first in the event's own models, then in the classes of its discipline, and always in the model with the fewest cars so far. Drift events stay as they are.
+- **Names.** For 23 of their 24 drivers the packs give a key and no text [O]. These drivers race under the name of their team.
+- **AI level.** The packs' tiers have the rank Rookie [O], and DRIG uses it with the player's difficulty.
+- **V8 series.** Pack 3 has only their names. The Bathurst Challenge is one race of five laps, the City Jam three races in cities, and the Global Tour five races that start at Bathurst. Tracks, laps and prizes are ours.
+- An unfinished championship ends when the extra content is turned off.
+- The pictures for the events in `b_DLC_N.pssg` (`c_event_images_dlc_*`, `event_logo_v8_podium`) are not shown: the career podium has no box for these events, which stand in a list (row 917).
 
 ## 5. Steps
 
@@ -135,11 +164,11 @@ The switch and the list of extra cars are shared with the Porsche of row 138.
 | 2, done | Tuning rows with 380 cells | row 862 |
 | 3, done | Trees with broken vertices | row 863 |
 | 4, done | Sound lists and set-up of the packs | row 864 |
-| 5, partly | AI braking statistics for the eight cars without an entry of their own | row 865 |
-| 6, partly | Pack cars and Bathurst in Race Day, in the dealer and in the career, with prices | row 866 |
-| 7, partly | Menu pictures, logos and the map of Bathurst | row 867 |
+| 5, done | AI braking statistics for the eight cars without an entry of their own | row 865 |
+| 6, done | Pack cars and Bathurst in Race Day, in the dealer and in the career, with prices | row 866 |
+| 7, done | Menu pictures, logos and the map of Bathurst | row 867 |
 | 8, done | Rows of our own for the two V8 cars, with drivers and a discipline | row 868 |
-| 9 | The packs' 34 events, and the three V8 series, as championships | row 869 |
+| 9, done | The packs' 34 events, and the three V8 series, as championships | row 869 |
 
 ## 6. Other sources, for comparison
 

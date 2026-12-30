@@ -135,7 +135,10 @@ fn fragment(in: SurfaceVertex) -> @location(0) vec4f {
     let net_normal = normalize(in.normal);
     let net_light = min(visibility(in, net_normal), shell_visibility(in.world_position, in.position.xy))
         * abs(dot(net_normal, light.sun_direction.xyz));
-    return vec4f(srgb_to_linear(saturate(diffuse.rgb * (light.ambient.rgb + net_light))), 1.0);
+    // TDustMap (bound as the specular map), DustColour and _DustAmount.
+    let dust = textureSample(specular_map, surface_sampler, in.uv).g * surface.fresnel_ao.x;
+    let net = mix(diffuse.rgb, surface.phong.rgb, dust);
+    return vec4f(srgb_to_linear(saturate(net * (light.ambient.rgb + net_light))), 1.0);
 #else
 #ifdef GRID_BAR_DISPLAY
     // Compare the filtered mask, then select both layers at the same UV.

@@ -14,6 +14,10 @@
 //! - `start CAR POSE16 LINEAR4 ANGULAR4`: optional moving starts for a
 //!   multi-car shot, in grid-opponent-race state injection order. Staged
 //!   opponents coast. With no inputs the player coasts as well.
+//! - `path CAR FILE`: puts the car on a recorded drive, for pictures from the same
+//!   places as a recording. Each line of FILE is `TICK POSE16 LINEAR4 ANGULAR4`,
+//!   in ascending ticks; the car takes that state before the tick and drives
+//!   freely on ticks without a line. Needs a race with opponents, like `start`.
 //! - `frames DIR`: new directory for `00000.png`...
 //! - `window FROM TO`: the ticks whose frames are saved.
 //! - `key TICK MODE X Y Z LX LY LZ SPEED`: camera keyframe. MODE `abs` puts
@@ -51,11 +55,11 @@ struct Start {
 
 fn parse_start(fields: &[&str]) -> Result<Start, Box<dyn std::error::Error>> {
     if fields.len() != 25 {
-        return Err("GRID_CINE: start needs CAR POSE16 LINEAR4 ANGULAR4".into());
+        return Err("GRID_CINE: a state needs CAR or TICK, POSE16 LINEAR4 ANGULAR4".into());
     }
     let data: Vec<f32> = fields[1..].iter().map(|s| s.parse()).collect::<Result<_, _>>()?;
     if data.iter().any(|v| !v.is_finite()) {
-        return Err("GRID_CINE: non-finite start".into());
+        return Err("GRID_CINE: non-finite state".into());
     }
     Ok(Start {
         car: fields[0].parse()?,
@@ -65,11 +69,32 @@ fn parse_start(fields: &[&str]) -> Result<Start, Box<dyn std::error::Error>> {
     })
 }
 
+/// One car's recorded drive: its state before each listed tick.
+struct Path {
+    car: usize,
+    /// (tick, state); the state's own `car` field repeats `car`.
+    rows: Vec<(u64, Start)>,
+}
+
+fn parse_path(car: usize, text: &str) -> Result<Path, Box<dyn std::error::Error>> {
+    let mut rows = Vec::<(u64, Start)>::new();
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let state = parse_start(&line.split_whitespace().collect::<Vec<_>>())?;
+        let tick = state.car as u64;
+        if rows.last().is_some_and(|(last, _)| *last >= tick) {
+            return Err("GRID_CINE: path ticks must ascend".into());
+        }
+        rows.push((tick, Start { car, ..state }));
+    }
+    Ok(Path { car, rows })
+}
+
 #[derive(Resource)]
 pub struct Cine {
     /// Player controls per tick, index 0 = tick 1.
     controls: Vec<Controls>,
     starts: Vec<Start>,
+    paths: Vec<Path>,
     keys: Vec<Key>,
     window: (u64, u64),
     directory: PathBuf,
@@ -87,6 +112,7 @@ impl Cine {
         let fps = if headless { 0. } else { fps.ok_or("GRID_CINE needs --render-fps")? as f32 };
         let (mut controls, mut keys, mut window, mut directory) = (Vec::new(), Vec::new(), None, None);
         let mut starts = Vec::<Start>::new();
+        let mut paths = Vec::<Path>::new();
         for line in grid_formats::game_fs::read_to_string(&script)?.lines() {
             let w: Vec<&str> = line.split_whitespace().collect();
             match w.first().copied() {
@@ -100,6 +126,9 @@ impl Cine {
                         return Err("GRID_CINE: duplicate car start".into());
                     }
                     starts.push(start);
+                }
+                Some("path") if w.len() == 3 => {
+                    paths.push(parse_path(w[1].parse()?, &grid_formats::game_fs::read_to_string(w[2])?)?);
                 }
                 Some("frames") => directory = Some(PathBuf::from(w.get(1).ok_or("frames DIR")?)),
                 Some("window") if w.len() == 3 => window = Some((w[1].parse()?, w[2].parse()?)),
@@ -123,8 +152,8 @@ impl Cine {
             }
         }
         let directory = directory.ok_or("GRID_CINE: no frames line")?;
-        if (controls.is_empty() && starts.is_empty()) || keys.is_empty() {
-            return Err("GRID_CINE: needs inputs or starts and at least one key".into());
+        if (controls.is_empty() && starts.is_empty() && paths.is_empty()) || keys.is_empty() {
+            return Err("GRID_CINE: needs inputs, starts or paths and at least one key".into());
         }
         keys.sort_by(|a, b| a.tick.total_cmp(&b.tick));
         let window = window.ok_or("GRID_CINE: no window line")?;
@@ -140,6 +169,7 @@ impl Cine {
         Ok(Some(Self {
             controls,
             starts,
+            paths,
             keys,
             window,
             directory,
@@ -158,10 +188,10 @@ impl Cine {
     }
 
     pub fn staged(&self) -> bool {
-        !self.starts.is_empty()
+        !self.starts.is_empty() || !self.paths.is_empty()
     }
 
-    /// Only the initial state is staged. Contacts and damage use the normal solver.
+    /// Starts stage the initial state only, paths every listed tick. Contacts and damage use the normal solver.
     pub fn stage(
         &self,
         multi: &mut grid_tools::source_vehicle::multi::MultiRuntime,
@@ -172,9 +202,15 @@ impl Cine {
                 multi.set_moving_state(s.car, s.pose, s.linear, s.angular)?;
             }
         }
-        for s in &self.starts {
-            if s.car != 0 {
-                controls[s.car] = Controls::default();
+        for path in &self.paths {
+            if let Ok(i) = path.rows.binary_search_by_key(&multi.ticks, |(tick, _)| *tick) {
+                let s = &path.rows[i].1;
+                multi.set_moving_state(s.car, s.pose, s.linear, s.angular)?;
+            }
+        }
+        for car in self.starts.iter().map(|s| s.car).chain(self.paths.iter().map(|p| p.car)) {
+            if car != 0 {
+                controls[car] = Controls::default();
             }
         }
         Ok(())
@@ -346,6 +382,15 @@ mod tests {
     }
 
     #[test]
+    fn a_path_keeps_its_ticks_and_car() {
+        let line = |tick: u64, x: f32| format!("{tick} {}{x} 0 0 1 {}", "0 ".repeat(12), "0 ".repeat(8));
+        let path = parse_path(1, &[line(3, 5.), line(4, 6.)].join("\n")).unwrap();
+        assert_eq!((path.car, path.rows.len(), path.rows[1].0, path.rows[1].1.pose[12]), (1, 2, 4, 6.));
+        assert!(path.rows.iter().all(|(_, s)| s.car == 1));
+        assert!(parse_path(1, &[line(4, 5.), line(4, 6.)].join("\n")).is_err());
+    }
+
+    #[test]
     fn inputs_hold_the_last_record_and_keys_blend() {
         let dir = std::env::temp_dir().join(format!("cine-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -367,6 +412,7 @@ mod tests {
         let cine = Cine {
             controls,
             starts: Vec::new(),
+            paths: Vec::new(),
             keys: vec![key(0., 1.), key(10., 0.25)],
             window: (0, 1),
             directory: dir.clone(),

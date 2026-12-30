@@ -99,8 +99,8 @@ position), `zone_03`, `zone_04`, `tree_cam`. Anchors for the FE panels that appe
 - The scene is lit by the `loading` parameter group in `fe_paramcontrol.xml` (ambient 5/20/36,
   one directional light). Zone 9 has its own light values [D]. A floor reflection fades from grey
   30 to 5 over 30 units of height (`loading_reflection`) [D].
-- Post effect `fe_loading_world` (id 19, chain Type4): fast tone map and a 4x-downsampled bloom
-  [D effects.xml].
+- Post effect `fe_loading_world` (id 19, chain Type4): see "The loading world's light and
+  picture" below.
 - **The drawn meshes and their shader (F784).** Below `loading_root` six nodes carry meshes, all
   with effect `fe3d_tracksurface.fx`, `DiffuseColour` (1, 1, 1), `FresnelMax` 0.2, one-sided:
   `building`, `barriers`, `gantry` (material `barrier`, texture `extra_text`, Emmisive 0.5),
@@ -126,17 +126,97 @@ position), `zone_03`, `zone_04`, `tree_cam`. Anchors for the FE panels that appe
   (−104.96, −80.00, 169.71) at 1.0 s to (−148.68, −85.16, 144.59) and the target from
   (−44.25, −54.22, −17.12) to (−51.83, −63.96, −16.85) [D]: a slow drift and turn.
 - **Port (F784, `fe_world.rs`).** The loading screen draws these meshes from the install,
-  each texture from the bundle where it has one (`Spec::bundle`), unlit, texture × `DiffuseColour` × (ambient + Emmisive (1 − ambient)) with the `loading`
-  group's ambient (an sRGB factor on the texture, so the product is the original's gamma-space
-  one [I]; the instance colour taken as `DiffuseColour` [I]), no back-face culling [I], no tone
-  map. The camera follows the two `Translation` channels by the screen's own clock (held before
+  each texture from the bundle where it has one (`Spec::bundle`), lit as below since F2023
+  (before that unlit, about half as bright), no back-face culling [D, `feir3d_*`]. The camera follows the two `Translation` channels by the screen's own clock (held before
   1.0 s and after 18.333 s), vertical FOV 55.4 [I]. The same `fe_world::Spec` takes any other
-  root, camera and lighting group. Open: the floor reflection (`loading_reflection`) and the
-  `fe_loading_world` post effect. The noise rotation, the stick spring, the cube reflection and
+  root, camera and lighting group. Open: the floor reflection (`loading_reflection`). The noise rotation, the stick spring, the cube reflection and
   the stat panel are ported (next items); the particle emitter draws nothing (below).
   F1033 shares the parsed database, bundle, lighting XML and localization between the world
   and its stat panel. They borrow the data during app construction.
-- **Cube reflection (F813, static analysis).** `fe3d_tracksurface.cg.fp` in full [D, shaderpack
+- **The loading world's light and picture (F2023).**
+  - The original does not draw the materials with the effects their files name.
+    `frontend/fe_shadersetup.xml` maps every `fe3d_*` effect to an instanced one, by one of seven
+    lists (registered at 0x4D75E0: `instanced`, `instancedDepth`, `ingame`, `ingameDepth`,
+    `pregarage`, `overlay`, `overlay_aa`) [D]. The loading world wears the list `pregarage`: the
+    `feir3d_*` groups, whose pixel programs are `*.cg.fp_reflection`. [V] by brightness: the
+    original's pictures fit only these programs (table at the end of this item); which code picks the list was not
+    traced. Whether a garage screen uses this list is open.
+  - `feir3d_tracksurface` [D, shaderpack disassembly]: light = ambient + 6 × overhead + 3 × spot,
+    then light + Emmisive × (1 − light); colour = sat(texture × v2 × light + the overhead light's
+    highlight × texture alpha). It has no cube reflection.
+  - `feir3d_generic*`, the letters and boards: the arithmetic of `feig3d_*` plus 1 × spot [D].
+  - Spot [D, 0x4DFC00 and the programs]: it stands at `camera=lightsource` (−306.2, 201.4, 334.9)
+    and points at `target=lightsource` (−34.5, −105.3, −25.4). Colour `s1_colour` 74/68/60,
+    `s1_falloff` the full cone in degrees (150), `s1_size` its reach (3000), `s1_intensity` 1.5.
+    The reach is a length in the scaled world: 0x4CD600 opens `loading` with the scale 0.01 [V], as
+    the garages, so it is 300,000 of the scene's units. The buildings, 5,000 to 9,000 units away,
+    get nearly all of the light [V, by brightness].
+    Its share is N·L × cone × (sat(1 − distance / reach) × intensity)², cone = the cosine's way
+    from the cone's edge to its axis. The sky lies beyond the reach.
+  - The overhead light is `d3_colour` along bearing 0.25, elevation 0.4222 (`d3_locked`).
+  - Lights 1 and 2 are locked: the constructor 0x4CFA70 starts them so, and only
+    the `loading` group leaves the value out (garages and `ingame` name it). Locked does not mean
+    to the camera [D]: 0x4CFE40 turns them with the node linked at the library's +0x124, and only
+    the `material` cue links one (0x4DCCE0): the node its `glyph` names, or with an empty name
+    the glyph that plays the cue. Here that is `loading_root` (`enter_09`, zone 9, `glyph` empty),
+    which is not turned, so both lights stand still in the world. In the garages they stand in the
+    room as well (F1912 [M]).
+  - **Each page has a zone, and the zone sets the light and the camera** [D flow.bin, states.bin,
+    pssg]. The facts sit in `l_zone_loading_stats` (zone 9); the driver and team standings and the
+    Hall of Fame in `l_zone_straight_view` (4); the two sponsor pages in `l_zone_screen` (2). The
+    states' entry 0x586CF0 plays `enter_NN` for the first zone and `zone_AA_BB` from one zone to the
+    next. Zone 4 has a still camera of its own, `camera=zone_04`, that sees the tables straight on;
+    2 and 9 use `load_cam`. A change moves the camera by the style `zone` (0.5 s, eased) and the
+    light after 0.25 s over 0.5 s (the `material` cue's defaults). Port: `fe_world::zone_views`,
+    `LoadingBoard::zone`. [I] A page comes in while the camera still moves. The world's own
+    surfaces keep the first page's light: the zones differ for them only by 2 % of a highlight.
+  - Picture effect `fe_loading_world` [D effects.xml]: Type2 with the colours of `fenoblur`, and
+    a depth blur around the camera's target (`useSystemFocusDistance`, falloff 10.4, amount 0.9).
+  - The camera's lens is the garage's (0x48F080, docs/GARAGE_WORLD.md). The strips of the menus
+    stay, and "LOADING, PLEASE WAIT" with its circle stands in capitals at the picture's lower
+    right (docs/SCREEN_FLOW.md 2.6).
+  - Original's brightness over the port's (value + 0.0649, so that the grading's offset drops out),
+    pictures at 1920x1080 [M]:
+
+    | place | reach 3000 units | reach 300,000 units | with the stand-in for the mask |
+    |---|---|---|---|
+    | sky | 1.04 | 1.04 | 1.05 |
+    | tank | 1.5 to 2.1 | 1.00 | 1.00 to 1.05 |
+    | gantry | 1.6 to 1.7 | 1.06 | 1.03 |
+    | wall and rails | not measured without letters | 0.77 to 0.91 | 0.95 to 0.99 |
+    | kerb and road | not measured without letters | 0.78 to 0.88 | 0.98 to 1.11 |
+
+  - The rest of the difference near the camera is the shadow mask that the programs read
+    (`TShadowMask`): dark, it takes away the overhead light and half of the surfaces' spotlight, and
+    the letters' whole spotlight. The pictures fit a mask of 0.25 to 0.55 up to 8 m from the eye and
+    of 1 from the gantry on (14 m) [M]. The
+    port has a stand-in by distance, `front_end_mask`: up to 8 m 0.4, or 0.55 on what faces the
+    overhead light (kerb and road), 1 from 14 m [M].
+  - **How the original fills the mask here** [O: a recording of the original, three loading scenes of one
+    session, the same constants in each]. The loading world draws shadows of its own, in the shadow
+    system's mode 3 (docs/SUN_SHADOWS.md 2.5). The light is the world's spotlight, taken as a parallel light
+    along its axis (0.498, -0.562, -0.661). All six meshes of the world, the sky too, and every letter and
+    board on the page go into two maps, reaching 2.5 m and 18 m from the eye. A place reads four points on
+    a disc of 0.1 m (near map) or 0.2 m (far map) and is dark where the map is more than about 0.06 m
+    nearer to the light. With `d` the distance to the eye in metres: up to 2.5 m the near map, blended into
+    the far one from 2.35 m on; then `V + (1 - V) * sat(0.00314 d² - 0.0173)`; past 18 m the mask is 1. So a
+    shadow fades with the square of the distance.
+  - Computed so with the world's meshes alone, road and kerb have a mask of 0.8 to 0.9 and the gantry 0.6 to 1
+    [V]. The rest of the measured darkness near the camera must be the shadows of the letters and boards
+    [I]. The port draws none yet (row 935).
+  - The strips above and below the picture (`scroller_bg`, 85 % black) keep 15 % of the picture's
+    display value [M: 12.4 of 98 above, 4.4 of 29 below]. The port blends light, so
+    `transition::STRIP_COLOUR` is fitted to both.
+  - A space has an advance in the fonts' `NEGLYPHMETRICS` (code 32: 0.245 em in `microgramma*`,
+    0.263 in `swiss_black*`) but no shape [D]. `osd::read_font` keeps it as a glyph without a shape, for
+    every screen, so a line fitted to its box has the original's size (2.5 % larger than before).
+  - Port: `fe_world.wgsl`, `fe_spot.wgsl`, `fe3d::Spot`, `fe_world::lights`,
+    `loading_screen::install_picture`, `track_grade/depth_blur.rs`. Phones keep their
+    multisampling and go without the depth blur. Not ported: the true shadow
+    mask, so the letters cast no shadow on the barrier.
+- **Cube reflection (F813, static analysis; no longer drawn since F2023).** This program
+  belongs to the list `instanced`, which the loading world does not wear; the quad below was the
+  port's own.  `fe3d_tracksurface.cg.fp` in full [D, shaderpack
   disassembly]: V = normalize(eye − pos), N = normalize(normal), f = sat((1 − N·V)^FresnelPower);
   R = N(−2 N·V) + V; ray = normalize(−R / (r_max − r_min)); d = 2·ray (1e-5 on an axis at zero);
   p = sat((pos − r_min)/(r_max − r_min)); q = p + d·min((sat(p + d) − p)/d) (where the ray leaves
@@ -211,7 +291,7 @@ position), `zone_03`, `zone_04`, `tree_cam`. Anchors for the FE panels that appe
   - 0x47C7F0 orbits the camera position about its target by these two angles in radians: the
     first about the camera's side axis (row 0 of the frame from 0x47C2E0, side = up × (eye −
     target), rolled by the camera's roll), the second about its up axis (row 1). Another path
-    (0x47D100, flag byte +0x190) is off by default. Order and signs [E, F820: 0x47C7F0 run in
+    (0x47D100, flag byte +0x190) is off by default and used by the race intros (below). Order and signs [E, F820: 0x47C7F0 run in
     Unicorn 2.1.4 on a camera object with up +Y and roll 0, three mixed angle pairs]: the
     result is the second angle about the camera's up axis, then the first about its original
     side axis; a positive first angle lowers an eye in front of a level target, a positive second
@@ -224,6 +304,18 @@ position), `zone_03`, `zone_04`, `tree_cam`. Anchors for the FE panels that appe
     the dampen share kept at 0 (no setter found on this path [I]), and the orbit with world up,
     yaw then pitch (as emulated, above). With the `loading` values (0.1, 0.1, rate 0.066) the
     camera turns up to about 0.1 rad about its target.
+  - **Race intros (static analysis) [D].** Message `0xDAADD4` (receiver 0x47F020) sets which
+    paths run: +0x191 the orbit, +0x190 the turn, +0x192 the turn's length. StateRaceIntro
+    (0x59DDFD) and StateRaceIntroDrift (0x5A2225, the staged intros and results) send 0, 1, 1;
+    their exits (0x58BCF4, 0x598375) send 1, 0, 0. The turn 0x47D100 computes the same rotation R
+    as the orbit and moves the target to target − k·R(eye − target), k = 100 with +0x192: the eye
+    stays and the whole view turns. With `in_game_cameras` (0.07 rad, rate 0.45) the picture sways
+    by a few degrees within seconds. The `noisedampen` cue (0x471E00) sets the dampen share: 0.5 in
+    the staged clips (0.375 of the angles is left), none in `intro_reveal`; `revert_damping`
+    clears it. In the chain of 0x4AF060 the noise follows the height lock and the look and
+    precedes the spring and the zoom.
+  - Port: `Reveal::swayed` turns every intro and staged results view with `camera_noise::turn`,
+    from a start index drawn anew for each race.
 - **Stick spring (F820, static analysis; orbit emulated).** The `<spring_tweaks>` of the same
   `<camera_tweaks>` block tune a spring component (constructor 0x47E770, vtable 0xCB9B9C) that
   holds a four-lane spring object (constructor 0x47B250, reader 0x47B570) [D]:
@@ -459,7 +551,9 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
 - [O] The persistent `pause_root` animation binds `pan_to_car` to a 2.5 s playback from
   13.333 s to 15.0 s ending with `pan_complete`. The eye and target share the `camera1`
   pair. The translation keys move the image. The eye goes
-  from roughly `(0,39.83,-187.12)` to zero; its authored FOV is 42.65°. The separate
+  from roughly `(0,39.83,-187.12)` to zero; its authored FOV is 42.65°. The pair hangs under
+  `helper=anim!3`, whose matrix scales by 4 [D]: a unit is 4 cm, so the flight starts 7.5 m ahead of the driving view
+  and 1.6 m above it [M: two recordings]. The race camera keeps its own lens (`0x4EDA90`). The separate
   `StateRaceIntro` (`0xCDB6E8`) loads speed, zoom and look parameters at `0x57D9B0`, and
   `0x59BE60` handles reveal/trigger-distance events and route overrides. The pan clip and
   the preceding slow-motion reveal are distinct.
@@ -495,7 +589,10 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   calls it only when the route has no `glyph_root` override (`0x57DC20`).
   It finds occupied grid records through slot IDs (`0x9117F0`), including
   front cars 0/1 and the rear pair. With marker corners A/B/C, the origin is
-  `(B1 + A0)/2` and the rear aim is `(B1 − A1 + C1 + C_last)/2`. From the
+  `(B1 + A0)/2` and the rear aim is `(B − A + C + C_last)/2` with A, B, C of
+  the last car but one (`count − 2`): the middle of the last row. Where that
+  car or the last is missing, cars 1 and 0 stand in. (F1063 read A, B, C as
+  car 1's, which turned the scene by 2 to 9 degrees.) From the
   normalized direction `forward` and `right = forward × world_up`, it moves
   `scene_backwards_offset` along `−forward` and `scene_sideways_offset` along
   `right` (authored −40 cm). An upward ground ray at that X/Z sets the
@@ -530,8 +627,11 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   uses the selected slot parity and the route's `inverted_grid` flag to
   choose the side. `0x58D220` dispatches the `center_left`/`center_right`
   family in the `prerace_camera_root` animation (`Anim!179`); these events
-  drive camera roll and the target's local translation independently of the
-  dolly. See F1066.
+  move the target's local translation independently of the dolly (F1066). They
+  also turn the camera node by 0.1746 rad (10 degrees) to either side, and that
+  turn is never seen: `0x47F170` copies the eye and the target as points
+  and reads the up axis from the camera node's parent (`[node+0x18]`,
+  0x47F21E, into `0x47BAA0`). The recorded picture is level as well.
 - [D] `lock_camera_height` sends type `0xDAAE44`. `0x48F380` forwards it
   to `0x487A80`, which captures the eye and target's separate heights
   above the surface. While locked, `0x47E140` sets each point's Y from
@@ -650,9 +750,88 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   the look begins and hands over by the rules above. Every race's draw follows from the
   event's drawn field, so the car of the race before is known without saving it.
   `reveal/zoom.rs` narrows the view from `reveal_end` to the hand-over. [I] The car list
-  is taken to be in grid order (it matters for ties and records 0 and 13). The
-  introduced car's name panel (`C.pre_race_info_1`, `0x58C150`) is row
-  580.
+  is taken to be in grid order (it matters for ties and records 0 and 13).
+
+**The title and the introduced car's panel (rows 613 and 580)** [D static, V recorded 23 December 2026 on
+Detroit: an ordinary race and a derby].
+- **Everything stands in the scene from the first frame.** `0x59DC10` writes the panel of the introduced car
+  (`0x58C150`) and the title (`0x58CC00`) before it sends `intro_reveal`; `0x5A1BD0` calls `0x5A0CC0` for
+  the staged intros. No clip moves the letters: the derby's title "rises" because the camera does.
+- **Title nodes.** Three texts of `prerace_info_track` under the route's camera group:
+  `<glyph_root>.<track_info_glyph>.round`, `.track_name`, `.track_type` (route attributes in
+  `persistentdatacommon.xml`, defaults `straight` and `straight_info`); the staged intros use
+  `drift_gp.drift_gp_info`.
+- **Lines.** `track_name` is the place (`track.name_string_id`, not the layout). `track_type` is the
+  discipline of the career event, in Race Day of the chosen kind of race. The recorded `OPEN WHEEL` is the
+  first row of the `discipline` table, read without a career event [I]. The first line:
+
+  | Intro | Race | Text |
+  |---|---|---|
+  | grid | any | `race_intro_round`, `Round 0[ROUND]`, counted from 1 |
+  | staged | Race Day (mode 5) | `race_intro_single_race` |
+  | staged | Drift GP and both touges (`0x4D11B0`) | the round; the last two are `comp_tree_semifinal_title` and `comp_tree_final_title` (4 rounds for 16 entrants, 3 for 8, else 1, `0x672970`) |
+  | staged | test offer | `test_offer_test_intro_title` (the port plays no intro for these offers) |
+  | staged | derby | the round |
+  | staged | the rest | `cpodium_h2h_title` |
+
+- **Alignment changes nothing.** Both writers send `SetRelativePosition` (`0x489940`) to the shorter lines:
+  the grid intro to the left edge of the longest line, the staged one to the right edge. It moves the text
+  boxes, which already share both edges, so the lines stay centred on each other as recorded.
+- **Panel.** `pre_race_info_1.left` or `.right`: an even grid slot takes the right one, an odd slot the left,
+  swapped where the route has `inverted_grid`. The texts do not match the node names: `team` holds the first
+  name, `name` the surname, `car` the team, `grid` the place on the grid. The panel takes the axes of the
+  car's body, stands `info_glyph_height` (1.1725 m) above the ground under the slot and an eighth of the
+  slot's front edge to its side.
+- **The names are always whole** [AUTHORED, owner's decision of 29 December 2026: "better show the driver's
+  name whole"]. A deliberate difference: in the original the camera's sway, and on some tracks the shot
+  itself, cut the lines beside the cars at the upper bar or at a side. The port knows the camera's whole way
+  before it starts, so `race_start/name_fit.rs` finds one place for the first name, surname and team for the
+  whole intro: down and sideways by the least that keeps them between the bars with 1.2 per cent of the
+  height to spare, and smaller only where no place is large enough. Nothing moves during the shot. A pair of
+  drivers keeps one height and one size, and neither name crosses the middle between them. The big grid number stands on the
+  ground, so it shrinks where the lines need its room. Moved lines are drawn in front of the car beside
+  them: their depth counts as nearer, their picture and light stay (`MeshTag` 1 in `fe3d.wgsl`). The camera
+  and lines that already fit stay as in the original. The staged results follow the same rule. It holds for
+  every track, grid slot, kind of intro and window shape.
+- **Light.** A race's letters mirror the track's own environment map (reflection mode 3 of `0x4DCFA0`). In
+  zones with `d3_locked=false` (`race_intro`, `race_intro_shibuya`, `race_intro_drift`) the third light follows
+  the race's sun: `0x4DFC00` reads the track lighting's height (+0x278) and rotation (+0x27C), each divided by
+  360, and passes them to `0x4CFE40`. All three lights are turned by one node, not by the camera: the `glyph`
+  of the clip's `material` cue (0x4DCCE0 finds it with 0x480800 and links it at the library's +0x124 with
+  0x480BD0; `0x4CFE40` reads its world matrix with 0x472F80) [D]. The grid and staged clips name
+  `pre_race_info_1`, the introduced car's or first driver's panel, the derby's `drift_gp_info`. So a front
+  face keeps its light while the camera moves. The programs multiply the third light's diffuse part by the scene's shadow
+  mask (`TShadowMask`) [D]: a title in the shade, as in Milan, has dark edges [M]. Port: `scene_shadow` in
+  `fe3d.wgsl`. The map's texels hold the light divided by its peak (kept in
+  alpha) where that passes 1; the cars and the water multiply it back, the letters' programs do not [D]. The
+  dirt and the scratches are scaled in centimetres and lie on each letter for itself: the vertex program
+  (`feig3d_genericGPD…vp_instanced`) takes the letter's own file coordinates times the lengths of its
+  instance's rows [D].
+- **Picture.** `flow.bin` runs two states before every intro [V data, D code]. `*_copy_game_pps` (0x5A03E0) copies the
+  tone map, bloom, final mix and colour balance of the running effect `Effect_0000` into `fepause_race_intro` or
+  `fepause_drift_intro` of `postprocess/effects.xml` (their motion blur stays: at most 30 and 15.7922 pixels), then 0x4CD6C0 lays an
+  override of `frontend/persistentdatarender.xml` over it. `*_enable_blur` shows the effect at once. The in-game view names
+  `Effect_0000` again every frame (0x607BC0).
+
+  | Intro | Override | What it sets |
+  |---|---|---|
+  | grid | `intro_post_process` | bloom 0.4, no vignette, eye adaptation 0 to 1 at rate 1 |
+  | grid, route with `use_track_tone_map` (0x58E5D0; not looked at in Haruna) | `intro_post_process_no_tonemap` | bloom 0.4, no vignette |
+  | drift, touge, head-to-head, derby, driver offer | `drift_intro_post_process` | bloom 0.4, vignette 0.5 |
+
+  Port: `race_postprocess::intro_effects`, chosen by `Presentation::intro_picture` ([F2025](../log/F2025.md)). [M] Milan, the title shot against
+  the original's back buffer: median error 1.3 to 1.8 of 255 levels, 9 to 29 before.
+- **Lens.** The last step of the chain 0x4AF060 is the front end's lens 0x48F080 (vtable 0xCB85A0): the
+  intro and the staged results show 0.954 of the authored view, and beyond 14:9 still less (0.835 at 16:9)
+  [D]. [M] On the recorded derby (1280x1024) the skyline is 1.05 times as large as the authored lens gives,
+  1 / 0.954 = 1.048. Port: `camera::front_end_scene`; a window narrower than 5:4 keeps the width of 5:4
+  [authored].
+- **Bars.** They rest at the middle key of their clip (frame 0.3333: 10.7 and 11.3 per cent of the height
+  at 5:4), where the overlay's event `transition_off` leaves them [D the event, M both recorded intros];
+  the garages show them at frame 0. Port: `transition::Borders::over_scene`.
+- **Port.** `race_start/letters.rs` on the shared lettering `scene_letters.rs`, which also draws the staged
+  drivers' panels and the staged results. [I] A driver's alias and the player's own name stand whole on the
+  surname's line, because the port keeps one name where the original's profile has two.
 
 - [V] `StateLoadingScreenSelect` (vtable 0xCD8DE0, GetType 0x5A3FE0). Its enter method 0x57BCC0
   chooses the link. `standings` (string 0xCD8E1C) is chosen only when the **previous loading phase**
@@ -856,6 +1035,80 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   keep such rows without adding points or counting the round, so an earlier
   finish still contributes and an all-DNF entry has no placement reward.
 
+### The reputation page after an event
+
+`ScreenReputationReward` (`c_exit_rep_reward`) is the last page over the loading world, after the
+standings, the Hall of Fame and the sponsors and before the bank [V, recorded 27 December 2026]. Its
+panel is `screen/race_licence` below `loading_root`; its camera is the panel's own,
+`camera=race_licence`, lit by the `loading` group's zone 3 (`l_zone_rewards`) [D].
+
+| Seconds | What happens [D 0x520000, 0x521050, 0x537740, 0x52F740 unless marked] |
+| --- | --- |
+| 0 | `enter` (0.7 s: the bars fly in, a whoosh and the shake `rep_point_vibrate`), `fade_in` of the number, `initial_cam_pan` (7 s) |
+| 0.5 | `initial_pause` is over: `N_digit_lines` (0.6 s) draws the line from the orb to the event's bar; `_itl` with the lines to the total for a region without licences (0x4CAF50) |
+| 1.1 | The count: 2.5 s below 1,000 points, 3.5 s below 10,000, else 4.5 s, in the big number, the region's bar and the total; the orb empties in the same time |
+| the end | `N_digit_lines_off`; the number stays with all its digits (`00000`); Select opens Race Licence, the second part |
+
+Select during the count ends it at once (`empty_anim_uber_fast`), but not while a licence is being won.
+
+**Towards a licence** the count does more (0x520BB0) [D]. The bar trembles above 0.95 of its limit
+(`jitter`: an `FEEVENTPLAYTOFRAC`, whose frame is `min` + (`max` − `min`) × (1 − share) / 0.05, here
+from 3.33 to 6.67 at the limit). If these points win the licence, time slows down: with
+f = (1 − share) / (1 − start) and the starts 0.954 (Pro), 0.98 (Expert) and 0.994 (International, by
+the total), the page runs at the speed f once f is below 0.1. The least speed is 0.4 below 1,000
+points, 0.08 below 10,000 and 0.001 above. At the limit:
+
+- The count stops, the bar's 56 fragments fly (`explode_usa`, `_eur`, `_jpn`; the total has its own 17),
+  12 pieces of dust glow over the bar (`fe3d_particle`: added light), the licence's name slides in,
+  stays and leaves (`new_licence_text_on`, 1.6 s) and the
+  camera shakes (`licence_box_explode`).
+- All of it runs at a tenth of the speed until `explode_timer` (0.66 s) is over: 6.6 s for the player.
+- Then the speed is normal again (0x521630) and the rest of the points runs on; only after that does
+  Select work.
+
+The recording of the Pro licence of Europe (18,000 points from 79,500) agrees: 441 points left one
+second after the first picture, 62 at 2.5 s, 14 at 4 s, 2 at 6 s, the burst before 7 s. The port's count is
+within 11 points of it from the first second on (`career::reputation`, tested).
+
+**Port.** `career_reputation` draws the panel on the glyph rig it shares with the podium (`fe_graft`)
+and runs this course; the numbers come from `grid_tools::career::reputation`. The loading screen pays
+the event on a copy of the career for them, and the career screen then leaves its text page out. The
+text page stays for a driver offer, whose own update comes before it (row 781), on Android, and
+when the panel cannot be read. The guide's lines for this page are spoken with the next page, because
+the loading screen has no voice. `GRID_CAREER_RETURN=1` with `--career` opens the pages of a result
+that waits in the data folder.
+
+**Race Licence, the second part** [D 0x5382A2, 0x52F740, 0x5303E0, 0x521460, 0x5207F0; V, recorded 29
+December 2026]. Select after the count always leads here, with or without a new licence: in the recorded runs the
+page took two Enters after ordinary events too.
+
+| Seconds | What happens |
+| --- | --- |
+| 0 | The orb, the number and the bars' texts fade out; `race_licence_transform` and `cam_transform`, or their `_no_global` forms (0.5 s), with `new_license_cam_move`. The cue `expand_boxes` opens the bars into frames (`transform`) |
+| 0.5 | `cam_transform_complete`: `licence_cam_pan` (4 s). With a new licence its card comes into sight (`region_licence_reveal_0` or `global_licence_reveal`) with `new_license_insert` |
+| 1.4 | `reveal_complete`: the card goes into its box in 0.3 s (`generic_reward_item_in`, a magnet to `licence_trans`), braking at the end |
+| 1.6 | `vibrate`: the camera shakes (`new_licence_shake_pro`, `_expert`, `_global`) and dust in the region's colour flashes over a region's card |
+| Select | `exit_license` (0.4 s) with `new_license_disappear`, then the bank |
+
+- The boxes are `rb_0` to `rb_8`: United States, Europe and Japan, each with Expert, Pro and rookie from the
+  top. The box `g` with the International licence is there once a region's rank is International.
+- A box shows the card `licence_logos_<arl|euro|jspeed>_<3 − rank>`, or the points of its licence in grey. The new
+  licence's box shows its points until the card is there.
+- The page's camera looks almost straight down and stands still: three recorded runs keep it within 0.2 degrees
+  for 6 s [V]. So the loading world's camera noise does not reach a page's own camera; how the original keeps it
+  off is not traced [I].
+- `fill_rep_box` and `empty_anim_*` are `FEEVENTPLAYTOFRAC`s from 0 to their `max`, 3.33 and 6.67; their `frame` is the middle [D].
+- Only the licence after the region's rank fills its box with colour, by the share of the way from the licence
+  before; the International one fills by the total.
+
+**The points in a box** are there twice: grey (`points_grey`), and over them in the region's colour (`points_eur`,
+`rep_icon_eur`, layer 17) behind a mask (`replay_mask`, layer 16) that covers the box from its top down to where the fill
+begins [D]. The port cuts the coloured set at that height instead (`fe_graft::cut`). In the recording LI the International
+box is full once its licence is won, and its `1,000,000` light, until the card covers it 1.5 s after Select [V].
+
+**Open.** The spoken line for a licence (0x5209B0) and the post effect `fe_rep_explosion` (0.1 s in, 0.5 s
+out) are missing (rows 927 and 926): in LI the whole picture is brighter while the pieces fly.
+
 ## 4. Open
 
 - Which fact is shown (random, rotating, eligibility by profile data) and how many per load.
@@ -1038,6 +1291,32 @@ The sponsor pages use the authored gadgets, enter and exit events, reveal order 
 shake, sounds and counting are row 574. `career_loading page=` in the
 log names each page.
 
+What the tables show (`LoadingStandings::boards`, `results_art`) follows pictures of the original after
+career races [M] and its sorts [D] (F2033):
+
+- Every row has its own place, and places and points have two digits ("01", "00"), also at equal points.
+- At equal points the player stands first and the others keep the order in which they first came in:
+  0x66FF70 sorts with 0x4FDB10, which for up to 32 rows is the stable insertion sort 0x4F9CE0. Driver
+  type 2 (+0x1C) is the player (0x649C60, 0x649E90, 0x585B20), 1 the hired team mate. The prize goes by
+  the shared rank of 0x6478E0, not by the place on show.
+- Teams: 0x4EC220 makes the rows in the drivers' order and sorts with 0x4FD9C0 / 0x4F8230: the player's
+  team first at equal points, the others as their drivers stand.
+- A flag before every driver's name; the player's is the globe (`image_flag_f_earth`).
+- Every row has the bar of the cursor in its dark state (`deactivate`), the player's row the light one.
+- The panel is as high as its rows. With more than twelve a scroll bar stands at the right edge, and the
+  panel is `component/leaderboard_scroll`, else `component/leaderboard_noscroll`. The bar's
+  length is the share of the rows in view, and a row moves it by its share of the track [I]: no picture
+  shows an original table scrolled down.
+- The title and table keep their middle: each missing row moves the title down by half a row. The hidden
+  line above the title lifts nothing here, unlike on the results after a race.
+- [M] The loading world's camera sways here in the original too: between six pictures of the tables the
+  background moved by up to 36 pixels at 1920x1080, while the title stood still within 1. So the
+  camera swings around its target, which is at the table.
+- The pages wait for Select: its key and "Continue" stand at the lower left in the strip, and LOADING,
+  PLEASE WAIT is not there.
+- The bracket events have no tables: `competition_format.id` 4, 6 and 7 (Drift GP, Pro Touge, Midnight
+  Touge), which the code numbers 3, 5 and 6 from 0 (0x4EF3B0).
+
 Non-final ordinary events offer both **Retire from Race** and **Retire from
 Event**. The first classifies the current round as a DNF, and Results Continue
 accepts it before building the successor. The second tags the current event
@@ -1051,9 +1330,8 @@ unfinished round for Resume.
 route's own start-light timer (F1065). The HUD is hidden
 until the pan's authored OSD time, the bars slide off as the driving camera takes over, and
 the car remains on the grid with throttle-only input. Replay recording starts with the
-lights. The camera event supplies positions, easing and the starting FOV. Converting its
-offsets from centimetres and anchoring its last key to the live rig is inferred; the lens
-blends to the player's driving FOV by the hand-off. A saved bumper view uses chase during
+lights. The camera event supplies positions and easing, 4 cm a unit; its last key is the live
+rig. The lens is the driving view's from the start (F2042). A saved bumper view uses chase during
 the pan; a saved `head-cam` now stays in the cockpit, bypasses the pan and waits for the
 loading fade to finish before the full pre-light hold
 (F1070). Conventional desktop Career races

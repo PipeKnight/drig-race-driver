@@ -147,15 +147,11 @@ fn records(doc: &Document<'_>, index: usize, count: &str, record: &str) -> Resul
 /// the class brake lines of a vehicle track list only the lines the class
 /// overrides (Washington route_3 `drift`: ids 0-3, 5-7, 10-14). The original
 /// loader 0x79FA60 finds or inserts each line by its `id` attribute; DRIG
-/// keeps the count check and requires increasing ids.
-fn records_by_id(
-    doc: &Document<'_>,
-    index: usize,
-    count: &str,
-    record: &str,
-) -> Result<Vec<(usize, usize)>> {
+/// requires increasing ids. The number that the list announces is not checked:
+/// Shibuya route_6 says 9 for `formula3` and `prototype` and holds 8 [O].
+fn records_by_id(doc: &Document<'_>, index: usize, record: &str) -> Result<Vec<(usize, usize)>> {
     let items = named(doc, index, record)?;
-    if items.len() != integer(element(doc, index)?, count)? || items.is_empty() {
+    if items.is_empty() {
         return fail(index, "AI record count mismatch");
     }
     let mut out: Vec<(usize, usize)> = Vec::with_capacity(items.len());
@@ -386,12 +382,7 @@ pub fn class_brake_lines_on(
     else {
         return Ok(None);
     };
-    let lines = records_by_id(
-        doc,
-        only(doc, class, "brake_lines")?,
-        "num_brake_lines",
-        "brake_line",
-    )?;
+    let lines = records_by_id(doc, only(doc, class, "brake_lines")?, "brake_line")?;
     let mut out = vec![None; lines.last().map_or(0, |&(id, _)| id + 1)];
     for (id, line) in lines {
         out[id] = Some(brake_data(&doc.elements[only(doc, line, "brake_data")?])?);
@@ -1057,7 +1048,8 @@ mod tests {
         std::ops::Range<usize>,
     );
 
-    /// A class that lists brake lines 0 and 2 of a vehicle track.
+    /// A class that lists brake lines 0 and 2 of a vehicle track, and announces three,
+    /// like Shibuya route_6.
     fn sparse_class(second_id: &'static str) -> Document<'static> {
         let data = vec![
             ("min_speed", "10"),
@@ -1069,7 +1061,7 @@ mod tests {
             ("vehicle_track", vec![("name", "default")], 2..3),
             ("vehicle_types", vec![], 3..4),
             ("vehicle_type", vec![("name", "drift")], 4..5),
-            ("brake_lines", vec![("num_brake_lines", "2")], 5..7),
+            ("brake_lines", vec![("num_brake_lines", "3")], 5..7),
             ("brake_line", vec![("id", "0")], 7..8),
             ("brake_line", vec![("id", second_id)], 8..9),
             ("brake_data", data.clone(), 9..9),

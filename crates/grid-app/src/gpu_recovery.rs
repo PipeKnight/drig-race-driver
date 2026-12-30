@@ -134,6 +134,7 @@ pub fn line(recovery: &Recovery, report: &Path) -> Option<String> {
 
 /// True when the backend has an adapter that is not a software renderer.
 fn has_gpu_adapter(backends: wgpu::Backends) -> bool {
+    let _turn = crate::start_watch::turn("graphics adapters");
     if !wgpu::Backends::all().contains(backends) || backends.is_empty() {
         return false;
     }
@@ -274,6 +275,9 @@ pub fn tell_player(report: Option<&Path>, loss: &crate::gpu_loss::Loss) {
         eprintln!("gpu_loss_message {line}");
     }
 }
+
+#[cfg(not(target_os = "android"))]
+pub(crate) use os::message_box;
 
 #[cfg(windows)]
 mod os {

@@ -179,6 +179,12 @@ under `#[cfg(windows)]` (F1461, `dead_code` from `-D warnings`). Since F1461 pus
 newest finished CI run on main failed (`gh run list`; it never blocks a push, which may be the
 fix). Linux tests run only on CI; `cargo t` in WSL takes about 7 min.
 
+**Compiler warnings fail the gate.** A build step fails when its log holds a compiler warning from `crates/` and names the first one (`tools/crate_warnings.ps1`); skipped steps are listed as unchecked. It reads the log only and takes no build time; Clippy's own rules are still checked in CI.
+
+**A program that does not start is named as such.** `0xC0000142` (exit code -1073741502) means that Windows could not start a process; on 28 December 2026 it came when the session held over 560 processes, and cargo, `rust-lld` and `git fetch` failed alike. A step whose log holds only this error still fails, but its status and push_main's last line say so (`tools/start_failures.ps1`): run push_main again, the code needs no change. With another error in the same log the step reads as an ordinary failure.
+
+**One large compiler at a time when memory is short.** With less than 24 GiB of free commit, the gate and the precheck build the grid-app binary before its test program instead of both at once (`tools/build_order.ps1`, about 7.5 GB each); the step's status says which way was taken.
+
 **Clippy only in CI (F1462).** The owner preferred a short push_main to catching every Clippy
 error before the push: a red main now shows in the banner, and the next push fixes it. Since
 F1462 prepush runs no Windows, Linux or Android Clippy by default; CI runs all three on every
@@ -351,8 +357,11 @@ The whole gate stays on this PC when:
 - `-Local` or `GRID_GATE_HELPER=0` is given, no helper is configured or it does not answer;
 - the change touches dependencies, manifests, build scripts, the toolchain or `.cargo`;
 - it touches a sound, input or force feedback file;
-- a changed function holds Windows-only code (`cfg(windows)`, `windows::`); a new `mod` line, a one-line
-  `use` or a comment beside such code does not count.
+- a changed function holds Windows-only code (`cfg(windows)`, `not(unix)`, `windows::`), or a `mod`, an
+  `impl` or a file around it is Windows-only. `tools/windows_reason.py` reads the Rust text for this, so a
+  changed test beside a Windows-only test does not count, nor does a comment. Without a clear answer
+  (no Python, git fails, text that does not parse) the gate stays here. Self-test:
+  `py -I tools/windows_reason_test.py`.
 
 Of the last 72 pushes that changed code, 48 would have used the helper. The price: an error that
 only Windows shows, in code none of these rules names, can reach main. CI still runs Windows
@@ -633,12 +642,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\build_lock.ps1 -Quiet 
 ```
 
 It lasts 6 hours (`-Hours N` changes that) or until `-Quiet off`. The same watcher then keeps
-DRIG's builds and tests on the efficiency cores, the build lock admits one build, and no long or
+DRIG's builds and tests on the efficiency cores, in the idle priority class so that they yield
+to whatever else Windows runs there ([entry](../log/F2063.md)),
+the build lock admits one build, and no long or
 exclusive gpu run starts. The short gpu tests of a push gate still run, and a gpu run that had
 already started goes on. Work is much slower meanwhile, so hold limits (for a hold
 that starts in quiet mode) and prepush's step limits are three times as long. The
 slot and gpu rules hold only in checkouts that have this version of the script; the efficiency
-cores apply to all.
+cores apply to all. The playable build of the main checkout (`target\release\grid-app.exe`) keeps its full speed.
 
 An exclusive measurement excludes other cooperating jobs, not CPU work elsewhere on
 the machine. On Windows compare `cpu_other` across driving windows as well as `cpu_load`

@@ -5,6 +5,16 @@
 #import bevy_pbr::mesh_view_bindings as view_bindings
 #import bevy_pbr::mesh_view_types::POINT_LIGHT_FLAGS_SPOT_LIGHT_Y_NEGATIVE
 
+// The lamps' light at a surface: nothing by day and in the views that have
+// no lamps (reflections).
+fn view_projected_rgb(pixel: vec2f, world: vec4f, normal: vec3f) -> vec3f {
+    let unit = view_bindings::lights.projected_light_unit;
+    if unit <= 0.0 {
+        return vec3f(0.0);
+    }
+    return projected_rgb(pixel, world, normalize(normal), unit);
+}
+
 fn projected_rgb(pixel: vec2f, world: vec4f, normal: vec3f, unit: f32) -> vec3f {
     let view = view_bindings::view;
     let view_z = (view.view_from_world * world).z;

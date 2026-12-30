@@ -323,7 +323,6 @@ mod os {
         fn GetFileType(file: Handle) -> u32;
         fn CreatePipe(read: *mut Handle, write: *mut Handle, security: *const core::ffi::c_void, size: u32) -> i32;
         fn GetModuleHandleA(name: *const core::ffi::c_char) -> Handle;
-        fn GetProcAddress(module: Handle, name: *const core::ffi::c_char) -> Handle;
     }
 
     fn handle(which: u32) -> Option<Handle> {
@@ -356,7 +355,7 @@ mod os {
         // looked up by name, because an import would keep the program from
         // starting where it is missing.
         unsafe {
-            let compare = GetProcAddress(GetModuleHandleA(c"kernelbase.dll".as_ptr()), c"CompareObjectHandles".as_ptr());
+            let compare = crate::win32::GetProcAddress(GetModuleHandleA(c"kernelbase.dll".as_ptr()), c"CompareObjectHandles".as_ptr());
             if compare.is_null() {
                 return false;
             }
