@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2071](log/F2071.md) | 2026-12-30 | Contact effects take turns as in the original; where the dark dust ball comes from |
 | [F2070](log/F2070.md) | 2026-12-30 | Replays show their picture on phones |
 | [F2069](log/F2069.md) | 2026-12-30 | README and site: the career starts from the main menu |
 | [F2068](log/F2068.md) | 2026-12-29 | Phone freezes: forced on demand at Haruna, trees lit twice cause them at night |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2014](log/F2014.md) | 2026-12-28 | Loose boot lids move freely again, without friction |
 | [F2013](log/F2013.md) | 2026-12-28 | The drift meter in every view, if the player wants it |
 | [F2012](log/F2012.md) | 2026-12-28 | Race titles and the introduced car's panel stand in the intro |
-| [F2011](log/F2011.md) | 2026-12-28 | Derby starts: five recordings lie within the port's spread, row 584 closed |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

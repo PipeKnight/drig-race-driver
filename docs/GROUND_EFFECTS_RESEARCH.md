@@ -626,13 +626,18 @@ failed shader trial and exact control records are in G340.
   at most 80 systems end by themselves, one scrape runs, and all systems share 12,000 particles
   (3,000 on Android).
 - Replays start them again from the recorded contacts and wheels (REPLAY.md 3.2, F1882).
-- AUTHORED: single effects start at most 60 times a second instead of once per shown frame, and a
-  contact without effects does not use up that turn.
+- AUTHORED: single effects start at most 60 times a second instead of once per shown frame.
+  As in the original, the frame's first contact of known materials takes the turn even if it starts nothing
+  (0x65C1CC: the test of the race clock 0xE6CB4C stands before the choice of the effects).
 - Drawing by particle type (`effects/config.xml`): `sparks` and `basicAdditive` are added to the picture;
   `smokeHalf` (the bumper's glow) joins the tyre smoke's sprites and so has its light, its order and its
   soft edge above the road (TYRE_SMOKE_RESEARCH §8). The stored colours are display values and are
   converted for the renderer; wheel debris and exhaust flames do not do that yet (row
   762).
+- AUTHORED, the enhanced look only (owner, 30 December 2026): the dust of `C_Car_Body_S/M/L` (`SM33`,
+  `SM33_dark`) is lighter: 0.65 of the way from its stored brown to the brightness of the tyre smoke. The brown
+  stands out of the smoke as a dark ball when two cars push each other. `GRID_CAR_DUST` (developer builds, 0 to 1)
+  tries another value. The original look keeps the brown.
 - AUTHORED: particles that collide bounce on the plane of the contact, not on the real road; the
   random numbers.
 

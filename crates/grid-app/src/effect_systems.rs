@@ -133,6 +133,21 @@ fn load(
         .collect()
 }
 
+/// A dust colour `level` of the way to the brightness of the tyre smoke
+/// (`K_Tarmac`, Smoke). It keeps its own tint, down to a third of it at 1; a
+/// lighter colour stays.
+fn lighter(c: [f32; 3], level: f32) -> [f32; 3] {
+    const SMOKE: [f32; 3] = [0.502, 0.522, 0.537];
+    let sum = |v: [f32; 3]| v.iter().sum::<f32>();
+    let (own, smoke) = (sum(c).max(f32::MIN_POSITIVE), sum(SMOKE));
+    if own >= smoke {
+        return c;
+    }
+    let bright = own + (smoke - own) * level;
+    let tint = 1. - level * 2. / 3.;
+    std::array::from_fn(|k| bright * (SMOKE[k] / smoke * (1. - tint) + c[k] / own * tint))
+}
+
 fn spec(e: &kickup::Emitter, birth: &kickup::Birth, slot: usize) -> Spec {
     let mut total = 0.;
     let [x, y, z] = birth.orientation.map(f32::to_radians);
@@ -483,6 +498,19 @@ impl EffectSystems {
         }
     }
 
+    /// AUTHORED, for the enhanced look: the dust of two cars that touch, from its
+    /// stored dark brown (0), which stands out of the smoke around it, to the
+    /// brightness of the tyre smoke (1).
+    pub fn lighten_car_dust(&mut self, level: f32) {
+        let Self { systems, sheets, .. } = self;
+        let dust = |s: &Spec| sheets[s.look.slot].0.starts_with("SM33");
+        for (_, specs) in systems.iter_mut().filter(|(name, _)| name.starts_with("C_Car_Body")) {
+            for spec in specs.iter_mut().filter(|s| dust(s)) {
+                spec.look.colour = spec.look.colour.map(|c| lighter(c, level));
+            }
+        }
+    }
+
     /// Takes away everything `user` started.
     pub fn clear(&mut self, user: User) {
         self.running.retain(|r| r.user != user);
@@ -719,6 +747,45 @@ mod tests {
             rate: None,
             lasts: true,
         }
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn car_dust_goes_from_its_own_colour_to_the_smokes_and_nothing_else_changes() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let names = ["C_Car_Body_S", "C_Car_Body_M", "C_Car_Body_L", "C_Concrete"];
+        let colours = |effects: &EffectSystems, name: &str| -> Vec<(String, [[f32; 3]; 2])> {
+            effects.systems[name].iter().map(|s| (effects.sheets[s.look.slot].0.clone(), s.look.colour)).collect()
+        };
+        let before = EffectSystems::of(&root, &names);
+        let at = |level| {
+            let mut effects = EffectSystems::of(&root, &names);
+            effects.lighten_car_dust(level);
+            effects
+        };
+        let (same, middle, after) = (at(0.), at(0.5), at(1.));
+        for name in names {
+            let flat = |e: &EffectSystems| -> Vec<f32> { colours(e, name).into_iter().flat_map(|(_, c)| c.concat()).collect() };
+            for (((own, same), middle), light) in flat(&before).into_iter().zip(flat(&same)).zip(flat(&middle)).zip(flat(&after)) {
+                assert!((own - same).abs() < 1e-5 && own <= middle + 1e-5 && middle <= light + 1e-5, "{name}");
+            }
+        }
+        assert_eq!(colours(&before, "C_Concrete"), colours(&after, "C_Concrete"));
+        let mut lighter = 0;
+        for name in &names[..3] {
+            for ((sheet, old), (_, new)) in colours(&before, name).into_iter().zip(colours(&after, name)) {
+                if !sheet.starts_with("SM33") {
+                    assert_eq!(old, new, "{name} {sheet}");
+                    continue;
+                }
+                for (old, new) in old.into_iter().zip(new) {
+                    let mean = new.iter().sum::<f32>() / 3.;
+                    assert!(mean > 0.519 && new.iter().zip(old).all(|(n, o)| *n >= o - 1e-5), "{name} {old:?} {new:?}");
+                    lighter += usize::from(old != new);
+                }
+            }
+        }
+        assert!(lighter >= 8, "{lighter}");
     }
 
     /// Every shipped camera-facing smoke has a group of the tyre smoke, which

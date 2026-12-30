@@ -2415,7 +2415,7 @@ fn scene_app(
                 warn!("Exhaust flames unavailable; driving continues: {error}");
             }
             if graphics.options.particles
-                && let Err(error) = contact_sparks::install(&mut app, &root)
+                && let Err(error) = contact_sparks::install(&mut app, &root, graphics.enhanced())
             {
                 warn!("Contact sparks unavailable; driving continues: {error}");
             }
