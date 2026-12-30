@@ -20,6 +20,8 @@ use std::{
     },
 };
 
+pub(crate) mod panes;
+
 const SHADER: Handle<Shader> = uuid_handle!("05b397e7-f815-4c14-86d5-3d3cc235ebe8");
 const MAIN: TextureFormat = TextureFormat::Rgba16Float;
 const CODE: TextureFormat = TextureFormat::Rgb10a2Unorm;
@@ -108,6 +110,7 @@ pub(crate) fn install(app: &mut App) {
         )
         .expect("install object sample shader");
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        panes::install(render);
         render
             .insert_resource(MainTransmissivePassDelegate(draw))
             .add_systems(RenderStartup, prepare);
@@ -539,13 +542,18 @@ fn draw(input: MainTransmissivePassInput, ctx: &mut RenderContext) -> bool {
             return false;
         }
     }
+    let region = if direct.pane && panes::enabled() {
+        panes::region(&input, &phases.panes[0], extent)
+    } else {
+        None
+    };
     for (phase, copy) in phases.panes.iter().zip([copy_a, copy_b]) {
         if phase.items.is_empty() {
             break;
         }
         {
-            // copy_lane overwrites the full view. The following pane pass samples
-            // this lane before the next lane replaces it.
+            // Each lane reads its own backing before the next copy. Only the
+            // direct attachment can use the bounded copy, with a clear outside.
             let backing = match &targets.lane_colour {
                 Some(lane) => load_colour(&lane.default_view),
                 None => RenderPassColorAttachment {
@@ -560,6 +568,9 @@ fn draw(input: MainTransmissivePassInput, ctx: &mut RenderContext) -> bool {
             });
             pass.set_render_pipeline(copy);
             pass.set_bind_group(0, &copy_group, &[]);
+            if let Some(r) = region {
+                pass.set_scissor_rect(r.min.x as u32, r.min.y as u32, r.width() as u32, r.height() as u32);
+            }
             pass.draw(0..3, 0..1);
         }
         if let Some(lane) = &targets.lane_colour {
