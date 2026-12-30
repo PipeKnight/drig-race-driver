@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2065](log/F2065.md) | 2026-12-30 | Tyre smoke is one draw in the original's constant order |
 | [F2064](log/F2064.md) | 2026-12-30 | Quiet mode leaves the playable build at full speed |
 | [F2063](log/F2063.md) | 2026-12-30 | Quiet mode: builds yield to everything else on the efficiency cores |
 | [F2062](log/F2062.md) | 2026-12-29 | Road and terrain cast no sun shadow |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2008](log/F2008.md) | 2026-12-28 | A gate names programs that Windows could not start |
 | [F2007](log/F2007.md) | 2026-12-28 | Row 903: the scenery cutouts' private target is not the cause of the day freezes; the freezes follow one half of the scene |
 | [F2006](log/F2006.md) | 2026-12-28 | A lost part no longer takes the car's shadow with it |
-| [F2005](log/F2005.md) | 2026-12-28 | The push gate looks for Windows-only code function by function |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

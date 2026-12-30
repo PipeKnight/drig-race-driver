@@ -900,6 +900,9 @@ pub struct Sprite {
     /// A horizon-aligned sprite does not turn to the camera: the unit normal of
     /// the plane it lies in.
     pub plane: Option<[f32; 3]>,
+    /// The emitter it comes from, a number no other emitter gets. The original
+    /// draws emitter by emitter.
+    pub source: u64,
 }
 
 /// System placement: a frame in the parent (car) space plus the parent.
@@ -942,6 +945,7 @@ impl Drive {
 
 #[derive(Debug, Clone)]
 struct EmitterInstance {
+    source: u64,
     birth: usize,
     age: f32,
     /// None = runs until the system is stopped.
@@ -970,6 +974,7 @@ struct SystemInstance {
 
 #[derive(Debug, Clone, Copy)]
 struct Particle {
+    source: u64,
     /// World position, or emitter-local for emitter-relative particles.
     position: [f32; 3],
     velocity: [f32; 3],
@@ -1016,6 +1021,8 @@ pub struct Pfx {
     particles: Vec<Particle>,
     random: Random,
     serial: u64,
+    /// Emitters started so far.
+    sources: u64,
     /// By how many the living particles changed in the last update: the
     /// original compares the length of its list with the one before
     /// (0x8AEC91..0x8AECB0), so births that deaths make up for do not count.
@@ -1033,6 +1040,7 @@ impl Pfx {
             // AUTHORED seed.
             random: Random(0x1234_5678),
             serial: 0,
+            sources: 0,
             changed: 0,
             dropped: 0,
         }
@@ -1132,7 +1140,9 @@ impl Pfx {
                 if !s.created[b] && s.age >= start {
                     s.created[b] = true;
                     let end = birth.end.unwrap_or(0.);
+                    self.sources += 1;
                     s.emitters.push(EmitterInstance {
+                        source: self.sources,
                         birth: b,
                         age: 0.,
                         duration: if end < 0. || s.hold {
@@ -1198,6 +1208,7 @@ impl Pfx {
                     let at =
                         std::array::from_fn(|a| previous[a] + (origin[a] - previous[a]) * frac);
                     spawns.push((
+                        e.source,
                         s.serial,
                         s.system,
                         birth.emitter,
@@ -1210,12 +1221,12 @@ impl Pfx {
             }
         }
         let before = self.particles.len();
-        for (serial, system, emitter, birth, rows, at, drive) in spawns {
+        for (source, serial, system, emitter, birth, rows, at, drive) in spawns {
             if self.particles.len() >= limit {
                 self.dropped += 1;
                 continue;
             }
-            let p = self.spawn(serial, system, emitter, birth, rows, at, &drive);
+            let p = self.spawn(source, serial, system, emitter, birth, rows, at, &drive);
             self.particles.push(p);
         }
         let systems = &library.systems;
@@ -1273,6 +1284,7 @@ impl Pfx {
     #[allow(clippy::too_many_arguments)]
     fn spawn(
         &mut self,
+        source: u64,
         serial: u64,
         system: usize,
         emitter: usize,
@@ -1341,6 +1353,7 @@ impl Pfx {
             (std::array::from_fn(|i| p[i] + at[i]), velocity, None)
         };
         Particle {
+            source,
             position,
             velocity,
             relative,
@@ -1439,6 +1452,7 @@ impl Pfx {
                 texture: self.library.texture_index(&def.texture),
                 frame: p.frame,
                 plane: def.horizon.then_some(up),
+                source: p.source,
             });
         }
     }

@@ -640,52 +640,22 @@ mod tests {
         }
     }
     #[test]
-    fn isolated_groups_and_grouped_indirect_heads_cover_exactly_the_groups() {
-        assert_eq!(
-            plan_batches(&[
-                e(false, 1),
-                e(true, 2),
-                e(true, 0),
-                e(false, 1),
-                e(true, 4),
-                e(true, 0),
-                e(true, 0),
-                e(true, 0)
-            ])
-            .unwrap(),
-            vec![1..3, 4..8]
-        );
+    fn the_smoke_is_found_between_other_batches() {
+        let entries = [e(false, 2), e(false, 0), e(true, 1), e(false, 1)];
+        assert_eq!(plan_batches(&entries).unwrap(), vec![2..3]);
+        assert_eq!(plan_batches(&[e(true, 1)]).unwrap(), vec![0..1]);
     }
     #[test]
     fn rejects_mixed_head_tail_missing_and_overflow() {
         for entries in [
-            vec![
-                e(false, 2),
-                e(true, 0),
-                e(true, 1),
-                e(true, 1),
-                e(true, 1),
-                e(true, 1),
-                e(true, 1),
-            ],
-            vec![
-                e(true, 2),
-                e(false, 0),
-                e(true, 1),
-                e(true, 1),
-                e(true, 1),
-                e(true, 1),
-                e(true, 1),
-            ],
-            vec![e(true, 0), e(true, 1), e(true, 1), e(true, 1), e(true, 1), e(true, 1)],
-            vec![
-                e(true, usize::MAX),
-                e(true, 0),
-                e(true, 0),
-                e(true, 0),
-                e(true, 0),
-                e(true, 0),
-            ],
+            // In a batch with something else, as its tail and as its head.
+            vec![e(false, 2), e(true, 0)],
+            vec![e(true, 2), e(false, 0)],
+            // Not drawn, not there, there twice.
+            vec![e(true, 0), e(false, 1)],
+            vec![e(false, 1)],
+            vec![e(true, 1), e(true, 1)],
+            vec![e(true, usize::MAX)],
         ] {
             assert!(plan_batches(&entries).is_err());
         }

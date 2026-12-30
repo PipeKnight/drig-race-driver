@@ -28,8 +28,14 @@ Presentation only: it reads vehicle state and never feeds physics.
 - `grid-app/src/tyre_smoke.rs`:
   - Loads textures at runtime from the install; nothing is copied into the repository.
   - Advances the simulation once per successful physics tick (player and opponents).
-  - Draws one alpha-blended mesh per texture: camera-facing quads, or quads in the plane of
-    the wheel for Burnout_circles, sorted back to front, without shadows.
+  - Draws all smoke, the tyres' and the engine and contact smoke drawn with it, as one
+    alpha-blended mesh: camera-facing quads, or quads in the plane of the wheel for
+    Burnout_circles, without shadows. The textures are the layers of one RGBA8 image
+    (the one of 128 x 128 is enlarged to 256); the vertices' u carries the layer.
+  - Orders the quads as the original (TYRE_SMOKE_RESEARCH.md §4.2 point 12): by the slot of their
+    emitter, in a slot the newest first (`Slots`, `in_order`). Nothing that is seen changes its
+    place. Until 30 December 2026 there was one mesh per texture, sorted by the distance of its
+    middle, and a whole layer could jump over another in one frame.
   - Fades every sprite near the camera as the original does (nothing at 0.55 m, all from 1.7 m;
     TYRE_SMOKE_RESEARCH.md §4.2 point 11). `GRID_SMOKE_NEAR=0` turns it off for comparisons.
   - Shows the smoke between two ticks where the cars and the camera are drawn (`Smoke::show`);

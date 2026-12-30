@@ -310,6 +310,12 @@ held `0x8A98B0` / `0x8A99C0` (80 slots), re-request `0x8A9AF0`, stop `0x882EC0`,
     clamp((view depth − 0.55) / (1.7 − 0.55), 0, 1), in metres. The two distances are manager
     +0x1B0B78 (0.55, `0xCB0DC0`) and +0x1B0B74 (1.7, `0xCC16A4`), set by the constructor
     `0x893CC0`. A particle with alpha < 0.001 (`0xCB2294`) is not drawn.
+12. Order (`0x8872A4`) [V]: the renderer draws its 160 emitter slots from 0 up and does not sort by
+    distance. An emitter takes a slot when it starts (`0x882940`) from a stack that first holds
+    159 to 0 with 0 on top (`0x886AB0`), and gives it back when it ends (`0x886900`), so the slot
+    freed last is used next. A new particle goes before the head of its slot's list (`0x898650`)
+    and the list is drawn from its head: the newest first, the oldest on top. The order of two
+    living particles never changes.
 
 ### 4.3 Quad extent (renderer 0x886BD0) [V]
 
