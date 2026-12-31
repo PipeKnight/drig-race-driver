@@ -128,6 +128,8 @@ mod career_podium;
 mod career_reputation;
 mod career_screen;
 mod career_tree;
+#[cfg(not(target_os = "android"))]
+mod next_match;
 mod clearcoat_prepass;
 mod reset_fade;
 mod damage_hud;
@@ -786,6 +788,8 @@ fn scene_app(
         let answer = android::prefer_display_mode(hz);
         println!("android_display_mode requested_hz={hz} {}", answer.as_deref().unwrap_or("call=failed"));
     }
+    #[cfg(not(target_os = "android"))]
+    let race_args = args.clone();
     let Some(SceneArgs {
         root, mut route, mut player_car, mut opponent_cars, series, car_chosen, wanted_livery,
         wanted_hero_livery, mut series_liveries, mut opponent_names, mut opponent_drivers, race_points,
@@ -2038,6 +2042,24 @@ fn scene_app(
             None
         })
     });
+    // A knockout's later rivals stand by, so that its next match starts without
+    // loading (next_match).
+    let mut later_stages = Vec::new();
+    for (model, livery, driver) in profile.drift_later_rivals.iter().filter(|_| drift_stage.is_some()) {
+        let Some(driving) = &driving else { break };
+        let named = CarModel::new(model).map(|car| race_start::drift_stage::Named { car, livery: *livery, driver: (*driver > 0).then_some(*driver) });
+        let stage = named.and_then(|named| race_start::drift_stage::prepare(
+            &root, &route, &driving.runtime, (&mut car, &mut field, &lod), drift_seed, (Some(named), &[]),
+        ));
+        match stage {
+            Ok(stage) => later_stages.extend(stage),
+            // Without this one the matches after it load like any race.
+            Err(error) => {
+                warn!("The rival {model} of a later match is unavailable: {error}");
+                break;
+            }
+        }
+    }
     if !use_hero && (reference || garage_car || !car.track) {
         livery_origins[0] = car_load::LiveryOrigin::installed(
             &root, &player_car, car.track.then_some(0), player_livery, &car.textures,
@@ -2154,7 +2176,7 @@ fn scene_app(
                 manual: look.number,
                 team: look.team.as_ref().and_then(|design| design.number),
             }),
-            staged: drift_stage.as_ref().map(|stage| (stage.rival_livery.as_str(), stage.rival_model)),
+            staged: drift_stage.iter().chain(&later_stages).map(|stage| (stage.rival_livery.as_str(), stage.rival_model)).collect(),
         };
         match car_numbers::apply(&root, &field, &mut car, &race, &mut livery_origins) {
             Ok(cars) => println!("car_race_numbers cars={cars}"),
@@ -2489,6 +2511,18 @@ fn scene_app(
         if let Some(stage) = drift_stage {
             app.insert_resource(stage);
         }
+        #[cfg(not(target_os = "android"))]
+        if !later_stages.is_empty() && let Some(result) = &career_result {
+            app.insert_resource(next_match::Kept {
+                root: root.clone(),
+                args: race_args,
+                result: result.clone(),
+                player_livery: result_liveries[0].clone(),
+                characteristics: ai_characteristics.clone(),
+                specials: ai_specials.clone(),
+            });
+        }
+        app.insert_resource(race_start::drift_stage::Later(later_stages));
         // Diagnostics prop_script=TEMPLATE:INDEX with --drive-ticks: authored
         // validation drive into a breakable route prop.
         if driving.scripted_ticks.is_some()

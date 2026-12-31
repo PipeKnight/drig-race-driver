@@ -184,9 +184,9 @@ impl Design {
     }
 
     /// Spawns the panels hidden, lit by `zone` from the node `lock`, each at
-    /// its anchor and `frame`.
+    /// its anchor and `frame`. The world has the material ([`fe3d::plugin`]).
     pub(crate) fn spawn(
-        self, app: &mut App, root: &Path, zone: &str, lock: Mat4, anchors: &[(Mat4, f32)],
+        self, world: &mut World, root: &Path, zone: &str, lock: Mat4, anchors: &[(Mat4, f32)],
     ) -> Result<Letters, Box<dyn Error>> {
         if anchors.len() != self.panels.len() {
             return Err("scene lettering needs one place for each panel".into());
@@ -215,8 +215,6 @@ impl Design {
             }
             fonts.insert(name.clone(), read_font(root, name)?);
         }
-        fe3d::plugin(app);
-        let world = app.world_mut();
         let reflection = world.resource_mut::<Assets<Image>>().add(reflection);
         let images = images.into_iter().map(|(name, image)| (name, world.resource_mut::<Assets<Image>>().add(image)))
             .collect::<HashMap<_, _>>();
@@ -345,6 +343,12 @@ const IN_FRONT: MeshTag = MeshTag(1);
 pub(crate) type GlyphParts<'w, 's> = Query<'w, 's, (&'static mut Mesh3d, &'static mut MeshTag, &'static mut Visibility, &'static mut Transform)>;
 
 impl Letters {
+    pub(crate) fn despawn(self, world: &mut World) {
+        for glyph in self.panels.into_iter().flat_map(|panel| panel.glyphs) {
+            world.despawn(glyph.entity);
+        }
+    }
+
     pub(crate) fn light(
         &self, elapsed: f32, around: &Surroundings, materials: &mut Assets<fe3d::Fe3dMaterial>,
     ) {

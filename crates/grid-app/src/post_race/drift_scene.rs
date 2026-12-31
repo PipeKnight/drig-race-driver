@@ -432,28 +432,46 @@ pub(crate) fn install(
     profile: &crate::settings::Settings,
     kind: Kind,
 ) -> Result<(), Box<dyn Error>> {
+    if kind == Kind::DriftGp && !app.world().contains_resource::<drift_stage::Stage>() {
+        return Ok(());
+    }
+    panels::plugin(app);
+    stage(app.world_mut(), root, route, driving, profile, kind)?;
+    app.add_systems(Update, advance.after(super::update));
+    Ok(())
+}
+
+/// The scene of the pair on the track now, in place of another pair's.
+pub(crate) fn stage(
+    world: &mut World,
+    root: &Path,
+    route: &Route,
+    driving: &crate::Driving,
+    profile: &crate::settings::Settings,
+    kind: Kind,
+) -> Result<(), Box<dyn Error>> {
     let loaded_pair;
     let touge = kind == Kind::Touge;
     let live_rival = kind != Kind::DriftGp;
     let (markers, player_pose, staged_rival) = if live_rival {
-        let pair = if let Some(pair) = app.world().get_resource::<drift_stage::LoadedPair>() {
+        let pair = if let Some(pair) = world.get_resource::<drift_stage::LoadedPair>() {
             pair
         } else {
             loaded_pair = drift_stage::LoadedPair::load(root, route, driving)?;
             &loaded_pair
         };
-        (&pair.markers, pair.player_pose, pair.rival_pose)
-    } else if let Some(stage) = app.world().get_resource::<drift_stage::Stage>() {
-        (&stage.markers, stage.player_pose, stage.rival_pose)
+        (pair.markers, pair.player_pose, pair.rival_pose)
+    } else if let Some(stage) = world.get_resource::<drift_stage::Stage>() {
+        (stage.markers, stage.player_pose, stage.rival_pose)
     } else {
         return Ok(())
     };
     let grid = race_start::Grid {
         route, track: driving.runtime.track(), cars: 2, player_slot: 0, introduces: None,
-        intro: if app.world().get_resource::<PostRace>().is_some_and(|post| post.midnight) {
-            race_start::Intro::Touge(crate::touge_event::Format::Midnight, Some(markers))
+        intro: if world.get_resource::<PostRace>().is_some_and(|post| post.midnight) {
+            race_start::Intro::Touge(crate::touge_event::Format::Midnight, Some(&markers))
         } else {
-            race_start::Intro::DriftGp(markers)
+            race_start::Intro::DriftGp(&markers)
         },
     };
     let Source { mut reveal, mut timing, stingers, panels } = race_start::drift_results(root, grid, kind.state_id())?;
@@ -467,23 +485,21 @@ pub(crate) fn install(
     let panel_corners = markers.each_ref().map(|marker| marker.corners);
     let install_panels = || -> Result<(), Box<dyn Error>> {
         let zone = reveal.lighting().ok_or("paired scene has no lighting cue")?;
-        let world = app.world();
         let labels = world.resource::<crate::pause_menu::Labels>();
         let drivers = world.resource::<super::DriverRoster>().paired_drivers(labels, profile, live_rival);
-        panels?.install_results(app, root, zone, (driving.runtime.track(), panel_corners, bodies), drivers)
+        panels?.place_results(world, root, zone, (driving.runtime.track(), panel_corners, bodies), drivers)
     };
     if let Err(error) = install_panels() {
         warn!("Staged results panels unavailable for {}: {error}", route.path());
     }
-    let mut post = app.world_mut().resource_mut::<PostRace>();
+    let mut post = world.resource_mut::<PostRace>();
     post.drift_scene = !touge;
     post.touge_scene = touge;
     post.head_to_head = kind == Kind::HeadToHead;
-    app.insert_resource(DriftScene {
+    world.insert_resource(DriftScene {
         kind, reveal, player_pose, rival_pose: live_rival.then_some(staged_rival), timing, clock: Clock::new(timing), stingers,
         score: None, winner_reveal_seconds, captured: [false; 2], playing: false, fading: false,
-    })
-        .add_systems(Update, advance.after(super::update));
+    });
     Ok(())
 }
 

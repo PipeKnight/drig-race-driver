@@ -108,20 +108,29 @@ impl Design {
         [0, 1].map(|side| self.letters.panel(side).names(root, anchors[side], self.default_frames[side], text_for).unwrap())
     }
 
-    pub(super) fn install_results(
-        self, app: &mut App, root: &Path, zone: &str, placement: Placement<'_>, drivers: [Driver; 2],
+    /// Puts up the panels of this pair, in place of another's.
+    pub(super) fn place_results(
+        self, world: &mut World, root: &Path, zone: &str, placement: Placement<'_>, drivers: [Driver; 2],
     ) -> Result<(), Box<dyn Error>> {
         let (track, corners, bodies) = placement;
         let anchors = self.stand.pair(track, corners, bodies)?;
         let places = [0, 1].map(|side| (anchors[side], self.default_frames[side]));
-        let letters = self.letters.spawn(app, root, zone, anchors[0], &places)?;
+        let letters = self.letters.spawn(world, root, zone, anchors[0], &places)?;
         log_line!("paired_results_panels event=ready zone={zone} drivers={:?}",
             drivers.each_ref().map(|driver| [&driver.name, &driver.team]));
-        app.insert_resource(Live {
+        if let Some(before) = world.remove_resource::<Live>() {
+            before.letters.despawn(world);
+        }
+        world.insert_resource(Live {
             letters, drivers, winner_reveals: self.winner_reveals, default_frames: self.default_frames, fitted: None,
-        }).add_systems(Update, draw_results.after(super::advance));
+        });
         Ok(())
     }
+}
+
+pub(super) fn plugin(app: &mut App) {
+    fe3d::plugin(app);
+    app.add_systems(Update, draw_results.after(super::advance).run_if(resource_exists::<Live>));
 }
 
 #[derive(Resource)]

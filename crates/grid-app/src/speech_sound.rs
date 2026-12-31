@@ -314,6 +314,15 @@ pub(crate) fn install(
     Ok(())
 }
 
+#[cfg(not(target_os = "android"))]
+impl SpeechSound {
+    /// The race that follows in the same app: its drivers and its place in the career.
+    pub(crate) fn next_race(&mut self, identities: Identities, career: Option<speech::CareerRace>) {
+        self.manager.set_ai_names(identities.entries.iter().map(|i| i.name_file.clone()).collect());
+        (self.identities, self.career) = (identities, career);
+    }
+}
+
 /// Sets the saved play counts; how many messages had one. A line that does not read is left
 /// out: at worst the engineer repeats himself.
 fn load_counts(manager: &mut Manager, dir: &std::path::Path) -> usize {
@@ -397,14 +406,8 @@ pub(crate) struct IntroVoice {
     talking: bool,
 }
 
-pub(crate) fn install_intro(
-    app: &mut App,
-    root: &std::path::Path,
-    language: Voices,
-    table: Option<Arc<Table>>,
-    cue: &str,
-    seed: u32,
-) -> Result<(), String> {
+/// One of the takes of the intro line `cue`, and its samples.
+fn intro_line(root: &std::path::Path, language: Voices, cue: &str, seed: u32) -> Result<(Line, Arc<[i16]>), String> {
     let bank = speech::Bank::load(root)?;
     let speech = bank.speeches.into_iter().find(|line| line.name == cue && !line.variations.is_empty())
         .ok_or_else(|| format!("intro speech {cue} missing from the bank"))?;
@@ -416,7 +419,22 @@ pub(crate) fn install_intro(
     if !tail.is_empty() || samples.len() < 2 {
         return Err(format!("invalid intro speech PCM: {}", path.display()));
     }
-    let samples: Arc<[i16]> = samples.iter().map(|b| i16::from_le_bytes(*b)).collect();
+    Ok((line, samples.iter().map(|b| i16::from_le_bytes(*b)).collect()))
+}
+
+fn intro_seconds(samples: &[i16]) -> f32 {
+    (samples.len() as f32 / speech::LINE_RATE as f32).min(INTRO_BUSY_LIMIT)
+}
+
+pub(crate) fn install_intro(
+    app: &mut App,
+    root: &std::path::Path,
+    language: Voices,
+    table: Option<Arc<Table>>,
+    cue: &str,
+    seed: u32,
+) -> Result<(), String> {
+    let (line, samples) = intro_line(root, language, cue, seed)?;
     let (commands, receiver) = channel();
     let group_db = Arc::new([AtomicU32::new(audio_mix::SILENT.to_bits()), AtomicU32::new(audio_mix::SILENT.to_bits())]);
     let playback = Arc::new(AtomicU32::new(0));
@@ -426,7 +444,7 @@ pub(crate) fn install_intro(
         playback: Some(playback.clone()),
     });
     app.insert_resource(IntroVoice {
-        seconds: (samples.len() as f32 / speech::LINE_RATE as f32).min(INTRO_BUSY_LIMIT),
+        seconds: intro_seconds(&samples),
         line, samples: Some(samples), commands, group_db, playback, table,
         elapsed: 0., requested: false, talking: false,
     });
@@ -434,6 +452,17 @@ pub(crate) fn install_intro(
 }
 
 impl IntroVoice {
+    /// The line of the next match's intro.
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn prepare(&mut self, root: &std::path::Path, language: Voices, cue: &str, seed: u32) -> Result<(), String> {
+        // Without its line the intro is silent, not the last match's.
+        (self.samples, self.elapsed, self.seconds, self.requested) = (None, 0., 0., false);
+        let (line, samples) = intro_line(root, language, cue, seed)?;
+        self.seconds = intro_seconds(&samples);
+        (self.line, self.samples) = (line, Some(samples));
+        Ok(())
+    }
+
     pub(crate) fn start(&mut self) {
         let Some(samples) = self.samples.take() else { return };
         // A disabled audio plugin never installs this resource. A backend

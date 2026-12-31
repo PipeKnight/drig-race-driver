@@ -195,6 +195,17 @@ fn race(root: PathBuf, table: Arc<Table>, mode: Mode, key: Option<u32>) -> (Race
 }
 
 impl RaceMusic {
+    /// The song the career gives the race that follows in the same app.
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn next_race(&mut self, key: Option<u32>) {
+        let stop = self.director.restart();
+        self.director = Director::new(self.mode, key, seed());
+        self.key = key;
+        if let Some(order) = stop {
+            self.order(order);
+        }
+    }
+
     fn order(&mut self, order: Order) {
         let number = self.wanted.fetch_add(1, Ordering::Relaxed) + 1;
         match order {

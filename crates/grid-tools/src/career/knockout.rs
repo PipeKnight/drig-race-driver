@@ -107,6 +107,18 @@ impl Knockout {
         (self.drivers[first] == Entrant::Player).then_some(second)
     }
 
+    /// Everyone the player meets if they go on winning, the next match's rival
+    /// first. The other matches are drawn already, so this is known.
+    pub fn rivals_ahead(&self) -> Vec<usize> {
+        let mut tree = self.clone();
+        std::iter::from_fn(|| {
+            let rival = tree.rival()?;
+            tree.finish_round(true, [None; 2]);
+            Some(rival)
+        })
+        .collect()
+    }
+
     /// Ends the player's match, and with it the round: whether they won, and
     /// their result and the rival's. The other matches get the drawn results;
     /// an equal one keeps the first of the pair [I]. After a defeat all later
@@ -156,6 +168,7 @@ mod tests {
     fn the_player_meets_the_winners_of_the_neighbouring_matches() {
         let mut k = tree(8, false).unwrap();
         assert_eq!((k.length(), k.pairs()), (3, vec![[0, 1], [2, 3], [4, 5], [6, 7]]));
+        assert_eq!(k.rivals_ahead(), [1, 3, 7]);
         let mut rivals = Vec::new();
         while let Some(rival) = k.rival() {
             assert_eq!(k.order(), None);
@@ -163,6 +176,7 @@ mod tests {
             k.finish_round(true, [Some(9.), None]);
         }
         assert_eq!(rivals, [1, 3, 7]);
+        assert!(k.rivals_ahead().is_empty());
         assert_eq!(ids(&k.order().unwrap()), [0, 7, 5, 3, 6, 4, 2, 1]);
         assert_eq!(tree(16, false).unwrap().length(), 4);
     }

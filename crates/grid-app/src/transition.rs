@@ -208,6 +208,12 @@ impl Fade {
         self.leaving() && self.to != TO_CLEAR
     }
 
+    /// Black, but the screen stays: what was to follow goes on in this app.
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn stay(&mut self) {
+        self.leaving = None;
+    }
+
     /// Where a running fade out leads (`None` while not leaving).
     pub fn next(&self) -> Option<Next> {
         self.leaving

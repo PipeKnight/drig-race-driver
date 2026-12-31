@@ -109,6 +109,15 @@ pub struct FieldEntry {
 }
 
 impl FieldEntry {
+    /// `driver.id`, 0 for the player and for a team mate nobody hired.
+    fn driver(&self, mate: Option<i32>) -> i32 {
+        match self.entrant {
+            Entrant::Ai { driver, .. } => driver,
+            Entrant::TeamMate => mate.unwrap_or(0),
+            Entrant::Player => 0,
+        }
+    }
+
     fn write(&self) -> String {
         let (kind, id, team) = match self.entrant {
             Entrant::Player => ("p", 0, 0),
@@ -241,11 +250,6 @@ pub fn field_profile(field: &[FieldEntry], race: &Planned, mate: Option<i32>) ->
     let player = &field[0];
     let cars: Vec<&FieldEntry> = race.cars.iter().filter_map(|&i| field.get(i)).collect();
     let list = |f: &dyn Fn(&FieldEntry) -> String| cars.iter().map(|c| f(c)).collect::<Vec<_>>().join(",");
-    let driver = |c: &FieldEntry| match c.entrant {
-        Entrant::Ai { driver, .. } => driver.to_string(),
-        Entrant::TeamMate => mate.unwrap_or(0).to_string(),
-        Entrant::Player => "0".into(),
-    };
     let teammate = cars
         .iter()
         .position(|c| c.entrant == Entrant::TeamMate)
@@ -267,7 +271,7 @@ pub fn field_profile(field: &[FieldEntry], race: &Planned, mate: Option<i32>) ->
         list(&|c| c.stem.clone()),
         list(&|c| c.livery.to_string()),
         list(&|c| c.name.clone()),
-        list(&driver),
+        list(&|c| c.driver(mate).to_string()),
         list(&|c| match c.entrant {
             Entrant::Ai { team, .. } => team.to_string(),
             _ => "0".into(),
@@ -2023,6 +2027,18 @@ impl RaceDistance {
         Self { counts, ..Self::default() }
     }
 
+    /// The next match's, in the same app.
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn begin_again(&mut self) {
+        *self = Self::new(self.counts);
+    }
+
+    /// Whether the player wears the team's user livery, which carries dirt.
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn carries_wear(&self) -> bool {
+        self.counts
+    }
+
     /// The race's distance when it counts toward the car's wear.
     pub fn metres(&self) -> Option<f32> {
         self.counts.then_some(self.metres as f32)
@@ -2140,7 +2156,8 @@ type DisciplineEvents<'w> = (
 pub fn write_result(
     mut exits: MessageReader<AppExit>,
     fade: Option<Res<crate::transition::Fade>>,
-    mut written: Local<bool>,
+    // Once for each race: a knockout's next match may follow in the same app.
+    mut written: Local<Option<u64>>,
     path: Res<ResultPath>,
     driving: Res<crate::Driving>,
     trial: Option<Res<crate::time_trial::Trial>>,
@@ -2153,10 +2170,10 @@ pub fn write_result(
     let leaving = fade.and_then(|f| f.next()).and_then(|next| {
         codes.into_iter().find(|code| next == crate::transition::Next::Code(*code))
     });
-    let Some(code) = leaving.or(exiting).filter(|_| !*written) else {
+    let Some(code) = leaving.or(exiting).filter(|_| *written != Some(driving.segment)) else {
         return;
     };
-    *written = true;
+    *written = Some(driving.segment);
     if code == CAREER_RETIRE_EVENT as u8 {
         let Some((event, round)) = path.next_round else {
             log_line!("drive_career version=1 event=retire_event_failed round=unknown");
@@ -2354,14 +2371,34 @@ pub(crate) fn next_match(dir: &Path) -> bool {
 /// race.
 #[cfg(not(target_os = "android"))]
 pub(crate) fn prepare_next_round(dir: &Path, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
-    let event_path = dir.join(EVENT);
-    let result_path = dir.join(RESULT);
-    let mut event = InProgress::read(&grid_formats::game_fs::read_to_string(&event_path)?)?;
-    let mut career = save::load(&dir.join(SAVE))?;
     let profile = crate::settings::load(args)?;
     let root = crate::game_root(profile.root)?;
-    let labels = Labels::load(&root);
-    let cat = catalogue(&root, &labels, profile.nationality.as_deref())?;
+    next_round(dir, &root, &Labels::load(&root), profile.nationality.as_deref())?.commit()
+}
+
+/// The event with the last race's result in it, whose next race has its
+/// profile written; [`Self::commit`] makes it the saved one.
+#[cfg(not(target_os = "android"))]
+#[must_use]
+pub(crate) struct NextRound {
+    dir: PathBuf,
+    event: InProgress,
+}
+
+#[cfg(not(target_os = "android"))]
+impl NextRound {
+    pub(crate) fn commit(self) -> Result<(), Box<dyn std::error::Error>> {
+        crate::settings::write_replacing(&self.dir.join(EVENT), self.event.write())?;
+        std::fs::remove_file(self.dir.join(RESULT))?;
+        Ok(())
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn next_round(dir: &Path, root: &Path, labels: &Labels, nationality: Option<&str>) -> Result<NextRound, Box<dyn std::error::Error>> {
+    let mut event = InProgress::read(&grid_formats::game_fs::read_to_string(dir.join(EVENT))?)?;
+    let mut career = save::load(&dir.join(SAVE))?;
+    let cat = catalogue(root, labels, nationality)?;
     if event.offer.is_some()
         || event.results.len() + 1 >= event.rounds()
         || !cat.event(event.event_id).is_some_and(|row| !row.head_to_head)
@@ -2369,15 +2406,13 @@ pub(crate) fn prepare_next_round(dir: &Path, args: &[String]) -> Result<(), Box<
         return Err("Career event has no ordinary next round".into());
     }
     let result = event
-        .pending_result(&grid_formats::game_fs::read_to_string(&result_path)?, event.knockout.is_none())?
+        .pending_result(&grid_formats::game_fs::read_to_string(dir.join(RESULT))?, event.knockout.is_none())?
         .ok_or("pending result does not match the saved Career round")?;
     event.accept_result(result, &mut career, &cat);
     // Prepare the profile before committing the new event. If either write
     // fails, never launch the successor with an old or incomplete profile.
-    write_next_profile(dir, &cat, &labels, &career, &event)?;
-    crate::settings::write_replacing(&event_path, event.write())?;
-    std::fs::remove_file(result_path)?;
-    Ok(())
+    write_next_profile(dir, &cat, labels, &career, &event)?;
+    Ok(NextRound { dir: dir.to_owned(), event })
 }
 
 // ---- The screen ----------------------------------------------------------
@@ -5102,6 +5137,15 @@ fn team_livery_line(cat: &Catalogue, career: &Career, e: &InProgress) -> String 
     format!("team_livery = {}\n", design.write())
 }
 
+/// `[drive] drift_later_rivals`: the cars the player meets after this match of
+/// a Drift GP, should they win. They are loaded with the race, so that the
+/// next match starts without a loading screen (crate::next_match).
+fn later_rivals(e: &InProgress, mate: Option<i32>) -> Option<String> {
+    let later = e.knockout.as_ref()?.rivals_ahead().into_iter().skip(1).filter_map(|i| e.field.get(i));
+    let list: Vec<_> = later.map(|c| format!("{}:{}:{}", c.stem, c.livery, c.driver(mate))).collect();
+    (!list.is_empty()).then(|| list.join(","))
+}
+
 /// `[game] career_dirt` (row 144, docs/CAREER_DAMAGE_CARRY.md): the owned
 /// car's carried dirt (0x63D0B0) in a race of the player's own team with a
 /// team livery; the race applies it only where the model has a
@@ -5167,7 +5211,12 @@ fn write_next_profile(dir: &Path, cat: &Catalogue, labels: &Labels, career: &Car
                 let seed = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.subsec_nanos() >> 10);
-                with_competition_format(profile, format, &race, seed)
+                let profile = with_competition_format(profile, format, &race, seed);
+                let mate = career.team_mate.as_ref().map(|t| t.driver_id);
+                match later_rivals(e, mate).filter(|_| format == 4) {
+                    Some(later) => set_key(&profile, "drive", "drift_later_rivals", Some(&later)),
+                    None => profile,
+                }
             }
             None => profile,
         }
@@ -9097,11 +9146,14 @@ speech_wrecked_races = 0
             duel: Some([Some(50_000.), if won { None } else { Some(60_000.5) }]),
             ..out(&[0], false)
         };
+        // The race of a match loads the rivals of those after it.
+        assert_eq!(later_rivals(&start, None).as_deref(), Some("s15:0:3,s15:0:7"));
         for (wins, place) in [(0, 8), (1, 4), (2, 2), (3, 1)] {
             let mut e = start.clone();
             for (round, rival) in [1, 3, 7].into_iter().enumerate().take((wins + 1).min(3)) {
                 assert!(!e.done());
                 assert_eq!(e.next().unwrap().cars, [rival]);
+                assert_eq!(later_rivals(&e, None).is_none(), round == 2);
                 let mut out = play(round < wins);
                 assert_eq!(read_race_out(&write_race_out(&out)).unwrap().duel, out.duel);
                 e.classify_result(&mut out, &Career::new());
@@ -9360,6 +9412,12 @@ speech_wrecked_races = 0
         // The staged rival is the last field driver (car 3: its car and livery).
         assert_eq!((gp.drift_rival_car.as_deref(), gp.drift_rival_livery), (Some("s15"), Some(2)));
         assert_eq!(gp.opponent_names.as_deref().and_then(|n| n.last()).map(String::as_str), Some("Driver 3"));
+        let later = |value: &str| {
+            let mut s = crate::settings::Settings::new();
+            s.apply(&format!("[drive]\ndrift_later_rivals = {value}\n"), Path::new(".")).map(|()| s.drift_later_rivals)
+        };
+        assert_eq!(later("s15:2:24, fd3:0:0").unwrap(), [("s15".to_owned(), 2, 24), ("fd3".to_owned(), 0, 0)]);
+        assert!(["", "s15", "s15:2", "s15:2:24:1", "s15:x:24"].iter().all(|value| later(value).is_err()));
         let freestyle = load(5, 0);
         assert_eq!(freestyle.discipline.as_deref(), Some("drift_freestyle"));
         assert_eq!((freestyle.laps, freestyle.time_limit), (None, Some(90.)));

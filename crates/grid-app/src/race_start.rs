@@ -299,6 +299,8 @@ pub(crate) struct Presentation {
     /// The bars are this intro's until they are off; later scenes show their own.
     holds_bars: bool,
     segment: u64,
+    /// The segment that opens with the intro; a restart does not.
+    opens: u64,
     /// The opening's `sfx` keys already played.
     opening_samples: usize,
 }
@@ -314,6 +316,7 @@ impl Presentation {
             bars_cover_hud: false,
             holds_bars: true,
             segment: 0,
+            opens: 0,
             opening_samples: 0,
         }
     }
@@ -328,7 +331,7 @@ impl Presentation {
     }
 
     fn reveals(&self) -> bool {
-        self.segment == 0 && self.source.reveal.is_some()
+        self.segment == self.opens && self.source.reveal.is_some()
     }
 
     /// Every intro goes through black to the driving cameras (flow.bin: each
@@ -678,12 +681,33 @@ pub(crate) fn install(
     Ok(())
 }
 
+/// Presents the start of another match on the same track: its pair is
+/// introduced like the first one. `restart_leg` leads back to the start of
+/// flow.bin's pre-race states, and `skip_race_intro` never skips [D].
+#[cfg(not(target_os = "android"))]
+pub(crate) fn begin_again(world: &mut World, root: &Path, grid: Grid<'_>, segment: u64) -> Result<(), Box<dyn Error>> {
+    let source = Source::load(root, Some(grid))?;
+    world.insert_resource(Presentation { opens: segment, segment, ..Presentation::new(source) });
+    world.insert_resource(crate::transition::Borders::over_scene());
+    Ok(())
+}
+
 /// The intro's title and driver panels, once the field and its names are known.
 pub(crate) fn install_letters(
     app: &mut App, root: &Path, route: &Route, profile: &crate::settings::Settings,
     driving: &crate::Driving, career_result: Option<&Path>,
 ) -> Result<(), Box<dyn Error>> {
-    let world = app.world_mut();
+    if !app.world().contains_resource::<Presentation>() {
+        return Ok(());
+    }
+    letters::plugin(app);
+    letter(app.world_mut(), root, route, profile, driving, career_result)
+}
+
+pub(crate) fn letter(
+    world: &mut World, root: &Path, route: &Route, profile: &crate::settings::Settings,
+    driving: &crate::Driving, career_result: Option<&Path>,
+) -> Result<(), Box<dyn Error>> {
     let Some(mut presentation) = world.get_resource_mut::<Presentation>() else { return Ok(()) };
     let Some(design) = presentation.source.letters.take() else { return Ok(()) };
     let grid_intro = !presentation.source.scripted_intro;
@@ -697,7 +721,6 @@ pub(crate) fn install_letters(
         let marker = grid_tools::start_grid::StartGrid::read(root, route)?.slot(&format!("slot_{:02}", shown.slot))?;
         Ok((Mat4::from_cols_array(&body.pose()), marker.corners))
     }).transpose()?;
-    let world = app.world();
     let stage = world.get_resource::<drift_stage::Stage>()
         .map(|pair| (pair.markers.each_ref().map(|marker| marker.corners), [pair.player_pose, pair.rival_pose]));
     let touge = world.get_resource::<drift_stage::LoadedPair>()
@@ -715,19 +738,20 @@ pub(crate) fn install_letters(
         }),
         discipline: profile.discipline.as_deref(),
     };
-    // Taken out while the panels are added to the app, then put back.
+    // Taken out while the panels are added to the world, then put back.
     let (Some(roster), Some(labels)) = (
-        app.world_mut().remove_resource::<crate::post_race::DriverRoster>(),
-        app.world_mut().remove_resource::<crate::pause_menu::Labels>(),
+        world.remove_resource::<crate::post_race::DriverRoster>(),
+        world.remove_resource::<crate::pause_menu::Labels>(),
     ) else {
         return Err("race intro lettering needs the driver roster".into());
     };
-    let installed = letters::install(design, app, root, &zone, &race, letters::Cast {
+    let placed = letters::place(design, world, root, &zone, &race, letters::Cast {
         track: driving.runtime.track(), roster: &roster, labels: &labels, profile,
         touge: touge.is_some(), pair: stage.or(touge).or(alone), introduced,
     });
-    app.insert_resource(roster).insert_resource(labels);
-    installed
+    world.insert_resource(roster);
+    world.insert_resource(labels);
+    placed
 }
 
 /// Where the body of a car on the grid stands.

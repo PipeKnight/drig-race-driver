@@ -1068,7 +1068,15 @@ A Pro Touge match has two legs and takes two results, the other two formats one.
 - Select does nothing before Continue shows. The third button, Find My Team Mate, shows then, but only with a team
   mate in the field. It moves the camera to their last match and back (Find Me).
 - The next round of a Drift GP restarts on the same track without a loading screen; a touge goes through the loading
-  world.
+  world. flow.bin [D]: `knockout_tree_small` or `_full` → black → `discipline_decision_maker` → (Drift GP) autosave and
+  best lap save → `next_race` (0x58ABC0, which also makes the race's flashbacks anew) → `restart_leg` (0x59B040) →
+  `c_pre_prerace_enter_decision_maker`, where every race starts. `skip_race_intro` never skips there, so the new pair
+  has its intro.
+- Port of that: `next_match.rs`. The results of the other matches are drawn when the event starts, so the race of a
+  match also loads the rivals of all matches after it (`[drive] drift_later_rivals`, up to three cars) and keeps them
+  hidden. After a won match the career's files move on as before and the new match starts in the same race: car, clock,
+  virtual rival, names, both scenes, voices and song. If anything of it is missing, the match loads like any race. A
+  touge and the phone always do that.
 - The loading screen shows the standings of drivers and teams only after the final (0x4EC4C0) [D, V].
 - Behind the page stands the race's scene, seen by the state `ko_screen_camera_instant`: the camera of the results
   page with other offsets, from the staged pair (`use_drift_slots`).

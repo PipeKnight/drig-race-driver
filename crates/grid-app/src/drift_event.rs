@@ -123,6 +123,16 @@ impl DriftEvent {
         )
     }
 
+    /// The virtual rivals of the next match, by name and skill; the new
+    /// segment starts their scores afresh.
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn meet(&mut self, names: Vec<String>, performances: &[f32]) {
+        for (own, &next) in self.performances[self.cars..].iter_mut().zip(performances) {
+            *own = next;
+        }
+        self.names = names;
+    }
+
     /// Restart Race: fresh entries (0x64D8E0 resets and activates them).
     /// The scorer's battle flag is format 2, Drift Battle (0x5F4E60).
     fn reset(&mut self, segment: u64, tick: u64) {
@@ -501,6 +511,9 @@ fn bank(
 ) {
     let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
     event.finish(i, gone, speed);
+    if i == 0 && let Some(points) = crate::settings::diagnostics().drift_points {
+        event.entries[i].scorer.total += points;
+    }
     let entry = &event.entries[i];
     log_line!(
         "drive_drift_event version=2 segment={} tick={} car={i} banked score={} estimated={} status={status}",

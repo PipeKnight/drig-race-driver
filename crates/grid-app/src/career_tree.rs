@@ -467,9 +467,21 @@ fn turn(world: &mut World) {
     // event goes straight to GRID World].
     let codes = [crate::event_menu::BACK_TO_MENU, crate::career_screen::CAREER_NEXT_ROUND].map(|code| Next::Code(code as u8));
     let due = fade.next().is_some_and(|next| codes.contains(&next));
-    if world.get_resource::<TreePage>().is_some_and(|page| page.left) {
+    if let Some(goes_on) = world.get_resource::<TreePage>().filter(|page| page.left).map(|page| page.course.tour.goes_on()) {
         close(world);
         world.resource_mut::<PostRace>().stage = Stage::Hidden;
+        #[cfg(not(target_os = "android"))]
+        if goes_on && world.contains_resource::<crate::next_match::Kept>() {
+            match crate::next_match::begin(world) {
+                Ok(()) => {
+                    world.resource_mut::<Host>().shown = false;
+                    return;
+                }
+                Err(error) => warn!("The next match loads like any race: {error}"),
+            }
+        }
+        #[cfg(target_os = "android")]
+        let _ = goes_on;
     }
     let mut host = world.resource_mut::<Host>();
     if !due || std::mem::replace(&mut host.shown, true) {
@@ -541,6 +553,9 @@ fn control(
     let pointed = pointer.read(Owner::Page);
     let pressed = nav(&actions, &mut repeat, time.delta_secs());
     let pressed = pointed.merge(pressed, &mut actions);
+    if page.is_added() {
+        *waited = 0.;
+    }
     if !page.ready() || page.left {
         return;
     }

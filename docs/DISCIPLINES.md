@@ -962,7 +962,8 @@ pre-results scene, or on the grid) was not traced.
     it first moves, and stops it with the finish tick; Continue finishes both. The result
     plays the stingers from both panels' `show_winner_loser` `sfx` keys (`hud_sound::Message::Sample`,
     `hud_audio::Player::play_named`). Career Drift GPs stage their last field driver
-    (`[drive] drift_rival_car` / `drift_rival_livery`, written by `with_competition_format`).
+    (`[drive] drift_rival_car` / `drift_rival_livery`, written by `with_competition_format`); a knockout also
+    loads the rivals of its later matches (`drift_later_rivals`, CAREER_RESEARCH.md 17.3).
   - Both the intro and the scored scene use world-space driver panels
     (`post_race/drift_scene/panels.rs`); the latter animates the result text.
     The Midnight reveal selection is described in [the start flow](FRONT_END_FLOW.md#race-day-first).

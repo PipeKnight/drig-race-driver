@@ -1001,8 +1001,18 @@ impl PostRace {
         }
     }
 
+    /// The next match of a career knockout begins in the same app.
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn next_match(&mut self, segment: u64, more: bool) {
+        if let ResultsMode::CareerDrift { has_next_race, .. } = &mut self.results_mode {
+            *has_next_race = more;
+        }
+        self.wreck_restarts = 0;
+        self.reset(segment);
+    }
+
     pub fn reset(&mut self, segment: u64) {
-        let drift_gp = self.drift_gp;
+        let (drift_gp, wreck_rules) = (self.drift_gp, self.wreck_rules);
         let (touge_scene, head_to_head, midnight) = (self.touge_scene, self.head_to_head, self.midnight);
         let player_name = self.player_name.take();
         let (repeat, drift, finish_replay, drift_scene, results_mode, wreck_restarts) = (
@@ -1014,7 +1024,7 @@ impl PostRace {
             self.wreck_restarts,
         );
         *self = Self::new(self.variant);
-        self.drift_gp = drift_gp;
+        (self.drift_gp, self.wreck_rules) = (drift_gp, wreck_rules);
         self.touge_scene = touge_scene;
         self.head_to_head = head_to_head;
         self.midnight = midnight;
@@ -3073,6 +3083,20 @@ mod tests {
             post.reset(1);
             assert!(post.drift_scene && post.head_to_head == head_to_head && !post.scene_replay_pending);
         }
+    }
+
+    /// The next match in the same app keeps the event's rules; the final has
+    /// none after it.
+    #[test]
+    fn the_next_match_starts_from_a_clean_page() {
+        let mut post = PostRace::new(Variant::FreeRace);
+        (post.drift_gp, post.drift_scene, post.wreck_rules, post.wreck_restarts) = (true, true, (true, false), 1);
+        post.results_mode = ResultsMode::CareerDrift { has_next_race: true, pro_mode: true };
+        post.stage = Stage::Tree;
+        post.next_match(1, false);
+        assert_eq!((post.stage, post.segment, post.wreck_restarts), (Stage::Hidden, 1, 0));
+        assert_eq!(post.results_mode, ResultsMode::CareerDrift { has_next_race: false, pro_mode: true });
+        assert!(post.drift_gp && post.drift_scene && post.wreck_rules == (true, false));
     }
 
     #[test]

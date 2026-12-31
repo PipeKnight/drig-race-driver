@@ -980,6 +980,11 @@ impl SoloPilot {
         let pilot = AiDriver::new(Parameters::new(&ai, difficulty, |_| 1.)?, 0x5eed);
         Ok(Self { ai, pilot })
     }
+
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn reset(&mut self) {
+        self.pilot.reset();
+    }
 }
 
 /// Selected public state only: not a complete simulation/AI/particle RNG digest.

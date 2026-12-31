@@ -254,8 +254,14 @@ pub(super) struct Cast<'a> {
     pub(super) introduced: Option<(Mat4, Corners)>,
 }
 
-pub(super) fn install(
-    design: Design, app: &mut App, root: &Path, zone: &str, race: &Race<'_>, cast: Cast<'_>,
+pub(super) fn plugin(app: &mut App) {
+    fe3d::plugin(app);
+    app.add_systems(Update, draw.run_if(resource_exists::<Live>));
+}
+
+/// Puts up the panels of this race, in place of another's.
+pub(super) fn place(
+    design: Design, world: &mut World, root: &Path, zone: &str, race: &Race<'_>, cast: Cast<'_>,
 ) -> Result<(), Box<dyn Error>> {
     let db = grid_tools::read_database(root)?;
     let (mut anchors, mut texts) = (Vec::new(), Vec::<(Texts, f32)>::new());
@@ -316,8 +322,11 @@ pub(super) fn install(
     // where the introduced car's or the first driver's panel stands; the
     // derby's names the title's own node.
     let lock = anchors.get(1).unwrap_or(&anchors[0]).0;
-    let letters = design.letters.spawn(app, root, zone, lock, &anchors)?;
-    app.insert_resource(Live { letters, texts, paired, fitted: None }).add_systems(Update, draw);
+    let letters = design.letters.spawn(world, root, zone, lock, &anchors)?;
+    if let Some(before) = world.remove_resource::<Live>() {
+        before.letters.despawn(world);
+    }
+    world.insert_resource(Live { letters, texts, paired, fitted: None });
     Ok(())
 }
 

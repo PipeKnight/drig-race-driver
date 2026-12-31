@@ -374,9 +374,9 @@ pub(crate) struct Race<'a> {
     /// Car 1 is another player's: the number it has in its owner's game, from
     /// its team or chosen by hand, taken or not.
     pub other: Option<Other>,
-    /// The livery and model of a rival who only stands in the start scene
-    /// (`race_start::drift_stage`); its textures are among the player's.
-    pub staged: Option<(&'a str, usize)>,
+    /// The liveries and models of rivals who only stand in the start scene
+    /// (`race_start::drift_stage`); their textures are among the player's.
+    pub staged: Vec<(&'a str, usize)>,
 }
 
 /// Draws the numbers of all cars. A car that cannot take one (a mod's body
@@ -392,7 +392,7 @@ pub(crate) fn apply(
     let rows = grid_formats::livery_numbers::from_database(&db)?;
     let value = |number: Number| number.as_str().parse::<i32>().unwrap_or(-1);
     let banks = 1 + car.liveries.len();
-    let entrants: Vec<_> = race.liveries.iter().map(String::as_str).take(banks).chain(race.staged.map(|s| s.0)).enumerate().map(|(i, file)| {
+    let entrants: Vec<_> = race.liveries.iter().map(String::as_str).take(banks).chain(race.staged.iter().map(|s| s.0)).enumerate().map(|(i, file)| {
         let own = grid_formats::livery_numbers::select(&rows, file).ok().map(|n| n.map_or(-1, value));
         Entrant {
             file,
@@ -416,8 +416,11 @@ pub(crate) fn apply(
             (Some(n), _) if race.source => Number::two_digits(n),
             _ => continue,
         };
-        let staged = i >= race.liveries.len().min(banks);
-        let m = if staged { race.staged.map(|s| s.1) } else { field.car_model.get(i).copied() };
+        let staged = i.checked_sub(race.liveries.len().min(banks)).and_then(|i| race.staged.get(i));
+        let m = match staged {
+            Some(&(_, model)) => Some(model),
+            None => field.car_model.get(i).copied(),
+        };
         let Some((m, model)) = m.and_then(|m| Some((m, field.models.get(m)?))) else { continue };
         let prefix = if car.track { super::model_prefix(m) } else { String::new() };
         let key = format!("{prefix}{}", model.texture("main"));
@@ -429,12 +432,12 @@ pub(crate) fn apply(
                 }
             }
         }
-        let bank = if i == 0 || staged { &mut car.textures } else { &mut car.liveries[i - 1] };
+        let bank = if i == 0 || staged.is_some() { &mut car.textures } else { &mut car.liveries[i - 1] };
         let stamped = bank.get(&key).ok_or_else(|| "no body livery".into()).and_then(|dds| prepared(root, model, dds, number));
         match stamped {
             Ok(dds) => {
                 println!("car_race_number car={i} value={number} livery={}", entrants[i].file);
-                if !staged && let Some(Some(origin)) = origins.get_mut(i) {
+                if staged.is_none() && let Some(Some(origin)) = origins.get_mut(i) {
                     origin.record_number(&key, bank, number, &dds);
                 }
                 bank.insert(key, dds);
@@ -621,7 +624,7 @@ mod tests {
     }
 
     fn race(liveries: &[String]) -> Race<'_> {
-        Race { liveries, manual: None, source: true, team: None, painted: Vec::new(), mate: None, other: None, staged: None }
+        Race { liveries, manual: None, source: true, team: None, painted: Vec::new(), mate: None, other: None, staged: Vec::new() }
     }
 
     #[test]

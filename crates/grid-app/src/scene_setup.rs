@@ -63,6 +63,9 @@ pub(crate) struct RouteMeshes<'w> {
     lit_atlases: Option<ResMut<'w, Assets<object_materials::animated_atlas::LitMaterial>>>,
 }
 
+/// The rival on the intro's stage and those of a knockout's later matches.
+type IntroStages<'w> = (Option<Res<'w, race_start::drift_stage::Stage>>, Option<Res<'w, race_start::drift_stage::Later>>);
+
 // Bevy system parameters are separate ECS borrows, not a public call interface.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn setup(
@@ -76,7 +79,7 @@ pub(crate) fn setup(
     adapter: Res<bevy::render::renderer::RenderAdapterInfo>,
     device: Res<bevy::render::renderer::RenderDevice>,
     driving: Option<Res<Driving>>,
-    (field, intro_stage, sun_tint): (Res<Field>, Option<Res<race_start::drift_stage::Stage>>, Option<Res<car_baked_shading::SunTint>>),
+    (field, (intro_stage, later_stages), sun_tint): (Res<Field>, IntroStages, Option<Res<car_baked_shading::SunTint>>),
     lighting: (
         Res<graphics::Settings>,
         Option<Res<shadow_layout::TrackWorldFar>>,
@@ -117,15 +120,16 @@ pub(crate) fn setup(
         _ => BTreeMap::new(),
     };
     let (graphics, track_range, render_adapter) = lighting;
-    let rival = intro_stage.as_ref().map(|stage| {
+    let stages = intro_stage.iter().map(|stage| &**stage).chain(later_stages.iter().flat_map(|later| &later.0));
+    let rivals: Vec<_> = stages.map(|stage| {
         let parent = commands.spawn((
             Name::new("Drift GP staged rival"),
-            race_start::drift_stage::Rival,
+            race_start::drift_stage::Rival(stage.rival_model),
             Transform::from_matrix(stage.rival_pose),
             Visibility::Hidden,
         )).id();
         (stage.rival_model, parent)
-    });
+    }).collect();
     let sample_shading = render_adapter.get_downlevel_capabilities().flags
         .contains(wgpu::DownlevelFlags::MULTISAMPLED_SHADING);
     let ordered_samples = graphics.type2_motion_scale().is_some()
@@ -495,7 +499,7 @@ pub(crate) fn setup(
         } else { None };
         if source_material.is_some() { source_coverage_parts += 1; }
         let model = part_model(&part.material);
-        let stage_parent = rival.filter(|&(index, _)| Some(index) == model).map(|(_, parent)| parent);
+        let stage_parent = rivals.iter().find(|&&(index, _)| Some(index) == model).map(|&(_, parent)| parent);
         let interior = part.material.starts_with("car0/interior/");
         let stock_cabin = if has_cockpit && paint_masks.lamp_optics.is_none()
             && cockpit::ownership::StockCabin::matches(&part.material)

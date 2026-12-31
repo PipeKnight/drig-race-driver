@@ -86,6 +86,9 @@ pub struct Diagnostics {
     /// loose-wheel path (`MultiRuntime::force_wheel_loss`), for offline
     /// lost-wheel checks (AUTHORED diagnostic, F639 row 96).
     pub lose_wheel: Option<String>,
+    /// Points added to the player's drift score when it is banked, so that an
+    /// unattended career check can win a Drift GP match (AUTHORED diagnostic).
+    pub drift_points: Option<f32>,
     /// `tick:part=loose|detached,...`: in a field race these body parts of the
     /// player car come loose or off at their tick through the simulation
     /// (`MultiRuntime::force_part`), for clips of their motion (AUTHORED
@@ -213,6 +216,7 @@ impl Default for Diagnostics {
             damage_camera: None,
             damage_force: None,
             lose_wheel: None,
+            drift_points: None,
             part_state: None,
             extra_sounds: None,
             texture_fallback: None,
@@ -268,6 +272,7 @@ impl Diagnostics {
             damage_camera: text("GRID_DAMAGE_CAMERA"),
             damage_force: text("GRID_DAMAGE_FORCE"),
             lose_wheel: text("GRID_LOSE_WHEEL"),
+            drift_points: text("GRID_DRIFT_POINTS").and_then(|v| v.parse().ok()),
             part_state: text("GRID_PART_STATE"),
             extra_sounds: text("GRID_EXTRA_SOUNDS").map(PathBuf::from),
             texture_fallback: text("GRID_TEXTURE_FALLBACK")
@@ -322,6 +327,7 @@ impl Diagnostics {
             "damage_camera" => self.damage_camera = text(),
             "damage_force" => self.damage_force = text(),
             "lose_wheel" => self.lose_wheel = text(),
+            "drift_points" => self.drift_points = Some(value.parse().map_err(|_| number(key))?),
             "part_state" => self.part_state = text(),
             "extra_sounds" => self.extra_sounds = text().map(PathBuf::from),
             "texture_fallback" => self.texture_fallback = texture_path(key, value)?,
@@ -801,6 +807,10 @@ pub struct Settings {
     /// the free-race field instead (race_start::drift_stage).
     pub drift_rival_car: Option<String>,
     pub drift_rival_livery: Option<usize>,
+    /// `[drive] drift_later_rivals = CAR:LIVERY:DRIVER,...`: the rivals of the
+    /// matches after this one in a career knockout, loaded with the race
+    /// (crate::next_match).
+    pub drift_later_rivals: Vec<(String, usize, i32)>,
     pub opponents: Option<usize>,
     pub grid_position: Option<usize>,
     /// `grid_position = front|middle|back|random`: the original's Race
@@ -1394,6 +1404,15 @@ impl Settings {
                 ("drive", "drift_rival_car") => self.drift_rival_car = Some(value.to_owned()),
                 ("drive", "drift_rival_livery") => {
                     self.drift_rival_livery = Some(value.parse::<usize>().map_err(|_| at(number(&key)))?)
+                }
+                ("drive", "drift_later_rivals") => {
+                    let rival = |text: &str| {
+                        let mut parts = text.trim().split(':');
+                        let (car, livery, driver) = (parts.next()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+                        (!car.is_empty() && parts.next().is_none()).then(|| (car.to_owned(), livery, driver))
+                    };
+                    self.drift_later_rivals = value.split(',').map(rival).collect::<Option<_>>()
+                        .ok_or_else(|| at("drift_later_rivals needs CAR:LIVERY:DRIVER, separated by commas".into()))?;
                 }
                 ("drive", "drift_base_result") => {
                     let score = value.parse::<f32>().map_err(|_| at(number(&key)))?;
@@ -2286,7 +2305,7 @@ fn install_paths(args: &[String], settings: &Settings) {
 }
 
 /// The merged settings of `args`, without installing anything.
-fn read(args: &[String]) -> Result<Settings, Box<dyn std::error::Error>> {
+pub(crate) fn read(args: &[String]) -> Result<Settings, Box<dyn std::error::Error>> {
     let dir = data_dir_flag(args);
     let files = profile_files(args, &dir);
     if args

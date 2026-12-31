@@ -95,9 +95,15 @@ pub(crate) struct Named {
     pub(crate) driver: Option<i32>,
 }
 
-/// Drift GP's extra rendered car belongs to the stage scene.
+/// Drift GP's extra rendered car belongs to the stage scene, by its model
+/// ([`Stage::rival_model`]).
 #[derive(Component)]
-pub(crate) struct Rival;
+pub(crate) struct Rival(pub(crate) usize);
+
+/// The stages of a career knockout's later matches, the next one first: their
+/// rivals are drawn when the event starts and stand by, hidden.
+#[derive(Resource, Default)]
+pub(crate) struct Later(pub(crate) Vec<Stage>);
 
 pub(crate) fn prepare(
     root: &Path,
@@ -159,8 +165,13 @@ pub(crate) fn prepare(
         markers, player_pose, rival_pose, rival_model, rival_driver: rival.driver,
         rival_wheels: rival_runtime.drawn_wheels(),
         rival_maximum_steering_angle: rival_runtime.maximum_steering_angle(),
-        rival_livery: format!("{}_{:02}", rival.car.stem(), rival.livery),
+        rival_livery: livery_name(&rival.car, rival.livery),
     }))
+}
+
+/// `vehicle_livery.file_string` of a car's shipped livery.
+pub(crate) fn livery_name(car: &grid_tools::car::Car, livery: usize) -> String {
+    format!("{}_{livery:02}", car.stem())
 }
 
 /// Model-space bind frame of a parked wheel, disc or caliper.
@@ -173,14 +184,15 @@ pub(crate) struct RivalWheel {
 pub(crate) fn show_rival(
     driving: Res<crate::Driving>,
     stage: Res<Stage>,
-    mut rival: Single<&mut Visibility, With<Rival>>,
+    mut rivals: Query<(&Rival, &mut Visibility)>,
     mut parts: Query<(&RivalWheel, &mut Transform)>,
 ) {
-    let Some(poses) = &driving.shown.stage else {
-        **rival = Visibility::Hidden;
-        return;
-    };
-    **rival = Visibility::Inherited;
+    let poses = driving.shown.stage.as_ref();
+    for (rival, mut visibility) in &mut rivals {
+        let shown = poses.is_some() && rival.0 == stage.rival_model;
+        visibility.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
+    }
+    let Some(poses) = poses else { return };
     let motion = if let Some(lock) = poses.locks[1] {
         let mut wheels = stage.rival_wheels;
         crate::wheel_presentation::stage_steering(&mut wheels, stage.rival_maximum_steering_angle, lock);
