@@ -155,7 +155,7 @@ The draw method 0x5BCA80 runs once per frame [O]:
 
 So it draws `faces` faces per frame, round robin [O]. With 6 (every shipped option above low) all six faces are redrawn every frame.
 
-Face 3 (D3D order: −Y, looking down) gets no visibility query [O, 0x5BCC40 and 0x5BD0A0]. It is drawn, but with no objects [I]: only what the face is cleared to or copied from the far map.
+Face 3 (D3D order: −Y, looking down) gets no visibility query [O, 0x5BCC40 and 0x5BD0A0]. It is drawn, but with no objects [I]: only what the face is cleared to or copied from the far map. The port's moving cube does the same: its lower face sees the sky dome alone over the far map's clear colour (26 of 255 on display). `GRID_REFLECTION_FLOOR=1` draws the ground into it, as before (comparisons).
 
 The visibility frustum of a face is the pass's cull distance, ×1.5 on faces flagged at +0x208 when the pass flag +0x160 is set [O]. The 90° projection uses the pass's far clip [O, 0x5BCC40].
 
@@ -588,7 +588,7 @@ Backlog row 100's complaint (matte paint that reflects nothing) was the port's d
 
 **Current port policy** (`car_reflections::Level::Static`, AUTHORED)
 - macOS, Android and integrated GPUs default to a static map. A baked grandstand would follow a car into an open field. Capture only the scene sky dome with its cloud texture and lighting at load time. The material still evaluates its sun highlight separately. Time-of-day changes after loading are not reflected in this frozen sky.
-- The six 128×128 faces share the water capture schedule. Their cameras see only the vehicle sky layer at the dome origin. Only upward rays are copied. The lower hemisphere and a two-texel margin above the horizon keep the neutral fill so painted landscape at the bottom of the dome stays out. Cars, trees, water and circuit geometry stay out. Dynamic reflection levels retain their moving cameras.
+- The six 128×128 faces share the water capture schedule. Their cameras see only the vehicle sky layer at the dome origin. Only upward rays are copied. The lower hemisphere and a two-texel margin above the horizon keep the original's clear colour, 0.2 on display (`GRID_STATIC_SKY_CLEAR=linear`: 0.2 in linear light, as before), so painted landscape at the bottom of the dome stays out. Cars, trees, water and circuit geometry stay out. Dynamic reflection levels retain their moving cameras.
 - Fixed scenery keeps its own map at the route's `static_env_map` node. The extra sky cube costs six sky views during warm-up and no new capture passes during the race. Shadow cascades are independent.
 - Used where the water's probes are: track scenes with the source land drawn, not collision views. The opt-in local probe (`--reflections probe`) and the paint pilot (`--paint-environment`) replace it; a dynamic level with the probe is still an error.
 - The test `every_track_saves_its_static_env_map` (ignored, needs `GRID_GAME_ROOT`) reads every track's node.

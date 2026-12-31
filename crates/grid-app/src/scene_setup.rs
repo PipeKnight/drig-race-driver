@@ -348,8 +348,9 @@ pub(crate) fn setup(
                     } else {
                         0.0
                     },
-                    alpha_mode: if name.starts_with("objects/")
-                        || name.starts_with("trees/")
+                    alpha_mode: if name.starts_with("trees/") {
+                        AlphaMode::Mask(source_trees::leaf_cut())
+                    } else if name.starts_with("objects/")
                         || name.starts_with("interior/alpha/")
                     {
                         AlphaMode::Mask(0.5)
@@ -595,6 +596,21 @@ pub(crate) fn setup(
                 meshes.add(own)
             } else {
                 mesh
+            };
+            // A shear a `Transform` cannot hold goes into the mesh. Trees and
+            // what moves by itself keep their shared shape.
+            let still = track && model.is_none() && stage_parent.is_none() && facing.is_none() && ripple.is_none()
+                && tether.is_none() && !deformable && dynamic_props::piece_draw(&part.name).is_none()
+                && !part.name.starts_with("trees/")
+                && !part.material.starts_with(route_cloth_cache::MATERIAL_PREFIX);
+            let sheared = if still { sheared_placement::split(matrix) } else { None };
+            let (mesh, matrix, initial_bounds) = match sheared {
+                Some((placed, shape)) => {
+                    let shaped = sheared_placement::shaped(meshes.get(&mesh).expect("source scenery mesh"), shape);
+                    let bounds = shaped.compute_aabb().expect("validated source mesh bounds");
+                    (meshes.add(shaped), placed, bounds)
+                }
+                None => (mesh, matrix, initial_bounds),
             };
             let moving = driving.is_some() && model.is_some() && stage_parent.is_none();
             let transform = if moving {

@@ -14,9 +14,9 @@
 //! hardware_settings_config.xml asks for) on a discrete GPU, a static
 //! sky capture ([`Level::Static`], drawn once at load) on any other adapter, on Android and on macOS.
 //!
-//! AUTHORED: the downward face is drawn with its objects (the original's face
-//! 3 has no visibility list); the focused car is the player's; the probe
-//! draws the main camera's choice of track and car levels; point and spot
+//! The downward face holds no objects, only the clear colour (0x5BCC40 gives
+//! face 3 no visibility list). AUTHORED: the focused car is the player's; the
+//! probe draws the main camera's choice of track and car levels; point and spot
 //! lights stay out of the probe.
 use bevy::{
     camera::{
@@ -42,6 +42,8 @@ use std::sync::{
 
 /// The reflection cameras' layer.
 pub const LAYER: usize = 27;
+/// The face that looks down (−Y).
+const DOWN: usize = 3;
 /// Whether the main views draw a mesh like one on the default layer: no
 /// layers, the default layer, or the default layer and [`LAYER`]. Systems that
 /// read a mesh's layers (batching, ornament levels) treat these alike.
@@ -419,8 +421,8 @@ pub fn install(
         per_frame,
         frame: 0,
         still: garage && crate::dev::var("GRID_CAR_REFLECTIONS_STILL").as_deref() != Ok("0"),
-        // The working cube's downward face sees the road.
-        scheduler: slice::Scheduler::new(0.5),
+        // The downward face holds the clear colour alone.
+        scheduler: slice::Scheduler::new(0.1),
     })
     .add_plugins(ExtractResourcePlugin::<Cube>::default())
     .add_systems(Update, spawn)
@@ -512,6 +514,12 @@ pub(crate) fn face_transform(face: usize, centre: Vec3) -> Transform {
     }
 }
 
+/// What a face sees: the sky, and the scene unless the face looks down.
+fn face_layers(face: usize, floor: bool) -> RenderLayers {
+    let sky = RenderLayers::layer(crate::sky::VEHICLE_SKY_LAYER);
+    if face == DOWN && !floor { sky } else { sky.with(LAYER) }
+}
+
 /// The face cameras and the probe's sun, once the viewer camera exists.
 #[expect(clippy::too_many_arguments)] // Separate scene inputs and reflection render stores.
 fn spawn(
@@ -530,6 +538,12 @@ fn spawn(
     let Ok(exposure) = viewer.single() else {
         return;
     };
+    // `GRID_REFLECTION_FLOOR=1`: the ground in the downward face, as before.
+    let floor = crate::dev::var("GRID_REFLECTION_FLOOR").as_deref() == Ok("1");
+    let clear = if floor { Color::BLACK } else {
+        let [r, g, b, _] = packed_far::CLEAR_RGBA;
+        Color::srgb_u8(r, g, b)
+    };
     for (face, target) in cube.faces.iter().enumerate() {
         commands.spawn((
             FaceCamera(face),
@@ -537,7 +551,7 @@ fn spawn(
             Camera3d::default(),
             Camera {
                 order: -20 + face as isize,
-                clear_color: ClearColorConfig::Custom(Color::BLACK),
+                clear_color: ClearColorConfig::Custom(clear),
                 ..default()
             },
             RenderTarget::Image(target.clone().into()),
@@ -553,7 +567,7 @@ fn spawn(
             exposure.cloned().unwrap_or_default(),
             Tonemapping::None,
             Msaa::Off,
-            RenderLayers::from_layers(&[LAYER, crate::sky::VEHICLE_SKY_LAYER]),
+            face_layers(face, floor),
             // No point or spot lights reach the probe: one cluster (None fails GPU clustering).
             bevy::light::cluster::ClusterConfig::Single,
         ));
@@ -984,6 +998,15 @@ mod tests {
             }
         }
         assert!(tracks >= 15, "{tracks}");
+    }
+
+    #[test]
+    fn the_face_that_looks_down_holds_no_scene() {
+        let scene = RenderLayers::layer(LAYER);
+        for face in 0..6 {
+            assert_eq!(face_layers(face, false).intersects(&scene), direction(face, 0.5, 0.5).y >= 0.);
+            assert!(face_layers(face, true).intersects(&scene));
+        }
     }
 
     #[test]

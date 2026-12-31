@@ -118,6 +118,29 @@ fn tree_attributes(root: &Path, route: &Route) -> Result<BTreeMap<String, Attrib
     Ok(distances)
 }
 
+/// `tree_foliage.cg.vp` ignores the saved normals of a crown's leaves: the
+/// normal points from the trunk's axis outwards, raised above
+/// `NormalShiftUpBase` by `NormalShiftUpFactor` (`shift`: factor, base). The
+/// instance turns it, the draw's own matrix does not; the mesh carries both,
+/// so that one is taken out here.
+fn crown_normals(positions: &[[f32; 3]], shift: Vec2, own: Mat4) -> Vec<[f32; 3]> {
+    let own = Mat3::from_mat4(own).transpose();
+    positions
+        .iter()
+        .map(|&[x, y, z]| {
+            let normal = Vec3::new(x, (y - shift.y) * shift.x, z).try_normalize().unwrap_or(Vec3::Y);
+            (own * normal).try_normalize().unwrap_or(Vec3::Y).to_array()
+        })
+        .collect()
+}
+
+/// The alpha below which a full tree's texel is not drawn. The original draws
+/// twice the alpha as coverage (`dp2add_sat oC0.w, r1.w, v2.y`), half of the
+/// samples at 0.25. `GRID_LEAF_CUT` sets it for review, in hundredths.
+pub(crate) fn leaf_cut() -> f32 {
+    crate::dev::var("GRID_LEAF_CUT").ok().and_then(|v| v.parse::<u8>().ok()).map_or(0.25, |cut| f32::from(cut) / 100.)
+}
+
 pub fn append(
     root: &Path,
     route: &Route,
@@ -192,14 +215,24 @@ pub fn append(
         })
         .map(|i| tree.string(i, b"id"))
         .collect::<grid_formats::Result<_>>()?;
+    let foliage: BTreeSet<_> = (0..tree.nodes.len())
+        .filter(|&i| tree.name(i) == b"SHADERINSTANCE" && tree.string(i, b"shaderGroup").is_ok_and(|v| v == b"#foliage.fx"))
+        .map(|i| tree.string(i, b"id"))
+        .collect::<grid_formats::Result<_>>()?;
     let mut diffuse = BTreeMap::new();
     // The cards' normal atlases and lighting constants (tree_cards.rs).
     let mut card_normals = BTreeMap::new();
+    // The same map on trunks, twigs and leaves (tree_fog.rs).
+    let mut bump = BTreeMap::new();
     for b in material::read_texture_bindings(&tree)? {
         if b.sampler == b"TNormalMap" && cards.contains(b.shader) {
             if b.container != Some(b"treestextures.pssg".as_slice()) || card_normals.insert(b.shader, b.texture).is_some() {
                 return Err("unsupported or duplicate card normal binding".into());
             }
+            continue;
+        }
+        if b.sampler == b"TNormalMap" && b.container == Some(b"treestextures.pssg".as_slice()) {
+            bump.insert(b.shader, b.texture);
             continue;
         }
         if b.sampler != b"TDiffuseAlphaMap" {
@@ -216,7 +249,8 @@ pub fn append(
         .into_iter()
         .map(|c| {
             let scalar = |name: &[u8]| c.values.get(name).and_then(|v| v.first().copied()).unwrap_or(0.);
-            (c.shader, (scalar(b"LightWrap"), scalar(b"InvFoliageDensity")))
+            let shift = Vec2::new(scalar(b"NormalShiftUpFactor"), scalar(b"NormalShiftUpBase"));
+            (c.shader, (scalar(b"LightWrap"), scalar(b"InvFoliageDensity"), shift))
         })
         .collect();
     let mut tree_cards = super::tree_cards::Cards::default();
@@ -235,9 +269,17 @@ pub fn append(
     let attributes = tree_attributes(root, route)?;
     tree_cards.fog = grid_tools::environment::Environment::for_route(root, route)
         .ok()
-        .and_then(|environment| grid_formats::track_lighting::Fog::from_lighting(&environment.lighting).ok());
+        .and_then(|environment| {
+            tree_cards.light = super::tree_fog::Light::from_lighting(&environment.lighting);
+            grid_formats::track_lighting::Fog::from_lighting(&environment.lighting).ok()
+        });
     tree_cards.wind = wind::Forest::prepare(root, &placements, &attributes, lod_quality);
     let (kind_base, instance_base) = (car.ornament_lods.types.len() as u32, car.ornament_lods.instances.len() as u32);
+    tree_cards.shade.first = instance_base;
+    let stored = read(&grid_tools::install::resolve_case(root, &route.file("route.clm")));
+    let shadow = stored.as_deref().ok().and_then(|bytes| {
+        grid_formats::shadow_grid::read(bytes).inspect_err(|e| eprintln!("route.clm skipped for trees: {e}")).ok()
+    });
     let mut levels = super::ornament_lod::Levels::default();
     let mut first_instance = BTreeMap::new();
     let mut missing = 0;
@@ -264,6 +306,10 @@ pub fn append(
             for instance in &p.instances {
                 let m = Mat4::from_cols_array(&instance.transform);
                 let (min, max) = super::ornament_lod::placed_bounds(p.bounds, m);
+                let centre = m.w_axis.truncate();
+                tree_cards.shade.shaded.push(shadow.as_ref().map_or(0, |grid| {
+                    super::tree_fog::shaded_points(min, max, centre, |x, z| f32::from(grid.height(x, z)))
+                }));
                 levels.instances.push(super::ornament_lod::Instance {
                     kind: kind_base + k as u32,
                     min,
@@ -309,8 +355,11 @@ pub fn append(
         let key = format!("trees/{}", std::str::from_utf8(tex)?);
         bindings.insert(name.clone(), key);
         needed.insert(tex);
-        // The distant sheets have no lamp mask (tree_sheet_shadowed.cg.fp).
-        let density = constants.get(d.material).map_or(0., |c| c.1);
+        // The distant sheets have no lamp mask (tree_sheet_shadowed.cg.fp),
+        // and the trunks' program has no InvFoliageDensity.
+        let leaf = leaves.contains(d.material);
+        let (wrap, density, shift) = constants.get(d.material).copied().unwrap_or_default();
+        let density = if leaf { density } else { 0. };
         tree_cards.night.insert(name.clone(), (if sheets.contains(d.material) { 0. } else { 1. }, density));
         let source = &sources[d.source];
         let mut geometry = Mesh::new(
@@ -322,10 +371,13 @@ pub fn append(
         // treesheet VS forwards saved v3.rgb; its PS multiplies the lit diffuse
         // by that RGB. Preserve raw UNORM values (no speculative sRGB transform).
         // Saved alpha is not the PS alpha source: instance v7.w is, so keep 1.
-        if sheet_colours && sheets.contains(d.material) {
-            if source.colors_argb.len() != source.positions.len() {
-                return Err("treesheet RGB count differs from vertices".into());
-            }
+        // Full trees carry their baked shade there (about 0.45 on trunks, 0.5
+        // to 1 in crowns), which every program multiplies in the same way.
+        let own_colours = if sheets.contains(d.material) { sheet_colours } else { !cards.contains(d.material) };
+        if own_colours && source.colors_argb.len() != source.positions.len() {
+            return Err("tree RGB count differs from vertices".into());
+        }
+        if own_colours {
             let colours: Vec<[f32; 4]> = source.colors_argb.iter()
                 .map(|[_, r, g, b]| [*r as f32 / 255., *g as f32 / 255., *b as f32 / 255., 1.])
                 .collect();
@@ -339,6 +391,9 @@ pub fn append(
             geometry.insert_attribute(Mesh::ATTRIBUTE_UV_1, uv.clone());
         }
         crate::vertex_basis::insert_normals(&mut geometry, &source.normals);
+        if foliage.contains(d.material) {
+            geometry.insert_attribute(Mesh::ATTRIBUTE_NORMAL, crown_normals(&source.positions, shift, Mat4::from_cols_array(&transform)));
+        }
         let matrices: Vec<_> = p
             .instances
             .iter()
@@ -384,8 +439,25 @@ pub fn append(
                 },
                 id = std::str::from_utf8(d.id)?
             );
+        if !cards.contains(d.material) {
+            let normal = bump.get(d.material).filter(|_| !sheets.contains(d.material) && !crate::mobile::enabled());
+            needed_normals.extend(normal);
+            tree_cards.trees.insert(part_name.clone(), super::tree_fog::Tree {
+                kind: if sheets.contains(d.material) {
+                    super::tree_fog::Kind::Sheet
+                } else if facing.contains(d.material) {
+                    super::tree_fog::Kind::Facing
+                } else if leaf {
+                    super::tree_fog::Kind::Foliage
+                } else {
+                    super::tree_fog::Kind::Trunk
+                },
+                wrap,
+                density,
+                normal: normal.map(|n| Ok::<_, std::str::Utf8Error>(format!("trees/{}", std::str::from_utf8(n)?))).transpose()?,
+            });
+        }
         if let Some(&normal) = card_normals.get(d.material) {
-            let (wrap, density) = constants.get(d.material).copied().unwrap_or((0., 0.));
             tree_cards.parts.insert(part_name.clone(), (format!("trees/{}", std::str::from_utf8(normal)?), wrap, density));
             needed_normals.insert(normal);
         }
@@ -435,8 +507,10 @@ pub fn append(
     for t in texture::read_named(&textures, &normal_names)? {
         tree_cards.normals.insert(format!("trees/{}", std::str::from_utf8(t.id)?), t.validated_dds().0);
     }
-    if tree_cards.parts.values().any(|(key, ..)| !tree_cards.normals.contains_key(key)) {
-        return Err("tree card normal atlas unresolved".into());
+    if tree_cards.parts.values().any(|(key, ..)| !tree_cards.normals.contains_key(key))
+        || tree_cards.trees.values().filter_map(|t| t.normal.as_ref()).any(|key| !tree_cards.normals.contains_key(key))
+    {
+        return Err("tree normal map unresolved".into());
     }
     if bindings.values().any(|key| !images.contains_key(key)) {
         return Err("tree diffuse texture unresolved".into());
@@ -729,6 +803,13 @@ mod tests {
             ..Default::default()
         };
         let tree_cards = append(Path::new(&root), &Route::default(), &mut car, &graphics).unwrap();
+        // Full trees keep their baked shade and know their program (tree_fog.rs).
+        for part in car.parts.iter().filter(|p| !p.name.starts_with("trees/card/")) {
+            let tree = &tree_cards.trees[&part.name];
+            assert!(part.mesh.attribute(Mesh::ATTRIBUTE_COLOR).is_some(), "{} lost its shade", part.name);
+            assert_eq!(tree.kind == crate::tree_fog::Kind::Sheet, tree.normal.is_none(), "{}", part.name);
+        }
+        assert!(tree_cards.light.is_some());
         // Cards with a normal atlas get the original's card lighting (tree_cards.rs).
         assert!(tree_cards.parts.keys().all(|name| name.starts_with("trees/card/")));
         assert!(tree_cards.parts.values().all(|(key, ..)| tree_cards.normals.contains_key(key)));
@@ -843,7 +924,21 @@ mod tests {
     }
 }
 
-/// Whether a tree part casts a sun shadow. The tree setup 0x970C40 binds
+/// Whether a tree's sun shadow comes from its impostor card alone. The
+/// original does so: with the world cascades' code 0x401 the level selector
+/// (0x972500) picks the card at any distance, and the full tree is submitted
+/// for code 0x400 only (0x970BE0). Here the whole tree casts, on purpose: the
+/// owner finds that shadow more realistic (row 252). `GRID_TREE_SHADOWS=card`
+/// shows the original's for review.
+pub(crate) fn card_shadows() -> bool {
+    static CARDS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CARDS.get_or_init(|| {
+        super::ornament_lod::enabled() && crate::dev::var("GRID_TREE_SHADOWS").as_deref() == Ok("card")
+    })
+}
+
+/// Whether a tree part casts a sun shadow: with [`card_shadows`] the cards,
+/// otherwise every part but the sheets. The tree setup 0x970C40 binds
 /// `treesheet_foliage(.fx)` and `treesheet_trunk(.fx)` to the shaderpack's
 /// `tree_sheet(_shadowed)`, whose only passes are the colour pass (mask 1)
 /// and velocity/depth (mask 2); every other tree group (`tree_foliage`,
@@ -853,7 +948,15 @@ mod tests {
 /// strips threw hard vertical bands over the canopies in front of them
 /// (Le Mans, Spa; docs/SOURCE_VEGETATION.md "Sheets cast no shadow").
 pub fn casts_sun_shadow(part_name: &str) -> bool {
-    !part_name.starts_with("trees/sheet/")
+    casts(part_name, card_shadows())
+}
+
+fn casts(part_name: &str, cards: bool) -> bool {
+    if cards {
+        !part_name.starts_with("trees/") || part_name.starts_with("trees/card/")
+    } else {
+        !part_name.starts_with("trees/sheet/")
+    }
 }
 
 /// Whether a tree part is drawn in the original's environment maps. Every
@@ -1067,9 +1170,37 @@ fn sun_basis(light: &GlobalTransform) -> (Vec3, Vec3, Vec3) {
 
 /// `mesh` (the placement's source asset) with its quads faced to the sun.
 pub(crate) fn sun_faced(facing: &Facing, mesh: &Mesh, right: Vec3, up: Vec3, forward: Vec3) -> Mesh {
+    if facing.is_card() && card_shadows() {
+        return shadow_card(facing, mesh, -forward);
+    }
     // An eye far up the light: the view the shadow pass has of the tree.
     let eye = facing.world.w_axis.truncate() - forward * 1e4;
     faced(facing, mesh, eye, right, up)
+}
+
+/// The card as the original casts it (`tree_lowlod.cg.vpShadow`): across the
+/// sun about the tree's up axis, its width the length of `up x toward`, so a
+/// high sun draws it narrower, and always the atlas's first view.
+/// AUTHORED: `toward`, the way to the sun, is the same for every tree; the
+/// original takes it from the cascade camera's place.
+fn shadow_card(facing: &Facing, mesh: &Mesh, toward: Vec3) -> Mesh {
+    let source = &facing.source;
+    let mut mesh = mesh.clone();
+    let right = Vec3::Y.cross(toward.normalize_or_zero());
+    let positions: Vec<[f32; 3]> = source
+        .centers
+        .iter()
+        .zip(&source.offsets)
+        .map(|(p, uv)| {
+            expanded(Vec3::from_array(*p), Vec2::from_array(*uv), right, Vec3::Y, facing.inverse, facing.scale).to_array()
+        })
+        .collect();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    if let Some(atlas) = &source.atlas {
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, atlas.clone());
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.; 2]; atlas.len()]);
+    }
+    mesh
 }
 
 /// `mesh` (the placement's source asset) faced to a view at `eye` looking at
@@ -1537,10 +1668,14 @@ pub(crate) mod census_tests {
     #[test]
     fn tree_sheets_cast_no_sun_shadow() {
         // tree_sheet(_shadowed) has no shadow pass in the shaderpack.
-        assert!(!casts_sun_shadow("trees/sheet/distant_tree02"));
-        assert!(casts_sun_shadow("trees/facing/tree01"));
-        assert!(casts_sun_shadow("trees/card/tree01_x2"));
-        assert!(casts_sun_shadow("trees/trunk01"));
+        for cards in [false, true] {
+            assert!(!casts("trees/sheet/distant_tree02", cards));
+            assert!(casts("trees/card/tree01_x2", cards));
+            assert!(casts("ornaments/house", cards));
+            // The full tree leaves the shadow to its card.
+            assert_eq!(casts("trees/facing/tree01", cards), !cards);
+            assert_eq!(casts("trees/trunk01", cards), !cards);
+        }
         let mut app = App::new();
         app.init_resource::<Assets<Mesh>>().add_systems(Update, shadow_twins);
         app.world_mut().spawn((
@@ -1557,6 +1692,36 @@ pub(crate) mod census_tests {
     }
 
     #[test]
+    fn the_shadow_card_stands_across_the_sun_in_the_atlass_first_view() {
+        let source = card_quad();
+        let facing = FacingSource::from_mesh("trees/card/tree01_x2", &source).unwrap()
+            .placed(Mat4::from_rotation_y(0.7));
+        let width = |elevation: f32| {
+            let toward = Vec3::new(elevation.cos() * 0.6, elevation.sin(), elevation.cos() * 0.8);
+            let mesh = shadow_card(&facing, &source, toward);
+            let Some(VertexAttributeValues::Float32x3(p)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
+            let p: Vec<Vec3> = p.iter().map(|p| facing.world.transform_point3(Vec3::from_array(*p))).collect();
+            let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else { panic!() };
+            assert_eq!(Some(uv), facing.source.atlas.as_ref());
+            let level = Vec3::new(toward.x, 0., toward.z);
+            let spread = |axis: Vec3| {
+                let d: Vec<f32> = p.iter().map(|p| p.dot(axis)).collect();
+                d.iter().copied().fold(f32::MIN, f32::max) - d.iter().copied().fold(f32::MAX, f32::min)
+            };
+            assert!(spread(level) < 1e-4, "the card stands across the sun");
+            assert!((spread(Vec3::Y) - 2.).abs() < 1e-4, "its height does not depend on the sun");
+            spread(Vec3::Y.cross(level).normalize())
+        };
+        let low = width(0.);
+        assert!((width(std::f32::consts::FRAC_PI_3) / low - 0.5).abs() < 1e-3);
+    }
+
+    /// A placement that casts, whatever [`card_shadows`] says of its name.
+    fn casting(name: &str, mesh: &Mesh) -> FacingSource {
+        FacingSource { casts: true, ..FacingSource::from_mesh(name, mesh).unwrap() }
+    }
+
+    #[test]
     fn a_late_material_can_create_a_twin_under_a_stationary_sun() {
         let mut app = App::new();
         app.init_resource::<Assets<Mesh>>().add_systems(Update, shadow_twins);
@@ -1565,7 +1730,7 @@ pub(crate) mod census_tests {
             GlobalTransform::IDENTITY,
         ));
         let source = quad();
-        let facing = FacingSource::from_mesh("trees/facing/late", &source).unwrap().placed(Mat4::IDENTITY);
+        let facing = casting("trees/facing/late", &source).placed(Mat4::IDENTITY);
         let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(source);
         let part = app.world_mut().spawn((facing, Mesh3d(mesh), Transform::IDENTITY)).id();
         app.update();
@@ -1592,7 +1757,7 @@ pub(crate) mod census_tests {
             light(Vec3::NEG_Z),
         )).id();
         let source = quad();
-        let facing = FacingSource::from_mesh("trees/facing/test", &source).unwrap().placed(Mat4::IDENTITY);
+        let facing = casting("trees/facing/test", &source).placed(Mat4::IDENTITY);
         let handle = app.world_mut().resource_mut::<Assets<Mesh>>().add(source.clone());
         let part = app.world_mut().spawn((
             facing, Mesh3d(handle), Transform::IDENTITY, MeshMaterial3d::<StandardMaterial>(Handle::default()),
@@ -1634,7 +1799,7 @@ pub(crate) mod census_tests {
         )).id();
         let camera = app.world_mut().spawn((super::super::ViewerCamera, Transform::from_xyz(20., 3., 0.))).id();
         let source = quad();
-        let facing = FacingSource::from_mesh("trees/facing/twin", &source).unwrap().placed(Mat4::IDENTITY);
+        let facing = casting("trees/facing/twin", &source).placed(Mat4::IDENTITY);
         let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(source);
         let material = MeshMaterial3d::<StandardMaterial>(Handle::default());
         let part = app.world_mut().spawn((facing, Mesh3d(mesh), Transform::IDENTITY, material)).id();

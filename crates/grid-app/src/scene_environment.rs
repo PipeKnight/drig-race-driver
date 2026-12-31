@@ -34,7 +34,7 @@ pub(crate) fn install_scene_environment(
         {
             source_trees::install_shadow_stream(app);
         }
-        tree_cards::install(app, std::mem::take(tree_cards));
+        tree_cards::install(app, std::mem::take(tree_cards), graphics.enhanced(), night_mode);
     }
     #[cfg(feature = "dlaa")]
     if graphics.thin_motion_antenna {

@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2115](log/F2115.md) | 2026-12-31 | Trees lit as in the original, leaves cut at a quarter, sheared scenery upright |
 | [F2114](log/F2114.md) | 2026-12-31 | A race can stand still at its start on Linux: two cases, no cause yet |
 | [F2113](log/F2113.md) | 2026-12-31 | A car on another class's brake lines lifts at full lock |
 | [F2112](log/F2112.md) | 2026-12-28 | The player's nationality decides the career's money, flag and units |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2058](log/F2058.md) | 2026-12-29 | The driver's name stays whole in a race intro |
 | [F2057](log/F2057.md) | 2026-12-30 | Car batches: parts counted while they are tested, settled groups skipped |
 | [F2056](log/F2056.md) | 2026-12-29 | The blinking grass in a filmed replay was the wrong camera |
-| [F2055](log/F2055.md) | 2026-12-29 | Spectators: skinning by matrix rows, seats beyond a body's reach settled at once |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

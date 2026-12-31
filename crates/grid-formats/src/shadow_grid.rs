@@ -47,6 +47,12 @@ pub fn read(bytes: &[u8]) -> Result<ShadowGrid<'_>> {
 impl ShadowGrid<'_> {
     /// Positive source samples describe static shadow. Outside the grid is lit.
     pub fn shaded(&self, x: f32, z: f32) -> bool {
+        self.height(x, z) > 0
+    }
+
+    /// The stored sample: how many metres above the ground the static shadow
+    /// reaches, 0 where there is none (0x8F2300).
+    pub fn height(&self, x: f32, z: f32) -> i8 {
         let coordinates = [x, z];
         let scaled = std::array::from_fn::<_, 2, _>(|i| {
             ((coordinates[i] - self.origin[i]) * self.inverse_cell[i]).trunc()
@@ -55,7 +61,7 @@ impl ShadowGrid<'_> {
             .iter()
             .any(|&v| !(0. ..self.size as f32).contains(&v))
         {
-            return false;
+            return 0;
         }
         let [mut col, mut row] = scaled.map(|v| v as u32);
         let mut at = HEADER;
@@ -65,7 +71,7 @@ impl ShadowGrid<'_> {
             let index = (row / scale) * RADIX + col / scale;
             let code = self.data[at + 4 + index as usize] as i8;
             if code >= 0 {
-                return code > 0;
+                return code;
             }
             at = child_offset(self.data, at, code);
             col %= scale;

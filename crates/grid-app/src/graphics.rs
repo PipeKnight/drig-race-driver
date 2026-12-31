@@ -143,8 +143,9 @@ pub struct Settings {
     pub shadow_quality: super::shadow_layout::Quality,
     /// The `[graphics]` options' scene switches (graphics_options.rs, row 92).
     pub options: super::graphics_options::Knobs,
-    /// Authored coverage-preserving leaf alpha mips (`--trees coverage`, the
-    /// default); `--trees source` keeps the source mips.
+    /// Authored leaf alpha mips that keep the coverage of a cut at 0.5, the
+    /// shadows' cut (`--trees coverage`, the default); `--trees source` keeps
+    /// the saved mips.
     pub foliage_coverage: bool,
     pub clearcoat_prepass_fix: bool,
     pub tread_normals: bool,

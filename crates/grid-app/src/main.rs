@@ -396,6 +396,7 @@ use frame_capture::*;
 mod orbit_camera;
 use orbit_camera::*;
 mod scene_setup;
+mod sheared_placement;
 use scene_setup::*;
 mod drive_tick;
 use drive_tick::*;

@@ -51,11 +51,12 @@ pub const SIZE: u32 = 128;
 pub const FAR: f32 = 2000.;
 /// AUTHORED near plane.
 const NEAR: f32 = 0.1;
-/// The cars' sky cube below the horizon.
+/// The comparison mode of the scenery's cube, in linear light.
 const CLEAR: f32 = 0.2;
-/// The water's clear colour, a display value (0x9853C0: 0.2, 0.2, 0.2, 1; the
-/// running game clears to 0xFF333333).
-const WATER_CLEAR: f32 = 0.2;
+/// The clear colour of the water's cubes and of the cars' sky cube below the
+/// horizon, a display value (0x9853C0: 0.2, 0.2, 0.2, 1; the running game
+/// clears to 0xFF333333).
+const STATIC_CLEAR: f32 = 0.2;
 const SCENERY_NEAR: f32 = 0.2;
 const SCENERY_CLEAR: f32 = 25. / 255.;
 /// Frames drawn without a cover, or the capture budget before the warm-up
@@ -172,7 +173,7 @@ pub fn install(app: &mut App, origins: Vec<Vec3>) -> Vec<Handle<Image>> {
     if !origins.is_empty() {
         app.insert_resource(WaterCubes);
     }
-    let clear = Color::srgb(WATER_CLEAR, WATER_CLEAR, WATER_CLEAR).to_linear().red;
+    let clear = Color::srgb(STATIC_CLEAR, STATIC_CLEAR, STATIC_CLEAR).to_linear().red;
     if crate::cube_mips::enabled() {
         crate::cube_mips::install(app);
         return install_cubes(app, origins, clear, crate::cube_mips::levels(SIZE));
@@ -181,9 +182,18 @@ pub fn install(app: &mut App, origins: Vec<Vec3>) -> Vec<Handle<Image>> {
 }
 
 pub(crate) fn install_static_sky(app: &mut App) -> Handle<Image> {
-    let sky = install_cubes(app, vec![Vec3::ZERO], CLEAR, 1).remove(0);
+    let sky = install_cubes(app, vec![Vec3::ZERO], sky_clear().to_linear().red, 1).remove(0);
     app.world_mut().resource_mut::<Probes>().static_sky = Some(sky.clone());
     sky
+}
+
+/// `GRID_STATIC_SKY_CLEAR=linear`: 0.2 in linear light, as before.
+fn sky_clear() -> Color {
+    if crate::dev::var("GRID_STATIC_SKY_CLEAR").as_deref() == Ok("linear") {
+        Color::linear_rgb(CLEAR, CLEAR, CLEAR)
+    } else {
+        Color::srgb(STATIC_CLEAR, STATIC_CLEAR, STATIC_CLEAR)
+    }
 }
 
 pub(crate) fn install_scenery(app: &mut App, origin: Vec3) -> Handle<Image> {
@@ -367,6 +377,7 @@ fn env_pass_trees(
         Option<&bevy::camera::primitives::Aabb>,
         Option<&MeshMaterial3d<StandardMaterial>>,
         Option<&MeshMaterial3d<crate::tree_cards::CardMaterial>>,
+        Option<&bevy::mesh::MeshTag>,
     )>,
     mut seen: Query<&mut ViewVisibility, With<crate::source_trees::TwinOf>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -387,7 +398,7 @@ fn env_pass_trees(
             if excluded.contains(*entity) {
                 return false;
             }
-            let Ok((facing, mesh, transform, aabb, standard, card)) = cards.get(*entity) else {
+            let Ok((facing, mesh, transform, aabb, standard, card, shade)) = cards.get(*entity) else {
                 return true;
             };
             if !facing.is_card() {
@@ -411,6 +422,9 @@ fn env_pass_trees(
                             (transform, aabb),
                             (standard, card),
                         );
+                        if let (Some(twin), Some(shade)) = (twin, shade) {
+                            commands.entity(twin).insert(shade.clone());
+                        }
                         twins.insert((*entity, key), twin);
                     }
                 }
@@ -466,10 +480,12 @@ fn capture(
                 let authored = is_scenery && authored_scenery_camera();
                 let (near, clear) = if authored {
                     (SCENERY_NEAR, Color::srgb(SCENERY_CLEAR, SCENERY_CLEAR, SCENERY_CLEAR))
-                } else if is_scenery || sky_only {
+                } else if is_scenery {
                     (NEAR, Color::linear_rgb(CLEAR, CLEAR, CLEAR))
+                } else if sky_only {
+                    (NEAR, sky_clear())
                 } else {
-                    (NEAR, Color::srgb(WATER_CLEAR, WATER_CLEAR, WATER_CLEAR))
+                    (NEAR, Color::srgb(STATIC_CLEAR, STATIC_CLEAR, STATIC_CLEAR))
                 };
                 if is_scenery {
                     println!("scenery_environment probe={probe} authored_camera={authored} near={near} clear={clear:?}");
@@ -635,7 +651,7 @@ fn capture(
 
 // The sky texture itself can include a narrow strip of painted landscape
 // (Donington starts one row above the equator). Leave the lower hemisphere
-// and a two-texel guard at the neutral initial fill. Cube face 2 points up.
+// and a two-texel guard at the initial fill, the original's clear colour. Cube face 2 points up.
 fn copy_height(sky_only: bool, face: usize) -> u32 {
     match (sky_only, face) {
         (false, _) | (true, 2) => SIZE,
