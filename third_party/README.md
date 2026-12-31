@@ -405,6 +405,11 @@ Test: `crates/grid-app/tests/pass_name.rs`.
     [Controls and measurements](../docs/GRAPHICS_ARCHITECTURE.md#desktop-sky-cache-and-split-lighting-updates).
   - `src/render/mod.rs`: declares the module. `Cargo.toml`: `wgpu` dependency (the key holds wgpu
     handles).
+  - `src/atmosphere/node.rs` (G543) reuses the transmittance and multiscattering
+    tables on Apple silicon Macs when both F905 bind groups, both compute pipelines,
+    the atmosphere and the integration settings match the previous invocation.
+    The view-dependent tables still update every frame. See [G543](../log/G0543.md)
+    for the Metal readback checks and timing results.
   - `src/atmosphere/resources.rs` and `src/atmosphere/environment.rs` (F905):
     `prepare_atmosphere_bind_groups` and `prepare_atmosphere_probe_bind_groups` create their bind
     groups (LUTs, sky, environment cubemap) through the cache instead of six new ones per frame.
