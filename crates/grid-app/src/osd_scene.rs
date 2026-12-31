@@ -753,6 +753,10 @@ struct Anim {
     stop: f32,
     /// Resolved channel targets.
     targets: Vec<Target>,
+    /// The channels' components at the time `sampled`, one after the other:
+    /// most animations stand still, some between two keys.
+    values: Vec<f32>,
+    sampled: Option<f32>,
 }
 
 enum Target {
@@ -1310,7 +1314,7 @@ fn spawn(
             })
             .collect();
         anim_index.insert(a.owner().to_owned(), anims.len());
-        anims.push(Anim { data: a.clone(), time: 0., stop: 0., targets });
+        anims.push(Anim { data: a.clone(), time: 0., stop: 0., targets, values: Vec::new(), sampled: None });
     }
     let links = links(&loaded.nodes, |id| {
         let t: &TextNode = texts.get(id)?;
@@ -1400,8 +1404,15 @@ fn animate(
         if a.time < a.stop {
             a.time = (a.time + dt).min(a.stop);
         }
+        if a.sampled != Some(a.time) {
+            a.sampled = Some(a.time);
+            a.values.clear();
+            a.values.extend(a.data.channels.iter().flat_map(|c| &c.components).map(|k| k.sample(a.time)));
+        }
+        let mut values = &a.values[..];
         for (c, target) in a.data.channels.iter().zip(&a.targets) {
-            let v: Vec<f32> = c.components.iter().map(|k| k.sample(a.time)).collect();
+            let v;
+            (v, values) = values.split_at(c.components.len());
             match target {
                 Target::Node(e) => {
                     let Ok(mut t) = transforms.get_mut(*e) else {
@@ -1431,7 +1442,7 @@ fn animate(
                 Target::Param(m, name) => {
                     let state = &mut osd.materials[*m];
                     let before = state.params;
-                    set_param(&mut state.params, name, &v);
+                    set_param(&mut state.params, name, v);
                     if state.params != before {
                         state.dirty = true;
                     }
@@ -1867,7 +1878,7 @@ mod tests {
             tree: Vec::new(),
             rest: Vec::new(),
             cubes: (Handle::default(), Handle::default()),
-            anims: vec![Anim { data: flip, time: 0., stop: 0., targets: vec![Target::None] }],
+            anims: vec![Anim { data: flip, time: 0., stop: 0., targets: vec![Target::None], values: Vec::new(), sampled: None }],
             anim_index: HashMap::from([("player1".to_owned(), 0)]),
             materials: Vec::new(),
             texts: HashMap::new(),

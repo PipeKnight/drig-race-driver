@@ -23,16 +23,16 @@ gameplay scenarios (section 5) are a regression suite, not a measure of progress
 ## 1. Current numbers
 
 <!-- progress:code -->
-Measured 2026-12-25 on `d359ab879989`.
+Measured 2026-12-31 on `de9d4933f51a`.
 
 | Original game code | By bytes | By functions |
 |---|---:|---:|
-| **Ported** | 1,264,373 of 5,677,316 (22.27%) | 1,723 of 22,246 (7.75%) |
-| of which **verified** | 374,048 of 5,677,316 (6.59%) | 514 of 22,246 (2.31%) |
-| **Documented** | 2,263,132 of 5,677,316 (39.86%) | 3,971 of 22,246 (17.85%) |
+| **Ported** | 1,376,381 of 5,677,316 (24.24%) | 1,921 of 22,246 (8.64%) |
+| of which **verified** | 400,037 of 5,677,316 (7.05%) | 576 of 22,246 (2.59%) |
+| **Documented** | 2,382,771 of 5,677,316 (41.97%) | 4,235 of 22,246 (19.04%) |
 
-- **Original features working**: **78.5%** of 240 (168 working, 41 partial, 31 missing; section 4).
-- Gameplay **scenarios**: **12 of 12** passed in the last local run with game data (2026-12-25, `06d64be07300`), and CI can pass at most 6 of 12 (section 5).
+- **Original features working**: **83.8%** of 240 (184 working, 34 partial, 22 missing; section 4).
+- Gameplay **scenarios**: **12 of 12** passed in the last local run with game data (2026-12-31, `de9d4933f51a`), and CI can pass at most 6 of 12 (section 5).
 
 The game code is 77.0% of the 7,372,082 bytes in the executable's 31,893 functions, which is 5,677,316 bytes in 22,246 functions. The rest is not counted:
 
@@ -42,17 +42,17 @@ The game code is 77.0% of the 7,372,082 bytes in the executable's 31,893 functio
 
 | Subsystem (game code) | Bytes | Documented | Ported | Verified |
 |---|---:|---:|---:|---:|
-| Physics & vehicle | 1,233,906 | 47.7% | 24.2% | 6.2% |
-| AI drivers | 362,086 | 46.5% | 27.6% | 21.7% |
-| Race rules & career | 776,359 | 32.7% | 22.2% | 14.8% |
-| Camera & replay | 638,644 | 41.7% | 26.0% | 2.9% |
-| UI & front end | 885,000 | 25.5% | 14.8% | 3.4% |
-| Audio | 659,615 | 39.1% | 29.4% | 2.4% |
-| Rendering & effects (game side) | 1,027,510 | 44.7% | 17.8% | 3.6% |
-| Input & force feedback | 49,338 | 33.5% | 17.1% | 0.0% |
+| Physics & vehicle | 1,324,893 | 46.3% | 23.4% | 5.8% |
+| AI drivers | 353,430 | 47.8% | 28.7% | 22.5% |
+| Race rules & career | 711,722 | 37.4% | 26.0% | 17.7% |
+| Camera & replay | 631,946 | 42.1% | 26.3% | 2.9% |
+| UI & front end | 946,165 | 29.4% | 19.9% | 3.3% |
+| Audio | 610,808 | 42.0% | 31.4% | 2.5% |
+| Rendering & effects (game side) | 1,005,672 | 48.7% | 21.4% | 4.8% |
+| Input & force feedback | 47,822 | 34.6% | 17.7% | 0.0% |
 | Loading & data | 44,858 | 58.6% | 23.3% | 7.8% |
 
-Only 38.1% of the game bytes have a subsystem from their own symbols.tsv rows. The rest take it from a neighbour (section 3.4).
+Only 40.2% of the game bytes have a subsystem from their own symbols.tsv rows. The rest take it from a neighbour (section 3.4).
 <!-- /progress:code -->
 
 DRIG's own code, counted in the same revision:
@@ -63,14 +63,14 @@ DRIG's own code, counted in the same revision:
 </picture>
 
 <!-- progress:rust -->
-| DRIG's own Rust code | Lines | Since v0.1.3 |
+| DRIG's own Rust code | Lines | Since v0.1.4 |
 |---|---:|---:|
-| The app: graphics, menus, HUD, controls, sound playback | 167,682 | +33,195 |
-| The simulation: cars, opponents, damage, rules, career, sound logic | 74,326 | +6,245 |
-| Readers for the original's files | 16,163 | +263 |
-| Automated tests | 95,730 | +18,152 |
-| Research and diagnostic programs | 26,965 | +727 |
-| **Together** | **380,866** | +58,582 |
+| The app: graphics, menus, HUD, controls, sound playback | 186,663 | +22,721 |
+| The simulation: cars, opponents, damage, rules, career, sound logic | 79,815 | +7,036 |
+| Readers for the original's files | 16,381 | +363 |
+| Automated tests | 106,438 | +13,484 |
+| Research and diagnostic programs | 27,336 | +957 |
+| **Together** | **416,633** | +44,561 |
 <!-- /progress:rust -->
 
 These are lines of Rust under `crates/` without blank lines and comment lines. `third_party/` (Bevy
@@ -276,24 +276,24 @@ comparable: the new list also asks for the career, the menus, sound, looks, rule
 </picture>
 
 <!-- progress:features -->
-Measured 2026-12-25:
+Measured 2026-12-31:
 
 | Group | Original items | Working | Partial | Missing | Score |
 |---|---:|---:|---:|---:|---:|
+| Opponents and race rules | 20 | 19 | 1 | 0 | 98% |
 | Tracks and routes | 18 | 17 | 1 | 0 | 97% |
-| Opponents and race rules | 20 | 18 | 2 | 0 | 95% |
-| Cars and liveries | 21 | 19 | 1 | 1 | 93% |
+| Cars and liveries | 21 | 20 | 0 | 1 | 95% |
+| Race HUD | 16 | 15 | 0 | 1 | 94% |
 | Driving, assists and controls | 18 | 15 | 3 | 0 | 92% |
+| Look and effects | 23 | 19 | 4 | 0 | 91% |
 | Race formats and disciplines | 17 | 14 | 3 | 0 | 91% |
-| Race HUD | 16 | 14 | 1 | 1 | 91% |
+| Sound and voices | 22 | 19 | 1 | 2 | 89% |
 | Cameras, replay and Flashback | 13 | 10 | 3 | 0 | 88% |
-| Look and effects | 23 | 17 | 5 | 1 | 85% |
-| Sound and voices | 22 | 16 | 2 | 4 | 77% |
-| Damage and debris | 15 | 10 | 3 | 2 | 77% |
-| Career (GRID World) | 23 | 10 | 9 | 4 | 63% |
-| Menus and screens | 23 | 8 | 8 | 7 | 52% |
+| Career (GRID World) | 23 | 16 | 7 | 0 | 85% |
+| Damage and debris | 15 | 11 | 3 | 1 | 83% |
+| Menus and screens | 23 | 9 | 8 | 6 | 56% |
 | Multiplayer | 11 | 0 | 0 | 11 | 0% |
-| **All** | 240 | 168 | 41 | 31 | **78.5%** |
+| **All** | 240 | 184 | 34 | 22 | **83.8%** |
 <!-- /progress:features -->
 
 ## 5. Gameplay scenarios
@@ -305,7 +305,7 @@ its score is capped by game data, not a regression. progress.json also records t
 passed, failed, not run, and the status of each scenario).
 
 <!-- progress:scenarios -->
-| Scenario | Check | Local run with game data (2026-12-25, `06d64be07300`) | CI |
+| Scenario | Check | Local run with game data (2026-12-31, `de9d4933f51a`) | CI |
 |---|---|---|---|
 | `lap-timing` | Three laps, best lap and finish time | passed | runs on every push |
 | `lapped-opponent` | A lapped opponent still owes the full race distance | passed | runs on every push |

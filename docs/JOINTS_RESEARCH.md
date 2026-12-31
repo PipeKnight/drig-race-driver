@@ -303,6 +303,12 @@ Original path [D] (decompiles `local/robust/decomp/r21a..r21g`, read-only; asm c
   from 0x7D3AF0 when B is such a static body) rebuilds it: removes the entity's joints on
   it, creates the body dynamic, and makes again those joints with two bodies that were not
   broken (the post-to-world joint is not made again).
+- [D] A static body keeps its shapes, so the post goes on colliding with cars and loose
+  pieces. 0xB38D80 also covers a pair with a static shape: it skips the pair when an
+  unbroken joint of the dynamic body has the fixed flag (joint +0xC) and its B (+8) is the
+  static shape's fixed object (shape +0xDC). So a rail does not collide with the post it
+  hangs on. The filter 0x7B62C0 adds nothing there: 0xAD68F0 wants a physics body on both
+  shapes (+0xD8), and a static shape has none.
 - Body overrides, 0x7B85A0 (at level load, 0x7D7B00): per template body, a shape's own
   `bodyOverride` (shape props +0x5C), else the highest `bodyOverridePriority` above -1 among
   the entity's constraints on it (props from 0x7B7F80: the uproot props when uprooted),
@@ -340,6 +346,12 @@ Port (`grid_formats::entities::EntityLink`, `grid_tools::dynamic_props`):
   so a constraint between two static pieces, or from a static piece to the world, has no
   dynamic body and does nothing in the solver; only a primary's post goes on. `make_dynamic` is 0x7D2D90. A removed joint keeps its
   record with byte +0x48 set (the solver skips it); a break by propagation records force 0.
+- The shapes of a post in `statics` are route boxes (`PropBox::post`, `Breakable::standing`),
+  after all other boxes and off at first. `apply` returns the boxes to switch, in order: the
+  break turns a post's boxes on, `make_dynamic` turns them off again (also within one step).
+  `tied_boxes` leaves out the post a piece hangs on (0xB38D80), in the contacts and the
+  sweep. `poses` reports the static pieces at their places: the app shows only the pieces
+  listed there.
 - Link list order follows 0x7BDE30's prepend (newest link first); the original's list
   order is [D], not observed live.
 

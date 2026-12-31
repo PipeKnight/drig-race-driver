@@ -377,7 +377,8 @@ and no place on the minimap.
   a stop, and a follow rule of its own (the nearest car ahead within 8 m to the side:
   follow at 32 m, brake under 24 m).
 - **The racers** meet oncoming traffic with an overtake of its own (0x77DED6,
-  [AI_OVERTAKING_RESEARCH](AI_OVERTAKING_RESEARCH.md) §7.1).
+  [AI_OVERTAKING_RESEARCH](AI_OVERTAKING_RESEARCH.md) §7.1). It needs the civilian car in the
+  driver's list of observed cars (§5.2 there), also after that car came back to the road.
 - A single pending car (0x405770) exists in the code, but its number is only ever cleared.
 
 ### Port

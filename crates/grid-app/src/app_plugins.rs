@@ -244,6 +244,7 @@ pub(crate) fn with_profile(
     // A lost GPU device ends the game with one clear line and exit code 30
     // instead of a render-thread panic (backlog row 168).
     let plugins = plugins.add(crate::gpu_loss::GpuLossPlugin);
+    let plugins = crate::unused_plugins::without(plugins);
     #[cfg(feature = "dlaa")]
     let plugins = native_dlaa::plugins(plugins, _temporal_scene);
     #[cfg(feature = "profile")]

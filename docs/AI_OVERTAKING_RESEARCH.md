@@ -266,6 +266,10 @@ forward, +0x50 right, +0xA0 velocity, +0xB0 heading, +0xD0 speed, +0xF0 front po
   (+0x54/+0x58/+0x5C) and by 0x790360 to every per-driver observer (+0x20 distance,
   +0x18 maximum, +0x1C = min(maximum, rear)) [V]. The selection routine is 0x7ACA60
   (`observable`). The tests iterate whatever this list contains.
+- The distance in this list is the difference of two progress values: each record carries its
+  own car's progress at +0x100, and 0x90BDB0 compares it with ours [V]. The port projects the
+  other car on the racing line near its last place, and over the whole line after a jump of more
+  than 10 m (`Line::arc_of_other`): a civilian car comes back to the road elsewhere.
 - The derby's section sets 8, 0 and 3000: a driver watches up to eight cars, none behind him
   (row 584). No other section names these keys.
 - All distances below are **Euclidean / projections on the car axes**, not along-track: the
@@ -357,11 +361,15 @@ with own front `F`, own forward `f` (normalised xz), `d = r.rear − F`:
   - new target: `along < ovAutoAcceptDistance (3)`; or `closing > ovSpeedDifference (0.1)`
     and `along/closing < ovTime (3 s)`; or (`closing ≤ 0.1`) `along < ovSlowRejectDistance
     (12)` and `r.speed < ovSlowSpeed (12)`.
-- Oncoming rule (does not update best): `r.state == 2`, `0 < along < 4·ovRejectDistance`,
+- Oncoming rule (does not update best): `r.state == 2`, `0 < along < 4·best`,
   `dot(own.vel, r.vel) < 0` [V, @0x77DED6: reached when the record fails the candidate
   tests; 4.0 is 0xCB0F28; it sets +8 and +0xC = r id]. State 2 is midnight-touge traffic
   (§5.1), so this rule targets oncoming traffic; drive 0x78A330 maps such a target to
-  overtake state 1. In the port since row 602 (`attempt_overtake`).
+  overtake state 1. In the port since row 602 (`Traffic::attempt_overtake`).
+- Both rules run in one pass over the observed list, so the last car that fits either wins [V]:
+  an oncoming car after the car ahead takes its place if it is nearer than four times that car's
+  distance. The list names the nearest car ahead first (§5.2), so this is the usual case. The
+  port took the car ahead whenever there was one until 31 December 2026.
 - When it stops firing it calls +8 (clears +0xC).
 
 ### 7.2 Behaviour state [V]

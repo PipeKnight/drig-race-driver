@@ -156,17 +156,28 @@ fn finish() {
     crate::output_relay::settle();
 }
 
-/// `std::process::exit` after the queued lines are written.
+/// Ends the program after the queued lines are written.
+///
+/// Linux: without the exit handlers. The screens' graphics devices still live
+/// on their threads then, and the clean-up of NVIDIA's driver (seen in
+/// 620.73.04) often waits for them for ever at full load, called by `exit`:
+/// the window is gone, the program is not. The kernel frees all of it.
 pub fn exit(code: i32) -> ! {
     finish();
+    #[cfg(target_os = "linux")]
+    crate::start_watch::os::end(code);
+    #[cfg(not(target_os = "linux"))]
     std::process::exit(code)
 }
 
-/// Writes the queue when `main` returns.
+/// Writes the queue when `main` returns, and ends the program ([`exit`]).
 pub struct FlushOnDrop;
 
 impl Drop for FlushOnDrop {
     fn drop(&mut self) {
+        if cfg!(target_os = "linux") && !std::thread::panicking() {
+            exit(0);
+        }
         finish();
     }
 }

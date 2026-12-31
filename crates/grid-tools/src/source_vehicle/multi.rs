@@ -15,7 +15,7 @@ pub use touches::Touch;
 
 use grid_world::{
     body_impact, contact_groups, deformation_callback_state, deformation_contact_limit,
-    deformation_world, physical_world, wheel_contacts,
+    deformation_world, near_cars, physical_world, wheel_contacts,
 };
 
 /// Private deformation parameters shared by every car (DF01).
@@ -38,6 +38,12 @@ pub struct MultiRuntime {
     statics: usize,
     initial_world: Arc<grouped_physical_frame::Output>,
     pub ticks: u64,
+    /// The player's car: the rivals' mass and the cars that give way in a
+    /// crash go by their place around it (`rival_mass`, `near_cars`). Always
+    /// 0 in the game; a race program may let another car stand in.
+    pub player: usize,
+    /// The rivals' mass scales for this kind of event.
+    pub rival_mass: grid_world::rival_mass::Rule,
     /// Track/prop/boundary body records and car-to-car records of the last tick.
     pub last_body_contacts: usize,
     pub last_car_contacts: usize,
@@ -234,6 +240,7 @@ fn vehicle_stage(
     let mut published = None;
     let mut registration = None;
     let manager = if car.deformation_enabled {
+        let vehicle = &car.state.car.owner.vehicle;
         // The body geometry is copied only when a publication rebuilds it.
         let mut rebuilt: Option<crate::body_geometry::BodyGeometry> = None;
         let mut manager = vehicle_manager::calculate_with_world_publication_staged(
@@ -246,10 +253,12 @@ fn vehicle_stage(
             query,
             material,
             &mut |owner, delta| {
-                let (geometry, next) = rebuilt
+                let (geometry, mut next) = rebuilt
                     .as_ref()
                     .unwrap_or(base)
                     .deformation_publication_owned(owner, delta)?;
+                // The wheel damage check follows inside the job.
+                car.rigid_dents.hide(&mut next.vehicle, vehicle, geometry.is_some())?;
                 if geometry.is_some() {
                     rebuilt = geometry;
                 }
@@ -257,6 +266,9 @@ fn vehicle_stage(
             },
         )?;
         published = rebuilt;
+        // The job read a centre shift without the far dents; this is the car's own.
+        let shift = super::CENTRE_SHIFT;
+        manager.job.state.owner.vehicle[shift.clone()].copy_from_slice(&vehicle[shift]);
         if let Some(current) = &car.deformation_registration {
             registration = Some(deformation_world::Registration {
                 // Moved, not copied: the staged state's vehicle is not read
@@ -268,6 +280,7 @@ fn vehicle_stage(
                 bulk_calls: current.bulk_calls,
                 records: current.records,
                 owner_toggle: current.owner_toggle,
+                rigid: current.rigid,
             });
         }
         manager
@@ -572,6 +585,8 @@ impl MultiRuntime {
             panel_tipping: Default::default(),
             retired: vec![None; n],
             newly_retired: Vec::new(),
+            player: 0,
+            rival_mass: grid_world::rival_mass::RACE,
             sitting_out: vec![false; n],
             sat_out: vec![0; n],
             skipped: 0,
@@ -1198,6 +1213,20 @@ impl MultiRuntime {
             used: 0,
             shapes: self.statics,
         };
+        // The original's frame update of each car (0x9EE3E0) comes first: the
+        // rivals' mass from their place around the player.
+        let player = &self.cars[self.player];
+        let length = player.hull.max[2] - player.hull.min[2];
+        let words = &player.state.car.owner.vehicle;
+        let rule = self.rival_mass;
+        let scales: Vec<f32> = (self.cars.iter().enumerate())
+            .map(|(i, car)| {
+                if i == self.player { 1. } else { rule.scale(&car.state.car.owner.vehicle, words, length) }
+            })
+            .collect();
+        for (car, scale) in self.cars.iter_mut().zip(scales) {
+            car.state.car.owner.vehicle[0x1560 / 4] = scale.to_bits();
+        }
         // The manager's inter-car factor (0x9B2330) runs before the jobs on
         // the cars' words from the last tick: slipstream air density.
         let densities = grid_world::slipstream::densities(
@@ -1571,6 +1600,17 @@ impl MultiRuntime {
             Ok(out)
         };
         let advance_started = crate::perf::enabled().then(std::time::Instant::now);
+        // Only the cars nearest to the player give way; the others are rigid
+        // to the solver and their dents come on top.
+        let centers: Vec<[f32; 3]> = previous.groups.bodies[..n]
+            .iter()
+            .map(|b| std::array::from_fn(|k| f32::from_bits(b[0x1c0 / 4 + k])))
+            .collect();
+        for (registration, near) in registrations.iter_mut().zip(near_cars::give_way(self.player, &centers)) {
+            if let Some(registration) = registration {
+                registration.rigid = !near;
+            }
+        }
         let world = if registrations.iter().any(Option::is_some) {
             let mut owned: Vec<Option<&mut deformation_world::Registration>> =
                 registrations.iter_mut().map(Option::as_mut).collect();
@@ -1808,6 +1848,10 @@ impl MultiRuntime {
                 continue;
             };
             if let Some(registration) = registrations[i].take() {
+                if registration.rigid {
+                    let before = &car.state.car.owner.vehicle;
+                    car.rigid_dents.add(before, &state.owner.vehicle);
+                }
                 car.deformation_registration = Some(registration);
             }
             car.state.car = state;
@@ -1828,11 +1872,11 @@ impl MultiRuntime {
             });
             self.newly_retired.push(i);
         }
-        if let Some((next, disabled)) = props_next {
-            if !disabled.is_empty() {
+        if let Some((next, switched)) = props_next {
+            if !switched.is_empty() {
                 let _disable_timer = crate::perf::Timer::start(crate::perf::Stage::PropDisable);
                 for car in &mut self.cars {
-                    crate::dynamic_props::PropWorld::disable(&mut car.track, &disabled);
+                    crate::dynamic_props::PropWorld::switch(&mut car.track, &switched);
                 }
             }
             self.props = Some(next);
@@ -2715,6 +2759,17 @@ mod tests {
                 // holder's last rail; the outer posts are still static.
                 assert!(!props.statics.iter().any(|s| s.0 == x));
                 assert_eq!(props.statics.len(), 1);
+                // Only the post left standing collides as a route box, and it
+                // is still reported (drawn) at its place.
+                let &(section, post) = props.statics.iter().next().unwrap();
+                let standing = props.catalog.breakables[section].standing[post].clone();
+                let pose = props.catalog.breakables[section].pieces[post].pose;
+                let loosened = props.catalog.breakables[x].standing[post].clone();
+                assert!(!standing.is_empty() && !loosened.is_empty());
+                assert!(props.poses(multi.bodies()).contains(&(section, post, pose)));
+                let on = |multi: &MultiRuntime, k: usize| multi.cars[0].track().props().unwrap().enabled[k];
+                assert!(standing.iter().all(|&k| on(&multi, k)));
+                assert!(!loosened.iter().any(|&k| on(&multi, k)));
                 for _ in 0..300 {
                     multi.tick(&drive).unwrap();
                 }
@@ -2731,6 +2786,20 @@ mod tests {
                     eprintln!("{piece:?} moved {moved:.3}");
                     assert!(moved < 1.5, "{piece:?} {spawn:?} {now:?}");
                 }
+                // A car over the standing post touches it.
+                let at = std::array::from_fn(|k| pose[3][k]);
+                multi.place_at_rest(0, at, [0., 0., 1.]).unwrap();
+                let mut touched = false;
+                for _ in 0..30 {
+                    multi.tick(&drive).unwrap();
+                    let hits = &multi.dynamic_props().unwrap().hits;
+                    touched |= hits.iter().any(|h| standing.contains(&h.prop));
+                }
+                assert!(touched);
+                // A restart puts the section back and the post's boxes off.
+                let mut props = multi.props.take().unwrap();
+                props.reset(&mut [&mut multi.cars[0].track]).unwrap();
+                assert!(!standing.iter().any(|&k| on(&multi, k)));
             })
             .unwrap()
             .join()

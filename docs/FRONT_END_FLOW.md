@@ -1025,9 +1025,11 @@ Detroit: an ordinary race and a derby].
 - [D] The native Results points column writes `0` at `0x540452` when
   the result is not finished (`0x4E1930` reads the row's `+0x11`) and
   the discipline is not Stock Car (`0x4C88A7` returns discipline value 2).
-  Championship scoring is separate: the fold at `0x6702A5` can count an
-  unfinished row on the final race or when another event predicate permits
-  it. The fold reads a raw points-table index; the ordinary payout at
+  Championship scoring is separate: the fold at `0x6702A5` counts an
+  unfinished row only in a derby (format index 1) and in a knockout, whose
+  class `0xCE93F0` answers yes at its virtual `+0x7C`; the ordinary class
+  `0xCE9320` answers no [V, recorded for a drift battle, a derby and a
+  Drift GP]. The fold reads a raw points-table index; the ordinary payout at
   `0x677B18` checks the accumulated race count. [O] In Bay Bridge Trophy,
   both DNF rows held index `0x0B`, but neither entered the scoring branch.
   The player stayed in the final standings at zero points with zero

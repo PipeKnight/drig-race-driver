@@ -94,7 +94,7 @@ impl ContactSparks {
             }
             self.wait += PERIOD;
             if self.trace {
-                println!("contact_hit tick={tick} car={car} effects={:?} at={point:?}", decision.impacts);
+                println!("contact_hit tick={tick} car={car} effects={:?} strengths={:?} at={point:?}", decision.impacts, meeting.strengths);
             }
             let start = |effect, side: f32, velocity| Start {
                 user: User::Contact,
@@ -153,8 +153,9 @@ impl ContactSparks {
                 };
                 let Some(id) = system.or_else(|| effects.start(start)) else { continue };
                 if let Some(r) = effects.get_mut(id) {
-                    (r.place, r.turn, r.velocity, r.strength) = (start.place, turn, start.velocity, strength);
+                    (r.turn, r.velocity, r.strength) = (turn, start.velocity, strength);
                 }
+                effects.place(id, start.place);
                 kept.insert((car, k), id);
             }
         }
@@ -177,8 +178,8 @@ impl ContactSparks {
         let Some(scrape) = running else { return };
         let place = Vec3::from_array(scrape.point);
         if let Some((_, system)) = self.scrape {
-            if let Some(r) = system.and_then(|id| effects.get_mut(id)).filter(|_| touched) {
-                r.place = place;
+            if let Some(id) = system.filter(|_| touched) {
+                effects.place(id, place);
             }
             return;
         }
@@ -227,12 +228,20 @@ fn first_near(contacts: impl Iterator<Item = Touch>, camera: Option<Vec3>) -> Ve
     contacts.filter(near).take(CONTACT_LIMIT).collect()
 }
 
-pub(crate) fn install(app: &mut App, root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+/// The brightness of the dust of two cars that touch in the enhanced look
+/// ([`EffectSystems::lighten_car_dust`]), chosen by the owner; `GRID_CAR_DUST` tries another.
+const CAR_DUST: f32 = 0.65;
+
+pub(crate) fn install(app: &mut App, root: &Path, enhanced: bool) -> Result<(), Box<dyn std::error::Error>> {
     let materials = Materials::load(root).map_err(|e| e.to_string())?;
     let text = grid_formats::game_fs::read_to_string(root.join("effects/particleMaterials.xml"))?;
     let rim = (kickup::read_materials(&text)?.into_iter()).find(|k| k.material == "SPRK").map(|k| k.effect);
     let names: Vec<&str> = materials.effects().into_iter().chain(rim.as_deref()).collect();
     crate::effect_systems::add(app, root, &names)?;
+    if enhanced {
+        let tried = crate::dev::var("GRID_CAR_DUST").ok().and_then(|v| v.parse::<f32>().ok());
+        app.world_mut().resource_mut::<EffectSystems>().lighten_car_dust(tried.unwrap_or(CAR_DUST).clamp(0., 1.));
+    }
     let trace = crate::dev::var_os("GRID_CONTACT_SPARKS").is_some();
     app.insert_resource(ContactSparks { trace, rim, ..ContactSparks::new(materials) })
         .add_systems(FixedUpdate, (tick, rims).chain().after(crate::wheel_ground::update))
@@ -262,6 +271,7 @@ pub(crate) fn tick(
     }
     sparks.ticked = Some(now);
     sparks.update(DELTA);
+    effects.contacts_of(now.1 as f64);
     let camera = camera.single().ok().map(GlobalTransform::translation);
     let contacts = contacts(&driving, &sparks.materials);
     let shown = first_near(contacts.iter().copied(), camera);
@@ -279,14 +289,30 @@ fn rims(
     mut sparks: ResMut<ContactSparks>,
     mut effects: ResMut<EffectSystems>,
     (ground, debris): (Res<WheelGround>, Option<Res<WheelDebris>>),
-    listening: Listening,
+    (driving, listening): (Res<super::Driving>, Listening),
     camera: Camera,
 ) {
     if !ground.is_changed() || listening.replayed().is_some() {
         return;
     }
+    effects.contacts_of(driving.runtime.ticks as f64);
     let (Some(debris), Ok(camera)) = (debris, camera.single()) else { return };
     sparks.roll(&ground.cars, |car, wheel| rim_rate(&debris, car, wheel, camera.translation()), &mut effects);
+}
+
+/// 0x65C1CC: the frame's first contact of known materials takes the turn of the
+/// single effects, whether it starts one or not; the others can only scrape.
+/// None for a contact that could show nothing.
+fn in_turn(taken: &mut bool, mut meeting: Meeting, met: impl FnOnce() -> Option<u16>) -> Option<(u16, Meeting)> {
+    if *taken {
+        meeting.strengths = [0.; 2];
+        if !meeting.matters() {
+            return None;
+        }
+    }
+    let met = met()?;
+    *taken = true;
+    meeting.matters().then_some((met, meeting))
 }
 
 /// The contacts of the tick that could show something.
@@ -306,22 +332,17 @@ fn contacts(driving: &super::Driving, materials: &Materials) -> Vec<Touch> {
     }
     let tick = driving.runtime.ticks;
     let Some(body) = materials.index(Surface::Code(*b"CAR_")) else { return Vec::new() };
+    let mut taken = false;
     let solved = touches.iter().filter_map(|t| {
-        let meeting = Meeting { normal: t.normal, velocities: t.velocities, strengths: t.strengths };
-        if !meeting.matters() {
-            return None;
-        }
-        let surface = match multi {
-            Some(multi) => multi.touched_surface(t),
-            None => driving.runtime.touched_surface(t),
+        let surface = || {
+            materials.index(match multi {
+                Some(multi) => multi.touched_surface(t),
+                None => driving.runtime.touched_surface(t),
+            }?)
         };
-        Some(Touch {
-            tick,
-            car: t.car.try_into().ok()?,
-            materials: [body, materials.index(surface?)?],
-            point: t.point,
-            meeting,
-        })
+        let meeting = Meeting { normal: t.normal, velocities: t.velocities, strengths: t.strengths };
+        let (met, meeting) = in_turn(&mut taken, meeting, surface)?;
+        Some(Touch { tick, car: t.car.try_into().ok()?, materials: [body, met], point: t.point, meeting })
     });
     let hanging = rides.iter().filter_map(|r| riding(r, tick, materials));
     solved.chain(hanging).collect()
@@ -369,10 +390,13 @@ fn replayed(
     let to = tick_at(time);
     for tick in to + 1 - u64::from(session.advanced)..=to {
         sparks.update(DELTA);
+        effects.contacts_of(tick as f64);
         let contacts = first_near(session.touched.iter().filter(|t| t.tick == tick).copied(), camera);
         sparks.touch(&contacts, pose, &mut effects);
     }
     let (Some(debris), Some(camera)) = (debris, camera) else { return };
+    // The wheels are those of the shown time.
+    effects.contacts_of(time / f64::from(DELTA));
     let surfaces = driving.runtime.surfaces();
     let wheels: Vec<_> = (shown.cars.iter())
         .map(|c| crate::wheel_ground::replayed(c, |token| surfaces.code_with_height_offset(token)))
@@ -491,6 +515,26 @@ mod tests {
         sparks.wait = 0.;
         sparks.touch(&[contact([0.1, 0., 0.], 0.1)], there, &mut effects);
         assert!(effects.is_empty() && sparks.wait <= 0.);
+    }
+
+    #[test]
+    fn the_first_contact_takes_the_turn_even_without_an_effect() {
+        let meeting = |speed: f32, strength: f32| Meeting {
+            normal: [1., 0., 0.],
+            velocities: [[0., 0., speed], [0.; 3]],
+            strengths: [strength; 2],
+        };
+        let mut taken = false;
+        // Of an unknown material: it does not count.
+        assert_eq!(in_turn(&mut taken, meeting(0., 9.), || None), None);
+        assert!(!taken);
+        // A light touch shows nothing and still takes the turn.
+        assert_eq!(in_turn(&mut taken, meeting(0., 0.1), || Some(1)), None);
+        assert!(taken);
+        // The hard hit after it has no dust; a sliding one may scrape.
+        assert_eq!(in_turn(&mut taken, meeting(0., 9.), || Some(1)), None);
+        assert_eq!(in_turn(&mut taken, meeting(20., 9.), || Some(1)), Some((1, meeting(20., 0.))));
+        assert_eq!(in_turn(&mut false, meeting(0., 9.), || Some(1)), Some((1, meeting(0., 9.))));
     }
 
     /// A flat wheel: its rim sparks on the road at the wheel's place, not on

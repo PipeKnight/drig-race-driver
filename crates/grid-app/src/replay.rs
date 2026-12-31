@@ -1621,6 +1621,29 @@ pub(crate) fn drawn_pose(replay: Option<&Replay>, driving: &crate::Driving, car:
         .or_else(|| driving.shown_pose(car))
 }
 
+/// Where in the race a frame is drawn, in ticks: at the replay's time, or
+/// between the last two ticks of the race.
+pub(crate) fn drawn_tick(session: Option<&Session>, driving: &crate::Driving) -> f64 {
+    match session {
+        Some(session) => session.player.time / f64::from(DELTA),
+        None => driving.shown.scene_tick(driving.segment, driving.runtime.ticks),
+    }
+}
+
+/// The part of their latest tick that a frame shows of the effects that step
+/// with the race. In a replay they stand at the end of the tick it is in
+/// (`replay_effects`).
+pub(crate) fn drawn_part(session: Option<&Session>, driving: &crate::Driving) -> f32 {
+    match session {
+        Some(session) => part_of_tick(session.player.time / f64::from(DELTA)),
+        None => driving.shown.part(driving.segment, driving.runtime.ticks),
+    }
+}
+
+pub(crate) fn part_of_tick(tick: f64) -> f32 {
+    (tick + 1. - tick.ceil()) as f32
+}
+
 /// The replay's text panel.
 #[derive(Component)]
 pub struct Panel;

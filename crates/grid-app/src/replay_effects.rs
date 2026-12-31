@@ -213,7 +213,8 @@ pub fn adopt(world: &mut World) {
     world.insert_resource(fx);
 }
 
-/// The stream tick the replay shows at `time`, inside the recorded frames.
+/// The end of the stream tick the replay is in at `time`, inside the recorded
+/// frames. The effects are drawn that much earlier ([`crate::replay::drawn_part`]).
 fn target_tick(world: &World, time: f64) -> Option<u64> {
     let stream = &world.get_resource::<Replay>()?.stream;
     let frames = stream.frames();
@@ -222,8 +223,7 @@ fn target_tick(world: &World, time: f64) -> Option<u64> {
     }
     let first = stream.tick(frames.start);
     let last = stream.tick(frames.end - 1);
-    let tick = (time / f64::from(DELTA)).max(0.).floor() as u64;
-    Some(tick.clamp(first, last))
+    Some(((time / f64::from(DELTA)).max(0.).ceil() as u64).clamp(first, last))
 }
 
 impl ReplayEffects {

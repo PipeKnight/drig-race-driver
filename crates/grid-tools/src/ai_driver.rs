@@ -155,6 +155,14 @@ fn wrap(a: f32) -> f32 {
     (a + std::f32::consts::PI).rem_euclid(tau) - std::f32::consts::PI
 }
 
+/// Where another car was at the last projection: id, segment, position.
+type OtherPlace = (u32, usize, [f32; 3]);
+
+/// A car farther than this from its last place did not drive there: a civilian
+/// car came back to the road, or a car was reset. The original compares the progress
+/// that each car keeps itself (record +0x100, 0x7ACA60).
+const OTHER_JUMP: f32 = 10.;
+
 impl Line {
     /// A test line through `points` (lateral +z, racing limits ±5 m, track
     /// limits ±8 m), closed unless `open`.
@@ -835,6 +843,19 @@ impl Line {
         (point, direction)
     }
 
+    /// Arc length of the car `id` at `p`: near its last place, or over the whole
+    /// line after a jump.
+    fn arc_of_other(&self, places: &mut Vec<OtherPlace>, id: u32, p: [f32; 3]) -> f32 {
+        let place = places.iter_mut().find(|x| x.0 == id);
+        let hint = place.as_ref().filter(|x| dot3(sub(p, x.2), sub(p, x.2)) < OTHER_JUMP * OTHER_JUMP).map(|x| x.1);
+        let (segment, arc, _) = self.project(p, hint);
+        match place {
+            Some(x) => (x.1, x.2) = (segment, p),
+            None => places.push((id, segment, p)),
+        }
+        arc
+    }
+
     /// Projection of `p` near segment `hint` (or globally): segment, arc
     /// length and signed lateral distance (positive toward the right limit).
     fn project(&self, p: [f32; 3], hint: Option<usize>) -> (usize, f32, f32) {
@@ -975,6 +996,26 @@ impl AiData {
 /// `(arc length of the brake-line gate, class brake data)` per brake-line id.
 type BrakeLines = Vec<(f32, ai::BrakeData)>;
 
+/// Hold time of a brake line whose data gives none, s (0xCB0BC4).
+const DEFAULT_HOLD_TIME: f32 = 1.5;
+
+/// The data a class drives a brake line on once the track is loaded
+/// (0x793470): a line without a hold time holds 1.5 s, a class entry without
+/// one takes the line's, and every class entry takes the line's drift speed.
+fn linked_brake_data(mut own: ai::BrakeData, class: Option<ai::BrakeData>) -> ai::BrakeData {
+    if own.hold_time < 0. {
+        own.hold_time = DEFAULT_HOLD_TIME;
+    }
+    let Some(mut class) = class else {
+        return own;
+    };
+    if class.hold_time < 0. {
+        class.hold_time = own.hold_time;
+    }
+    class.drift_speed = own.drift_speed;
+    class
+}
+
 /// Racing line and brake lines of `track` (brake-line arcs on that line).
 fn track_lines(
     track: &ai::Track,
@@ -985,10 +1026,10 @@ fn track_lines(
     for (id, b) in track.brake_lines.iter().enumerate() {
         // [V] 0x78E820 looks the line up in its per-class map and falls back
         // to the line's own data when the class does not list it (F768).
-        let data = class_lines
+        let class = class_lines
             .as_ref()
-            .and_then(|lines| lines.get(id).copied().flatten())
-            .unwrap_or(b.data);
+            .and_then(|lines| lines.get(id).copied().flatten());
+        let data = linked_brake_data(b.data, class);
         brake_lines.push((line.start[line.gate_index[b.gate]], data));
     }
     // `next_brake_line` relies on at least one line; `ai::track_named`
@@ -1465,7 +1506,8 @@ const RACE_START_LANE: f32 = 5.;
 const SPUN_HOLD_SLIP: f32 = 0.1 * std::f32::consts::PI;
 const SPUN_HOLD_HEADING: f32 = std::f32::consts::FRAC_PI_3;
 const SPUN_HOLD_SPEED: f32 = 3.;
-/// recover_tbone hold after the last qualifying contact (0x78ACC0).
+/// recover_tbone timer, set by every qualifying contact; it holds the reverse
+/// only once nothing touches the car (0x78ACC0, 0x78B040).
 const TBONE_TIME: f32 = 1.;
 /// Recovery reverse speed and the stop speed before reversing (0x78EE70).
 const RECOVERY_REVERSE_SPEED: f32 = 5.;
@@ -1817,7 +1859,7 @@ impl Parameters {
 }
 
 /// Traffic behaviour parameters (shipped config, built-in defaults where absent).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Traffic {
     ov_reject: f32,
     ov_side_reject: f32,
@@ -1861,6 +1903,55 @@ pub struct Traffic {
     prediction_ratio: f32,
     cruise_speed: f32,
     view_angle: f32,
+}
+
+impl Traffic {
+    /// attempt_overtake (0x77DB90): the car an overtake is about. `others`: the
+    /// observed cars in the order of their list ([`observable`]); `own_front`, `f`,
+    /// `velocity` with the speed: our own; `previous`: the last target.
+    fn attempt_overtake(
+        &self,
+        others: &[Other],
+        own_front: [f32; 3],
+        f: [f32; 3],
+        (velocity, speed): ([f32; 4], f32),
+        previous: Option<u32>,
+        oncoming: bool,
+    ) -> Option<Other> {
+        // The nearest car that qualifies, unless an oncoming one follows it.
+        let mut best = self.ov_reject;
+        let mut target = None;
+        for r in others {
+            let d = sub(r.rear(), own_front);
+            let along = dot3(d, f);
+            let lat = dot3(d, horizontal(r.left)).abs();
+            let closing = speed - r.speed();
+            let near = 0. < along && along < best && lat < self.ov_side_reject;
+            let qualifies = near
+                && if Some(r.id) == previous {
+                    closing > self.ov_continue
+                } else {
+                    along < self.ov_auto_accept
+                        || (closing > self.ov_speed_difference && along / closing < self.ov_time)
+                        || (closing <= self.ov_speed_difference
+                            && along < self.ov_slow_reject
+                            && r.speed() < self.ov_slow_speed)
+                };
+            if qualifies {
+                best = along;
+                target = Some(*r);
+                continue;
+            }
+            // @0x77DED6: a traffic car that comes toward us, up to four times as
+            // far as the car taken so far. It takes that car's place and leaves
+            // its distance: the last one in the list wins.
+            let meeting = (0..3).map(|k| velocity[k] * r.velocity[k]).sum::<f32>() < 0.;
+            if oncoming && r.traffic && 0. < along && along < ONCOMING_REACH * best && meeting {
+                target = Some(*r);
+            }
+        }
+        target
+    }
 }
 
 /// A car's AI traffic extents (m) along its own axes from the body origin.
@@ -3009,6 +3100,43 @@ impl Recovery {
     }
 }
 
+/// recovery score (0x78AB20) for `n` reasons to recover. It is 0 while the stop
+/// test fires and once the car is out of the running (test 18, 0x777600): a
+/// derby has no retire test, so such a car falls back to race.
+fn recovery_score(n: usize, stop: bool, out: bool) -> u8 {
+    match n {
+        1.. if !stop && !out => RECOVERY_SCORES[n - 1],
+        _ => 0,
+    }
+}
+
+/// Whether the touching car asks for recover_tbone (0x78ACC0): our front (types
+/// 1, 2 and 5) in a T-bone, slow nose-to-tail or head-on, by the angle between
+/// the headings in degrees, the relative speed and the other car's speed.
+fn tbone_contact(kind: u8, theta: f32, relative: f32, other_speed: f32) -> bool {
+    matches!(kind, 1 | 2 | 5)
+        && ((70. < theta && theta < 110. && relative < 5.)
+            || (theta < 30. && relative < 5. && other_speed < 5.)
+            || theta > 160.)
+}
+
+/// recover_tbone score (0x78ACC0) for the first car that touches us, if any
+/// ([`tbone_contact`]). The timer +0x34 holds the score only once nothing
+/// touches us (0x78B040); a contact that does not ask for it scores 0 at once,
+/// with the timer left as it is (0x78B058). When that contact ends the score is
+/// back, but Activate 0x776A40 clears the timer, so it lasts a single tick.
+fn tbone_score(contact: Option<bool>, timer: &mut f32) -> u8 {
+    match contact {
+        Some(true) => {
+            *timer = TBONE_TIME;
+            RECOVER_TBONE_SCORE
+        }
+        Some(false) => 0,
+        None if *timer > 0. => RECOVER_TBONE_SCORE,
+        None => 0,
+    }
+}
+
 /// race_start object (+0x35 active, +0x38 end speed, +0x3C merge factor,
 /// +0x40 desired offset, +0x44 initial phase, +0x48 timeout, +0x4C side).
 #[derive(Clone, Copy, Debug, Default)]
@@ -3074,7 +3202,8 @@ const TRAFFIC_BEHAVIOURS: [Behaviour; 6] = [
     Behaviour::Alongside,
     Behaviour::Avoid,
 ];
-/// Oncoming traffic counts from this many times ovRejectDistance (0xCB0F28).
+/// Oncoming traffic counts from this many times the distance of the car ahead that
+/// an overtake is about, or of ovRejectDistance without one (0xCB0F28).
 const ONCOMING_REACH: f32 = 4.;
 /// 0x77B8F0: the gap a civilian car keeps (0xCB51B0, also how far it looks),
 /// the side distance it looks at and the gap below which it brakes hard.
@@ -3284,8 +3413,8 @@ pub struct AiDriver {
     /// reset_track_view_timer (0x789D30, behaviour object +0x10): time with
     /// a frontal collided_obstruction since it last fired.
     track_view_timer: f32,
-    /// Racing-line segment of each other car's last projection (by id).
-    other_segments: Vec<(u32, usize)>,
+    /// Each other car's place at its last projection.
+    other_places: Vec<OtherPlace>,
     look_ahead: f32,
     /// The look-ahead point's arc of the last valid track view.
     view_ahead: f32,
@@ -3541,7 +3670,7 @@ impl AiDriver {
             segment: None,
             gate_link: None,
             track_view_timer: 0.,
-            other_segments: Vec::new(),
+            other_places: Vec::new(),
             view_ahead: 0.,
             view_lost: false,
             curvature: 0.,
@@ -3810,16 +3939,7 @@ impl AiDriver {
         let along: Vec<f32> = others
             .iter()
             .map(|o| {
-                let hint = self
-                    .other_segments
-                    .iter()
-                    .find(|x| x.0 == o.id)
-                    .map(|x| x.1);
-                let (i, s, _) = data.line.project(o.position, hint);
-                match self.other_segments.iter_mut().find(|x| x.0 == o.id) {
-                    Some(x) => x.1 = i,
-                    None => self.other_segments.push((o.id, i)),
-                }
+                let s = data.line.arc_of_other(&mut self.other_places, o.id, o.position);
                 data.line.along(centre_arc, s)
             })
             .collect();
@@ -3944,43 +4064,10 @@ impl AiDriver {
             }
         }
 
-        // attempt_overtake (0x77DB90): nearest qualifying car ahead.
-        let mut best = tr.ov_reject;
-        let mut attempt = None;
-        for r in others {
-            let d = sub(r.rear(), own_front);
-            let along = dot3(d, f);
-            let lat = dot3(d, horizontal(r.left)).abs();
-            let closing = speed - r.speed();
-            if !(0. < along && along < best && lat < tr.ov_side_reject) {
-                continue;
-            }
-            let ok = if Some(r.id) == self.attempt_target {
-                closing > tr.ov_continue
-            } else {
-                along < tr.ov_auto_accept
-                    || (closing > tr.ov_speed_difference && along / closing < tr.ov_time)
-                    || (closing <= tr.ov_speed_difference
-                        && along < tr.ov_slow_reject
-                        && r.speed() < tr.ov_slow_speed)
-            };
-            if ok && p.test_attempt_overtake {
-                best = along;
-                attempt = Some(*r);
-            }
-        }
-        if p.avoid_oncoming && p.test_attempt_overtake {
-            // @0x77DED6: a traffic car that comes toward us is a target from
-            // four times the distance on, when no car ahead qualifies.
-            // AUTHORED order: the original takes whichever its list names last.
-            attempt = attempt.or_else(|| {
-                others.iter().find(|r| {
-                    let along = dot3(sub(r.rear(), own_front), f);
-                    let meeting = (0..3).map(|k| v[k] * r.velocity[k]).sum::<f32>() < 0.;
-                    r.traffic && 0. < along && along < ONCOMING_REACH * tr.ov_reject && meeting
-                }).copied()
-            });
-        }
+        let attempt = p
+            .test_attempt_overtake
+            .then(|| tr.attempt_overtake(others, own_front, f, (v, speed), self.attempt_target, p.avoid_oncoming))
+            .flatten();
         self.attempt_target = attempt.map(|r| r.id);
 
         // alongside (0x795C00): overlapping cars within asRejectDistance.
@@ -4083,35 +4170,21 @@ impl AiDriver {
         let frontal = obstruction && dot3(forward, o_direction) < -0.5;
         // contacted_vehicle (0x784650): first car whose box touches ours.
         let contact = scan.contacts.first().map(|&(i, t)| (others[i], t));
-        // recover_tbone score (0x78ACC0): front contact at a T-bone, head-on or
-        // slow nose-to-tail angle holds the score for 1 s.
-        if let Some((r, kind)) = contact
-            && matches!(kind, 1 | 2 | 5)
-        {
+        let tbone_contact = contact.map(|(r, kind)| {
             let theta = dot3(f, horizontal(r.forward))
                 .clamp(-1., 1.)
                 .acos()
                 .to_degrees();
             let relative: [f32; 3] = std::array::from_fn(|k| v[k] - r.velocity[k]);
-            let relative = dot3(relative, relative).sqrt();
-            if (70. < theta && theta < 110. && relative < 5.)
-                || (theta < 30. && relative < 5. && r.speed() < 5.)
-                || theta > 160.
-            {
-                self.tbone = TBONE_TIME;
-            }
-        }
+            tbone_contact(kind, theta, dot3(relative, relative).sqrt(), r.speed())
+        });
+        let tbone_score = tbone_score(tbone_contact, &mut self.tbone);
         // recovery score (0x78AB20).
         let n = usize::from(self.spun)
             + usize::from(!on_track)
             + usize::from(obstruction && !on_track)
             + usize::from(frontal);
-        // The recovery score is 0 while the stop test fires.
-        let recovery_score = if n == 0 || stop_fired {
-            0
-        } else {
-            RECOVERY_SCORES[n - 1]
-        };
+        let recovery_score = recovery_score(n, stop_fired, view.terminal);
         let faults = self.fault_scores(speed);
         let (retire_behaviour, retire_score) =
             self.retire_test(view.terminal, position, dt, speed, || {
@@ -4233,14 +4306,7 @@ impl AiDriver {
         let overtake_target = pass_vehicle.or(attempt);
         let scores = [
             (retire_behaviour, retire_score),
-            (
-                Behaviour::RecoverTbone,
-                if self.tbone > 0. {
-                    RECOVER_TBONE_SCORE
-                } else {
-                    0
-                },
-            ),
+            (Behaviour::RecoverTbone, tbone_score),
             (Behaviour::LostControl, faults[0]),
             (
                 Behaviour::ControlledStop,
@@ -6190,6 +6256,61 @@ mod tests {
     }
 
     #[test]
+    fn an_oncoming_car_takes_the_place_of_the_car_ahead() {
+        let traffic = super::Traffic {
+            ov_reject: 60., ov_side_reject: 12., ov_speed_difference: 0.1, ov_continue: -2., ov_time: 3.,
+            ov_auto_accept: 3., ov_slow_speed: 12., ov_slow_reject: 12.,
+            ..Default::default()
+        };
+        let car = |id, z: f32, speed: f32| super::Other {
+            id,
+            position: [0., 0., z],
+            velocity: [0., 0., speed, 0.],
+            forward: [0., 0., speed.signum()],
+            left: [1., 0., 0.],
+            extents: super::Extents { half_width: 0.9, front: 0., rear: 0. },
+            human: false,
+            traffic: speed < 0.,
+        };
+        let target = |others: &[super::Other], previous| {
+            let own = ([0.; 3], [0., 0., 1.], ([0., 0., 40., 0.], 40.));
+            traffic.attempt_overtake(others, own.0, own.1, own.2, previous, true).map(|r| r.id)
+        };
+        let (rival, near, far) = (car(1, 15., 30.), car(2, 59., -20.), car(3, 61., -20.));
+        // Within four times the rival's 15 m the oncoming car wins, farther not.
+        assert_eq!(target(&[rival, near], None), Some(2));
+        assert_eq!(target(&[rival, near], Some(1)), Some(2));
+        assert_eq!(target(&[rival, car(3, 61., -20.)], None), Some(1));
+        // The last one of two, and the car ahead when it stands after it.
+        assert_eq!(target(&[rival, near, car(4, 58., -20.)], None), Some(4));
+        assert_eq!(target(&[far, rival], None), Some(1));
+        // Alone from 240 m on.
+        assert_eq!(target(&[car(5, 239., -20.)], None), Some(5));
+        assert_eq!(target(&[car(5, 241., -20.)], None), None);
+        // A car of the traffic that drives our way is no oncoming one.
+        let same_way = super::Other { traffic: true, ..car(6, 100., 20.) };
+        assert_eq!(target(&[same_way], None), None);
+    }
+
+    #[test]
+    fn a_car_that_comes_back_elsewhere_is_found_there() {
+        // Up one side of a hairpin and down the other, 20 m apart.
+        let leg = |x: f32, z: [f32; 2]| (0..=20).map(move |i| [x, 0., z[0] + (z[1] - z[0]) * i as f32 / 20.]);
+        let points: Vec<[f32; 3]> = leg(0., [0., 200.]).chain(leg(20., [200., 0.])).chain(leg(40., [0., 200.])).collect();
+        let line = super::Line::test_polyline(points, true);
+        let mut places = Vec::new();
+        assert_eq!(line.arc_of_other(&mut places, 7, [1., 0., 50.]), 50.);
+        // Driving on, against the line too.
+        for z in (30..50).rev() {
+            assert_eq!(line.arc_of_other(&mut places, 7, [1., 0., z as f32]), z as f32);
+        }
+        // Off the road and back at the end of the line: 200 + 20 + 200 + 20 + 180.
+        assert_eq!(line.arc_of_other(&mut places, 7, [41., 0., 180.]), 620.);
+        assert_eq!(line.arc_of_other(&mut places, 7, [41., 0., 179.]), 619.);
+        assert_eq!(places.len(), 1);
+    }
+
+    #[test]
     fn next_brake_line_does_not_wrap_past_an_open_road_end() {
         // 0x7923F0 searches only the view's window, which stops at an open
         // road's last gate: past the last line there is none (view +0x74
@@ -7069,6 +7190,26 @@ mod tests {
     }
 
     #[test]
+    fn a_brake_line_without_a_hold_time_holds_one_and_a_half_seconds() {
+        let data = |hold_time, drift_speed| ai::BrakeData {
+            min_speed: 11.3,
+            max_speed: 24.,
+            drift_speed,
+            distance_modifier: 1.,
+            hold_time,
+        };
+        // Demolition Derby and Haruna: neither the line nor a class gives one.
+        assert_eq!(linked_brake_data(data(-1., 0.), None).hold_time, 1.5);
+        assert_eq!(linked_brake_data(data(-1., 0.), Some(data(-1., 19.))).hold_time, 1.5);
+        // A time that is given stays, also 0 (Nurburgring).
+        assert_eq!(linked_brake_data(data(-1., 0.), Some(data(3., 19.))).hold_time, 3.);
+        assert_eq!(linked_brake_data(data(-1., 0.), Some(data(0., 19.))).hold_time, 0.);
+        assert_eq!(linked_brake_data(data(2., 0.), Some(data(-1., 19.))).hold_time, 2.);
+        // The class drifts at the line's own drift speed.
+        assert_eq!(linked_brake_data(data(-1., 17.), Some(data(1.5, 19.))).drift_speed, 17.);
+    }
+
+    #[test]
     fn wobble_amplitude_falls_from_forty_to_the_retirement_speed() {
         assert_eq!(wobble_amplitude(15., 15.), 0.);
         assert!((wobble_amplitude(30., 15.) - 1.8).abs() < 1e-5);
@@ -7259,6 +7400,48 @@ mod tests {
             rc.timer = -dt;
         }
         assert_eq!(rc.obstruction_toggle(true, 2., dt), Some(false));
+    }
+
+    /// 0x78AB20: a car that is out, or told to stop, does not try to recover.
+    #[test]
+    fn a_car_out_of_the_running_does_not_recover() {
+        assert_eq!(recovery_score(0, false, false), 0);
+        assert_eq!([1, 2, 3, 4].map(|n| recovery_score(n, false, false)), RECOVERY_SCORES);
+        for n in 0..=4 {
+            assert_eq!(recovery_score(n, false, true), 0);
+            assert_eq!(recovery_score(n, true, false), 0);
+        }
+    }
+
+    /// 0x78ACC0: the timer holds the score only while nothing touches the car.
+    #[test]
+    fn a_contact_that_is_no_tbone_ends_the_reverse_at_once() {
+        // Our front corner in the other car's side, both slow.
+        assert!(tbone_contact(1, 94., 1.4, 9.2));
+        // Too fast, turned away, or touched at our side or rear.
+        assert!(!tbone_contact(1, 74., 5.3, 9.6));
+        assert!(!tbone_contact(2, 65., 3.5, 11.9));
+        assert!(!tbone_contact(7, 91., 2.1, 2.4));
+        // Nose to tail only behind a slow car; head-on at any speed.
+        assert!(tbone_contact(5, 14., 0.5, 1.8));
+        assert!(!tbone_contact(5, 14., 0.5, 6.));
+        assert!(tbone_contact(5, 170., 30., 15.));
+        let mut timer = -1.;
+        assert_eq!(tbone_score(None, &mut timer), 0);
+        assert_eq!(tbone_score(Some(true), &mut timer), RECOVER_TBONE_SCORE);
+        assert_eq!(timer, TBONE_TIME);
+        timer -= 0.016;
+        // Still touching, but no T-bone any more: over, and the timer stays.
+        assert_eq!(tbone_score(Some(false), &mut timer), 0);
+        assert_eq!(timer, TBONE_TIME - 0.016);
+        // Clear of the other car the score is back while the timer runs.
+        assert_eq!(tbone_score(None, &mut timer), RECOVER_TBONE_SCORE);
+        assert_eq!(timer, TBONE_TIME - 0.016);
+        // Activating the behaviour again clears the timer (0x776A40): one tick.
+        timer = -1.;
+        assert_eq!(tbone_score(None, &mut timer), 0);
+        timer = 0.;
+        assert_eq!(tbone_score(None, &mut timer), 0);
     }
 
     #[test]
@@ -7766,7 +7949,8 @@ mod tests {
         let route = "tracks/japan/yokohama_docks/route_0";
         let bytes = read_doc(&root.join(route).join("ai_track.xml")).unwrap();
         let track = ai::track_named(&binxml::read(&bytes).unwrap(), "default", "optimal").unwrap();
-        let own: Vec<_> = track.brake_lines.iter().map(|b| b.data).collect();
+        // A line without a hold time holds 1.5 s once it is loaded.
+        let own: Vec<_> = track.brake_lines.iter().map(|b| linked_brake_data(b.data, None)).collect();
         let data = |classes| AiData::load_classes(root, route, classes, "cor", None).unwrap();
         let lines = |d: AiData| d.brake_lines.iter().map(|b| b.1).collect::<Vec<_>>();
         assert_eq!(lines(data(("driftcor", "drift"))), own);

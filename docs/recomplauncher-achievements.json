@@ -66,7 +66,7 @@
       "description": "You’ve driven every car in the game!",
       "points": 30,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/06.png"
     },
     {
@@ -77,7 +77,7 @@
       "description": "You have raced for a team from every region!",
       "points": 10,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/07.png"
     },
     {
@@ -88,7 +88,7 @@
       "description": "You have got onto the Hall of Fame Leaderboard",
       "points": 20,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/08.png"
     },
     {
@@ -99,7 +99,7 @@
       "description": "You have just unlocked your Global License",
       "points": 20,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/09.png"
     },
     {
@@ -121,7 +121,7 @@
       "description": "You have bought your first car!",
       "points": 5,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/11.png"
     },
     {
@@ -132,7 +132,7 @@
       "description": "You have earned the full reputation available on EXTREME difficulty",
       "points": 10,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/12.png"
     },
     {
@@ -143,7 +143,7 @@
       "description": "You filled all livery slots with sponsors!",
       "points": 10,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/13.png"
     },
     {
@@ -220,7 +220,7 @@
       "description": "You won your first Head 2 Head!",
       "points": 30,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/20.png"
     },
     {
@@ -231,7 +231,7 @@
       "description": "You've replaced your teammate with a higher ranked driver",
       "points": 10,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/21.png"
     },
     {
@@ -319,7 +319,7 @@
       "description": "You earned enough money to buy the Lamborghini Murcielago GTR",
       "points": 25,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/29.png"
     },
     {
@@ -330,7 +330,7 @@
       "description": "You sold a car for more money than you paid for it",
       "points": 25,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/30.png"
     },
     {
@@ -341,7 +341,7 @@
       "description": "You have raced at every location in the game",
       "points": 30,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/31.png"
     },
     {
@@ -352,7 +352,7 @@
       "description": "Congratulations! You climbed to the top of the Driver Leaderboard",
       "points": 35,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/32.png"
     },
     {
@@ -363,7 +363,7 @@
       "description": "You climbed to the top of the Team Leaderboard",
       "points": 35,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/33.png"
     },
     {
@@ -374,7 +374,7 @@
       "description": "You completed a lap of Okatama Grand Circuit in under 90 seconds",
       "points": 10,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/34.png"
     },
     {
@@ -385,7 +385,7 @@
       "description": "You've won all the Event Trophies",
       "points": 30,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/35.png"
     },
     {
@@ -396,7 +396,7 @@
       "description": "You’ve raced in every city!",
       "points": 20,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/36.png"
     },
     {
@@ -407,7 +407,7 @@
       "description": "Congratulations! Your team was placed 2nd and 1st!",
       "points": 25,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/37.png"
     },
     {
@@ -418,7 +418,7 @@
       "description": "You broke the original lap record!",
       "points": 20,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/38.png"
     },
     {
@@ -440,7 +440,7 @@
       "description": "You won a Touge Event on EXTREME",
       "points": 20,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/40.png"
     },
     {
@@ -473,7 +473,7 @@
       "description": "You’re a True Pro! You beat the 24hr Le Mans",
       "points": 30,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/43.png"
     },
     {
@@ -495,7 +495,7 @@
       "description": "Your team has won its first Event!",
       "points": 20,
       "set": "Base game",
-      "implemented": false,
+      "implemented": true,
       "icon": "gamefaqs-achievements/icons/45.png"
     },
     {

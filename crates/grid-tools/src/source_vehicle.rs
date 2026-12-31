@@ -71,6 +71,7 @@ pub struct Runtime {
     pub deformation_enabled: bool,
     pub deformation_registration: Option<grid_world::deformation_world::Registration>,
     initial_deformation_registration: Option<std::sync::Arc<grid_world::deformation_world::Registration>>,
+    rigid_dents: RigidDents,
     lap_course: Option<std::sync::Arc<grid_world::lap_timing::Course>>,
     pub lap: Option<grid_world::lap_timing::State>,
     initial_lap: Option<grid_world::lap_timing::State>,
@@ -875,6 +876,7 @@ impl Runtime {
             deformation_enabled: false,
             deformation_registration: None,
             initial_deformation_registration: None,
+            rigid_dents: RigidDents::default(),
             lap_course: None,
             lap: None,
             initial_lap: None,
@@ -1135,6 +1137,7 @@ impl Runtime {
             bulk_calls: 0,
             records: 0,
             owner_toggle: false,
+            rigid: false,
         };
         self.initial_deformation_registration = Some(std::sync::Arc::new(registration.clone()));
         self.deformation_registration = Some(registration);
@@ -1412,16 +1415,16 @@ impl Runtime {
                 )?;
             }
             next.lift_sunk(&self.track, &mut state.world.groups.bodies, true)?;
-            let disabled = next.apply(&mut state.world, &mut state.shapes, self.ticks + 1)?;
+            let switched = next.apply(&mut state.world, &mut state.shapes, self.ticks + 1)?;
             // Appending links the car body (chain tail) to the first piece.
             state.car.owner.physical = state.world.groups.bodies[0];
-            props = Some((next, disabled));
+            props = Some((next, switched));
         }
         if let Some((geometry, next)) = rebuilt_geometry {
             *geometry = next;
         }
-        if let Some((next, disabled)) = props {
-            crate::dynamic_props::PropWorld::disable(&mut self.track, &disabled);
+        if let Some((next, switched)) = props {
+            crate::dynamic_props::PropWorld::switch(&mut self.track, &switched);
             self.props = Some(next);
         }
         self.last_active_contacts = output.active_contacts;
@@ -1790,6 +1793,7 @@ impl Runtime {
     pub fn reset(&mut self) {
         self.state = (*self.initial).clone();
         self.deformation_registration = self.initial_deformation_registration.as_deref().cloned();
+        self.rigid_dents = RigidDents::default();
         self.lap = self.initial_lap.clone();
         self.lap_events.clear();
         self.shift = None;
@@ -2360,7 +2364,17 @@ impl Runtime {
     /// Tyre failure event 0x404200 on one wheel (RL, RR, FL, FR).
     pub fn blow_tyre(&mut self, wheel: usize) {
         let geometry = self.deformation_enabled;
-        self.write_vehicle(|b| deflate_wheel(b, wheel, geometry));
+        let dents = std::mem::take(&mut self.rigid_dents);
+        self.write_vehicle(|b| {
+            deflate_wheel(b, wheel, geometry);
+            if geometry {
+                let before = b.to_vec();
+                if dents.hide(b, &before, true).is_ok() {
+                    b[CENTRE_SHIFT].copy_from_slice(&before[CENTRE_SHIFT]);
+                }
+            }
+        });
+        self.rigid_dents = dents;
     }
 
     /// Edits the vehicle words between ticks; the frame keeps the car's body
@@ -2374,6 +2388,74 @@ impl Runtime {
         if let Some(registration) = &mut self.deformation_registration {
             registration.owner.clone_from(&car.owner.vehicle);
         }
+    }
+}
+
+/// First lattice node (vehicle +0x4880), 400 nodes of 80 bytes.
+const LATTICE: std::ops::Range<usize> = 0x4880 / 4..0x4880 / 4 + 400 * 20;
+/// The lattice's own shift (+0xC740), which the wheel damage check subtracts
+/// from a wheel's displacement.
+const CENTRE_SHIFT: std::ops::Range<usize> = 0xc740 / 4..0xc750 / 4;
+/// The words the wheel geometry update 0x9BB1E0 writes: displacement, angles
+/// and orientation; radius samples; deflated flags.
+const WHEEL_GEOMETRY: [std::ops::Range<usize>; 3] =
+    [0x1650 / 4..0x17a0 / 4, 0x30c / 4..0x3ac / 4, 0x22e0 / 4..0x22e4 / 4];
+
+/// What the car's lattice moved in ticks in which the car took its contacts as
+/// a rigid body (`Registration::rigid`). These dents show, but never bend a
+/// wheel, near or far.
+#[derive(Clone, Default)]
+struct RigidDents {
+    /// Per lattice node; empty while there were none.
+    nodes: Vec<[f32; 4]>,
+    shift: [f32; 4],
+}
+
+impl RigidDents {
+    /// Adds what the lattice moved from `before` to `after`.
+    fn add(&mut self, before: &[u32], after: &[u32]) {
+        if before[LATTICE] == after[LATTICE] {
+            return;
+        }
+        self.nodes.resize(400, [0.; 4]);
+        let moved = |after: u32, before: u32| f32::from_bits(after) - f32::from_bits(before);
+        let nodes = before[LATTICE].as_chunks::<20>().0.iter().zip(after[LATTICE].as_chunks::<20>().0);
+        for (dent, (before, after)) in self.nodes.iter_mut().zip(nodes) {
+            for (lane, dent) in dent.iter_mut().enumerate() {
+                *dent += moved(after[lane], before[lane]);
+            }
+        }
+        for (shift, at) in self.shift.iter_mut().zip(CENTRE_SHIFT) {
+            *shift += moved(after[at], before[at]);
+        }
+    }
+
+    /// Takes these dents out of what the wheels see in `b`: the centre shift
+    /// and, after the body was `rebuilt`, the wheel geometry, computed anew
+    /// from the wheel words of `before`. The lattice itself stays.
+    fn hide(&self, b: &mut [u32], before: &[u32], rebuilt: bool) -> Result<(), Error> {
+        if self.nodes.is_empty() {
+            return Ok(());
+        }
+        if rebuilt {
+            let mut view = b.to_vec();
+            for words in WHEEL_GEOMETRY {
+                view[words.clone()].copy_from_slice(&before[words]);
+            }
+            for (node, dent) in view[LATTICE].as_chunks_mut::<20>().0.iter_mut().zip(&self.nodes) {
+                for (word, dent) in node.iter_mut().zip(dent) {
+                    *word = (f32::from_bits(*word) - dent).to_bits();
+                }
+            }
+            let view = grid_world::wheel_deformation_state::calculate(&view)?;
+            for words in WHEEL_GEOMETRY {
+                b[words.clone()].copy_from_slice(&view[words]);
+            }
+        }
+        for (at, shift) in CENTRE_SHIFT.zip(self.shift) {
+            b[at] = (f32::from_bits(b[at]) - shift).to_bits();
+        }
+        Ok(())
     }
 }
 
@@ -2404,6 +2486,58 @@ fn deflate_wheel(b: &mut [u32], wheel: usize, geometry: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dents_taken_as_a_rigid_body_never_bend_a_wheel() {
+        // A 2 x 2 x 2 lattice around four wheels; its front nodes are pushed back.
+        let mut b = vec![0u32; 0x21000 / 4];
+        let mut set = |o: usize, v: f32| b[o / 4] = v.to_bits();
+        for i in 0..4 {
+            let w = 0x1990 + i * 0x150;
+            set(w, if i % 2 == 0 { -0.7 } else { 0.7 });
+            set(w + 8, if i < 2 { -1.3 } else { 1.3 });
+            for (at, v) in [(0xe0, 0.33), (0xf4, 0.33), (0xf8, 0.3)] {
+                set(w + at, v);
+            }
+        }
+        for (at, v) in [(0xc720, 5.), (0xc730, -2.5), (0xc734, -2.5), (0xc738, -2.5), (0xeefc, 1.), (0xd070, 25.), (0xe25c, 1.), (0xe260, 1.)] {
+            set(at, v);
+        }
+        for node in 0..8 {
+            for (lane, bit) in [(0, 1), (1, 2), (2, 4)] {
+                set(0x4880 + node * 80 + lane * 4, if node & bit == 0 { -2.5 } else { 2.5 });
+            }
+        }
+        b[0x1620 / 4] = 4;
+        b[0xc714 / 4..0xc720 / 4].fill(2);
+        byte(&mut b, 0xc7ad, 1);
+        let straight = grid_world::wheel_deformation_state::calculate(&b).unwrap();
+        let mut dented = straight.clone();
+        for node in 4..8 {
+            let z = 0x4880 / 4 + node * 20 + 2;
+            dented[z] = (f32::from_bits(dented[z]) - 0.4).to_bits();
+        }
+        dented[0xc748 / 4] = (-0.2f32).to_bits();
+        let mut dents = RigidDents::default();
+        dents.add(&straight, &dented);
+        let bent = grid_world::wheel_deformation_state::calculate(&dented).unwrap();
+        let mut kept = bent.clone();
+        dents.hide(&mut kept, &straight, true).unwrap();
+        let bend = |b: &[u32]| (0..4).map(|i| f32::from_bits(b[0x1658 / 4 + i * 4]).abs()).fold(0., f32::max);
+        assert!(bend(&bent) > 0.05, "{}", bend(&bent));
+        assert!((bend(&kept) - bend(&straight)).abs() < 1e-5, "{}", bend(&kept));
+        // The wheel damage check sees no shift either; the dents stay on the body.
+        assert_eq!(f32::from_bits(kept[0xc748 / 4]), 0.);
+        assert_eq!(kept[LATTICE], dented[LATTICE]);
+        // A later dent of a car that gives way does bend a wheel.
+        let mut again = dented.clone();
+        for node in 4..8 {
+            let z = 0x4880 / 4 + node * 20 + 2;
+            again[z] = (f32::from_bits(again[z]) - 0.4).to_bits();
+        }
+        dents.hide(&mut again, &straight, true).unwrap();
+        assert!((bend(&again) - bend(&bent)).abs() < 0.02, "{} {}", bend(&again), bend(&bent));
+    }
 
     #[test]
     fn a_blown_tyre_runs_on_the_deflated_radius_and_reports_once() {

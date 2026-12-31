@@ -22,6 +22,8 @@ pub(crate) struct GuideVoice {
     guide: Guide,
     manager: Manager,
     commands: Sender<Command>,
+    /// The message of the line playing, or of the last one.
+    message: String,
     /// Seconds left of the line playing [I: taken from its length, as the
     /// race's voice does, so a run without a device still goes on].
     playing: f32,
@@ -81,6 +83,7 @@ fn voice(
         guide: Guide::load(root)?,
         manager,
         commands,
+        message: String::new(),
         playing: 0.,
         stops: false,
         began: false,
@@ -118,6 +121,17 @@ impl GuideVoice {
             let queued = self.manager.post(line);
             log_line!("guide_voice version=1 event=extra line={line} queued={queued}");
         }
+    }
+
+    /// The Help of a page (`IBNonQueueingSpeech`, 0x512920): cuts short what
+    /// is said, but a line that runs already is not begun again.
+    pub(crate) fn help(&mut self, message: &str) {
+        if self.playing > 0. && self.message == message {
+            return;
+        }
+        self.silence();
+        let queued = self.manager.post(message);
+        log_line!("guide_voice version=1 event=help line={message} queued={queued}");
     }
 
     /// The page is left (0x57EF30).
@@ -166,6 +180,7 @@ impl GuideVoice {
                 let samples: Arc<[i16]> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
                 self.playing = samples.len() as f32 / LINE_RATE as f32;
                 self.began = true;
+                self.message.clone_from(&line.message);
                 let _ = self.commands.send(Command::Play(samples, false));
                 log_line!("guide_voice version=1 event=play message={} file={}/{}", line.message, line.folder, line.file);
             }
@@ -210,7 +225,7 @@ mod tests {
             app.update();
             (0..rate / 30 * 2).map(|_| decoder.next().unwrap().abs()).fold(0., f32::max)
         };
-        let mut hear = |app: &mut App| {
+        let hear = |app: &mut App, step: &mut dyn FnMut(&mut App) -> f32| {
             let (mut loudest, mut frames) = (0f32, 0);
             while frames < 5 || app.world().resource::<GuideVoice>().speaking() {
                 loudest = loudest.max(step(app));
@@ -223,14 +238,38 @@ mod tests {
             app.world_mut().resource_mut::<GuideVoice>().open("speech_intro_driver_offers", &cat, career, &Moment::default())
         };
         open(&mut app, &mut career);
-        let (loudest, frames) = hear(&mut app);
+        let (loudest, frames) = hear(&mut app, &mut step);
         assert!(loudest > 0.05 && frames > 30, "{loudest} after {frames} frames");
         assert!(app.world().resource::<GuideVoice>().store(&mut career));
         assert_eq!(career.guide.played.get("Driver_Offers_Intro"), Some(&1));
         // The second visit opens at once and is silent.
         open(&mut app, &mut career);
-        let (loudest, frames) = hear(&mut app);
+        let (loudest, frames) = hear(&mut app, &mut step);
         assert!(loudest < 0.01 && frames == 5, "{loudest} after {frames} frames");
         assert!(!app.world().resource::<GuideVoice>().store(&mut career));
+        // Help cuts another line short, but is not begun again while it runs.
+        // Both lines are one recording.
+        let mut say = |app: &mut App, help: bool, frames: usize| {
+            let mut voice = app.world_mut().resource_mut::<GuideVoice>();
+            if help {
+                voice.help("Ebay_Buy_Help");
+            } else {
+                assert!(voice.manager.post("Intro_Ebay_Buy"));
+            }
+            for _ in 0..frames {
+                step(app);
+                if frames > 20 && app.world().resource::<GuideVoice>().message == "Ebay_Buy_Help" {
+                    break;
+                }
+            }
+            let voice = app.world().resource::<GuideVoice>();
+            (voice.message.clone(), voice.playing)
+        };
+        // The player's name comes first, the line itself is still to come.
+        assert_eq!(say(&mut app, false, 20).0, "Intro_Ebay_Buy");
+        let (message, first) = say(&mut app, true, 30 * 12);
+        assert!(message == "Ebay_Buy_Help" && first > 2., "{message} {first}");
+        let (_, second) = say(&mut app, true, 20);
+        assert!(second < first - 0.5, "begun again: {first} {second}");
     }
 }

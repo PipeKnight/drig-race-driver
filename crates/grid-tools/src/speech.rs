@@ -1087,8 +1087,8 @@ impl Manager {
             self.pending = false;
             self.name = None;
         }
-        if clear && !self.loaded {
-            self.line_ready = false;
+        if clear && !self.loaded && std::mem::take(&mut self.line_ready) {
+            self.stream = None;
         }
         self.loaded = false;
         self.current = None;
@@ -1309,7 +1309,7 @@ impl Manager {
         };
         let Some(file) = file else { return Start::Drop };
         let line = speech.line(&msg.name, &file);
-        // The same file as the line stream's: not played twice in a row.
+        // The line stream holds this file still, not yet played.
         if self.stream.as_ref().is_some_and(|l| l.folder == line.folder && l.file == line.file) {
             return Start::Drop;
         }
@@ -1419,7 +1419,8 @@ impl Manager {
             return;
         }
         if self.line_ready {
-            out.play = self.stream.clone();
+            // The stream's name goes with it (0x43021A, 0x42BED0): the same file may play again.
+            out.play = self.stream.take();
             self.line_ready = false;
             self.line_played = true;
             // A `namedAI` line with its name armed stays pending for the name.
@@ -3259,13 +3260,15 @@ mod tests {
     }
 
     #[test]
-    fn variations_never_repeat_the_previous_file() {
+    fn a_line_that_has_played_may_play_again() {
         // Priority 0 bypasses the last-message and ring checks.
         let mut r = rules(2, &[("a", 0, false, false)]);
         r.messages[0].max_race = 0;
         r.messages[0].repetition = 0.;
         r.settings.previous_queue = 1;
         r.settings.minimum_silence = 0.;
+        // One recording: the stream forgets it when it plays (0x43021A).
+        r.bank.speeches[0].variations.truncate(1);
         let mut m = Manager::new(std::sync::Arc::new(r), 7);
         let mut files = Vec::new();
         for _ in 0..4000 {
@@ -3275,7 +3278,7 @@ mod tests {
             }
         }
         assert!(files.len() > 10, "{files:?}");
-        assert!(files.windows(2).all(|w| w[0] != w[1]), "{files:?}");
+        assert!(files.windows(2).all(|w| w[0] == w[1]), "{files:?}");
     }
 
     #[test]

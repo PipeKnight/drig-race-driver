@@ -45,8 +45,9 @@ Notation is the same as in AI_OVERTAKING_RESEARCH:
     brakes to a stop and then reverses at ≤ 5 m/s until aligned or perpendicular, then
     drives forward.
   - Obstruction contacts toggle reverse/forward for 2 s each.
-  - `recover_tbone` (18) reverses straight for 1 s after the AI's front touches another car
-    at a T-bone, head-on or slow nose-to-tail angle.
+  - `recover_tbone` (18) reverses straight while the AI's front touches another car at a T-bone,
+    head-on or slow nose-to-tail angle, and for up to 1 s once the two are apart. A contact of
+    another kind ends it at once (§4.2).
   - Stuck cars are retired by the retire test: 20 s without moving 5 m and no racing car
     within 100 m.
   - Reset after `rcRecoveryTimeOut` (10 s) is disabled by default (`rcResetAllowed` false).
@@ -531,6 +532,11 @@ Recovery's values come from ai_behaviour_fire.xml (first, then second, third, fo
 
 Score = `priority[n]`: n = 1 → 11, 2 → 16, 3 → 17, 4 → 19.
 
+In a derby (no retire test) a car that is out therefore falls back to race, overtake or alongside,
+with its controls off. In ten recorded derbies the test fires 10.0 s after the car fell below
+10 mph, and none of the 32 cars went back to recovery [V]. The port lacked this condition until
+29 December 2026.
+
 Fields:
 
 | Field | Meaning |
@@ -627,12 +633,19 @@ obstruction contact) or something higher wins.
     - 70 < θ < 110 and rel < 5 (T-bone);
     - θ < 30 and rel < 5 and vo < 5 (slow nose-to-tail);
     - θ > 160 (head-on).
-  - Without such a contact the score stays 18 while +0x34 > 0.
+  - The timer holds the score at 18 (while +0x34 > 0) only when contacted_vehicle does **not**
+    fire at all (0x78B040). A contact of another type, or outside the limits above, scores 0 at
+    once and leaves the timer as it is (0x78B058). Until 29 December 2026 this section and the
+    port held the score for the full second whatever touched the car. In ten recorded derbies the
+    original's recover_tbone lasts a median of 0.4 s and ends with the timer at 0.983 [V].
 - **Activate 0x776A40**: +0x34 = −1, +0x31 = 0. Because activation runs after scoring, the
-  first tick does nothing.
+  first tick does nothing. Nothing else clears the timer (the leave function 0x776A60 is a bare
+  `ret`). So when a contact of another kind ends while the timer still runs, the score is 18
+  again for one tick only: activation sets the timer to −1. In the recordings all 13 starts
+  without a contact have the timer at −1 and last one sample [V].
 - **Drive 0x776A00**: while +0x34 > 0 → **req+0xAF = 1 (reverse), req+0xA6 = 1
   (no-steer)**, +0x34 −= dt. The car backs straight out until 1 s after the last qualifying
-  contact.
+  contact, or until a contact of another kind.
 
 ### 4.3 controlled_stop, retire, race_damaged (brief) [V]
 
@@ -889,7 +902,7 @@ would be an AUTHORED deviation to label.
    - collided frontal → recovery 11;
    - 2 s reverse/forward toggles;
    - the car frees itself or retires after 20 s.
-5. Two cars T-boned at low speed: recover_tbone reverses straight 1 s.
+5. Two cars T-boned at low speed: recover_tbone reverses straight, for up to 1 s after they part.
 6. Regression:
    - solo laps bit-identical;
    - 4/8-car contact counts no worse than F297/F298.

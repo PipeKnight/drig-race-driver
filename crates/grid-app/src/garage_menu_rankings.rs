@@ -310,7 +310,7 @@ pub(super) fn flags<'a>(bundle: &'a pssg::Tree<'_>) -> Vec<&'a [u8]> {
         .collect()
 }
 
-pub(super) type Viewer<'w, 's> = Single<
+pub(crate) type Viewer<'w, 's> = Single<
     'w,
     's,
     (&'static Camera, &'static Transform),
@@ -476,7 +476,7 @@ fn handle(table: &Table) -> Option<(f32, f32)> {
 
 #[allow(clippy::type_complexity)]
 /// Where the front of a box stands in the window (0 to 1).
-pub(super) fn area(bounds: &[f32; 6], world: Mat4, viewer: &Viewer<'_, '_>) -> Option<Rect> {
+pub(crate) fn area(bounds: &[f32; 6], world: Mat4, viewer: &Viewer<'_, '_>) -> Option<Rect> {
     let screen = viewer.0.logical_viewport_rect()?;
     let eye = GlobalTransform::from(*viewer.1);
     let [x0, y0, _, x1, y1, z] = *bounds;

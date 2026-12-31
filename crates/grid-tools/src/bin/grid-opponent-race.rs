@@ -205,6 +205,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .map(|v| v.parse())
         .transpose()?
         .filter(|&k| k < cars);
+    multi.player = reference.unwrap_or(0);
     let settings = match std::env::var("GRID_AI_SETTINGS") {
         Ok(spec) => grid_tools::ai_pacing::Settings::parse(&spec)?,
         Err(_) => grid_tools::ai_pacing::Settings::default(),
@@ -279,6 +280,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(2);
     // A point-to-point run is one run from the start gate to the finish gate.
     let open = progress.kind == grid_formats::progress::TrackKind::PointToPoint;
+    multi.rival_mass = grid_world::rival_mass::Rule::of_event(demolition, open);
     let mut standings = if open {
         let gate = progress.gates.last().unwrap();
         let finish = std::array::from_fn(|k| (gate.left[k] + gate.right[k]) * 0.5);

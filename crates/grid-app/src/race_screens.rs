@@ -155,12 +155,18 @@ pub(crate) fn install_player_screens(
         post_race::ResultsMode::RaceDayDrift
     } else if race_day_derby || race_day_endurance || (race_day && midnight) {
         post_race::ResultsMode::RaceDayField
+    } else if let Some(has_next_race) = profile.career_results_more_races.filter(|_| career_result.is_some()) {
+        let pro_mode = rules.pro_mode();
+        let drift = profile.discipline.as_deref().is_some_and(|d| d.starts_with("drift_"));
+        if drift {
+            post_race::ResultsMode::CareerDrift { has_next_race, pro_mode }
+        } else if standard_grid && profile.series.is_none() && profile.time_limit.is_none() {
+            post_race::ResultsMode::Career { has_next_race, pro_mode }
+        } else {
+            post_race::ResultsMode::CareerField { has_next_race, pro_mode }
+        }
     } else if standard_grid && profile.time_limit.is_none() {
-        if career_result.is_some() {
-            profile.career_results_more_races.map_or(post_race::ResultsMode::Other, |has_next_race| {
-                post_race::ResultsMode::Career { has_next_race, pro_mode: rules.pro_mode() }
-            })
-        } else if from_menu && profile.race_day_circuit_results {
+        if career_result.is_none() && from_menu && profile.race_day_circuit_results {
             post_race::ResultsMode::RaceDay
         } else {
             post_race::ResultsMode::Other

@@ -12,7 +12,7 @@ use std::{collections::HashMap, path::Path};
 use crate::{
     ground_effect_assets as assets,
     mesh_stream::{MeshStream, Quad, QuadMesh},
-    particles::{Look, Particle, Store},
+    particles::{Look, Particle, ShownClock, Store},
     tyre_smoke::{SmokeDepth, SmokeMaterial, TyreSmoke, ball_normals},
     wheel_debris::Random,
 };
@@ -133,6 +133,21 @@ fn load(
         .collect()
 }
 
+/// A dust colour `level` of the way to the brightness of the tyre smoke
+/// (`K_Tarmac`, Smoke). It keeps its own tint, down to a third of it at 1; a
+/// lighter colour stays.
+fn lighter(c: [f32; 3], level: f32) -> [f32; 3] {
+    const SMOKE: [f32; 3] = [0.502, 0.522, 0.537];
+    let sum = |v: [f32; 3]| v.iter().sum::<f32>();
+    let (own, smoke) = (sum(c).max(f32::MIN_POSITIVE), sum(SMOKE));
+    if own >= smoke {
+        return c;
+    }
+    let bright = own + (smoke - own) * level;
+    let tint = 1. - level * 2. / 3.;
+    std::array::from_fn(|k| bright * (SMOKE[k] / smoke * (1. - tint) + c[k] / own * tint))
+}
+
 fn spec(e: &kickup::Emitter, birth: &kickup::Birth, slot: usize) -> Spec {
     let mut total = 0.;
     let [x, y, z] = birth.orientation.map(f32::to_radians);
@@ -241,6 +256,8 @@ pub(crate) struct Running {
     lasts: bool,
     stopped: bool,
     age: f32,
+    /// The tick in which a system in the world was given its `place`.
+    placed: Option<f64>,
     /// World place of the last update.
     last: Option<Vec3>,
     sources: Vec<Source>,
@@ -254,6 +271,14 @@ pub(crate) fn axes(slide: Vec3, normal: Vec3) -> Quat {
 }
 
 impl Running {
+    /// Moves a place given for a tick to the time `now` that the frame shows.
+    fn settle(&mut self, now: f64) {
+        if let Some(tick) = self.placed.take().filter(|_| self.frame == Frame::World) {
+            let since = (now - tick) as f32 * grid_tools::source_vehicle::DELTA;
+            self.place += self.velocity * since.clamp(-LONGEST_STEP, LONGEST_STEP);
+        }
+    }
+
     /// One update of `dt` seconds with room for `room` more particles; false
     /// once nothing is left to come.
     fn step(&mut self, specs: &[Spec], dt: f32, car: Option<Mat4>, room: &mut usize, random: &mut Random) -> bool {
@@ -444,6 +469,10 @@ pub(crate) struct EffectSystems {
     random: Random,
     /// The race's segment and a shown replay's time at the last frame.
     shown: (u64, Option<f64>),
+    /// The tick, with its fraction, that the frame shows.
+    now: f64,
+    /// The tick of the contacts that are being given ([`Self::contacts_of`]).
+    contacts: Option<f64>,
 }
 
 impl EffectSystems {
@@ -466,6 +495,7 @@ impl EffectSystems {
             lasts: start.lasts,
             stopped: false,
             age: 0.,
+            placed: self.contacts,
             last: None,
             sources: specs.iter().map(|_| Source::default()).collect(),
         });
@@ -476,10 +506,37 @@ impl EffectSystems {
         self.running.iter_mut().find(|r| r.id == id)
     }
 
+    /// The tick of the contacts that follow. A frame shows the cars before or
+    /// after it, so a system placed there is moved along its way to that time.
+    pub fn contacts_of(&mut self, tick: f64) {
+        self.contacts = Some(tick);
+    }
+
+    /// Moves a system in the world to the place of the latest contact.
+    pub fn place(&mut self, id: u64, place: Vec3) {
+        let placed = self.contacts;
+        if let Some(r) = self.get_mut(id) {
+            (r.place, r.placed) = (place, placed);
+        }
+    }
+
     /// No more particles; those in the air live on.
     pub fn stop(&mut self, id: u64) {
         if let Some(r) = self.get_mut(id) {
             r.stopped = true;
+        }
+    }
+
+    /// AUTHORED, for the enhanced look: the dust of two cars that touch, from its
+    /// stored dark brown (0), which stands out of the smoke around it, to the
+    /// brightness of the tyre smoke (1).
+    pub fn lighten_car_dust(&mut self, level: f32) {
+        let Self { systems, sheets, .. } = self;
+        let dust = |s: &Spec| sheets[s.look.slot].0.starts_with("SM33");
+        for (_, specs) in systems.iter_mut().filter(|(name, _)| name.starts_with("C_Car_Body")) {
+            for spec in specs.iter_mut().filter(|s| dust(s)) {
+                spec.look.colour = spec.look.colour.map(|c| lighter(c, level));
+            }
         }
     }
 
@@ -503,12 +560,16 @@ impl EffectSystems {
 
     /// `car` gives the shown pose of a car.
     pub fn step(&mut self, dt: f32, car: impl Fn(usize) -> Option<Mat4>) {
-        let Self { systems, running, random, .. } = self;
+        self.contacts = None;
+        let Self { systems, running, random, now, .. } = self;
         let bits = |r: &Running| r.sources.iter().map(|s| s.bits.len()).sum::<usize>();
         let mut room = PARTICLE_LIMIT.saturating_sub(running.iter().map(bits).sum());
         running.retain_mut(|r| {
             let pose = if let Frame::Car(k) = r.frame { car(k) } else { None };
-            systems.get(&r.effect).is_some_and(|specs| r.step(specs, dt, pose, &mut room, random))
+            systems.get(&r.effect).is_some_and(|specs| {
+                r.settle(*now);
+                r.step(specs, dt, pose, &mut room, random)
+            })
         });
     }
 
@@ -577,7 +638,7 @@ fn start(
                 Handle::default()
             }
         };
-        let mesh = meshes.add(empty.build(i, Vec3::X, Vec3::Y));
+        let mesh = meshes.add(empty.build(i, 0., Vec3::X, Vec3::Y));
         let entity = commands.spawn((
             Name::new(format!("effect system {name}")),
             Mesh3d(mesh.clone()),
@@ -615,7 +676,7 @@ pub(crate) fn present(
     mut effects: ResMut<EffectSystems>,
     driving: Res<super::Driving>,
     replay: Option<Res<crate::replay::Replay>>,
-    time: Res<Time>,
+    (time, mut clock): (Res<Time>, Local<ShownClock>),
     camera: Query<&GlobalTransform, With<super::ViewerCamera>>,
     mut meshes: ResMut<Assets<Mesh>>,
     stream: Option<Res<MeshStream>>,
@@ -627,18 +688,14 @@ pub(crate) fn present(
         smoke.guests().clear();
     }
     let session = replay.as_ref().and_then(|r| r.session.as_ref());
+    let dt = clock.step(session, &driving, time.delta_secs());
+    effects.now = crate::replay::drawn_tick(session, &driving);
     effects.show(driving.segment, session.map(|s| s.player.time));
     if effects.is_empty() && effects.slots.iter().all(|s| !s.drawn) {
         return;
     }
     let Ok(camera) = camera.single() else { return };
     let begun = std::time::Instant::now();
-    let dt = match &session {
-        Some(session) => session.advanced as f32 * grid_tools::source_vehicle::DELTA,
-        // A scripted drive that has ended holds its last tick for the capture.
-        None if driving.paused || driving.failure.is_some() || super::script_ended(&driving) => 0.,
-        None => time.delta_secs(),
-    };
     if dt > 0. {
         let replay = replay.as_deref();
         effects.step(dt.min(LONGEST_STEP), |k| crate::replay::drawn_pose(replay, &driving, k));
@@ -719,6 +776,45 @@ mod tests {
             rate: None,
             lasts: true,
         }
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn car_dust_goes_from_its_own_colour_to_the_smokes_and_nothing_else_changes() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let names = ["C_Car_Body_S", "C_Car_Body_M", "C_Car_Body_L", "C_Concrete"];
+        let colours = |effects: &EffectSystems, name: &str| -> Vec<(String, [[f32; 3]; 2])> {
+            effects.systems[name].iter().map(|s| (effects.sheets[s.look.slot].0.clone(), s.look.colour)).collect()
+        };
+        let before = EffectSystems::of(&root, &names);
+        let at = |level| {
+            let mut effects = EffectSystems::of(&root, &names);
+            effects.lighten_car_dust(level);
+            effects
+        };
+        let (same, middle, after) = (at(0.), at(0.5), at(1.));
+        for name in names {
+            let flat = |e: &EffectSystems| -> Vec<f32> { colours(e, name).into_iter().flat_map(|(_, c)| c.concat()).collect() };
+            for (((own, same), middle), light) in flat(&before).into_iter().zip(flat(&same)).zip(flat(&middle)).zip(flat(&after)) {
+                assert!((own - same).abs() < 1e-5 && own <= middle + 1e-5 && middle <= light + 1e-5, "{name}");
+            }
+        }
+        assert_eq!(colours(&before, "C_Concrete"), colours(&after, "C_Concrete"));
+        let mut lighter = 0;
+        for name in &names[..3] {
+            for ((sheet, old), (_, new)) in colours(&before, name).into_iter().zip(colours(&after, name)) {
+                if !sheet.starts_with("SM33") {
+                    assert_eq!(old, new, "{name} {sheet}");
+                    continue;
+                }
+                for (old, new) in old.into_iter().zip(new) {
+                    let mean = new.iter().sum::<f32>() / 3.;
+                    assert!(mean > 0.519 && new.iter().zip(old).all(|(n, o)| *n >= o - 1e-5), "{name} {old:?} {new:?}");
+                    lighter += usize::from(old != new);
+                }
+            }
+        }
+        assert!(lighter >= 8, "{lighter}");
     }
 
     /// Every shipped camera-facing smoke has a group of the tyre smoke, which
@@ -806,6 +902,29 @@ mod tests {
         assert!(effects.particles().count() <= PARTICLE_LIMIT);
         effects.clear(User::Contact);
         assert!(effects.is_empty());
+    }
+
+    /// A contact belongs to a tick and the cars are drawn before or after it:
+    /// its system starts where the drawn car is, and only once.
+    #[test]
+    fn a_contact_stands_where_its_car_is_drawn() {
+        for (now, x) in [(9.25, 10. - 0.75 * 0.48), (10., 10.), (10.5, 10. + 0.5 * 0.48)] {
+            let mut effects = EffectSystems { random: Random(1), now, ..default() };
+            effects.systems.insert("Any".into(), vec![]);
+            effects.contacts_of(10.);
+            let id = effects.start(Start { place: Vec3::X * 2., ..start("Any") }).unwrap();
+            effects.place(id, Vec3::X * 10.);
+            // `Any` has no emitters, so a step ends it: look at the step itself.
+            let mut running = effects.running.remove(0);
+            running.settle(now);
+            running.settle(now);
+            assert!((running.place.x - x).abs() < 1e-4, "{now} {}", running.place);
+        }
+        let mut effects = EffectSystems::default();
+        effects.systems.insert("Any".into(), vec![]);
+        effects.start(start("Any")).unwrap();
+        effects.running[0].settle(500.);
+        assert_eq!(effects.running[0].place, Vec3::ZERO);
     }
 
     /// Sparks are streaks along their flight: the files name two types for it.

@@ -20,6 +20,9 @@ pub struct Registration {
     pub records: u64,
     /// Process-global bulk owner-order alternation (F5E1A4), shared like the seed.
     pub owner_toggle: bool,
+    /// The car takes this tick's contacts as a rigid body and only its lattice
+    /// is dented by them (see `deforming_group_frame`).
+    pub rigid: bool,
 }
 pub(crate) fn calculate_group(
     frame: &impact_frame::Input,
@@ -128,13 +131,19 @@ pub(crate) fn calculate_multi_group(
         }
         let mut owner = owner.clone();
         owner[0xc7f8 / 4] = 0;
+        let mut bulk = registration.bulk.clone();
+        if registration.rigid {
+            // No impact reaches the speed that destroys the engine (0xA06050).
+            bulk.policy_global_factor *= 1e6;
+        }
         owners.push(crate::deforming_group_frame::Owner {
             local,
             settings: owner[0xd240 / 4..(0xd240 + 0x1054) / 4].to_vec(),
             owner,
             physical: *bodies[local],
             limit: registration.limit,
-            bulk: registration.bulk.clone(),
+            bulk,
+            rigid: registration.rigid,
             bulk_invoked: false,
             records: 0,
         });

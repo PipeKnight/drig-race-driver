@@ -205,6 +205,32 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2096](log/F2096.md) | 2026-12-29 | A barrier post left standing after a break stops cars and stays in the picture (row 520) |
+| [F2095](log/F2095.md) | 2026-12-31 | Rivals crash and recover as in the original |
+| [F2094](log/F2094.md) | 2026-12-31 | Row 751: CPU-written buffers in host memory, measured and rejected for boards with Resizable BAR |
+| [F2093](log/F2093.md) | 2026-12-29 | No career race can be driven again from its results |
+| [F2092](log/F2092.md) | 2026-12-30 | A present that stalls 12 s loses the graphics device on Linux: what is known |
+| [F2091](log/F2091.md) | 2026-12-30 | A drift driver who is out scores nothing, and an event given up shows no pages |
+| [F2090](log/F2090.md) | 2026-12-29 | On equal points the player leads the event standings |
+| [F2089](log/F2089.md) | 2026-12-29 | One list of all achievements for the coming page |
+| [F2088](log/F2088.md) | 2026-12-30 | Twenty-two more achievements: career, laps, venues and difficulty |
+| [F2087](log/F2087.md) | 2026-12-31 | README's 1440p FPS table measured again with v0.1.5 |
+| [F2086](log/F2086.md) | 2026-12-30 | Career car pages and eBay in the original's look |
+| [F2085](log/F2085.md) | 2026-12-31 | Race Options and Driver Assists with the original's glyphs |
+| [F2084](log/F2084.md) | 2026-12-30 | Help, pale arrows and View Car on the career's car pages |
+| [F2083](log/F2083.md) | 2026-12-31 | Touge drivers see a civilian car that came back to the road |
+| [F2082](log/F2082.md) | 2026-12-31 | An oncoming car takes the place of the car ahead in a touge driver's overtake |
+| [F2081](log/F2081.md) | 2026-12-31 | Quitting on Linux ends without the driver's clean-up |
+| [F2080](log/F2080.md) | 2026-12-30 | Stones, dust, sparks and steam stand where the cars are drawn |
+| [F2079](log/F2079.md) | 2026-12-31 | Intact cars and standing display animations cost less |
+| [F2078](log/F2078.md) | 2026-12-30 | Bevy plugins the game does not use are left out |
+| [F2077](log/F2077.md) | 2026-12-31 | Row 903: the phone's day freezes came with lighting code the see-through scenery never needs; it is no longer compiled in |
+| [F2076](log/F2076.md) | 2026-12-31 | Publish DRIG v0.1.5, the New Year release |
+| [F2075](log/F2075.md) | 2026-12-31 | Prepare DRIG v0.1.5: version, player change notes, the New Year release |
+| [F2074](log/F2074.md) | 2026-12-31 | Row 940: the lamp replay's share of command recording; projecting marking vertices once saves nothing |
+| [F2073](log/F2073.md) | 2026-12-30 | Most of the postponed work begins now |
+| [F2072](log/F2072.md) | 2026-12-30 | Same-layout mesh swaps keep their pipelines: measured without a worthwhile gain; row 933 closed |
+| [F2071](log/F2071.md) | 2026-12-30 | Contact effects take turns as in the original; where the dark dust ball comes from |
 | [F2070](log/F2070.md) | 2026-12-30 | Replays show their picture on phones |
 | [F2069](log/F2069.md) | 2026-12-30 | README and site: the career starts from the main menu |
 | [F2068](log/F2068.md) | 2026-12-29 | Phone freezes: forced on demand at Haruna, trees lit twice cause them at night |
@@ -239,32 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2039](log/F2039.md) | 2026-12-29 | Garages of the menus: warm sky, coloured light shafts, dark chrome |
 | [F2038](log/F2038.md) | 2026-12-29 | Trees fade into the route's haze |
 | [F2037](log/F2037.md) | 2026-12-29 | Camera and sun lists settle most objects from kept bounds, eight at a time |
-| [F2036](log/F2036.md) | 2026-12-29 | Race Licence follows the reputation count after every event |
-| [F2035](log/F2035.md) | 2026-12-29 | The lights of the screens after a race need no change; the loading world casts shadows in the original |
-| [F2034](log/F2034.md) | 2026-12-29 | How the car cards fold: the original's pane control |
-| [F2033](log/F2033.md) | 2026-12-29 | The standings on the loading screen show what the original's show |
-| [F2032](log/F2032.md) | 2026-12-29 | The garage's cars stand on the floor; an offer's car is headed by its maker |
-| [F2031](log/F2031.md) | 2026-12-29 | Phone: today's main drives Donington at 55 FPS where v0.1.4 gave 33; the day freezes come far more often with the raw scenery drawn |
-| [F2030](log/F2030.md) | 2026-12-29 | Row 884 closed: two pass merges measured without a gain |
-| [F2029](log/F2029.md) | 2026-12-29 | The reputation page after a career event no longer stops the game |
-| [F2028](log/F2028.md) | 2026-12-28 | Sponsors and Team Branding stand in the garage |
-| [F2027](log/F2027.md) | 2026-12-28 | Career pages: the corner's squeezed letters and dark text on gold |
-| [F2026](log/F2026.md) | 2026-12-28 | Row 785: no pipeline compiles after the warm-up |
-| [F2025](log/F2025.md) | 2026-12-29 | The race intro has the original's own picture effect |
-| [F2024](log/F2024.md) | 2026-12-29 | The career pages of the loading screen wear their own light and camera |
-| [F2023](log/F2023.md) | 2026-12-28 | The loading screen wears the original's light and picture |
-| [F2022](log/F2022.md) | 2026-12-29 | With touch buttons the drift meter stands opposite the handbrake |
-| [F2021](log/F2021.md) | 2026-12-28 | The Milan pile-up: dents and impacts cost less, loose parts keep their graphics copy |
-| [F2020](log/F2020.md) | 2026-12-28 | The window net shows its weave and the outer mirrors show the road |
-| [F2019](log/F2019.md) | 2026-12-28 | The small map follows the road, not the racing line |
-| [F2018](log/F2018.md) | 2026-12-28 | SMAA looks for its edges in display values |
-| [F2017](log/F2017.md) | 2026-12-27 | Engineer lines the original never plays |
-| [F2016](log/F2016.md) | 2026-12-28 | The voices in the game's own language and the player's name |
-| [F2015](log/F2015.md) | 2026-12-28 | Reputation page after an event with the burst of a new licence |
-| [F2014](log/F2014.md) | 2026-12-28 | Loose boot lids move freely again, without friction |
-| [F2013](log/F2013.md) | 2026-12-28 | The drift meter in every view, if the player wants it |
-| [F2012](log/F2012.md) | 2026-12-28 | Race titles and the introduced car's panel stand in the intro |
-| [F2011](log/F2011.md) | 2026-12-28 | Derby starts: five recordings lie within the port's spread, row 584 closed |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

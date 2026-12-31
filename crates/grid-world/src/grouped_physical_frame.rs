@@ -934,12 +934,12 @@ fn calculate_impl(
             crate::stage_timing::Timer::start(crate::stage_timing::Stage::IslandFrame);
         // Selected scope: a registered car alone in its group (static peers) runs
         // both deformation phases; groups of several cars solve without them.
-        let several_registered = ids.len() >= 2
-            && ids
-                .iter()
-                .any(|&i| registrations.get(i).is_some_and(Option::is_some));
+        let several_registered = ids.iter().any(|&i| {
+            let registration = registrations.get(i).and_then(Option::as_ref);
+            registration.is_some_and(|r| ids.len() >= 2 || r.rigid)
+        });
         let registered = match ids[..] {
-            [only] => registrations.get_mut(only).and_then(|r| r.as_deref_mut()),
+            [only] if !several_registered => registrations.get_mut(only).and_then(|r| r.as_deref_mut()),
             _ => None,
         };
         let _kind_timer = crate::stage_timing::Timer::start(if several_registered {

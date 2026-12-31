@@ -342,7 +342,7 @@ mod tests {
         }
         // Brake boards, tyre walls (the single walls' blocks are joined,
         // F484) and armco (shapeless posts, F501) break.
-        assert_eq!(props.boxes.len(), 2049);
+        assert_eq!(props.without_posts(), 2049);
         assert_eq!(templates["armco_main_section.max"], 802);
         assert_eq!(templates["tyrewall_black_double.max"], 222);
         assert_eq!(templates["tyrewall_black.max"], 221);
@@ -399,7 +399,7 @@ mod tests {
         // Tyre stacks (single and double, three colours) and since F817 the 275
         // tyre walls with a static back row break; each wall adds its three
         // back blocks as route boxes, off until the break.
-        assert_eq!(props.boxes.len(), 2796 + 275 * 3);
+        assert_eq!(props.without_posts(), 2796 + 275 * 3);
         assert_eq!(templates.values().sum::<usize>(), 124 + 275);
         assert!(templates.keys().all(|t| t.starts_with("tyrestack_") || t.starts_with("tyrewall_")));
         assert!(catalog.unported.is_empty(), "{:?}", catalog.unported);
@@ -450,7 +450,7 @@ mod tests {
         // Brake boards, tyre stacks, the armco sections (F501), the armco
         // ends (a rail of three shapes, F804) and the 16 drift flags break. The flags stand on cylinders (route shapes since row 20);
         // each adds its damage state's static base, two boxes.
-        assert_eq!(props.boxes.len(), 2815);
+        assert_eq!(props.without_posts(), 2815);
         assert_eq!(templates.values().sum::<usize>(), 1241);
         assert_eq!(templates["close_drift_flag.max"], 16);
         assert_eq!(
@@ -514,7 +514,7 @@ mod tests {
         // pipes and signs with several shape behaviours of one type (0x7D64B0),
         // and since F804 the pieces with several shapes: crates, chevrons,
         // direction boards and armco ends. Nothing stays unported.
-        assert_eq!(props.boxes.len(), 4258);
+        assert_eq!(props.without_posts(), 4258);
         assert_eq!(
             templates,
             [
@@ -583,7 +583,7 @@ mod tests {
         // F484), 296 armco sections (F501), since F804 the 39 armco ends and
         // 37 cones (pieces with several shapes), and since F817 the 709
         // `tyrewall_a_*` walls (a static back row, three route boxes each) break.
-        assert_eq!(props.boxes.len(), 2239 + 709 * 3);
+        assert_eq!(props.without_posts(), 2239 + 709 * 3);
         assert_eq!(templates.values().sum::<usize>(), 449 + 709);
         assert_eq!(templates["tyrewall_b_red.max"] + templates["tyrewall_b_white.max"], 55);
         assert_eq!(templates["tyrewall_a_red.max"], 360);
@@ -640,7 +640,7 @@ mod tests {
             let catalog = Catalog::read(root, &route, &props).unwrap();
             assert_eq!(
                 (
-                    props.boxes.len(),
+                    props.without_posts(),
                     catalog.breakables.len(),
                     catalog.unported.values().sum::<usize>()
                 ),
@@ -711,7 +711,7 @@ mod tests {
         // Brake boards, tyre stacks, the joined tyre walls (F484) and the
         // armco sections (shapeless posts, F501), and since F804 the armco
         // ends and the 97 foam posts (pieces with several shapes) break.
-        assert_eq!(props.boxes.len(), 3009);
+        assert_eq!(props.without_posts(), 3009);
         assert_eq!(templates.values().sum::<usize>(), 1231);
         assert_eq!(templates["armco_02_main_section.max"], 637);
         assert_eq!(templates["tyrestack_black.max"], 173);

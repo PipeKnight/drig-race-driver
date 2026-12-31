@@ -370,7 +370,8 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
   holds about 65–72 s of a 12-car race, more than the 59 s estimated for the original's frame
   without effect channels; the original's window also holds its effect channels, its reach in
   seconds is not known [I]. The replay re-runs the race's own effect systems
-  tick by tick from those inputs, starting at a checkpoint of their state: the race keeps one
+  tick by tick from those inputs to the end of the tick it is in (the picture shows them at its own
+  time, GROUND_EFFECTS_RESEARCH.md "Between two ticks"), starting at a checkpoint of their state: the race keeps one
   every 2 s (all of the last 20 s, older ones every 30 s), the replay adds one every 0.4 s it
   steps (48 at most), and the first recorded frame starts empty. Re-running is bounded to 6 ms a
   frame; a long seek catches up over a few frames. The live effect systems skip while a session

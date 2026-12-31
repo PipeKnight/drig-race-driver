@@ -30,6 +30,8 @@ pub(crate) fn graphics_texture_state(images: Res<Assets<Image>>, mut emitted: Lo
 pub(crate) struct PaintMaskResources<'w> {
     pub(crate) occlusion: ResMut<'w, body_occlusion::Prepared>,
     pub(crate) reflection: ResMut<'w, car_reflection_overlay::Masks>,
+    /// The setup runs again for one car (garage_floor.rs).
+    pub(crate) arriving: Option<Res<'w, garage_floor::Arriving>>,
     pub(crate) lamp_prepared: Option<Res<'w, lamp_signals::Prepared>>,
     pub(crate) lamp_optics: Option<Res<'w, car_reflection_overlay::lamp_linear_trial::Settings>>,
     pub(crate) foliage: Option<Res<'w, crate::night_lights::Foliage>>,
@@ -103,6 +105,8 @@ pub(crate) fn setup(
         mut animated_atlases,
         mut lit_atlases,
     } = geometry;
+    let arriving = paint_masks.arriving.is_some();
+    let planar = planar.filter(|_| !arriving);
     let cockpit_slots = cockpit.as_ref().map(|c| c.slots.clone()).unwrap_or_default();
     let mut shadow_parents = BTreeMap::new();
     let has_cockpit = cockpit.is_some();
@@ -128,15 +132,17 @@ pub(crate) fn setup(
         && matches!(graphics.anti_aliasing, 1 | 2)
         && !matches!(graphics.reflection_mode, 1 | 2)
         && crate::object_samples::supported(&render_adapter, &device);
-    println!(
-        "renderer adapter={:?} backend={:?} driver={:?} driver_info={:?} features={:?}",
-        adapter.name,
-        adapter.backend,
-        adapter.driver,
-        adapter.driver_info,
-        device.features()
-    );
-    println!("renderer limits={:?}", device.limits());
+    if !arriving {
+        println!(
+            "renderer adapter={:?} backend={:?} driver={:?} driver_info={:?} features={:?}",
+            adapter.name,
+            adapter.backend,
+            adapter.driver,
+            adapter.driver_info,
+            device.features()
+        );
+        println!("renderer limits={:?}", device.limits());
+    }
     #[cfg(feature = "dlaa")]
     let native_glazing = paint_masks.glazing.is_some();
     // One grouped SystemParam preserves setup's existing argument count.
@@ -224,7 +230,7 @@ pub(crate) fn setup(
                 .cloned()
         })
         .collect();
-    if graphics.object_coverage != object_materials::CoverageMode::Off {
+    if graphics.object_coverage != object_materials::CoverageMode::Off && !arriving {
         assert!(car.parts.iter().any(|part| part.material == object_materials::COVERAGE_TARGET),
             "object coverage target absent: refusing misleading control/candidate");
     }
@@ -1167,7 +1173,14 @@ pub(crate) fn setup(
                 mask, general_masks, detail_maps, paint_normals, low_diffuse,
             }))
         })
-        .collect();
+        .collect::<bevy::platform::collections::HashMap<_, _>>();
+    if arriving {
+        // The rest of the scene stands already.
+        commands.queue(move |world: &mut World| {
+            world.get_resource_or_init::<car_reflection_overlay::Reflective>().0.extend(reflective);
+        });
+        return;
+    }
     commands.insert_resource(car_reflection_overlay::Reflective(reflective));
     let night_emissive: Vec<_> = object_emissive_materials
         .iter()

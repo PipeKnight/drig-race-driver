@@ -29,7 +29,7 @@ pub struct BrakeData {
     pub max_speed: f32,
     pub drift_speed: f32,
     pub distance_modifier: f32,
-    /// Seconds; -1 when absent (parser default).
+    /// Seconds; -1 when absent. Once loaded such a line holds 1.5 s (0x793470).
     pub hold_time: f32,
 }
 

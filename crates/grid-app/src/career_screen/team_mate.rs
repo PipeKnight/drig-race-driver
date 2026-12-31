@@ -167,8 +167,12 @@ impl Screen {
             self.page = Page::TeamMate;
             return Ok(());
         }
+        let before = self.career.team_mate.as_ref().map(|t| t.driver_id);
         self.career.hire_driver(&self.cat, driver)?;
         self.save()?;
+        if crate::achievements::career::better_mate(&self.cat, before, Some(driver)) {
+            self.earn(&[crate::achievements::Achievement::HireAndFire]);
+        }
         log_line!("drive_career version=1 event=hired driver={driver} money={}", self.career.money);
         self.mate_hired(driver);
         self.page = if self.on_way_in { self.landing(Page::Home) } else { Page::TeamMate };

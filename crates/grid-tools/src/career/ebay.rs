@@ -200,8 +200,57 @@ pub struct UsedCar {
     pub damageability_percent: f32,
     /// Buy It Now, after the currency rounding.
     pub price: i64,
-    /// [I] the listing number.
+    /// 0 to 100,000; it picks the ground behind the picture ([`grounds`]).
     pub number: u32,
+}
+
+/// What the pictures of the used cars are drawn from [D].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Pictures {
+    /// `vehicle_livery` in table order: id, vehicle, and the file string of
+    /// one that may be shown (no hero, no team livery, not
+    /// `not_in_free_race`).
+    pub liveries: Vec<(i32, i32, Option<String>)>,
+    /// The liveries each driver has in `event_driver`, in table order.
+    pub races: BTreeMap<i32, Vec<i32>>,
+}
+
+impl Pictures {
+    /// The livery a used car shows (0x4EE920): generator from the seller's
+    /// id, tries over the seller's races until one is with this model, then
+    /// over all the model's liveries. A try draws a place among as many rows
+    /// as tries are left, so rows can repeat [V 0x4F3EC0, 0x4F7100]. `None`:
+    /// the team livery.
+    pub fn livery(&self, car: &UsedCar) -> Option<&str> {
+        let mut rng = Mt::new(car.seller? as u32);
+        let shown = |row: &(i32, i32, Option<String>)| row.1 == car.vehicle_id && row.2.is_some();
+        let own: Vec<_> = self.races.get(&car.seller?).into_iter().flatten()
+            .map(|id| self.liveries.iter().find(|row| row.0 == *id))
+            .collect();
+        let all: Vec<_> = self.liveries.iter().filter(|row| row.1 == car.vehicle_id).map(Some).collect();
+        [own, all].iter().find_map(|rows| {
+            (1..=rows.len()).rev().find_map(|left| {
+                rows[int(&mut rng, 0, left as u32) as usize].filter(|row| shown(row))
+            })
+        })?.2.as_deref()
+    }
+}
+
+/// The grounds behind an auction's cars, 1 to 7, no two alike: the page fills
+/// its last offer first (0x552580), and each takes one of those left by its
+/// number (0x4E3580) [V].
+pub fn grounds(offers: &[UsedCar]) -> Vec<u32> {
+    let mut left: Vec<u32> = (1..8).collect();
+    let mut grounds: Vec<u32> = offers.iter().rev()
+        .map(|car| left.remove(((left.len() as f64 * f64::from(1e-5_f32) * f64::from(car.number)) as usize).min(left.len() - 1)))
+        .collect();
+    grounds.reverse();
+    grounds
+}
+
+/// The ground behind a car of one's own (0x4C7870) [V].
+pub fn own_ground(vehicle_id: i32) -> u32 {
+    int(&mut Mt::new(vehicle_id as u32), 1, 8)
 }
 
 /// A bought eBay car's modifiers (manager +0x1488, 12-byte records).
@@ -328,6 +377,8 @@ pub struct Outcome {
     pub listing: Listing,
     /// Money paid for a completed sale (states 2 and 3).
     pub paid: Option<i64>,
+    /// What the team had paid for the sold car ([`super::state::OwnedCar::paid`]).
+    pub bought_for: i64,
 }
 
 impl Ebay {
@@ -563,6 +614,16 @@ impl SaleTerms {
         Self { events: 1, start: step(purchase_price * 2 / 5), fixed: step(purchase_price) }
     }
 
+    /// Whether the events, the start price and Buy It Now are at the low and
+    /// at the high end of what they may be.
+    pub fn ends(&self) -> [[bool; 2]; 3] {
+        [
+            [self.events <= 1, self.events >= SALE_EVENTS],
+            [self.start <= 0, self.start >= self.fixed],
+            [self.fixed <= self.start, self.fixed >= SALE_MAX],
+        ]
+    }
+
     pub fn step_events(&mut self, by: i32) {
         self.events = (self.events + by).clamp(1, SALE_EVENTS);
     }
@@ -597,6 +658,7 @@ impl super::Career {
             event_wins: car.event_wins,
             major_crashes: car.major_crashes,
             odometer_m: car.miles as f64 * 1.609344 * 1000.0,
+            paid: car.price,
             carry: Default::default(),
         });
         self.ebay.spent += car.price;
@@ -675,6 +737,7 @@ impl super::Career {
             step(catalogue, &s, &mut self.ebay.rng.offers, l, team_mate);
         }
         for l in listings {
+            let bought_for = self.cars.iter().find(|c| c.vehicle_id == l.vehicle_id).map_or(0, |c| c.paid);
             let paid = match l.state {
                 ListingState::FixedPriceMet => Some(l.fixed_price),
                 ListingState::Sold => Some(l.bid),
@@ -690,7 +753,7 @@ impl super::Career {
             } else if l.state != ListingState::Unsold {
                 self.ebay.listings.push(l.clone());
             }
-            outcomes.push(Outcome { listing: l, paid });
+            outcomes.push(Outcome { listing: l, paid, bought_for });
         }
         self.ebay.refresh_seeds(catalogue);
         outcomes
@@ -802,6 +865,38 @@ mod tests {
     use super::*;
     use crate::career::Career;
     use crate::career::data::{Hireable, Vehicle};
+
+    /// The six offers of the original's recording of 27 December 2026: the
+    /// numbers of its seeds 13141 and 61849, the grounds its page showed.
+    #[test]
+    fn grounds_are_those_of_the_recording() {
+        let offers = |numbers: [u32; 3]| {
+            let mut rng = Mt::new(1);
+            numbers.map(|number| UsedCar { number, ..generate(&catalogue(), &mut rng, 7, false, None, Some(1000)) })
+        };
+        assert_eq!(grounds(&offers([23230, 73828, 92391])), [2, 5, 7]);
+        assert_eq!(grounds(&offers([41748, 90448, 32003])), [4, 7, 3]);
+        assert_eq!(grounds(&offers([100_000, 0, 0])).len(), 3);
+        assert_eq!(own_ground(43), 1);
+    }
+
+    #[test]
+    fn a_picture_is_a_livery_of_the_model() {
+        let row = |id, vehicle, file: Option<&str>| (id, vehicle, file.map(str::to_owned));
+        let pictures = Pictures {
+            liveries: vec![row(1, 5, Some("car_00")), row(2, 5, None), row(3, 5, Some("car_01")), row(4, 6, Some("other_00"))],
+            races: BTreeMap::from([(7, vec![4, 3]), (8, vec![4, 2])]),
+        };
+        let mut rng = Mt::new(1);
+        let car = generate(&catalogue(), &mut rng, 7, false, None, Some(1000));
+        let of = |seller, vehicle_id| pictures.livery(&UsedCar { seller, vehicle_id, ..car.clone() });
+        assert_eq!(of(None, 5), None);
+        assert_eq!(of(Some(7), 9), None);
+        assert_eq!(of(Some(7), 6), Some("other_00"));
+        for seller in 7..40 {
+            assert!(of(Some(seller), 5).is_none_or(|file| file.starts_with("car_0")), "{seller}");
+        }
+    }
 
     fn catalogue() -> Catalogue {
         let mut c = Catalogue {

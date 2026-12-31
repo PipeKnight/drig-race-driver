@@ -123,6 +123,7 @@ mod window_response;
 mod window_phase_audit;
 mod window_transitions;
 mod car_numbers;
+mod career_cards;
 mod career_podium;
 mod career_reputation;
 mod career_screen;
@@ -159,6 +160,7 @@ mod camera_spring;
 mod fe_graft;
 mod fe_world;
 mod garage_cars;
+mod garage_floor;
 mod garage_repaint;
 mod garage_menu;
 mod metal_letters;
@@ -202,6 +204,7 @@ mod button_art;
 mod input;
 mod input_options;
 mod lean_pieces;
+mod unused_plugins;
 mod mesh_stream;
 mod mobile;
 mod cpu_place;
@@ -2415,7 +2418,7 @@ fn scene_app(
                 warn!("Exhaust flames unavailable; driving continues: {error}");
             }
             if graphics.options.particles
-                && let Err(error) = contact_sparks::install(&mut app, &root)
+                && let Err(error) = contact_sparks::install(&mut app, &root, graphics.enhanced())
             {
                 warn!("Contact sparks unavailable; driving continues: {error}");
             }
@@ -2502,6 +2505,10 @@ fn scene_app(
                 |rules| rules.flashbacks(),
             );
             flashback::install(&mut app, manager, &root, graphics.postprocess);
+            // Touge King of Race Day; the career decides it with the payout.
+            if touge.is_some() && career_result.is_none() {
+                app.insert_resource(achievements::race::TougeLevel(ai_settings.star_level()));
+            }
             replay_effects::install(&mut app);
         }
     }
@@ -2695,6 +2702,12 @@ fn scene_app(
     let mut sun_tint = car_baked_shading::apply(&mut car, &field, |model| reflection_masks.normal(model), car_light, layer_drawn, garage_car);
     if let Some(team) = garage_team.as_ref().filter(|_| !mobile::enabled()) {
         team.repaintable(&mut app, &root, &car, sun_tint.as_mut());
+    }
+    if let Some(team) = garage_team.as_ref().filter(|_| garage_menu == Some(garage_world::HostedMenu::MainAndCareer)) {
+        let kit = garage_floor::Kit {
+            root: root.clone(), route: route.clone(), lod: lod.clone(), graphics, planar, layer_drawn, light: car_light,
+        };
+        garage_floor::install(&mut app, kit, team.car.stem());
     }
     if let Some(tint) = sun_tint {
         app.insert_resource(tint);

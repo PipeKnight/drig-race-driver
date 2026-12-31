@@ -422,6 +422,11 @@ impl Terms {
         self.sun
     }
 
+    /// Whether these terms replace the engine's lighting altogether.
+    pub(crate) fn full_weight(&self) -> bool {
+        self.direction.w == 1.
+    }
+
     fn from_lighting(lighting: &Lighting) -> Option<Self> {
         let (packed, effective) = PackedLighting::from_static(lighting)
             .ok()?

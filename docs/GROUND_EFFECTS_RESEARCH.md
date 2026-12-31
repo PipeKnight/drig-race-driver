@@ -626,15 +626,37 @@ failed shader trial and exact control records are in G340.
   at most 80 systems end by themselves, one scrape runs, and all systems share 12,000 particles
   (3,000 on Android).
 - Replays start them again from the recorded contacts and wheels (REPLAY.md 3.2, F1882).
-- AUTHORED: single effects start at most 60 times a second instead of once per shown frame, and a
-  contact without effects does not use up that turn.
+- AUTHORED: single effects start at most 60 times a second instead of once per shown frame.
+  As in the original, the frame's first contact of known materials takes the turn even if it starts nothing
+  (0x65C1CC: the test of the race clock 0xE6CB4C stands before the choice of the effects).
 - Drawing by particle type (`effects/config.xml`): `sparks` and `basicAdditive` are added to the picture;
   `smokeHalf` (the bumper's glow) joins the tyre smoke's sprites and so has its light, its order and its
   soft edge above the road (TYRE_SMOKE_RESEARCH §8). The stored colours are display values and are
   converted for the renderer; wheel debris and exhaust flames do not do that yet (row
   762).
+- AUTHORED, the enhanced look only (owner, 30 December 2026): the dust of `C_Car_Body_S/M/L` (`SM33`,
+  `SM33_dark`) is lighter: 0.65 of the way from its stored brown to the brightness of the tyre smoke. The brown
+  stands out of the smoke as a dark ball when two cars push each other. `GRID_CAR_DUST` (developer builds, 0 to 1)
+  tries another value. The original look keeps the brown.
 - AUTHORED: particles that collide bounce on the plane of the contact, not on the real road; the
   random numbers.
+
+### Between two ticks (row 969)
+
+A frame draws the cars and the camera between the last two ticks, in a replay at the replay's own
+time. AUTHORED, because the original steps once per picture:
+
+- Stones and dust from the wheels step with the race. `Store::quads` takes them back by the part of the
+  tick that is not shown yet; a particle that is not born at that time is not drawn, and none lies
+  under the ground it has just hit.
+- The effect systems (sparks, contact dust, radiator and engine smoke) and the exhaust flames step
+  with the pictures. Their step is the race time between two pictures (`particles::ShownClock`), not
+  the frame's own time. While the race stands still without a pause it is the frame's time.
+- A contact belongs to a tick. Its system starts where the drawn car is, along its velocity
+  (`EffectSystems::contacts_of`).
+- In a replay the wheel effects stand at the end of the tick the replay is in, as in the race
+  (`replay_effects::target_tick`), and are drawn back from there (`replay::drawn_part`). In a pause
+  the last tick is shown whole; the tyre smoke used to tremble there and in replays.
 
 ## Selected skid colour roles and declaration boundary (G377)
 

@@ -8,6 +8,32 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2096](F2096.md) | 2026-12-29 | A barrier post left standing after a break stops cars and stays in the picture (row 520) |
+| [F2095](F2095.md) | 2026-12-31 | Rivals crash and recover as in the original |
+| [F2094](F2094.md) | 2026-12-31 | Row 751: CPU-written buffers in host memory, measured and rejected for boards with Resizable BAR |
+| [F2093](F2093.md) | 2026-12-29 | No career race can be driven again from its results |
+| [F2092](F2092.md) | 2026-12-30 | A present that stalls 12 s loses the graphics device on Linux: what is known |
+| [F2091](F2091.md) | 2026-12-30 | A drift driver who is out scores nothing, and an event given up shows no pages |
+| [F2090](F2090.md) | 2026-12-29 | On equal points the player leads the event standings |
+| [F2089](F2089.md) | 2026-12-29 | One list of all achievements for the coming page |
+| [F2088](F2088.md) | 2026-12-30 | Twenty-two more achievements: career, laps, venues and difficulty |
+| [F2087](F2087.md) | 2026-12-31 | README's 1440p FPS table measured again with v0.1.5 |
+| [F2086](F2086.md) | 2026-12-30 | Career car pages and eBay in the original's look |
+| [F2085](F2085.md) | 2026-12-31 | Race Options and Driver Assists with the original's glyphs |
+| [F2084](F2084.md) | 2026-12-30 | Help, pale arrows and View Car on the career's car pages |
+| [F2083](F2083.md) | 2026-12-31 | Touge drivers see a civilian car that came back to the road |
+| [F2082](F2082.md) | 2026-12-31 | An oncoming car takes the place of the car ahead in a touge driver's overtake |
+| [F2081](F2081.md) | 2026-12-31 | Quitting on Linux ends without the driver's clean-up |
+| [F2080](F2080.md) | 2026-12-30 | Stones, dust, sparks and steam stand where the cars are drawn |
+| [F2079](F2079.md) | 2026-12-31 | Intact cars and standing display animations cost less |
+| [F2078](F2078.md) | 2026-12-30 | Bevy plugins the game does not use are left out |
+| [F2077](F2077.md) | 2026-12-31 | Row 903: the phone's day freezes came with lighting code the see-through scenery never needs; it is no longer compiled in |
+| [F2076](F2076.md) | 2026-12-31 | Publish DRIG v0.1.5, the New Year release |
+| [F2075](F2075.md) | 2026-12-31 | Prepare DRIG v0.1.5: version, player change notes, the New Year release |
+| [F2074](F2074.md) | 2026-12-31 | Row 940: the lamp replay's share of command recording; projecting marking vertices once saves nothing |
+| [F2073](F2073.md) | 2026-12-30 | Most of the postponed work begins now |
+| [F2072](F2072.md) | 2026-12-30 | Same-layout mesh swaps keep their pipelines: measured without a worthwhile gain; row 933 closed |
+| [F2071](F2071.md) | 2026-12-30 | Contact effects take turns as in the original; where the dark dust ball comes from |
 | [F2070](F2070.md) | 2026-12-30 | Replays show their picture on phones |
 | [F2069](F2069.md) | 2026-12-30 | README and site: the career starts from the main menu |
 | [F2068](F2068.md) | 2026-12-29 | Phone freezes: forced on demand at Haruna, trees lit twice cause them at night |

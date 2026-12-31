@@ -691,13 +691,27 @@ fn part(name: &'static str, on: &std::sync::OnceLock<bool>) -> bool {
     *on.get_or_init(|| crate::dev::var_os(name).is_none_or(|v| v != "0"))
 }
 
+/// The part of the latest tick that the frame shows; None without a race.
+#[derive(bevy::ecs::system::SystemParam)]
+struct Shown<'w> {
+    driving: Option<Res<'w, super::Driving>>,
+    replay: Option<Res<'w, crate::replay::Replay>>,
+}
+
+impl Shown<'_> {
+    fn part(&self) -> Option<f32> {
+        let session = self.replay.as_ref().and_then(|r| r.session.as_ref());
+        self.driving.as_ref().map(|driving| crate::replay::drawn_part(session, driving))
+    }
+}
+
 /// The sprites as the camera sees them: between the last two ticks like the cars,
 /// faded near the camera, in the order they are drawn.
-fn seen(state: &mut TyreSmoke, camera: &GlobalTransform, driving: Option<&super::Driving>) -> Vec<Sprite> {
+fn seen(state: &mut TyreSmoke, camera: &GlobalTransform, part_of_tick: Option<f32>) -> Vec<Sprite> {
     static BETWEEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     static NEAR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if let Some(driving) = driving && part("GRID_SMOKE_BETWEEN", &BETWEEN) {
-        state.smoke.show(driving.shown.alpha);
+    if let Some(shown) = part_of_tick && part("GRID_SMOKE_BETWEEN", &BETWEEN) {
+        state.smoke.show(shown);
     }
     let (eye, forward, near) = (camera.translation(), *camera.forward(), part("GRID_SMOKE_NEAR", &NEAR));
     let sprites = state.smoke.sprites().iter().chain(&state.guests).copied();
@@ -716,7 +730,7 @@ fn seen(state: &mut TyreSmoke, camera: &GlobalTransform, driving: Option<&super:
 
 fn draw(
     mut state: ResMut<TyreSmoke>,
-    driving: Option<Res<super::Driving>>,
+    shown: Shown,
     mut visibility: Query<&mut Visibility>,
     camera: Single<&GlobalTransform, With<crate::ViewerCamera>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -728,7 +742,7 @@ fn draw(
     let right = camera.right().as_vec3();
     let up = camera.up().as_vec3();
     let library = state.smoke.library().clone();
-    let sprites = seen(state, &camera, driving.as_deref());
+    let sprites = seen(state, &camera, shown.part());
     if state.meshes.is_empty() {
         return;
     }
@@ -901,7 +915,7 @@ fn sprite_quad(s: &Sprite, right: Vec3, up: Vec3, uv: [f32; 4]) -> Quad {
 fn draw_sprites(
     mut commands: Commands,
     mut state: ResMut<TyreSmoke>,
-    driving: Option<Res<super::Driving>>,
+    shown: Shown,
     camera: Single<&GlobalTransform, With<crate::ViewerCamera>>,
     mut meshes: ResMut<Assets<Mesh>>,
     stream: Res<MeshStream>,
@@ -911,7 +925,7 @@ fn draw_sprites(
     state.eye = eye.to_array();
     let right = camera.right().as_vec3();
     let up = camera.up().as_vec3();
-    let sprites = seen(state, &camera, driving.as_deref());
+    let sprites = seen(state, &camera, shown.part());
     let library = state.smoke.library();
     let Some(pool) = &mut state.pool else { return };
     let quads: Vec<_> = sprites

@@ -123,6 +123,7 @@ impl Rules {
 /// The race settings a career result reports: the options and driver aids.
 pub(super) fn race_settings(options: RaceOptions, aids: &grid_tools::source_vehicle::assists::Assists) -> RaceSettings {
     use grid_tools::source_vehicle::assists::{Level, Transmission};
+    use grid_world::mechanical_damage::Damage;
     RaceSettings {
         star_level: options.star_level as i32,
         head_camera_only: options.head_camera,
@@ -131,7 +132,7 @@ pub(super) fn race_settings(options: RaceOptions, aids: &grid_tools::source_vehi
         traction_control: aids.traction_control != Level::OFF,
         steering_assist: aids.stability_control,
         braking_assist: aids.braking_assist != Level::OFF,
-        ..RaceSettings::default()
+        realistic_damage: aids.damage == Damage::Realistic,
     }
 }
 
@@ -382,6 +383,20 @@ fn step_layout(all: &[TestLayout], now: usize, choice: Choice, back: bool) -> us
     }
 }
 
+/// The item of the original's page that shows a row, by what the row does.
+fn option_item(action: &Action) -> Option<&'static str> {
+    Some(match action {
+        // The held difficulty leads back to its own page.
+        Action::Step(Choice::Difficulty) | Action::Go(Page::Options(_)) => "difficulty",
+        Action::Step(Choice::ProMode) => "promode",
+        Action::Step(Choice::HeadCamera) => "headcam",
+        Action::Step(Choice::Aid(i)) => crate::garage_menu::pages::AID_ROWS.get(*i)?,
+        Action::Go(Page::Aids(_)) => "driveraids",
+        Action::Enter(_) => "race",
+        _ => return None,
+    })
+}
+
 impl Screen {
     /// The event `entry` starts (`None`: a test drive).
     fn entry_event(&self, entry: &Entry) -> Option<(i32, bool)> {
@@ -470,54 +485,172 @@ impl Screen {
         ]
     }
 
+    /// Race Options or Driver Assists of a race.
+    pub(super) fn option_page(&self) -> bool {
+        matches!(self.page, Page::Options(_) | Page::Aids(_))
+    }
+
+    /// Those that stand where the cars are: of an event of one's own.
+    pub(super) fn option_cars(&self) -> bool {
+        self.cards && matches!(self.page, Page::Options(Entry::Event(..)) | Page::Aids(Entry::Event(..)))
+    }
+
+    /// What winning the event pays in reputation with the settings as they
+    /// stand, and in money where the page says so (0x51ED90) [D]: an offer's
+    /// bonus for its objective, or the first place's part of what the event
+    /// still has to give; the prize only for the 24 Hours of Le Mans
+    /// (`event_options_lm`). A head-to-head pays no reputation.
+    fn stakes(&self, entry: &Entry) -> (Option<i64>, Option<i64>) {
+        use grid_tools::career::rules;
+        let settings = race_settings(self.career.race_options, &self.aids.values());
+        match entry {
+            Entry::TestDrive(_) => (None, None),
+            Entry::Offer(i) => {
+                let offer = self.driver_offers.get(*i).and_then(|o| self.cat.driver_offers.get(&o.offer_id));
+                (offer.map(|offer| rules::offer_reputation(&self.cat, offer, &settings)), None)
+            }
+            Entry::Event(..) => {
+                let Some(event) = self.entry_event(entry).and_then(|(id, _)| self.cat.event(id)) else { return (None, None) };
+                let reputation = (!event.head_to_head).then(|| {
+                    let pot = self.career.reputation_pots.get(&event.id).copied().unwrap_or(event.reputation_pot);
+                    let base = rules::reputation_base(&self.cat.reputation_fractions, pot, 0);
+                    let rank = self.cat.tier(event.tier_id).map_or(0, |tier| tier.rank_id);
+                    base + rules::reputation_bonus(base, rules::bonus_factor(&self.cat, rank, &settings))
+                });
+                let prize = (event.use_lemans_selection && field::is_lemans_24(&self.cat, event)).then(|| rules::prize(event, 0));
+                (reputation, prize)
+            }
+        }
+    }
+
+    /// The Flashbacks the event leaves with the chosen options.
+    fn flashbacks(&self, entry: &Entry, event_id: i32) -> u32 {
+        let mut options = self.career.race_options;
+        options.star_level = self.held_star(entry).unwrap_or(options.star_level);
+        Rules { rank: event_rank(&self.cat, event_id), options, ..Rules::default() }.flashbacks().remaining()
+    }
+
+    /// Race Options and Driver Assists with the original's own glyphs.
+    pub(super) fn options_view(&self) -> Option<crate::garage_menu::pages::View> {
+        use crate::garage_menu::pages::{AID_ROWS, AIDS, OPTION_ROWS, OPTIONS, View};
+        let place = usize::from(self.option_cars());
+        let mut view = View::default();
+        let (items, entry): (&'static [&'static str], _) = match &self.page {
+            Page::Options(entry) => {
+                view.glyph = OPTIONS[place];
+                (&OPTION_ROWS, entry)
+            }
+            Page::Aids(entry) => {
+                view.glyph = AIDS[place];
+                (&AID_ROWS, entry)
+            }
+            _ => return None,
+        };
+        let rows = self.actions();
+        let shown: Vec<_> = rows.iter().map(|(_, action)| option_item(action)).collect();
+        let chosen = shown.get(self.cursor).copied().flatten();
+        view.choices = Some((items, items.iter().position(|item| Some(*item) == chosen).unwrap_or(items.len())));
+        view.hidden.extend(items.iter().filter(|item| !shown.contains(&Some(**item))).map(|item| (*item).to_owned()));
+        view.texts.insert("title".into(), self.options_title(&self.page));
+        for (item, (row, _)) in shown.iter().zip(&rows).filter_map(|(item, row)| Some(((*item)?, row))) {
+            let (header, value) = row.split_once(": ").unwrap_or((row, ""));
+            view.texts.insert(format!("{item}/header"), header.into());
+            view.texts.insert(format!("{item}/content"), value.into());
+        }
+        let (reputation, prize) = self.stakes(entry);
+        let sign = if matches!(self.page, Page::Aids(_)) { "icon_rp" } else { "reputation" };
+        match reputation {
+            Some(points) => {
+                view.texts.insert(format!("{sign}/rp_points"), thousands(points));
+            }
+            None => view.hidden.push(sign.into()),
+        }
+        if matches!(self.page, Page::Options(_)) {
+            // The difficulty has ends, the rest goes round; the final
+            // head-to-head holds it.
+            let (star, last) = (self.career.race_options.star_level, self.career.unlocked_difficulties(&self.cat) - 1);
+            let held = self.held_star(entry).is_some();
+            view.ends.extend([(held || star == 0, true), (held || star >= last, false)].into_iter()
+                .filter_map(|(end, left)| end.then_some((OPTION_ROWS[0], left))));
+            match self.entry_event(entry) {
+                Some((id, _)) => {
+                    view.texts.insert("flashbacks/info_title".into(), self.text("flashbacks_available", "Flashbacks available:"));
+                    view.texts.insert("flashbacks/info_content".into(), self.flashbacks(entry, id).to_string());
+                }
+                None => view.hidden.push("flashbacks".into()),
+            }
+            match prize {
+                Some(money) => {
+                    view.texts.insert("prize_money/info_title".into(), self.text("leman_prizemoney", "Prize Money:"));
+                    view.texts.insert("prize_money/info_content".into(), self.cat.money(money));
+                }
+                None => view.hidden.push("prize_money".into()),
+            }
+        }
+        Some(view)
+    }
+
+    /// A press on a row or on its arrow: the first one goes to the row, the
+    /// next one acts, as on Race Day.
+    pub(super) fn option_pressed(&mut self, pressed: crate::garage_menu::pages::Pressed, nav: &mut Nav) {
+        use crate::garage_menu::pages::{AID_ROWS, OPTION_ROWS, Pressed};
+        let (Pressed::Choice(item) | Pressed::Arrow(item, _)) = pressed else { return };
+        let items: &[&str] = if matches!(self.page, Page::Aids(_)) { &AID_ROWS } else { &OPTION_ROWS };
+        let Some(row) = self.actions().iter().position(|(_, action)| option_item(action) == items.get(item).copied()) else { return };
+        let same = std::mem::replace(&mut self.cursor, row) == row;
+        match pressed {
+            Pressed::Arrow(_, left) => (nav.left, nav.right) = (left, !left),
+            _ => nav.select = same,
+        }
+    }
+
+    /// The button hints under them.
+    pub(super) fn option_prompts(&self) -> Vec<Prompt> {
+        let mut prompts = Vec::new();
+        let button = |action: &Action| matches!(option_item(action), Some("driveraids" | "race"));
+        if self.actions().get(self.cursor).is_some_and(|(_, action)| button(action)) {
+            prompts.push(Prompt::new(Key::Select, self.text("default_buttontext_select", "Select")));
+        }
+        prompts.push(Prompt::new(Key::Back, self.text("default_buttontext_back", "Back")));
+        match self.page {
+            Page::Aids(_) => prompts.push(Prompt::new(Key::Button3, self.text("default_buttontext_undo", "Undo"))),
+            _ => prompts.extend(self.view_prompt()),
+        }
+        prompts
+    }
+
     /// The options page's figures: Flashbacks and the reputation bonus of
     /// the choices (`flashback_number`, `rp_points`).
     fn options_info(&self, entry: &Entry) -> Vec<String> {
         let mut lines = Vec::new();
         let Some((event_id, _)) = self.entry_event(entry) else { return lines };
-        match entry {
-            Entry::Event(..) | Entry::TestDrive(_) => {}
-            Entry::Offer(i) => {
-                // The test offers' targets follow the difficulty.
-                let star = self.career.race_options.star_level;
-                if let Some(o) = self.driver_offers.get(*i)
-                    && let Some(offer) = self.cat.driver_offers.get(&o.offer_id)
-                {
-                    lines.push(format!("Objective: {}", objective_text(&self.cat, offer, &self.labels, star)));
-                    lines.push(self.offer_reputation(offer));
-                }
-            }
+        // The test offers' targets follow the difficulty.
+        if let Entry::Offer(i) = entry
+            && let Some(offer) = self.driver_offers.get(*i).and_then(|o| self.cat.driver_offers.get(&o.offer_id))
+        {
+            let star = self.career.race_options.star_level;
+            lines.push(format!("Objective: {}", objective_text(&self.cat, offer, &self.labels, star)));
         }
-        let mut options = self.career.race_options;
-        options.star_level = self.held_star(entry).unwrap_or(options.star_level);
-        let rules = Rules { rank: event_rank(&self.cat, event_id), options, ..Rules::default() };
-        lines.push(format!(
-            "{} {}",
-            self.text("flashbacks_available", "Flashbacks available:"),
-            rules.flashbacks().remaining()
-        ));
-        // A head-to-head pays no reputation (`reputation_enabled=false`).
-        if !self.cat.event(event_id).is_some_and(|e| e.head_to_head) {
-            let bonus = grid_tools::career::rules::bonus_factor(
-                &self.cat,
-                rules.rank as i32,
-                &race_settings(options, &self.aids.values()),
-            );
-            lines.push(format!("Reputation bonus: {:+.0}%", bonus * 100.));
-        }
+        lines.push(format!("{} {}", self.text("flashbacks_available", "Flashbacks available:"), self.flashbacks(entry, event_id)));
+        let (reputation, prize) = self.stakes(entry);
+        lines.extend(reputation.map(|points| format!("Reputation: {}", thousands(points))));
+        lines.extend(prize.map(|money| format!("{} {}", self.text("leman_prizemoney", "Prize Money:"), self.cat.money(money))));
         lines
     }
 
-    pub(super) fn options_help(&self) -> String {
-        let row = match (&self.page, self.cursor) {
-            (Page::Options(_), 1) => self.text("help_info_event_options_pro_mode_toggle", ""),
-            (Page::Options(_), 2) => self.text("help_info_event_options_head_camera_only_toggle", ""),
-            (Page::Aids(_), i) => {
-                let id = crate::front_end::AIDS.get(i).map_or("", |a| a.2);
-                self.text(id, "")
-            }
-            _ => String::new(),
+    /// The help text of the chosen row.
+    pub(super) fn option_help(&self) -> String {
+        let id = match self.actions().get(self.cursor) {
+            Some((_, Action::Step(Choice::ProMode))) => "help_info_event_options_pro_mode_toggle",
+            Some((_, Action::Step(Choice::HeadCamera))) => "help_info_event_options_head_camera_only_toggle",
+            Some((_, Action::Step(Choice::Aid(i)))) => crate::front_end::AIDS.get(*i).map_or("", |aid| aid.2),
+            _ => return String::new(),
         };
+        self.text(id, "")
+    }
+
+    pub(super) fn options_help(&self) -> String {
+        let row = self.option_help();
         let figures = match &self.page {
             Page::Options(entry) => self.options_info(entry).join("   "),
             _ => String::new(),
@@ -530,9 +663,10 @@ impl Screen {
         let o = &mut self.career.race_options;
         match choice {
             Choice::Difficulty => {
-                let n = self.career.unlocked_difficulties(&self.cat);
+                // It has ends (`wrap="false"` [D]).
+                let last = self.career.unlocked_difficulties(&self.cat) - 1;
                 let o = &mut self.career.race_options;
-                o.star_level = (o.star_level.min(n - 1) + if back { n - 1 } else { 1 }) % n;
+                o.star_level = if back { o.star_level.min(last).saturating_sub(1) } else { (o.star_level + 1).min(last) };
             }
             Choice::ProMode => o.pro_mode = !o.pro_mode,
             Choice::HeadCamera => o.head_camera = !o.head_camera,
@@ -839,8 +973,27 @@ mod tests {
         assert_eq!(s.career.race_options.star_level, 1);
         s.step_choice(Choice::Difficulty, true);
         assert_eq!(s.career.race_options.star_level, 0);
+        // The row stops at both ends, and its arrow turns pale there.
         s.step_choice(Choice::Difficulty, true);
+        assert_eq!(s.career.race_options.star_level, 0);
+        assert_eq!(s.options_view().unwrap().ends, [("difficulty", true)]);
+        for _ in 0..6 {
+            s.step_choice(Choice::Difficulty, false);
+        }
         assert_eq!(s.career.race_options.star_level, 4);
+        assert_eq!(s.options_view().unwrap().ends, [("difficulty", false)]);
+        // A press goes to the row of the item, the next one acts on it.
+        use crate::garage_menu::pages::{OPTION_ROWS, Pressed};
+        let view = s.options_view().unwrap();
+        assert_eq!(view.hidden[..2], ["gridpos", "realisticdam"]);
+        assert_eq!(view.choices.map(|(items, at)| items[at]), Some("difficulty"));
+        let go = OPTION_ROWS.iter().position(|item| *item == "race").unwrap();
+        for selects in [false, true] {
+            let mut nav = Nav::default();
+            s.option_pressed(Pressed::Choice(go), &mut nav);
+            assert_eq!((s.cursor, nav.select), (s.actions().len() - 1, selects));
+        }
+        s.cursor = 0;
         s.step_choice(Choice::ProMode, false);
         s.step_choice(Choice::HeadCamera, false);
         s.aids.focus(0);
@@ -860,6 +1013,40 @@ mod tests {
         let plain = RaceOptions { star_level: 4, ..Default::default() };
         assert!((bonus(rules.options) - bonus(plain) - 0.3).abs() < 1e-5);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The lines under the page follow the settings (recorded on 27 December
+    /// 2026: the 24 Hours at Normal 27.000 and $200.000).
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn the_stakes_follow_the_settings() {
+        use grid_tools::career::field::is_lemans_24;
+        let (cat, routes, root, _) = game();
+        let own = |e: &&grid_tools::career::data::Event| cat.tier(e.tier_id).is_some_and(|t| !t.driver_offers);
+        let events: Vec<_> = cat.tiers.iter().flat_map(|t| cat.tier_events(t.id)).filter(own).map(|e| (e.id, e.head_to_head, is_lemans_24(&cat, e))).collect();
+        let find = |what: &dyn Fn(&(i32, bool, bool)) -> bool| events.iter().find(|e| what(e)).expect("such an event").0;
+        let [lemans, duel, plain] = [find(&|e| e.2), find(&|e| e.1), find(&|e| !e.1 && !e.2)];
+        let mut s = Screen::new(cat, new_career(&game().0), data_dir("stakes"), Labels::default(), root.clone());
+        s.refresh_offers(&routes, &Labels::default(), &root);
+        let show = |s: &mut Screen, event_id: i32| {
+            s.offers = vec![Offer { event_id, label: String::new(), car: String::new(), field_cars: Vec::new(), races: Vec::new() }];
+            s.page = Page::Options(Entry::Event(0, String::new()));
+            s.options_view().unwrap()
+        };
+        let view = show(&mut s, lemans);
+        assert_eq!((view.texts["reputation/rp_points"].as_str(), view.texts["flashbacks/info_content"].as_str()), ("27,000", "4"));
+        assert_eq!(view.texts["prize_money/info_content"], "$200,000");
+        assert!(!view.hidden.iter().any(|h| h == "prize_money"));
+        s.step_choice(Choice::ProMode, false);
+        let pro = s.options_view().unwrap();
+        assert_ne!(pro.texts["reputation/rp_points"], "27,000");
+        assert_eq!(pro.texts["prize_money/info_content"], view.texts["prize_money/info_content"]);
+        s.step_choice(Choice::ProMode, false);
+        // What it has paid is gone from the pot.
+        s.career.reputation_pots.insert(lemans, 0);
+        assert_eq!(show(&mut s, lemans).texts["reputation/rp_points"], "0");
+        let hidden = |view: &crate::garage_menu::pages::View| ["reputation", "prize_money"].map(|item| view.hidden.iter().any(|h| h == item));
+        assert_eq!((hidden(&show(&mut s, duel)), hidden(&show(&mut s, plain))), ([true, true], [false, true]));
     }
 
     /// Rank 4's Basic row is nearer to rank 2's Normal: the profile names the
@@ -896,6 +1083,7 @@ mod tests {
             event_wins: 0,
             major_crashes: 0,
             odometer_m: 0.0,
+            paid: 0,
             carry: Default::default(),
         });
         let mut s = Screen::new(cat, career, dir.clone(), Labels::default(), root.clone());

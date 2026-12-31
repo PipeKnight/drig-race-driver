@@ -8,6 +8,8 @@ pub mod box_contacts;
 pub mod joint;
 pub mod joint_rows;
 pub mod joint_template;
+pub mod near_cars;
+pub mod rival_mass;
 pub mod round_contacts;
 pub mod candidate_grid;
 pub mod collision_callback;

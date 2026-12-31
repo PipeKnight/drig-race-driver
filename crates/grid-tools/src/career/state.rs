@@ -86,6 +86,9 @@ pub struct OwnedCar {
     pub event_wins: u32,
     pub major_crashes: u32,
     pub odometer_m: f64,
+    /// What the team paid for it (car +0x18, set by 0x656100) [D]: 0 for a car
+    /// it was given, and for one bought before the save kept the price.
+    pub paid: i64,
     /// Carried cosmetic wear (livery history +0x18/+0x1C, career/carry.rs).
     /// A new or bought car starts clean; selling drops it [D].
     pub carry: super::carry::Carry,
@@ -444,6 +447,7 @@ impl Career {
                     event_wins: 0,
                     major_crashes: 0,
                     odometer_m: 0.0,
+                    paid: 0,
                     carry: Default::default(),
                 });
             }
@@ -868,6 +872,7 @@ impl Career {
                     event_wins: 0,
                     major_crashes: 0,
                     odometer_m: 0.0,
+                    paid: 0,
                     carry: Default::default(),
                 });
                 added.push(v.id);
@@ -895,6 +900,7 @@ impl Career {
             event_wins: 0,
             major_crashes: 0,
             odometer_m: 0.0,
+            paid: v.purchase_price,
             carry: Default::default(),
         });
         Ok(())

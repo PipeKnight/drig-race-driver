@@ -118,6 +118,34 @@ information about real-time performance.
 
 ### RTX 4070 at 2560×1440
 
+I measured this table on 31 December 2026 with `tools/aa_benchmark.py`. Its method, builds and commands are in
+[GRAPHICS_AA_BENCHMARK.md](GRAPHICS_AA_BENCHMARK.md).
+
+* Build: v0.1.5, `6e4989156` (executable SHA256 prefix `80ed3a1e3b55`, features `dlaa,paint-specular`).
+* Machine: Intel Core i7-12700, GeForce RTX 4070 (12 GB), 32 GB RAM, Windows 11 Pro build 26320, NVIDIA
+  driver 621.47, DLSS SDK 310.5.3.
+* SMAA and DLAA rendered at 2560×1440, DLSS Quality at 1707×960.
+
+| Scenario | SMAA<br>Static | SMAA<br>Original | DLAA<br>Static | DLAA<br>Original | DLSS Quality<br>Static | DLSS Quality<br>Original |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Donington Park, two turns | 156.11<br>(118.53 1% low) | 133.63<br>(102.34 1% low) | 145.94<br>(90.35 1% low) | 129.61<br>(95.85 1% low) | 155.30<br>(118.77 1% low) | 130.45<br>(96.30 1% low) |
+| Detroit, fence and smoke | 127.65<br>(92.84 1% low) | 117.53<br>(82.99 1% low) | 141.09<br>(91.27 1% low) | 125.70<br>(86.58 1% low) | 153.20<br>(110.99 1% low) | 129.18<br>(98.05 1% low) |
+| Shibuya, BMW and smoke | 121.07<br>(81.54 1% low) | 105.42<br>(82.04 1% low) | 132.13<br>(98.69 1% low) | 111.02<br>(75.58 1% low) | 135.32<br>(102.80 1% low) | 113.80<br>(84.26 1% low) |
+| Shibuya, BMW and smoke (repeat) | 122.93<br>(87.42 1% low) | 103.60<br>(73.55 1% low) | 130.52<br>(87.08 1% low) | 111.59<br>(84.03 1% low) | 133.18<br>(94.62 1% low) | 111.89<br>(85.60 1% low) |
+
+* 48 runs with 93,008 counted frames. In table order the tick ranges were 127–1754, 127–690, 130–877 and 128–877.
+* The largest gap between the two passes was 2.65% for average FPS. For 1% low it was 42% at Donington Park with DLAA
+  and Static (78 and 112 FPS) and 28% in the first Shibuya row with SMAA and Static (73 and 94 FPS). The other cells
+  stayed below 16%.
+* The tool threw away 14 runs because other programs used the processor, and repeated them.
+* From Static to Original the average fell by 7.9% to 16.0%.
+* Against the table of 25 December, same machine and driver: SMAA with Static is 9% to 28% faster, SMAA with Original
+  10% at Donington Park and 27% in Detroit, and unchanged in Shibuya. DLAA and DLSS Quality stayed within 4.2%.
+* The stalls of 30–70 ms in Detroit with SMAA and Original are gone ([F1866](../log/F1866.md)): the 1% low is 83 FPS
+  instead of 23.
+
+#### Earlier table of 25 December 2026
+
 I measured this table on 25 December 2026 with `tools/aa_benchmark.py`. Its method, builds and commands are in
 [GRAPHICS_AA_BENCHMARK.md](GRAPHICS_AA_BENCHMARK.md).
 
@@ -150,7 +178,7 @@ ticks 273–307 (93.96, 31.97). Two runs earlier that day were clean too.
 I found the cause on 26 December ([F1866](../log/F1866.md)). The benchmark shows the FPS counter, and the way DRIG
 measured GPU times for it made the driver hold some submits. With the counter hidden, its default on Windows,
 22 runs had no such stall. The markers are now written another way, and 22 runs with the counter shown had none
-either. The table still holds the figures of the older build.
+either. This table still holds the figures of the older build.
 
 The Shibuya rows cannot be compared with the older table below: the
 [steering changed](GRAPHICS_AA_BENCHMARK.md#scene-changes).

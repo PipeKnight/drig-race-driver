@@ -1597,9 +1597,13 @@ pub(crate) fn event_values(s: &osd::Scene, id: &str, base: fe3d::Values) -> [Opt
 
 /// The same from one animation; `None` when it does not change the material.
 pub(crate) fn animation_values(a: &osd::Animation, id: &str, base: fe3d::Values) -> Option<[fe3d::Values; 2]> {
-    let (on, off) = (a.event("activate")?, a.event("deactivate")?);
-    let at = |e: &osd::Event| values_at(a, id, base, e.at(a.default_frame, f32::MAX).0);
-    Some([at(on)?, at(off)?])
+    let at = |event| values_after(a, id, base, event);
+    Some([at("activate")?, at("deactivate")?])
+}
+
+/// The material's values where an event of the animation leaves it.
+pub(crate) fn values_after(a: &osd::Animation, id: &str, base: fe3d::Values, event: &str) -> Option<fe3d::Values> {
+    values_at(a, id, base, a.event(event)?.at(a.default_frame, f32::MAX).0)
 }
 
 /// The material's values at `frame` of the animation; `None` when it does

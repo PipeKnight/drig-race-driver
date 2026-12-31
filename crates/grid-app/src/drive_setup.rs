@@ -175,6 +175,9 @@ pub(crate) fn start_driving(
                 parameters,
             )?;
             multi.enable_dynamic_props(root)?;
+            // Only a career head to head uses the `_h2h` catch-up configs.
+            let head_to_head = ai_settings.catch_up.as_deref().is_some_and(|c| c.ends_with("_h2h"));
+            multi.rival_mass = grid_world::rival_mass::Rule::of_event(demolition, touge.is_some() || head_to_head);
             use grid_tools::ai_driver::{AiData, AiDriver, Parameters};
             // Every model's own AI classes and statistics (database vehicle row).
             let mut by_model = BTreeMap::new();

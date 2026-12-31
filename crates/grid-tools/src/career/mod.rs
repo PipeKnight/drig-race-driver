@@ -313,6 +313,13 @@ mod tests {
         assert_eq!(table[1].rank, 0);
         assert_eq!(table[2].rank, 1);
         assert_eq!(table[2].races, 2);
+        // The player stands first on equal points, whoever won first; the
+        // others stand as they first came in.
+        let races = [result(&[ai(2), ai(1), P, ai(3)]), result(&[ai(1), ai(2), ai(3), P])];
+        let order: Vec<_> = rules::standings(&[20, 18, 16, 16], &races).iter().map(|s| s.entrant).collect();
+        assert_eq!(order, [ai(2), ai(1), P, ai(3)]);
+        let races = [result(&[ai(1), P]), result(&[P, ai(1)])];
+        assert_eq!(rules::standings(&[20, 18], &races)[0].entrant, P);
     }
 
     #[test]
@@ -386,6 +393,25 @@ mod tests {
             if expected_position.is_none() {
                 assert_eq!((payout.money(), payout.reputation()), (0, 0));
             }
+        }
+    }
+
+    /// Recorded: a drift battle gives a retired driver no points, a derby
+    /// gives every wreck those of its place, and a Drift GP pays the player
+    /// who is out.
+    #[test]
+    fn only_a_derby_and_a_knockout_count_a_car_that_is_out() {
+        let mut cat = tiny();
+        let mut race = result(&[ai(1), P]);
+        race.order[1].finished = false;
+        let id = cat.event(7).unwrap().id;
+        let points = cat.points[&cat.event(id).unwrap().points_id].clone();
+        for format in 1..=8 {
+            cat.events.get_mut(&id).unwrap().competition_format_id = format;
+            let rows = rules::event_standings(&cat, id, &points, std::slice::from_ref(&race));
+            let player = rows.iter().find(|row| row.entrant == P).unwrap();
+            let counted = matches!(format, 2 | 4 | 6 | 7);
+            assert_eq!((player.points, player.races), if counted { (points[1], 1) } else { (0, 0) }, "{format}");
         }
     }
 
@@ -1058,6 +1084,7 @@ mod tests {
             event_wins: 0,
             major_crashes: 0,
             odometer_m: 0.0,
+            paid: 0,
             carry: carry::Carry { wash_m: 12345.5, terminal_damage: 2, deformation: None },
         });
         let text = save::write(&c).unwrap();

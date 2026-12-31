@@ -270,6 +270,10 @@ pub(crate) struct GarageCamera {
     /// The events of the running presentation that follow `playback`.
     program: VecDeque<osd::Event>,
     presenting: bool,
+    /// The presentation waits in the dark after its `_prepare`.
+    held_dark: bool,
+    /// The presentation is being skipped: it ends when the picture is black.
+    skipping: bool,
     fade: Fade,
     travel_blur: TravelBlur,
     /// The share of `FE_pyrbeam`, the picture of an opening box.
@@ -363,6 +367,8 @@ impl GarageCamera {
             orbit: None,
             program: VecDeque::new(),
             presenting: false,
+            held_dark: false,
+            skipping: false,
             fade: Fade::clear(),
             travel_blur: TravelBlur::default(),
             beam: TravelBlur::default(),
@@ -431,6 +437,28 @@ impl GarageCamera {
         self.next_event();
         println!("garage_camera presentation={animation}");
         true
+    }
+
+    /// [`Self::present`] for View Car: it stays dark after `_prepare` until
+    /// [`Self::release`] (`wait_garage_car_load`) [D].
+    pub(crate) fn present_held(&mut self, animation: &str) -> bool {
+        self.held_dark = self.present(animation);
+        self.held_dark
+    }
+
+    pub(crate) fn release(&mut self) {
+        self.held_dark = false;
+    }
+
+    /// Ends a presentation that may be skipped
+    /// (`StateGarageSkipablePresentation`, 0x581860): the picture turns black
+    /// and the page gets its view back.
+    pub(crate) fn skip(&mut self) {
+        // Its last event is the page's own `enter_NN`.
+        if self.presenting && !self.skipping && !self.program.is_empty() {
+            self.skipping = true;
+            self.fade.fade_to_black(Speed::Quick, "garage_skip");
+        }
     }
 
     /// Shows a box of the career podium (`StateNewPodiumLevelPresentation`):
@@ -520,6 +548,11 @@ impl GarageCamera {
     }
 
     #[cfg(test)]
+    pub(crate) fn dark(&self) -> bool {
+        self.fade.is_black()
+    }
+
+    #[cfg(test)]
     pub(crate) fn step(&mut self, delta: f32) {
         self.advance(delta);
     }
@@ -527,6 +560,17 @@ impl GarageCamera {
     fn advance(&mut self, delta: f32) -> Pose {
         let before = self.now;
         self.now += delta;
+        if self.skipping && (self.program.is_empty() || self.fade.is_black()) {
+            self.skipping = false;
+            self.held_dark = false;
+            if let Some(last) = self.program.pop_back() {
+                self.program = VecDeque::from([last]);
+                self.next_event();
+            }
+        }
+        if self.playback.is_none() && self.presenting && !self.held_dark {
+            self.next_event();
+        }
         let mut fade_at = before;
         if let Some(mut play) = self.playback.take() {
             let elapsed = self.now - play.started;
@@ -611,7 +655,7 @@ impl GarageCamera {
             self.frame = frame;
             if !complete {
                 self.playback = Some(play);
-            } else if self.presenting {
+            } else if self.presenting && !(self.held_dark && self.program.len() == 2) {
                 self.next_event();
             }
         }

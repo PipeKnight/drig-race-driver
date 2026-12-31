@@ -502,7 +502,7 @@ mod os {
 }
 
 #[cfg(unix)]
-mod os {
+pub(crate) mod os {
     use std::path::{Path, PathBuf};
 
     /// Every thread's name and the kernel function it sleeps in, to the log.
