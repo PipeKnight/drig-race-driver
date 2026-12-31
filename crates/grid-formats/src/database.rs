@@ -228,6 +228,52 @@ pub fn read(schema_bytes: &[u8], data: &[u8]) -> Result<Database> {
     Ok(Database { tables: out })
 }
 
+/// Encodes a database for `schema_bytes`, the inverse of [`read`]. A table
+/// that `db` lacks is written without rows, as the downloadable packs' files
+/// do; an unknown table or a value that does not fit its column is refused.
+pub fn write(schema_bytes: &[u8], db: &Database) -> Result<Vec<u8>> {
+    let tables = schema(schema_bytes)?;
+    for (i, t) in db.tables.iter().enumerate() {
+        if !tables.iter().any(|(name, _)| *name == t.name)
+            || db.tables[..i].iter().any(|other| other.name == t.name)
+        {
+            return fail(i, "database table unknown to the schema or repeated");
+        }
+    }
+    let mut out = b"SBDN".to_vec();
+    for (index, (name, columns)) in tables.iter().enumerate() {
+        out.extend([index as u8, b'L', b'B', b'T']);
+        let Some(table) = db.table(name) else {
+            out.extend([0; 4]);
+            continue;
+        };
+        if table.columns.iter().ne(columns.iter().map(|(n, _)| n)) {
+            return fail(index, "database columns differ from the schema");
+        }
+        out.extend((table.rows.len() as u32).to_le_bytes());
+        for row in &table.rows {
+            if row.len() != columns.len() {
+                return fail(index, "database row length differs from its columns");
+            }
+            out.extend([b'I', b'T', b'M', index as u8]);
+            for (value, (_, kind)) in row.iter().zip(columns) {
+                match (value, kind) {
+                    (Value::Int(v), Kind::Int) => out.extend(v.to_le_bytes()),
+                    (Value::Float(v), Kind::Float) => out.extend(v.to_le_bytes()),
+                    (Value::Bool(v), Kind::Bool) => out.extend((*v as u32).to_le_bytes()),
+                    (Value::Text(v), Kind::Text(size)) if v.len() <= *size && !v.contains('\0') => {
+                        let end = out.len() + width(*kind);
+                        out.extend(v.as_bytes());
+                        out.resize(end, 0);
+                    }
+                    _ => return fail(index, "database value does not fit its column"),
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,6 +298,15 @@ mod tests {
         let data = crate::game_fs::read(root.join("database/database.bin")).unwrap();
         let db = read(&schema, &data).unwrap();
         assert_eq!(db.tables.len(), 78);
+        assert!(write(&schema, &db).unwrap() == data);
+        let mut pack = Database { tables: vec![db.table("track").unwrap().clone()] };
+        let again = read(&schema, &write(&schema, &pack).unwrap()).unwrap();
+        assert_eq!(again.table("track").unwrap().rows, pack.tables[0].rows);
+        assert!(again.table("vehicle").unwrap().rows.is_empty());
+        pack.tables[0].rows[0][0] = Value::Text("not a float".into());
+        assert!(write(&schema, &pack).is_err());
+        pack.tables[0].name = "unknown".into();
+        assert!(write(&schema, &pack).is_err());
         let vehicle = db.table("vehicle").unwrap();
         assert_eq!(vehicle.rows.len(), 52);
         let lac = vehicle

@@ -915,3 +915,18 @@ test = false
 name = "grid-crowd-selection"
 path = "src/bin/grid-crowd-selection.rs"
 test = false
+
+[[bin]]
+name = "grid-track-roundtrip"
+path = "src/bin/grid-track-roundtrip.rs"
+test = false
+
+[[bin]]
+name = "grid-track-pack"
+path = "src/bin/grid-track-pack.rs"
+test = false
+
+[[bin]]
+name = "grid-track-mesh"
+path = "src/bin/grid-track-mesh.rs"
+test = false

@@ -649,6 +649,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 
 ## Tracks and circuits
 
+- [AUTOSPORT_TRACK_IMPORT.md](AUTOSPORT_TRACK_IMPORT.md) GRID Autosport tracks as added tracks — Recorded 31 December 2026.
 - [CAR_GENERALIZATION.md](CAR_GENERALIZATION.md) Car generalization (second car, mixed-model fields) — Goal: remove the hard-coded Chevrolet Lacetti (`cars/lac`) assumptions so another purchased car loads, renders, drives, …
 - [COLLISION_DAMAGE_DISPATCH.md](COLLISION_DAMAGE_DISPATCH.md) Complete selected impact distribution — F243 implements the selected original impact dispatcher in Rust: mass-scaled threshold and normalization, …
 - [DIRT3_TRACK_IMPORT.md](DIRT3_TRACK_IMPORT.md) Dirt 3 track import probe: Shibuya, view only — Backlog row 163, owner queue Q18 (owner request 2026-12-01, F1049).

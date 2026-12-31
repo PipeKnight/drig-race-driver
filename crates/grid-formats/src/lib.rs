@@ -10,6 +10,7 @@ pub mod binxml;
 pub mod car_collision;
 pub mod car_decals;
 pub mod collision;
+pub mod collision_build;
 pub mod cqtc;
 pub mod crowd_placements;
 pub mod damage_boxes;

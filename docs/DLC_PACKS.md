@@ -176,3 +176,18 @@ The switch and the list of extra cars are shared with the Porsche of row 138.
 - [O] `Broski's Updated GRID` contains the packs' car folders and Bathurst with the same names and sizes, so the owner's archive was not altered [I].
 
 Evidence (private): the unpacked archive, its decoded tables and the pictures in `local/dlc` of the session's worktree.
+
+## A track of one's own as a pack
+
+Recorded 31 December 2026. `grid-track-pack` (crates/grid-probes) makes a mod folder that offers a copy of an installed route under a new folder name and title. It is the test bed for custom circuits: the copy's files can then be replaced one by one.
+
+```powershell
+grid-track-pack GAME_ROOT tracks/europe/donington/route_0 donington_test "Donington Test" 8 local/mods/donington-test --merged
+```
+
+- **Rows.** `database/dlc-database-aN.bin` gets a `track` row, a `track_model` row and one `free_race_track_pool` row for each pool that holds the source route, with ids from 7000 + 100 × the pack number. `database::write` and `language::write` encode the files. The pack number is 4 to 9; two packs with one number shadow each other.
+- **`--merged`** adds a whole `database.bin` and whole language files with the same rows. DRIG v0.1.4 reads no packs, but its Race Day takes every circuit of the database. Such a mod conflicts with others that replace these files. A version that reads packs skips rows whose ids are there already.
+- **Observed** with the v0.1.4 Windows player build: `--list-tracks` offers the route in ten disciplines, and `--track` starts the race with the copied files. The pack path of later versions was not run. The language files have an empty id hash table, so the original game would not find these texts.
+- The copied files are the game's own. The folder stays private and is never shared.
+- **v0.1.5** reads the pack without `--merged`: `shadowed=0`, the route is offered in the same ten disciplines and loads.
+- **`--files DIR`** takes the track's files from a converted track instead of the route, which then only supplies the rows. [AUTOSPORT_TRACK_IMPORT.md](AUTOSPORT_TRACK_IMPORT.md) uses it.
