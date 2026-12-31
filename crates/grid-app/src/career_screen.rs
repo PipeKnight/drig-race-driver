@@ -2441,6 +2441,9 @@ enum Page {
     /// The update question over the main menu (docs/UPDATES.md), as on Race
     /// Day: asked once per run in `ask` mode, No selected.
     UpdateAsk,
+    /// Before the first race, with extra content: whether the player raced
+    /// off-road before (row 832). The game has no text for it [AUTHORED].
+    OffRoadAsk,
     /// Exit in the main menu asks first (`pc_exit_prompt_*`), as on Race Day.
     ExitAsk,
     /// The screens after an event, in the original's order, and the one
@@ -2531,6 +2534,8 @@ enum Action {
     Enter(Entry),
     /// The career's first race.
     FirstRace,
+    /// The answer to [`Page::OffRoadAsk`], then the first race.
+    OffRoad(bool),
     /// The next value of an options row.
     Step(Choice),
     /// Buys a new car (Select Car: Buy New).
@@ -2675,7 +2680,7 @@ impl Page {
     fn popup(&self) -> bool {
         matches!(
             self,
-            Page::LiveryUndo(_) | Page::SponsorNone(_) | Page::ConfirmSkipLeMans | Page::SellConfirm(_) | Page::SellEbayConfirm(..) | Page::SponsorClear(_) | Page::MateHire(_) | Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk
+            Page::LiveryUndo(_) | Page::SponsorNone(_) | Page::ConfirmSkipLeMans | Page::SellConfirm(_) | Page::SellEbayConfirm(..) | Page::SponsorClear(_) | Page::MateHire(_) | Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::OffRoadAsk | Page::ExitAsk
         )
     }
 
@@ -2688,7 +2693,7 @@ impl Page {
 
     /// A No/Yes popup over the main menu (zone 1 or GRID World's home).
     fn saved_event_prompt(&self) -> bool {
-        matches!(self, Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk)
+        matches!(self, Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::OffRoadAsk | Page::ExitAsk)
     }
 }
 
@@ -2821,7 +2826,7 @@ impl Screen {
             Page::ConfirmSkipLeMans => Page::LeMans,
             Page::SellConfirm(i) | Page::SellEbay(i, _) => Page::Car(*i),
             Page::SellEbayConfirm(i, terms) => Page::SellEbay(*i, *terms),
-            Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk => Page::Home,
+            Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::OffRoadAsk | Page::ExitAsk => Page::Home,
             // The founded team's first name and look lead on to GRID World.
             Page::Livery(_) | Page::TeamMate if self.on_way_in => Page::Home,
             Page::MateHire(_) => Page::TeamMate,
@@ -2959,6 +2964,7 @@ impl Screen {
             Page::ResumeEvent => self.text("confirm_load_saved_event_title", "Unfinished Event"),
             Page::DiscardEvent => self.text("confirm_discard_saved_event_title", "Retire from event?"),
             Page::UpdateAsk => "Updates".into(),
+            Page::OffRoadAsk => "Your Past".into(),
             Page::ExitAsk => self.text("pc_exit_prompt_title", "Exit Game"),
             Page::TeamName(_) => self.text(self.name_key(true), "Team Name"),
             Page::Livery(_) => self.text("livery_designer_title", "Team Branding"),
@@ -3374,6 +3380,12 @@ impl Screen {
         }
     }
 
+    /// What beginning the career does: the first race, or a question before it.
+    fn begin(&self) -> Action {
+        let asks = self.cat.extras && self.career.off_road == grid_tools::career::OffRoad::Unasked;
+        if asks { Action::Go(Page::OffRoadAsk) } else { Action::FirstRace }
+    }
+
     /// Whether the career opens on Driver Offers in place of GRID World:
     /// after the first race, until the team exists [V 27 December 2026].
     /// Back leads from there to the main menu.
@@ -3687,7 +3699,7 @@ impl Screen {
         let pending = self.lemans_pending();
         match &self.page {
             Page::Home if !self.career.first_race_done => {
-                rows.push((self.text("main_menu_career_button_subtitle_race", "Begin your career"), Action::FirstRace));
+                rows.push((self.text("main_menu_career_button_subtitle_race", "Begin your career"), self.begin()));
                 rows.push((self.text("career_menu_buttontext_back", "Main Menu"), Action::Quit));
                 return rows;
             }
@@ -4050,6 +4062,12 @@ impl Screen {
                 return vec![
                     (self.text("overlay_popup_generic_decline", "No"), Action::Go(Page::Home)),
                     (self.text("overlay_popup_generic_accept", "Yes"), Action::Quit),
+                ];
+            }
+            Page::OffRoadAsk => {
+                return vec![
+                    (self.text("overlay_popup_generic_decline", "No"), Action::OffRoad(false)),
+                    (self.text("overlay_popup_generic_accept", "Yes"), Action::OffRoad(true)),
                 ];
             }
             Page::UpdateAsk => {
@@ -4603,6 +4621,7 @@ impl Screen {
                 "confirm_discard_saved_event_subtitle", "Your progress in this event will be lost.",
             )),
             Page::UpdateAsk => lines.push(crate::update::QUESTION.into()),
+            Page::OffRoadAsk => lines.push("Have you raced off-road before?".into()),
             Page::ExitAsk => lines.push(self.text("pc_exit_prompt_subtitle", "Are you sure you wish to exit the game?")),
             Page::TeamName(typed) => {
                 lines.push(format!("{}: {typed}", self.text(self.name_key(true), "Team Name")));
@@ -6267,7 +6286,12 @@ fn update(
             }
             match garage.selected_link(1) {
                 Some("career") if !screen.career.first_race_done => {
-                    act(&mut screen, Action::FirstRace, &mut fade, &mut done, &lookup, &labels);
+                    let begin = screen.begin();
+                    let asks = begin != Action::FirstRace;
+                    act(&mut screen, begin, &mut fade, &mut done, &lookup, &labels);
+                    if asks {
+                        screen.sounds.extend(crate::hud_sound::overlay_cue(false, true));
+                    }
                 }
                 Some("career") => {
                     // The automation keeps driving the saved event (as the
@@ -6690,6 +6714,12 @@ fn act(
         }
         Action::Enter(entry) => screen.enter(entry, &lookup.routes).map(|()| true),
         Action::FirstRace => screen.start_first_race(&lookup.routes).map(|()| true),
+        Action::OffRoad(yes) => {
+            use grid_tools::career::OffRoad;
+            screen.career.off_road = if yes { OffRoad::Yes } else { OffRoad::No };
+            log_line!("drive_career version=1 event=off_road answer={yes}");
+            screen.save().and_then(|()| screen.start_first_race(&lookup.routes)).map(|()| true)
+        }
         Action::Step(choice) => {
             screen.step_choice(choice, false);
             Ok(false)
@@ -7013,6 +7043,7 @@ fn page_name(page: &Page) -> String {
         Page::ResumeEvent => "resume_event".into(),
         Page::DiscardEvent => "discard_event".into(),
         Page::UpdateAsk => "update_ask".into(),
+        Page::OffRoadAsk => "off_road_ask".into(),
         Page::ExitAsk => "exit_ask".into(),
         _ => format!("{page:?}").to_lowercase(),
     }

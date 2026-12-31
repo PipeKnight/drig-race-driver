@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use super::data::Region;
-use super::state::{Career, GarageScene, HiredTeamMate, MINOR_SLOTS, OwnedCar, SeasonEntry, SeasonTotals, TeamLivery};
+use super::state::{Career, GarageScene, HiredTeamMate, MINOR_SLOTS, OffRoad, OwnedCar, SeasonEntry, SeasonTotals, TeamLivery};
 
 pub const MAGIC: &str = "grid-career";
 pub const VERSION: u32 = 1;
@@ -48,6 +48,9 @@ pub fn write(c: &Career) -> Result<String, Error> {
     let mut lines = vec![format!("{MAGIC} {VERSION}")];
     let mut put = |s: String| lines.push(s);
     put(format!("first_race_done {}", c.first_race_done as u8));
+    if c.off_road != OffRoad::Unasked {
+        put(format!("off_road {}", c.off_road as u8));
+    }
     if let Some(presented) = &c.presented {
         let flags = |key: &str, licences: bool| {
             presented.iter().filter(|s| s.licence().is_some() == licences).fold(key.to_owned(), |line, s| line + " " + s.flag())
@@ -269,6 +272,10 @@ pub fn read(text: &str) -> Result<Career, Error> {
                 }
             }
             "first_race_done" => first_race = Some(flag(f.next(), key)?),
+            "off_road" => {
+                let step: usize = num(f.next(), key)?;
+                c.off_road = *OffRoad::ALL.get(step).ok_or_else(|| Error(format!("{key}: no step {step}")))?;
+            }
             "race_options" => {
                 c.race_options = super::state::RaceOptions {
                     star_level: num(f.next(), key)?,

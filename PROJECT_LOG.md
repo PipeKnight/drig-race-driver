@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2133](log/F2133.md) | 2026-12-31 | An off-road past brings the engineer's two unused lines and a sponsor |
 | [F2132](log/F2132.md) | 2026-12-27 | The same race gives the same result on Windows and Linux |
 | [F2131](log/F2131.md) | 2026-12-29 | The final crash in slow motion |
 | [F2130](log/F2130.md) | 2026-12-29 | The drift meter fills as fast as the original's |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2076](log/F2076.md) | 2026-12-31 | Publish DRIG v0.1.5, the New Year release |
 | [F2075](log/F2075.md) | 2026-12-31 | Prepare DRIG v0.1.5: version, player change notes, the New Year release |
 | [F2074](log/F2074.md) | 2026-12-31 | Row 940: the lamp replay's share of command recording; projecting marking vertices once saves nothing |
-| [F2073](log/F2073.md) | 2026-12-30 | Most of the postponed work begins now |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

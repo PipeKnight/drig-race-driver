@@ -983,6 +983,17 @@ mod tests {
         // A changed choice does not reach the first race.
         s.career.race_options = RaceOptions { star_level: 3, pro_mode: true, head_camera: true, ..Default::default() };
         assert_eq!(s.actions()[0].1, Action::FirstRace);
+        // Extra content asks about an off-road past first, once.
+        s.cat.extras = true;
+        let ask = Action::Go(Page::OffRoadAsk);
+        assert_eq!(s.actions()[0].1, ask);
+        s.page = Page::OffRoadAsk;
+        assert!(s.page.popup() && s.parent() == Some(Page::Home));
+        assert_eq!(s.actions().into_iter().map(|row| row.1).collect::<Vec<_>>(), [Action::OffRoad(false), Action::OffRoad(true)]);
+        s.page = Page::Home;
+        s.career.off_road = grid_tools::career::OffRoad::Yes;
+        assert_eq!(s.actions()[0].1, Action::FirstRace);
+        s.cat.extras = false;
         s.start_first_race(&routes).unwrap();
         let e = s.current.clone().unwrap();
         assert_eq!((e.event_id, e.car.as_str(), e.field.len(), e.races.len()), (82, "vip", 10, 1));

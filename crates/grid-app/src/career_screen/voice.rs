@@ -178,7 +178,7 @@ pub(super) fn speak(
         _ => Place::Page(screen.page.clone()),
     };
     // Questions over a page do not leave it.
-    if matches!(&place, Place::Page(Page::ExitAsk | Page::UpdateAsk | Page::ResumeEvent | Page::DiscardEvent)) {
+    if matches!(&place, Place::Page(Page::ExitAsk | Page::UpdateAsk | Page::ResumeEvent | Page::DiscardEvent | Page::OffRoadAsk)) {
         return;
     }
     if screen.help {
@@ -190,8 +190,14 @@ pub(super) fn speak(
     let (mate_before, listed_before) = (seen.mate.replace(mate), seen.listings.replace(listings));
     let moved = seen.place.as_ref() != Some(&place);
     // A line that began since: its count belongs in the save.
-    if voice.began() && voice.store(&mut screen.career) && let Err(error) = screen.save() {
-        warn!("career: {error}");
+    if voice.began() {
+        let heard = screen.career.off_road.line().filter(|(file, _)| *file == voice.message());
+        if let Some((_, next)) = heard {
+            screen.career.off_road = next;
+        }
+        if (voice.store(&mut screen.career) || heard.is_some()) && let Err(error) = screen.save() {
+            warn!("career: {error}");
+        }
     }
     if !moved && mate_before == Some(mate) && listed_before == Some(listings) {
         return;
@@ -239,6 +245,14 @@ pub(super) fn speak(
     }
     if moved && back {
         voice.extra_after_event(&s.career, &moment);
+    }
+    // The off-road past (row 832), after what the page says itself.
+    if moved
+        && s.cat.extras
+        && matches!(seen.place, Some(Place::Page(Page::Home | Page::DriverOffers)))
+        && let Some((file, _)) = s.career.off_road.line()
+    {
+        voice.afterwards(file);
     }
     if changed && let Err(error) = s.save() {
         warn!("career: {error}");

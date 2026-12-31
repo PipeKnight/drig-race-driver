@@ -117,6 +117,38 @@ impl Default for RaceOptions {
 }
 
 /// The career's state between events.
+/// The off-road past of the engineer's lines `dirtsave_check` and
+/// `dirtsave_sponsor`, with extra content (row 832): each step follows the
+/// one before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OffRoad {
+    /// Not asked: a career without extra content, or begun before this.
+    #[default]
+    Unasked,
+    No,
+    Yes,
+    /// The engineer has spoken of it.
+    Noted,
+    /// It brought its sponsor.
+    Sponsor,
+    /// The engineer has spoken of that too.
+    Told,
+}
+
+impl OffRoad {
+    pub const ALL: [Self; 6] = [Self::Unasked, Self::No, Self::Yes, Self::Noted, Self::Sponsor, Self::Told];
+
+    /// The recording that waits for the engineer, of `00_garage`, and the
+    /// step it leads to.
+    pub fn line(self) -> Option<(&'static str, Self)> {
+        match self {
+            Self::Yes => Some(("dirtsave_check", Self::Noted)),
+            Self::Sponsor => Some(("dirtsave_sponsor", Self::Told)),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Career {
     /// The first race was finished (profile value `done_first_career_race`,
@@ -129,6 +161,7 @@ pub struct Career {
     /// before those ([`Career::ensure_scenes`]).
     pub licence_scenes: bool,
     pub race_options: RaceOptions,
+    pub off_road: OffRoad,
     /// Bank balance (main_career +0x15EC) [V].
     pub money: i64,
     /// Reputation per region: europe, united_states, japan, international,
@@ -340,6 +373,7 @@ impl Career {
             presented: Some(BTreeSet::new()),
             licence_scenes: true,
             race_options: RaceOptions::default(),
+            off_road: OffRoad::default(),
             money: 0,
             reputation: [0; 5],
             last_licence_region: None,
@@ -1678,6 +1712,16 @@ fn apply_event_outcome(
         // offer on the car. [I] That it runs when the first offers arrive.
         if career.sponsor_offers.len() == payout.new_sponsor_offers.len() && !payout.new_sponsor_offers.is_empty() {
             career.apply_best_sponsor(catalogue);
+        }
+        // "An extra sponsor": it comes with the first of the others.
+        if catalogue.extras
+            && matches!(career.off_road, OffRoad::Yes | OffRoad::Noted)
+            && !payout.new_sponsor_offers.is_empty()
+            && let Some(offer) = &catalogue.off_road_offer
+        {
+            career.off_road = OffRoad::Sponsor;
+            career.sponsor_offers.push(offer.id);
+            payout.new_sponsor_offers.push(offer.id);
         }
         let best = career.event_results.entry(event.id).or_insert(pos);
         *best = (*best).min(pos);

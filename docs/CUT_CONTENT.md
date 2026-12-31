@@ -194,6 +194,7 @@ Eleven tables have names that the exe does not hold: `career_license`, `driver_p
 - [O] The exe has no string "dirtsave", and no document names the files.
 - [I] The file names say what triggered it: a save file of Colin McRae: DiRT on the same machine. The whole check was removed; only the voice is left.
 - To restore: any condition will do in the extras mode, for example a choice when the profile is made. The sponsor needs one offer row of our own.
+- **Port (row 832), with `[game] extra_content = on` only.** Before the first race the game asks whether the player raced off-road before. After a Yes the engineer speaks of it on the first page after that race. The extra sponsor comes with the first sponsors an event brings, on the original's page for new offers, and the second line follows in GRID World. The question, its moment and the offer are AUTHORED: Interspares, a sponsor in the tables that no event offers and that has a logo for the menus and one for the car, pays what the best offer of the lowest events pays (5,250) for their easiest place (fifth or better). A career begun before is not asked. A sponsor once received stays when extra content is switched off.
 
 ### 5.3 Samples
 
@@ -230,6 +231,8 @@ Of 4,872 texts, 1,022 have no user; 67 of 833 front end states are never reached
 ### 6.5 Options without a screen
 
 - [O] Corner Speed Light and Rival Arrows in the HUD options, separate volumes for engine and headset, a page with race positions in the pause menu, damage icons, a screen calibration page that still speaks of the DiRT logo.
+
+- The light itself is not cut: the original shows its excessive-speed light beside the minimap (0x6BA460, [RACE_HUD.md](RACE_HUD.md)), and the port draws it. [I] Corner Speed Light was the switch for it. Rival Arrows has no picture and no rule in the files.
 
 ### 6.6 Settings without an effect
 
