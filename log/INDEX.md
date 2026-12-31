@@ -8,6 +8,9 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2086](F2086.md) | 2026-12-30 | Career car pages and eBay in the original's look |
+| [F2085](F2085.md) | 2026-12-31 | Race Options and Driver Assists with the original's glyphs |
+| [F2084](F2084.md) | 2026-12-30 | Help, pale arrows and View Car on the career's car pages |
 | [F2083](F2083.md) | 2026-12-31 | Touge drivers see a civilian car that came back to the road |
 | [F2082](F2082.md) | 2026-12-31 | An oncoming car takes the place of the car ahead in a touge driver's overtake |
 | [F2081](F2081.md) | 2026-12-31 | Quitting on Linux ends without the driver's clean-up |

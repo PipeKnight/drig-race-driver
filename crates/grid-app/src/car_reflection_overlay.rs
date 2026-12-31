@@ -1465,6 +1465,22 @@ pub(crate) struct OverlayCache {
     encoded: HashMap<(AssetId<Image>, DiffuseSampler), Option<Handle<Image>>>,
 }
 
+/// Lets go of what belongs to materials that no part wears any more.
+pub(crate) fn forget(world: &mut World, used: &std::collections::HashSet<AssetId<StandardMaterial>>) {
+    let pictures: std::collections::HashSet<_> = world.get_resource::<Assets<StandardMaterial>>().into_iter()
+        .flat_map(|all| used.iter().filter_map(move |&id| all.get(id)?.base_color_texture.as_ref().map(Handle::id)))
+        .collect();
+    let mut low = std::collections::HashSet::new();
+    if let Some(mut reflective) = world.get_resource_mut::<Reflective>() {
+        reflective.0.retain(|id, _| used.contains(id));
+        low.extend(reflective.0.values().filter_map(|response| response.low_diffuse.as_ref().map(Handle::id)));
+    }
+    if let Some(mut cache) = world.get_resource_mut::<OverlayCache>() {
+        cache.materials.retain(|(id, _), _| used.contains(id));
+        cache.encoded.retain(|(id, _), _| pictures.contains(id) || low.contains(id));
+    }
+}
+
 impl OverlayCache {
     /// The copies of a picture whose texels are read encoded.
     pub(crate) fn of(&self, image: AssetId<Image>) -> impl Iterator<Item = AssetId<Image>> + '_ {

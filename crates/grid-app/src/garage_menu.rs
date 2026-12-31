@@ -14,6 +14,8 @@ use crate::{
 #[path = "garage_menu_preview.rs"]
 mod preview;
 use preview::PreviewPiece;
+#[path = "garage_menu_fan.rs"]
+pub(crate) mod fan;
 #[path = "garage_menu_rankings.rs"]
 pub(crate) mod rankings;
 #[path = "garage_menu_pages.rs"]
@@ -149,7 +151,7 @@ fn definition(states: &binxml::Document<'_>, id: &str) -> MenuResult<Definition>
 
 /// `garage_fill_target_zones`: the authored name wins; a mapped magnet can
 /// be cloned from zone 1 under the destination's own `magnets` transform.
-fn mount(
+pub(crate) fn mount(
     scene: &osd::Scene<'_>,
     room: usize,
     zone: u8,
@@ -234,6 +236,8 @@ pub(crate) struct RaceDayRow {
     pub(crate) value: String,
     pub(crate) selected: bool,
     pub(crate) index: usize,
+    /// Whether nothing is left on the left and on the right.
+    pub(crate) ends: [bool; 2],
 }
 
 #[derive(Clone)]
@@ -244,31 +248,81 @@ struct RowPiece {
     translation: usize,
     parent: Mat4,
     material: Option<RowMaterial>,
+    /// Of an arrow: whether it is the left one.
+    arrow: Option<bool>,
     bounds: [f32; 6],
     text: Option<(osd::TextLayout, bool)>,
 }
 
-/// The two texts of the line under Race Options (`race_options_info`,
-/// "Flashbacks available: 4"): the words, then the number. The original packs
-/// them from the right (`stacker_right=text`), so the words end as far before
-/// the number as their boxes stand apart. The line itself is in two stackers:
-/// `stacker_top=options` has it under the last row the page shows, and in
-/// `stacker_right=info_stack` it takes the place of the hidden "reputation"
-/// text beside it.
+/// A piece of the line under Race Options (`race_options_info`, "Flashbacks
+/// available: 4"): words and a number on a plate that is as wide as they are.
+/// The line itself is in two stackers: `stacker_top=options` has it under the
+/// last row the page shows, and in `stacker_right=info_stack` it takes the
+/// place of the hidden "reputation" beside it.
 #[derive(Clone)]
 struct InfoPiece {
-    number: bool,
-    layout: osd::TextLayout,
-    bounds: [f32; 6],
-    /// Where the node stands in the line.
-    x: f32,
+    part: PlatePart,
+    text: Option<PlateText>,
     /// From the line's place in the file to the right end of its stacker.
     aside: f32,
 }
 
-/// How far the words move to end right before the number.
-fn close_info(words: (f32, f32), number: (f32, f32), apart: f32) -> f32 {
-    number.0 - apart.max(0.) - words.1
+/// What a piece of such a plate is: its text (from the right), the middle
+/// with its width in the file, the left end, or the right one, which stays.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PlatePart {
+    Text,
+    Middle(f32),
+    Left,
+    Right,
+}
+
+impl PlatePart {
+    /// By the name of its node, with the bounds of its mesh.
+    fn of(name: &str, bounds: &[f32; 6]) -> Self {
+        match name {
+            "scalee=pill_middle" => Self::Middle(bounds[3] - bounds[0]),
+            "null=pill_left" => Self::Left,
+            "null=pill_right" => Self::Right,
+            _ => Self::Text,
+        }
+    }
+
+    /// How the piece changes in its own place when the texts are `width`
+    /// wide, and not `file` as in the glyph (`scaler_x=middle`).
+    fn fitted(self, width: f32, file: f32) -> Mat4 {
+        match self {
+            Self::Middle(own) => Mat4::from_scale(Vec3::new(width / own, 1., 1.)),
+            Self::Left => Mat4::from_translation(Vec3::X * (file - width)),
+            Self::Text | Self::Right => Mat4::IDENTITY,
+        }
+    }
+}
+
+/// A text on a plate, or a sign beside it, which has no layout.
+#[derive(Clone, Debug)]
+struct PlateText {
+    key: String,
+    /// Where its node stands on the plate.
+    x: f32,
+    layout: Option<osd::TextLayout>,
+    bounds: [f32; 6],
+}
+
+/// Packs the texts of a plate from the right (`stacker_right=text`), each as
+/// far before the next as their boxes stand apart: how far each one moves,
+/// and how wide they are together. `texts` runs from the right, `span` gives
+/// a text's own ends in its box; a sign fills its own.
+fn pack_plate(texts: &[PlateText], span: impl Fn(&PlateText) -> Option<[f32; 2]>) -> (Vec<f32>, f32) {
+    let (mut edge, mut boxed) = (0., 0.);
+    let shifts = texts.iter().map(|text| {
+        let [from, to] = span(text).unwrap_or([text.bounds[0], text.bounds[3]]);
+        let end = edge - (boxed - (text.x + text.bounds[3])).max(0.);
+        boxed = text.x + text.bounds[0];
+        edge = end - (to - from);
+        end - (text.x + to)
+    }).collect();
+    (shifts, -edge)
 }
 
 #[derive(Clone)]
@@ -277,6 +331,9 @@ struct RowMaterial {
     colour: Option<usize>,
     alpha: Option<usize>,
     glow: Option<usize>,
+    /// An arrow's opacity with nothing behind it, on the chosen row and on
+    /// another (`active_disable`, `disable`, 0x495900) [D].
+    ends: Option<[f32; 2]>,
 }
 
 struct GlyphFocus {
@@ -308,8 +365,12 @@ impl GlyphFocus {
         let colour = channel("DiffuseColour");
         let alpha = channel("Alpha");
         let glow = channel("GlowAmount");
+        let after = |event| {
+            crate::results_art::values_after(&self.animation, id, fe3d::Values::default(), event).map(|values| values.colour.w)
+        };
+        let ends = alpha.and_then(|_| Some([after("active_disable")?, after("disable")?]));
         (colour.is_some() || alpha.is_some() || glow.is_some()).then_some(RowMaterial {
-            motion, colour, alpha, glow,
+            motion, colour, alpha, glow, ends,
         })
     }
 }
@@ -387,6 +448,7 @@ fn row_piece(
         let part = ROW_PARTS.iter().position(|&candidate| candidate == glyph)? + ROW_GLYPHS.len();
         motions[part].material(part, &material.id)
     }).or_else(|| motions[motion].material(motion, &material.id));
+    let arrow = ancestors().find_map(|i| node(i).name().strip_prefix("component/options_arrow=")).map(|side| side == "left");
     let node = node(index);
     let text = match node.name() {
         "text=header" => Some((node.text.clone()?, false)),
@@ -403,6 +465,7 @@ fn row_piece(
         translation,
         parent,
         material,
+        arrow,
         bounds: node.bounds,
         text,
     })
@@ -660,18 +723,14 @@ fn prepare(path: &Path, room_name: &str, labels: &Labels, race_day: bool) -> Men
             let preview = (id == RACE_DAY_SELECT)
                 .then(|| preview::preview_piece(&scenes, &placed, index)).flatten();
             let info = (id == RACE_DAY_OPTIONS).then(|| {
-                let number = match name? {
-                    "info_title" => false,
-                    "info_content" => true,
-                    _ => return None,
-                };
                 let placed_at = |i: usize| &scenes[placed[i].scene].nodes[placed[i].node];
                 let line = std::iter::successors(p.parent, |&i| placed[i].parent)
                     .find(|&i| placed_at(i).name() == "object/race_options_info=flashbacks")?;
                 let end = (0..placed.len()).filter(|&i| placed[i].parent == placed[line].parent)
                     .map(|i| placed_at(i).local[12]).fold(f32::MIN, f32::max);
                 let aside = end - placed_at(line).local[12];
-                Some(InfoPiece { number, layout: node.text.clone()?, bounds: node.bounds, x: node.local[12], aside })
+                let text = name.map(|name| PlateText { key: name.into(), x: node.local[12], layout: node.text.clone(), bounds: node.bounds });
+                Some(InfoPiece { part: PlatePart::of(node.name(), &node.bounds), text, aside })
             }).flatten();
             if race_day && race_row.is_none() && preview.is_none() && info.is_none() && name != Some("title") {
                 continue;
@@ -925,8 +984,10 @@ pub(crate) struct Air {
 
 #[derive(Resource)]
 pub(crate) struct Menu {
-    /// The words and the number of the line under Race Options, and its text.
-    info_pieces: Vec<InfoPiece>,
+    /// The number and the words of the line under Race Options, and their
+    /// width in the file; the texts as they are now, words first.
+    info_texts: Vec<PlateText>,
+    info_width: f32,
     info_line: Option<[String; 2]>,
     screens: Vec<Screen>,
     active: Option<&'static str>,
@@ -964,7 +1025,7 @@ impl Menu {
     }
 
     pub(crate) fn has_info_line(&self) -> bool {
-        self.info_pieces.len() == 2
+        self.info_texts.len() == 2
     }
 
     pub(crate) fn bind_info_line(&mut self, line: Option<[String; 2]>) {
@@ -1075,8 +1136,10 @@ pub(crate) fn install(
     let route_grid = pictures.image(preview::ROUTE_GRID)
         .map(|image| world.resource_mut::<Assets<Image>>().add(image));
     let mut preview_bank = preview::Bank::new(pictures);
-    let mut info_pieces: Vec<InfoPiece> = screens.iter().flat_map(|s| &s.texts).filter_map(|t| t.info.clone()).collect();
-    info_pieces.sort_by_key(|piece| piece.number);
+    let info = || screens.iter().flat_map(|s| &s.texts).filter_map(|t| t.info.as_ref());
+    let mut info_texts: Vec<PlateText> = info().filter_map(|piece| piece.text.clone()).collect();
+    info_texts.sort_by(|a, b| b.x.total_cmp(&a.x));
+    let info_width = info().find_map(|piece| match piece.part { PlatePart::Middle(width) => Some(width), _ => None }).unwrap_or(0.);
     for screen in &mut screens {
         for text in screen.texts.drain(..) {
             let material = &materials[text.material];
@@ -1089,13 +1152,15 @@ pub(crate) fn install(
             };
             let mut render_material = fe3d::Fe3dMaterial {
                 two_sided: false,
-                cull_back_faces: text.race_row.as_ref().is_some_and(|piece| piece.backplate),
+                cull_back_faces: text.race_row.as_ref().is_some_and(|piece| piece.backplate)
+                    || text.info.as_ref().is_some_and(|piece| piece.text.is_none()),
                 solid: text.solid,
                 // The card's text is a foreground layer. Centre depth varies
                 // with the camera angle and can put the opaque map over it.
                 sort_bias: match &text.card {
                     Some(CardPiece::Record(..)) => f32::INFINITY,
-                    _ => 0.,
+                    // The line's words lie on its plate.
+                    _ => text.info.as_ref().map_or(0., |piece| if piece.text.is_some() { 3. } else { 1. }),
                 },
                 reflection: reflection.clone(),
                 dirt: texture("TDirt1"),
@@ -1156,7 +1221,8 @@ pub(crate) fn install(
         }
     }
     app.insert_resource(Menu {
-        info_pieces,
+        info_texts,
+        info_width,
         info_line: None,
         screens,
         active: None,
@@ -1344,23 +1410,22 @@ fn draw(
         let mut dynamic_text = label.best_layout.as_ref().zip(menu.preview.as_ref())
             .map(|((layout, bounds, world), preview)| (layout, if *world { &preview.world_record } else { &preview.personal_best }, bounds));
         if let Some((piece, line)) = label.info.as_ref().zip(menu.info_line.as_ref()) {
-            if let [words, number] = &menu.info_pieces[..] {
-                let span = |p: &InfoPiece, text: &str| {
-                    let [from, to] = osd_scene::text_span(&menu.fonts[&p.layout.font], text, &p.layout, &p.bounds);
-                    (p.x + from, p.x + to)
-                };
-                let apart = number.x + number.bounds[0] - words.x - words.bounds[3];
-                let number_at = span(number, &line[1]);
-                // The number ends where its box does.
-                let end = number.x + number.bounds[3] - number_at.1;
-                let words_by = if piece.number { 0. } else { close_info(span(words, &line[0]), number_at, apart) };
-                shape *= Mat4::from_translation(Vec3::X * (piece.aside + end + words_by));
-            }
+            let text = |text: &PlateText| &line[usize::from(text.key == "info_content")];
+            let (shifts, width) = pack_plate(&menu.info_texts, |own| {
+                let layout = own.layout.as_ref()?;
+                Some(osd_scene::text_span(&menu.fonts[&layout.font], text(own), layout, &own.bounds))
+            });
+            let own = piece.text.as_ref().and_then(|own| menu.info_texts.iter().position(|text| text.key == own.key));
+            let shift = piece.aside + own.map_or(0., |at| shifts[at]);
+            shape *= Mat4::from_translation(Vec3::X * shift) * piece.part.fitted(width, menu.info_width);
             let rows: Vec<&str> = screen.race_rows.iter().map(|row| row.item).collect();
             if let Some((last, _)) = screen.row_slots.last() {
                 shape = Mat4::from_translation(closed_up(&screen.row_slots, &rows, last)) * shape;
             }
-            dynamic_text = Some((&piece.layout, &line[usize::from(piece.number)], &piece.bounds));
+            if let Some(PlateText { layout: Some(layout), bounds, .. }) = &piece.text {
+                let own = piece.text.as_ref().expect("matched above");
+                dynamic_text = Some((layout, text(own), bounds));
+            }
         }
         if let Some((piece, row)) = row {
             let shown_rows: Vec<&str> = screen.race_rows.iter().map(|row| row.item).collect();
@@ -1383,7 +1448,11 @@ fn draw(
                         }
                     }
                     if let Some(channel) = binding.alpha {
-                        material.values.colour.w = channels[channel].components[0].sample(frame);
+                        let ended = piece.arrow.is_some_and(|left| row.ends[usize::from(!left)]);
+                        material.values.colour.w = match binding.ends.filter(|_| ended) {
+                            Some([chosen, other]) => if selected { chosen } else { other },
+                            None => channels[channel].components[0].sample(frame),
+                        };
                     }
                     if let Some(channel) = binding.glow {
                         material.values.a.x = channels[channel].components[0].sample(frame);
@@ -1503,13 +1572,17 @@ mod tests {
                     assert!(screen.texts.iter().any(|text| text.race_row.as_ref()
                         .is_some_and(|piece| piece.item == *item && piece.backplate)), "{id}: {item}");
                 }
-                let info = screen.texts.iter().filter_map(|text| text.info.as_ref()).map(|i| i.number).collect::<HashSet<_>>();
-                assert_eq!(info.len(), if id == RACE_DAY_OPTIONS { 2 } else { 0 }, "{id}: flashback line");
+                let info = || screen.texts.iter().filter_map(|text| text.info.as_ref());
+                let [words, plates] = [info().filter(|i| i.text.is_some()).count(), info().filter(|i| i.text.is_none()).count()];
+                assert_eq!([words, plates], if id == RACE_DAY_OPTIONS { [2, 3] } else { [0, 0] }, "{id}: flashback line and its plate");
                 if id == RACE_DAY_OPTIONS {
                     // [M] In the original's picture the number ends at the
                     // rows' right edge, a little over one row below the last.
-                    let (at, number) = screen.texts.iter().find_map(|text| Some((text.shape, text.info.as_ref().filter(|i| i.number)?))).unwrap();
-                    let end = at.transform_point3(Vec3::new(number.bounds[3] + number.aside, 0., 0.));
+                    let (at, number) = screen.texts.iter().find_map(|text| {
+                        let info = text.info.as_ref()?;
+                        Some((text.shape, info.text.as_ref().filter(|own| own.key == "info_content")?.bounds[3] + info.aside))
+                    }).unwrap();
+                    let end = at.transform_point3(Vec3::new(number, 0., 0.));
                     let plate = screen.texts.iter().filter_map(|text| Some((text.shape, text.race_row.as_ref().filter(|piece| piece.item == "race" && piece.backplate)?)))
                         .map(|(at, piece)| at.transform_point3(Vec3::new(piece.bounds[3], 0., 0.)).x).fold(f32::MIN, f32::max);
                     let last = screen.row_slots.last().unwrap();
@@ -1554,9 +1627,18 @@ mod tests {
 
     #[test]
     fn the_flashback_words_end_right_before_the_number() {
-        // Words from -30 to -12, the number from -4 to -3, 2 units between.
-        assert_eq!(close_info((-30., -12.), (-4., -3.), 2.), 6.);
-        assert_eq!(close_info((-30., -12.), (-4., -3.), -1.), 8., "boxes that overlap leave no room");
+        // A number of 1 in a box of 9, words of 18 in a box of 26, 0.5 apart.
+        let text = |x: f32, wide: f32| PlateText { key: String::new(), x, layout: None, bounds: [0., 0., 0., wide, 1., 0.] };
+        let mut texts = [text(-9., 9.), text(-35.5, 26.)];
+        let span = |own: &PlateText| Some(if own.bounds[3] == 9. { [0., 1.] } else { [0., 18.] });
+        let (shifts, width) = pack_plate(&texts, span);
+        assert_eq!((shifts, width), (vec![8., 16.], 19.5));
+        // The plate's middle and its left end follow.
+        let middle = PlatePart::of("scalee=pill_middle", &[-35.5, 0., 0., 0., 2., 0.]);
+        assert!((middle.fitted(width, 35.5).transform_point3(Vec3::X * -35.5).x + 19.5).abs() < 1e-4);
+        assert_eq!(PlatePart::Left.fitted(width, 35.5).w_axis.x, 16.);
+        texts[1].x = -34.;
+        assert_eq!(pack_plate(&texts, span).1, 19., "boxes that overlap leave no room");
     }
 
     #[test]
@@ -1632,6 +1714,25 @@ mod tests {
             assert!(panes[0][2] > 50 && panes[0][3] == 2 && panes[1][3] == 1, "outlines, flag and grid, logo: {panes:?}");
             let cars = prepared.images.keys().filter(|name| name.starts_with(pages::OFFER_CARS)).count();
             assert!(cars > 40, "{cars} pictures of offered cars");
+            // Race Options and Driver Assists in both zones, with their plates.
+            let mut row_pages = prepared.pages.as_ref().map(pages::Art::row_pages).expect("pages");
+            for page in &mut row_pages {
+                page.3.sort();
+            }
+            println!("{room}: {row_pages:?}");
+            let plate = |item: &str| (item.to_owned(), 2, true);
+            let race = vec![plate("flashbacks"), plate("prize_money"), plate("reputation")];
+            for (glyph, rows, plates) in [(pages::OPTIONS, 7, race), (pages::AIDS, 4, vec![plate("icon_rp")])] {
+                for glyph in glyph {
+                    let page = row_pages.iter().find(|page| page.0 == glyph).expect("a page of rows");
+                    assert_eq!((page.1, &page.3), (rows, &plates), "{glyph}");
+                    assert!(page.2 >= 16, "{glyph}: {} arrows", page.2);
+                }
+            }
+            // At the end of a range the arrow turns pale.
+            let (arrows, light) = prepared.pages.as_ref().map(pages::Art::sale_arrows).expect("pages");
+            println!("{room}: {arrows} sale arrows, {light:?}");
+            assert!(arrows >= 6 && light.iter().all(|light| light[1..] == [0.75, 0.75, 0.35, 0.35]) && light.len() == 1);
             let [slices, labels_there, arrows] = prepared.pages.as_ref().map(pages::Art::team_mates).expect("pages");
             assert_eq!(slices, 5, "the team mate's chart");
             assert!(labels_there >= 5 * 4 && arrows >= 3 * 2, "its labels {labels_there}, the filters' arrows {arrows}");
@@ -1723,7 +1824,8 @@ mod tests {
             }
             assert!(main.mount.w_axis.distance(career.mount.w_axis) > 0.5);
             let mut menu = Menu {
-                info_pieces: Vec::new(),
+                info_texts: Vec::new(),
+                info_width: 0.,
                 info_line: None,
                 screens: prepared.screens, focus: prepared.focus,
                 motions: prepared.motions, fonts: prepared.fonts,

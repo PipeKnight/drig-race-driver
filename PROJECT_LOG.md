@@ -205,6 +205,9 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2086](log/F2086.md) | 2026-12-30 | Career car pages and eBay in the original's look |
+| [F2085](log/F2085.md) | 2026-12-31 | Race Options and Driver Assists with the original's glyphs |
+| [F2084](log/F2084.md) | 2026-12-30 | Help, pale arrows and View Car on the career's car pages |
 | [F2083](log/F2083.md) | 2026-12-31 | Touge drivers see a civilian car that came back to the road |
 | [F2082](log/F2082.md) | 2026-12-31 | An oncoming car takes the place of the car ahead in a touge driver's overtake |
 | [F2081](log/F2081.md) | 2026-12-31 | Quitting on Linux ends without the driver's clean-up |
@@ -262,9 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2029](log/F2029.md) | 2026-12-29 | The reputation page after a career event no longer stops the game |
 | [F2028](log/F2028.md) | 2026-12-28 | Sponsors and Team Branding stand in the garage |
 | [F2027](log/F2027.md) | 2026-12-28 | Career pages: the corner's squeezed letters and dark text on gold |
-| [F2026](log/F2026.md) | 2026-12-28 | Row 785: no pipeline compiles after the warm-up |
-| [F2025](log/F2025.md) | 2026-12-29 | The race intro has the original's own picture effect |
-| [F2024](log/F2024.md) | 2026-12-29 | The career pages of the loading screen wear their own light and camera |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

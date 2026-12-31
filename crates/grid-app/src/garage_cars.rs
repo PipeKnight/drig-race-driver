@@ -30,7 +30,7 @@ impl Team {
     /// Lets the parked cars be painted anew. Call it after the last step of
     /// their pictures.
     pub(crate) fn repaintable(&self, app: &mut App, root: &Path, car: &Car, shading: Option<&mut car_baked_shading::SunTint>) {
-        let keys = [0, MATE].map(|m| format!("{}{}", model_prefix(m), self.car.texture("main"))).to_vec();
+        let keys = [0, MATE].map(|m| body_key(&self.car, m)).to_vec();
         let shading = shading.map(car_baked_shading::SunTint::take_bodies).unwrap_or_default();
         crate::garage_repaint::install(app, root, &self.car, (self.design.clone(), self.numbers), keys, car, shading);
     }
@@ -54,7 +54,7 @@ impl Team {
 
     /// Paints the player's car, already in `car`, in the team's livery.
     pub(crate) fn paint_player(&self, root: &Path, car: &mut Car) -> Result<(), Box<dyn std::error::Error>> {
-        self.paint(root, car, 0)
+        paint(root, &self.car, car, 0, &(self.design.clone(), self.numbers))
     }
 
     /// Parks the team-mate's car on the garage's second slot, if it has one.
@@ -73,18 +73,29 @@ impl Team {
         let slot = parked(root, route, &self.car, "slot_01")?;
         append_car(root, lod, car, slot, &self.car, MATE, None)?;
         field.models.push(self.car.clone());
-        self.paint(root, car, MATE)?;
+        paint(root, &self.car, car, MATE, &(self.design.clone(), self.numbers))?;
         Ok(true)
     }
+}
 
-    fn paint(&self, root: &Path, car: &mut Car, m: usize) -> Result<(), Box<dyn std::error::Error>> {
-        let prefix = model_prefix(m);
-        let mut textures = team_livery::load(root, &self.car, &prefix, &self.design)?;
-        let body = textures.get_mut(&format!("{prefix}{}", self.car.texture("main"))).ok_or("the team livery has no body")?;
-        *body = car_numbers::prepared(root, &self.car, body, self.numbers[m])?;
-        car.textures.extend(textures);
-        Ok(())
-    }
+/// The key of the body picture of the car `model` at the index `m`.
+pub(crate) fn body_key(model: &CarModel, m: usize) -> String {
+    format!("{}{}", model_prefix(m), model.texture("main"))
+}
+
+/// Paints the car `model`, already in `car` at the index `m`.
+pub(crate) fn paint(
+    root: &Path,
+    model: &CarModel,
+    car: &mut Car,
+    m: usize,
+    (design, numbers): &crate::garage_repaint::Wear,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut textures = team_livery::load(root, model, &model_prefix(m), design)?;
+    let body = textures.get_mut(&body_key(model, m)).ok_or("the team livery has no body")?;
+    *body = car_numbers::prepared(root, model, body, numbers[m])?;
+    car.textures.extend(textures);
+    Ok(())
 }
 
 /// Where a car stands on a slot: 0x915270's mode 2, the middle of its hull on

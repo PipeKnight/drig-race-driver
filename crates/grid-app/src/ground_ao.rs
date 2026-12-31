@@ -300,6 +300,47 @@ fn read_shape(path: &Path, layer: u32) -> Result<(Shape, Vec<u8>), Box<dyn Error
     ))
 }
 
+fn atlas_image(pixels: Vec<u8>, layers: u32) -> Image {
+    let mut image = Image::new(
+        Extent3d {
+            width: ATLAS_SIZE,
+            height: ATLAS_SIZE,
+            depth_or_array_layers: layers,
+        },
+        TextureDimension::D2,
+        pixels,
+        TextureFormat::R8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::linear();
+    image.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::D2Array),
+        ..default()
+    });
+    image
+}
+
+/// The contact shadow of a car that comes into the garage later.
+pub(crate) struct Contact {
+    shape: Shape,
+    pixels: Vec<u8>,
+}
+
+impl Contact {
+    pub(crate) fn read(game_root: &Path, model: &super::CarModel) -> Result<Self, Box<dyn Error>> {
+        let (shape, pixels) = read_shape(&game_root.join(model.file("_AO.pssg")), 0)?;
+        Ok(Self { shape, pixels })
+    }
+
+    /// What [`GroundAo::parked`] gives, for the car placed at `place`.
+    pub(crate) fn volume(self, world: &mut World, place: Mat4) -> Option<(Handle<Image>, [Vec4; 3], [f32; 2])> {
+        let strength = world.get_resource::<GroundAo>()?.strength;
+        let volume = self.shape.for_pose(place, strength, u32::MAX);
+        let image = world.resource_mut::<Assets<Image>>().add(atlas_image(self.pixels, 1));
+        Some((image, [volume.u, volume.v, volume.height], [volume.controls.x, volume.controls.y]))
+    }
+}
+
 pub(crate) fn install(
     app: &mut App,
     game_root: &Path,
@@ -356,23 +397,7 @@ pub(crate) fn install(
             Some(shape)
         })
         .collect();
-    let mut image = Image::new(
-        Extent3d {
-            width: ATLAS_SIZE,
-            height: ATLAS_SIZE,
-            depth_or_array_layers: layers,
-        },
-        TextureDimension::D2,
-        atlas,
-        TextureFormat::R8Unorm,
-        RenderAssetUsages::RENDER_WORLD,
-    );
-    image.sampler = ImageSampler::linear();
-    image.texture_view_descriptor = Some(TextureViewDescriptor {
-        dimension: Some(TextureViewDimension::D2Array),
-        ..default()
-    });
-    let atlas = app.world_mut().resource_mut::<Assets<Image>>().add(image);
+    let atlas = app.world_mut().resource_mut::<Assets<Image>>().add(atlas_image(atlas, layers));
     let player = app
         .world()
         .get_resource::<super::Driving>()

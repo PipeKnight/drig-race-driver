@@ -35,6 +35,24 @@ fn rankings(c: &Career, drivers: u64, teams: u64) {
     assert!(found == (drivers, teams), "{found:016x?}, player {:?}, team {:?}", lb.player(), lb.player_team());
 }
 
+/// The two eBay pages of the recording: the seeds behind the shown history,
+/// and the livery and ground of each picture.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+fn ebay_offers_look_as_recorded() {
+    let cat = catalogue();
+    for (seed, vehicle, shown, liveries, behind) in [
+        (13141, 3, [(67, 25058., 30, 4), (70, 18760., 8, 1), (71, 23217., 18, 3)], ["ply_00", "ply_01", "ply_00"], [2, 5, 7]),
+        (61849, 43, [(61, 18056., 2, 0), (84, 30156., 20, 1), (80, 23520., 7, 2)], ["bos_02", "bos_00", "bos_03"], [4, 7, 3]),
+    ] {
+        let mut rng = crate::series::Mt::new(seed);
+        let offers: Vec<_> = (0..3).map(|_| ebay::generate(&cat, &mut rng, vehicle, true, None, None)).collect();
+        assert_eq!(offers.iter().map(|o| (o.events, o.miles, o.event_wins, o.major_crashes)).collect::<Vec<_>>(), shown);
+        assert_eq!(offers.iter().map(|o| cat.sale_pictures.livery(o).unwrap()).collect::<Vec<_>>(), liveries);
+        assert_eq!(ebay::grounds(&offers), behind);
+    }
+}
+
 /// The recordings' settings: Normal, every aid on.
 fn normal() -> RaceSettings {
     RaceSettings {

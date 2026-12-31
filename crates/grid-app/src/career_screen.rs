@@ -35,6 +35,7 @@ use grid_tools::career::{
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+mod car_pages;
 mod designers;
 mod options;
 mod panel_sound;
@@ -709,6 +710,8 @@ struct CarCard {
     /// Top speed, acceleration, grip, brakes, cornering: 1 to 10.
     ratings: [i32; 5],
     grade: String,
+    /// `GT2`, `Touring`: what it races in.
+    class: String,
     /// The file name of the maker's logo.
     maker: String,
     /// The maker's and the model's name in the player's language.
@@ -746,11 +749,14 @@ fn offer_cards(
     let makers = column("manufacturer", "file_string");
     let models = link("vehicle_model", "manufacturer_id");
     let grades = column("vehicle_grade", "name_string_id");
+    let classes = column("vehicle_class", "type_string_id");
     let cars = db.table("vehicle").into_iter().flat_map(|t| t.rows())
         .filter_map(|r| Some((r.text("file_string")?.to_owned(), CarCard {
             ratings: ["top_speed", "acceleration", "grip", "brakes", "cornering"].map(|name| r.int(name).unwrap_or(0)),
             grade: r.int("vehicle_grade_id").and_then(|g| grades.get(&g))
                 .map(|g| labels.get(&format!("db_{g}")).to_owned()).unwrap_or_default(),
+            class: r.int("vehicle_class_id").and_then(|c| classes.get(&c))
+                .map(|c| labels.get(&format!("db_{c}")).to_owned()).unwrap_or_default(),
             maker: r.int("vehicle_model_id").and_then(|m| makers.get(models.get(&m)?)).cloned().unwrap_or_default(),
             names: crate::event_menu::make_and_model(db, &r, labels).and_then(|(make, model)| Some((make?, model))),
         })))
@@ -2288,6 +2294,8 @@ enum Page {
     SellConfirm(usize),
     /// Sell on eBay (`sell_vehicle_ebay`): the team's car `i`, the terms.
     SellEbay(usize, grid_tools::career::ebay::SaleTerms),
+    /// The question before the auction (`confirm_ebay_auction_begin`).
+    SellEbayConfirm(usize, grid_tools::career::ebay::SaleTerms),
     /// The team name keyboard (`keyboard_title_*_team_name_pc`): the text
     /// typed so far.
     TeamName(String),
@@ -2432,6 +2440,9 @@ struct Screen {
     /// The pane in front on a driver offer's page.
     offer_tab: usize,
     repeat: Repeat,
+    showroom: car_pages::Showroom,
+    /// Help was pressed; the guide's voice answers.
+    help: bool,
     dir: PathBuf,
     message: String,
     labels: Labels,
@@ -2442,6 +2453,13 @@ struct Screen {
     /// The garage shows Sponsors and Team Branding itself, and where they are.
     designers: bool,
     bench: designers::Bench,
+    /// The garage shows the car cards itself; the chosen button of Select
+    /// Car's front card while they are out, and the card that was left.
+    cards: bool,
+    pill: Option<usize>,
+    car_left: usize,
+    /// The one model whose offers eBay shows then.
+    used_model: Option<i32>,
     /// The eBay used cars on show (`Ebay::offers` of the shown models).
     used: Vec<grid_tools::career::ebay::UsedCar>,
     /// The 3D garage is there to play its scenes; set by [`Screen::play_scenes`].
@@ -2482,7 +2500,7 @@ impl Page {
     fn popup(&self) -> bool {
         matches!(
             self,
-            Page::LiveryUndo(_) | Page::SponsorNone(_) | Page::ConfirmSkipLeMans | Page::SellConfirm(_) | Page::SponsorClear(_) | Page::MateHire(_) | Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk
+            Page::LiveryUndo(_) | Page::SponsorNone(_) | Page::ConfirmSkipLeMans | Page::SellConfirm(_) | Page::SellEbayConfirm(..) | Page::SponsorClear(_) | Page::MateHire(_) | Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk
         )
     }
 
@@ -2490,7 +2508,7 @@ impl Page {
     /// (`ScreenYesNo`, `active_default`) [D].
     fn yes_no(&self) -> bool {
         self.saved_event_prompt()
-            || matches!(self, Page::LiveryUndo(_) | Page::MateHire(_) | Page::SponsorClear(_) | Page::SellConfirm(_) | Page::ConfirmSkipLeMans)
+            || matches!(self, Page::LiveryUndo(_) | Page::MateHire(_) | Page::SponsorClear(_) | Page::SellConfirm(_) | Page::SellEbayConfirm(..) | Page::ConfirmSkipLeMans)
     }
 
     /// A No/Yes popup over the main menu (zone 1 or GRID World's home).
@@ -2522,6 +2540,8 @@ impl Screen {
             cursor: 0,
             offer_tab: 0,
             repeat: Repeat::default(),
+            showroom: Default::default(),
+            help: false,
             dir,
             message: String::new(),
             labels,
@@ -2530,6 +2550,10 @@ impl Screen {
             mate_desk: None,
             designers: false,
             bench: designers::Bench::default(),
+            cards: false,
+            pill: None,
+            car_left: 0,
+            used_model: None,
             used: Vec::new(),
             scenes: false,
             scene: None,
@@ -2617,6 +2641,7 @@ impl Screen {
             Page::Events(_) | Page::ExtraEvents(_) => Page::Regions,
             Page::ConfirmSkipLeMans => Page::LeMans,
             Page::SellConfirm(i) | Page::SellEbay(i, _) => Page::Car(*i),
+            Page::SellEbayConfirm(i, terms) => Page::SellEbay(*i, *terms),
             Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk => Page::Home,
             // The founded team's first name and look lead on to GRID World.
             Page::Livery(_) | Page::TeamMate if self.on_way_in => Page::Home,
@@ -2686,6 +2711,10 @@ impl Screen {
         if matches!(self.page, Page::Aids(_)) {
             prompts.push(Prompt::new(Key::Button3, self.text("default_buttontext_undo", "Undo")));
         }
+        prompts.extend(self.help_prompt());
+        if matches!(self.page, Page::Options(_)) {
+            prompts.extend(self.view_prompt());
+        }
         Sheet {
             title: self.title(),
             body: text.join("\n"),
@@ -2746,6 +2775,7 @@ impl Screen {
             Page::LeMans => self.text("lemans_driver_offers_trackinfo_title", "Le Mans"),
             Page::ConfirmSkipLeMans => self.text("lemans_confirm_exit_title", "Skip Le Mans 24hr"),
             Page::SellConfirm(_) => self.text("are_you_sure", "Are you sure?"),
+            Page::SellEbayConfirm(..) => self.text("ebay_sell_auction_begin_title", "Are you sure?"),
             Page::SellEbay(..) => self.text("sell_on_ebay_button_header", "Sell on eBay"),
             Page::ResumeEvent => self.text("confirm_load_saved_event_title", "Unfinished Event"),
             Page::DiscardEvent => self.text("confirm_discard_saved_event_title", "Retire from event?"),
@@ -2893,6 +2923,8 @@ impl Screen {
         let end = match self.page {
             Page::DriverOffers | Page::OfferDetails(_) => return self.offers_page(),
             Page::TeamMate | Page::MateHire(_) => return self.mate_page(),
+            Page::Ebay(_) | Page::SellEbay(..) | Page::SellEbayConfirm(..) => return self.ebay_view(),
+            Page::Options(_) | Page::Aids(_) => return self.options_view(),
             Page::SeasonEnd => true,
             Page::SeasonStart => false,
             _ => return None,
@@ -3204,7 +3236,7 @@ impl Screen {
 
     /// Whether the page on show waits for the garage's scenes.
     fn behind_scene(&self, camera: Option<&crate::garage_world::GarageCamera>) -> bool {
-        self.scene.is_some() || camera.is_some_and(|c| self.next_scene(c.zone()).is_some())
+        self.scene.is_some() || self.showroom.viewing || camera.is_some_and(|c| self.next_scene(c.zone()).is_some())
     }
 
     /// Starts the scene that is due and ends the one that has played; true
@@ -3374,13 +3406,24 @@ impl Screen {
             (Page::Team, 3) => "team_management_design_livery_button_subtitle",
             (Page::LeMans, 2) | (Page::ConfirmSkipLeMans, _) => "lemans_confirm_exit_subtitle",
             (Page::SellConfirm(_), _) => "sell_vehicle_confirm_subtitle",
+            (Page::SellEbayConfirm(..), _) => "ebay_sell_auction_begin_subtitle",
             (Page::SponsorClear(_), _) => "sponsor_empty_slot_confirm_subtitle",
             (Page::SponsorNone(_), _) => "sponsor_no_available_offers_subtitle",
             (Page::LiveryUndo(_), _) => "livery_designer_undo_confirm_subtitle",
             (Page::TeamName(_), _) => self.name_key(false),
             _ => return String::new(),
         };
-        self.text(key, "")
+        let text = self.text(key, "");
+        match &self.page {
+            Page::SellConfirm(i) => text.replace("[VALUE]", &self.cat.money(self.sale_value(*i))),
+            _ => text,
+        }
+    }
+
+    /// What selling the car `i` of the team brings.
+    fn sale_value(&self, i: usize) -> i64 {
+        let car = self.career.cars.get(i).and_then(|car| self.cat.vehicles.get(&car.vehicle_id));
+        car.map_or(0, |v| v.sale_price)
     }
 
     /// The garage's 3D words stand for this page: GRID World, and My Team
@@ -3402,8 +3445,15 @@ impl Screen {
             OPTIONS_ZONE => Some(options),
             2 if self.page.popup() => None,
             2 => Some(!self.garage_words() && !matches!(self.page, Page::TeamName(_))),
+            crate::career_cards::ZONE if self.page.popup() => None,
+            crate::career_cards::ZONE => Some(self.cars_zone()),
             _ => Some(false),
         }
+    }
+
+    /// A page of values that stands in the cars' zone.
+    fn cars_zone(&self) -> bool {
+        self.ebay_page() || self.option_cars()
     }
 
     /// What a button of My Team opens (`team_management` [D]).
@@ -3665,32 +3715,7 @@ impl Screen {
                 }
                 rows.push((self.text("buy_on_ebay_button_header", "Buy On eBay"), Action::Go(Page::Ebay(None))));
             }
-            Page::Car(i) => {
-                if let Some(c) = self.career.cars.get(*i) {
-                    let value = self.cat.vehicles.get(&c.vehicle_id).map_or(0, |v| v.sale_price);
-                    let listed = self.career.ebay.listings.iter().any(|l| l.vehicle_id == c.vehicle_id);
-                    if !listed {
-                        rows.push((
-                            format!("{} - you receive {}", self.text("sell_vehicle_button_header", "Sell Car"), self.cat.money(value)),
-                            Action::Go(Page::SellConfirm(*i)),
-                        ));
-                        let terms = self.cat.vehicles.get(&c.vehicle_id).map_or(0, |v| v.purchase_price);
-                        let terms = grid_tools::career::ebay::SaleTerms::of(terms);
-                        rows.push((
-                            self.text("sell_on_ebay_button_header", "Sell on eBay"),
-                            Action::Go(Page::SellEbay(*i, terms)),
-                        ));
-                    }
-                    rows.push((self.text("wash_vehicle_button_header", "Wash Car"), Action::WashCar(*i)));
-                    if !self.test_layouts.is_empty() {
-                        let test = self.text("testdrive_button_header", "Test Drive");
-                        rows.insert(0, (test, Action::Go(Page::TestTrack(*i))));
-                    }
-                    if let Some(row) = self.car_livery_row(c.vehicle_id) {
-                        rows.push(row);
-                    }
-                }
-            }
+            Page::Car(i) => rows.extend(self.car_rows(*i)),
             Page::Ebay(_) => {
                 for (i, u) in self.used.iter().enumerate().take(ROWS - 1) {
                     rows.push((self.used_row(u), Action::BuyUsed(i)));
@@ -3802,7 +3827,13 @@ impl Screen {
                     let name = self.text(key, fallback);
                     rows.push((format!("{}: {value}", name.trim_end_matches(':')), Action::Step(choice)));
                 }
-                rows.push((self.text("sell_on_ebay_button_header", "Sell on eBay"), Action::ListCar(*i)));
+                rows.push((self.text("sell_on_ebay_button_header", "Sell on eBay"), Action::Go(Page::SellEbayConfirm(*i, *terms))));
+            }
+            Page::SellEbayConfirm(i, terms) => {
+                return vec![
+                    (self.text("overlay_popup_generic_decline", "No"), Action::Go(Page::SellEbay(*i, *terms))),
+                    (self.text("overlay_popup_generic_accept", "Yes"), Action::ListCar(*i)),
+                ];
             }
             Page::ConfirmSkipLeMans => {
                 rows.push((self.text("no", "No"), Action::Go(Page::LeMans)));
@@ -3854,6 +3885,36 @@ impl Screen {
     }
 
     /// A team car in View Cars: model, history and dealer value.
+    /// What can be done with one's own car `i`.
+    fn car_rows(&self, i: usize) -> Vec<(String, Action)> {
+        let mut rows = Vec::new();
+        if let Some(c) = self.career.cars.get(i) {
+            let value = self.cat.vehicles.get(&c.vehicle_id).map_or(0, |v| v.sale_price);
+            let listed = self.career.ebay.listings.iter().any(|l| l.vehicle_id == c.vehicle_id);
+            if !listed {
+                rows.push((
+                    format!("{} - you receive {}", self.text("sell_vehicle_button_header", "Sell Car"), self.cat.money(value)),
+                    Action::Go(Page::SellConfirm(i)),
+                ));
+                let terms = self.cat.vehicles.get(&c.vehicle_id).map_or(0, |v| v.purchase_price);
+                let terms = grid_tools::career::ebay::SaleTerms::of(terms);
+                rows.push((
+                    self.text("sell_on_ebay_button_header", "Sell on eBay"),
+                    Action::Go(Page::SellEbay(i, terms)),
+                ));
+            }
+            rows.push((self.text("wash_vehicle_button_header", "Wash Car"), Action::WashCar(i)));
+            if !self.test_layouts.is_empty() {
+                let test = self.text("testdrive_button_header", "Test Drive");
+                rows.insert(0, (test, Action::Go(Page::TestTrack(i))));
+            }
+            if let Some(row) = self.car_livery_row(c.vehicle_id) {
+                rows.push(row);
+            }
+        }
+        rows
+    }
+
     fn garage_row(&self, c: &grid_tools::career::state::OwnedCar) -> String {
         let v = self.cat.vehicles.get(&c.vehicle_id);
         format!(
@@ -3977,7 +4038,8 @@ impl Screen {
                     .vehicles
                     .get(&v)
                     .is_some_and(|x| x.purchasable && o.field_cars.contains(&x.stem));
-                if raceable && !models.contains(&v) && !self.career.cars.iter().any(|c| c.vehicle_id == v) {
+                let wanted = !self.cards || of.is_none() || self.used_model.is_none_or(|model| model == v);
+                if raceable && wanted && !models.contains(&v) && !self.career.cars.iter().any(|c| c.vehicle_id == v) {
                     models.push(v);
                 }
             }
@@ -4368,13 +4430,14 @@ impl Screen {
                     lines.extend(self.listing_line(c));
                 }
             }
+            // The question over the cards says it in the original's words.
             Page::SellConfirm(i) => {
-                if let Some(v) = self.career.cars.get(*i).and_then(|c| self.cat.vehicles.get(&c.vehicle_id)) {
+                if !self.cards && let Some(v) = self.career.cars.get(*i).and_then(|c| self.cat.vehicles.get(&c.vehicle_id)) {
                     lines.push(format!("{} - you receive {}", self.car_name(v.id), self.cat.money(v.sale_price)));
                 }
             }
-            Page::SellEbay(i, _) => {
-                if let Some(c) = self.career.cars.get(*i) {
+            Page::SellEbay(i, _) | Page::SellEbayConfirm(i, _) => {
+                if !self.cards && let Some(c) = self.career.cars.get(*i) {
                     lines.push(self.garage_row(c));
                 }
             }
@@ -5490,10 +5553,15 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
         None
     };
     let mut app = if let Some(mut app) = garage {
+        let phase = crate::garage_world::career_phase(&screen.career, &screen.cat);
+        let cards = crate::garage_world::room(&db, phase).and_then(|room| crate::career_cards::install(&mut app, &root, &room));
+        screen.cards = cards.is_ok();
+        if let Err(error) = cards {
+            eprintln!("Car cards unavailable: {error}");
+        }
         // A licence is won in a race, and the garage loads after it.
         let scenes = screen.podium_scenes();
         if !scenes.is_empty() {
-            let phase = crate::garage_world::career_phase(&screen.career, &screen.cat);
             let content = Content::new(&screen.career, &screen.cat, &screen.labels, screen.team_title());
             let shown = crate::garage_world::room(&db, phase)
                 .and_then(|room| crate::career_podium::install(&mut app, &root, &room, &content, &scenes));
@@ -5593,6 +5661,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
         .insert_resource(labels)
         .add_systems(PostStartup, spawn)
         .add_systems(Update, voice::speak.after(update))
+        .add_systems(Update, car_pages::press_ends_view.before(update))
         .add_systems(Update, (update, present_garage, present, livery_carousel)
             .chain().before(crate::garage_world::GarageCameraUpdate));
     Ok(app)
@@ -5764,10 +5833,11 @@ fn update(
     mut garage: Option<ResMut<crate::garage_menu::Menu>>,
     updates: Option<Res<crate::update::Config>>,
     mut options: Option<ResMut<crate::front_end::FrontEnd>>,
-    (mut rankings, mut pages, mut designer): (
+    (mut rankings, mut pages, mut designer, mut cards): (
         Option<ResMut<crate::garage_menu::rankings::Rankings>>,
         Option<ResMut<crate::garage_menu::pages::Pages>>,
         Option<ResMut<crate::garage_menu::designer::Designer>>,
+        Option<ResMut<crate::career_cards::Cards>>,
     ),
 ) {
     let mut pointed = pointer.read(Owner::Page);
@@ -5799,6 +5869,15 @@ fn update(
     // A right click must not leave a page that offers no way back.
     pointed.nav.back &= screen.goes_back();
     nav = pointed.merge(nav, &mut actions);
+    if screen.showroom.viewing {
+        keys.clear();
+        match camera.as_deref_mut().filter(|camera| camera.presenting()) {
+            Some(camera) if nav.select || nav.back || nav.pause || pointed.line.is_some() => camera.skip(),
+            Some(_) => {}
+            None => screen.showroom.viewing = false,
+        }
+        return;
+    }
     if let Some(camera) = camera.as_deref_mut()
         && screen.play_scenes(camera)
     {
@@ -5921,6 +6000,35 @@ fn update(
         }
         return;
     }
+    if screen.car_page() {
+        let pressed = cards.as_deref_mut().and_then(|cards| cards.pointed());
+        // The cards come in when the camera has arrived.
+        if camera.as_deref().is_some_and(|c| c.moving() || !matches!(c.zone(), crate::career_cards::ZONE | crate::career_cards::VIEW_ZONE)) {
+            return;
+        }
+        screen.rest_car(time.delta_secs());
+        if nav.button3 && let Some(camera) = camera.as_deref_mut() {
+            screen.view_car(camera);
+        }
+        let mut action = screen.choose_car(&nav, pressed);
+        if let Some(target) = auto() {
+            *auto_wait += time.delta_secs();
+            if *auto_wait >= 3. {
+                *auto_wait = 0.;
+                action = Some(auto_action(&screen, target));
+            }
+        }
+        if let Some(action) = action {
+            let pressed = action.clone();
+            act(&mut screen, action, &mut fade, &mut done, &lookup, &labels);
+            let popup = screen.page.popup();
+            sounds(&mut screen.sounds, &nav, Some(&pressed), false, false, popup, sink.as_deref());
+        } else {
+            crate::hud_sound::drain(&mut screen.sounds, sink.as_deref());
+        }
+        panel_sound::play_frame(&mut screen, time.delta_secs(), sink.as_deref());
+        return;
+    }
     let garage_words = garage.is_some() && screen.garage_words();
     let main_menu = nav.back || nav.pause
         || nav.select && screen.page != Page::Home && screen.actions().get(pointed.line.unwrap_or(screen.cursor)).is_some_and(|r| r.1 == Action::Quit);
@@ -5975,7 +6083,9 @@ fn update(
         screen.cursor = 0;
     }
     let rows = if garage_words || in_table { Vec::new() } else { screen.actions() };
-    let n = rows.len().max(1);
+    // Select lists the car from any of the three terms.
+    let listing = screen.ebay_page() && matches!(screen.page, Page::SellEbay(..));
+    let n = rows.len().max(1) - usize::from(listing);
     let mut chosen = None;
     let cursor_before = screen.cursor;
     let popup_before = screen.page.popup();
@@ -5995,11 +6105,28 @@ fn update(
             (Some(Pressed::Tab(tab)), Page::OfferDetails(_)) => screen.offer_tab = tab,
             (None, Page::OfferDetails(_)) if nav.left != nav.right => screen.offer_tab = usize::from(nav.right),
             (Some(pressed), Page::TeamMate) => nav.select |= screen.mate_pressed(pressed),
+            (Some(Pressed::Choice(car)), Page::Ebay(_)) if car < n => {
+                nav.select = screen.cursor == car;
+                screen.cursor = car;
+            }
+            (Some(pressed), Page::Options(_) | Page::Aids(_)) => screen.option_pressed(pressed, &mut nav),
+            (Some(Pressed::Choice(row)), Page::SellEbay(..)) => screen.cursor = row,
+            (Some(Pressed::Arrow(row, left)), Page::SellEbay(..)) => {
+                screen.cursor = row;
+                (nav.left, nav.right) = (left, !left);
+            }
             _ => {}
         }
     }
     if screen.page == Page::TeamMate {
         screen.compare(&actions, nav.button4);
+    }
+    screen.chosen_car();
+    if nav.button3 && matches!(screen.page, Page::Options(_)) && let Some(camera) = camera.as_deref_mut() {
+        screen.view_car(camera);
+    }
+    if nav.button4 && screen.help_prompt().is_some() {
+        screen.help = true;
     }
     if nav.up {
         screen.cursor = (screen.cursor + n - 1) % n;
@@ -6026,8 +6153,10 @@ fn update(
             Some(true)
         }
         (Some(Action::Step(choice)), true) => {
+            let before = screen.career.race_options;
             screen.step_choice(*choice, nav.left);
-            Some(true)
+            // The difficulty stops at its ends.
+            Some(*choice != Choice::Difficulty || screen.career.race_options != before)
         }
         _ => None,
     };
@@ -6044,6 +6173,8 @@ fn update(
             // After a season Continue leads on; else a row opens nothing.
             matches!(screen.page, Page::Rankings { season_end: true, .. })
                 .then(|| screen.actions().into_iter().next()).flatten().map(|r| r.1)
+        } else if listing {
+            rows.last().map(|r| r.1.clone())
         } else {
             rows.get(screen.cursor).map(|r| r.1.clone())
         };
@@ -6186,9 +6317,11 @@ fn act(
                 }
                 _ => None,
             };
-            screen.page = page;
+            let from = std::mem::replace(&mut screen.page, page);
+            screen.pill = None;
             if !same {
                 screen.cursor = match screen.page {
+                    Page::Cars(_) | Page::Garage if screen.cards => screen.first_card(&from),
                     Page::Options(_) | Page::TestTrack(_) if aids.is_some() => {
                         screen.actions().iter().position(|(_, a)| Some(a) == aids.as_ref()).unwrap_or(0)
                     }
@@ -6272,6 +6405,10 @@ fn act(
                         _ => None,
                     };
                     s.refresh_used(of);
+                    if let (true, Some(i)) = (s.cards, of) {
+                        s.page = Page::Cars(i);
+                        s.cursor = s.car_left;
+                    }
                     false
                 }),
                 None => Ok(false),
@@ -6289,7 +6426,7 @@ fn act(
             let s = &mut *screen;
             match s.career.cars.get(i).cloned() {
                 Some(car) => {
-                    let Page::SellEbay(_, terms) = s.page else { return };
+                    let Page::SellEbayConfirm(_, terms) = s.page else { return };
                     let (start, fixed, duration) = (terms.start, terms.fixed, terms.events);
                     s.career.list_on_ebay(&s.cat, i, start, fixed, duration).and_then(|()| s.save()).map(|()| {
                         log_line!(
@@ -6500,6 +6637,7 @@ fn page_name(page: &Page) -> String {
         Page::LeMans => "lemans".into(),
         Page::ConfirmSkipLeMans => "confirm_skip_lemans".into(),
         Page::SellConfirm(i) => format!("sell_confirm:{i}"),
+        Page::SellEbayConfirm(i, _) => format!("sell_ebay_confirm:{i}"),
         Page::SellEbay(i, _) => format!("sell_ebay:{i}"),
         Page::ResumeEvent => "resume_event".into(),
         Page::DiscardEvent => "discard_event".into(),
@@ -6709,12 +6847,15 @@ fn present_garage(
     menu: Option<ResMut<crate::garage_menu::Menu>>,
     rankings: Option<ResMut<crate::garage_menu::rankings::Rankings>>,
     pages: Option<ResMut<crate::garage_menu::pages::Pages>>,
-    (designer, repaint): (
+    (designer, cards, repaint, floor): (
         Option<ResMut<crate::garage_menu::designer::Designer>>,
+        Option<ResMut<crate::career_cards::Cards>>,
         Option<ResMut<crate::garage_repaint::Repaint>>,
+        Option<ResMut<crate::garage_floor::Floor>>,
     ),
     options: Option<Res<crate::front_end::FrontEnd>>,
     mut painted: Local<Option<TeamLivery>>,
+    mut parked: Local<Option<String>>,
     mut turned: Local<(u8, bool)>,
     mut zoomed: Local<bool>,
 ) {
@@ -6732,6 +6873,51 @@ fn present_garage(
             Ok(wear) => repaint.want(wear),
             Err(error) => warn!("career: {error}"),
         }
+    }
+    // The car of the card on show, in the team's look.
+    match floor {
+        Some(mut floor) => {
+            if *parked != screen.showroom.asked
+                && let (Some(car), Some(livery)) = (&screen.showroom.asked, screen.livery_on_show())
+            {
+                parked.clone_from(&screen.showroom.asked);
+                match crate::garage_cars::Team::wear(&screen.cat.livery_choices, livery) {
+                    Ok(wear) => floor.want(car, wear),
+                    Err(error) => warn!("career: {error}"),
+                }
+            } else if !floor.busy() {
+                camera.release();
+            }
+        }
+        None => camera.release(),
+    }
+    let mut case = None;
+    if let Some(mut cards) = cards {
+        use crate::career_cards::{VIEW_ZONE, ZONE};
+        let view = screen.car_view();
+        // The garage's own way there and back is through View Cars' zone.
+        let to = match &view {
+            Some(view) if view.garage => VIEW_ZONE,
+            None if !screen.cars_zone() => 2,
+            _ => ZONE,
+        };
+        let way: &[u8] = match (camera.zone(), to) {
+            (from, to) if from == to || !matches!(from, 2 | VIEW_ZONE | ZONE) => &[],
+            (2, ZONE) => &[VIEW_ZONE, ZONE],
+            (ZONE, 2) => &[VIEW_ZONE, 2],
+            (_, VIEW_ZONE) => &[VIEW_ZONE],
+            (_, ZONE) => &[ZONE],
+            _ => &[2],
+        };
+        if !scene && !way.is_empty() {
+            let there = way.iter().all(|&zone| camera.enter_zone(zone, false));
+            // A garage without that way keeps the text pages.
+            screen.cards = there || to == 2 && screen.cards;
+        }
+        let there = camera.zone() == to && !camera.moving() && !scene;
+        // The way to View Cars ends before the region page.
+        case = (there && to == VIEW_ZONE).then_some(cards.camera);
+        cards.show(view.filter(|_| there));
     }
     if let Some(mut designer) = designer {
         use crate::garage_menu::designer::ZONE;
@@ -6752,7 +6938,7 @@ fn present_garage(
         && let Some(sub) = screen.turns(camera.zone(), options.is_some_and(|o| o.busy()))
     {
         // An open offer has its glyph's own camera.
-        let page = pages.as_ref().and_then(|pages| pages.camera()).filter(|_| sub);
+        let page = pages.as_ref().and_then(|pages| pages.camera()).filter(|_| sub).or(case);
         let moved = match page {
             Some(page) if !*zoomed => camera.set_page_camera(&page),
             None if *zoomed || sub != turned.1 => camera.set_screen_camera(if sub { "_sub" } else { "" }),
@@ -6769,7 +6955,8 @@ fn present_garage(
         rankings.show(screen.rank_table().filter(|_| !in_main && !scene));
     }
     if let Some(mut pages) = pages {
-        pages.show(screen.glyph_page().filter(|_| !in_main && !scene));
+        let there = !screen.cars_zone() || camera.zone() == crate::career_cards::ZONE && !camera.moving();
+        pages.show(screen.glyph_page().filter(|_| !in_main && !scene && there));
     }
     // A page over My Team leaves its words, so that they come back at the
     // button that opened it.
@@ -6798,14 +6985,15 @@ fn present(
     let table = rankings.is_some() && !main && !options && matches!(screen.page, Page::Rankings { .. });
     let glyphs = pages.is_some() && !main && !options && !screen.page.popup() && screen.glyph_page().is_some();
     let designing = screen.designing() && !screen.page.popup();
-    let words = table || glyphs || designing || camera.is_some() && menu.is_some_and(|m| m.visible) && !screen.page.saved_event_prompt();
+    let cards = screen.car_page();
+    let words = table || glyphs || designing || cards || camera.is_some() && menu.is_some_and(|m| m.visible) && !screen.page.saved_event_prompt();
     let device = actions.map(|a| a.menu_device()).unwrap_or_default();
     // Under the garage's words: the button hints, and in the main menu what a
     // choice answered, or a found update, which is installed from Race Day
     // (its update row).
     let foot = || {
         let update = || crate::update::row().map(|row| format!("Race Day: {row}"));
-        let note = Some(screen.message.clone()).filter(|m| !m.is_empty()).or_else(|| update().filter(|_| main)).filter(|_| main || options || table || designing || screen.page == Page::TeamMate);
+        let note = Some(screen.message.clone()).filter(|m| !m.is_empty()).or_else(|| update().filter(|_| main)).filter(|_| main || options || table || designing || cards || screen.page == Page::TeamMate || screen.option_page());
         let mut prompts = vec![Prompt::new(Key::Select, screen.text("default_buttontext_select", "Select"))];
         if !main {
             let (key, fallback) = match screen.page {
@@ -6817,6 +7005,8 @@ fn present(
             };
             prompts.push(Prompt::new(Key::Back, screen.text(key, fallback)));
         }
+        prompts.extend(screen.help_prompt().filter(|_| glyphs));
+        prompts.extend(screen.view_prompt().filter(|_| cards && !main && !options));
         if matches!(screen.page, Page::OfferDetails(_)) {
             prompts[0].text = screen.text("enter_event_text", "Enter");
         } else if designing {
@@ -6824,7 +7014,11 @@ fn present(
             prompts = if there { screen.design_prompts() } else { Vec::new() };
         } else if glyphs && screen.page == Page::TeamMate {
             prompts = screen.mate_prompts();
-        } else if glyphs && screen.page != Page::DriverOffers {
+        } else if glyphs && screen.option_page() {
+            prompts = screen.option_prompts();
+        } else if matches!(screen.page, Page::SellEbay(..)) {
+            prompts[0].text = screen.text("ebay_sell_select_overlay", "List on eBay");
+        } else if glyphs && !matches!(screen.page, Page::DriverOffers | Page::Ebay(_)) {
             prompts.truncate(1);
             prompts[0].text = screen.text("default_buttontext_continue", "Continue");
         }
@@ -6842,7 +7036,8 @@ fn present(
                 Prompt::new(Key::Button4, screen.text("driver_leaderboard_purchase_driver", "Hire driver"))
             }));
         }
-        Sheet { body: note.unwrap_or_default(), prompts, foot: true, ..Sheet::default() }
+        let help = if glyphs && screen.option_page() { screen.option_help() } else { String::new() };
+        Sheet { body: note.unwrap_or_default(), help, prompts, foot: true, ..Sheet::default() }
     };
     let page = (!screen.behind_scene(camera.as_deref())).then(|| if words { foot() } else { screen.sheet() });
     painter.show(Owner::Page, page, device);
@@ -7858,7 +8053,10 @@ speech_wrecked_races = 0
         s.page = Page::SellConfirm(0);
         assert_eq!((of(&s), s.parent()), (vec![Action::Go(Page::Car(0)), Action::SellCar(0)], Some(Page::Car(0))));
         s.page = Page::SellEbay(0, terms);
-        assert_eq!(of(&s).last(), Some(&Action::ListCar(0)));
+        assert_eq!(of(&s).last(), Some(&Action::Go(Page::SellEbayConfirm(0, terms))));
+        s.page = Page::SellEbayConfirm(0, terms);
+        assert_eq!((of(&s), s.parent()), (vec![Action::Go(Page::SellEbay(0, terms)), Action::ListCar(0)], Some(Page::SellEbay(0, terms))));
+        s.page = Page::SellEbay(0, terms);
         s.step_choice(Choice::SaleStart, true);
         s.step_choice(Choice::SaleEvents, false);
         assert_eq!(s.page, Page::SellEbay(0, grid_tools::career::ebay::SaleTerms { events: 2, start: 21_500, fixed: 55_000 }));

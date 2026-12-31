@@ -549,6 +549,8 @@ pub struct Catalogue {
     pub drivers: BTreeMap<i32, Driver>,
     /// `vehicle_livery` (vehicle id, file string) by livery id [D].
     pub liveries: BTreeMap<i32, (i32, String)>,
+    /// The cars that eBay's pictures are drawn from.
+    pub sale_pictures: super::ebay::Pictures,
     /// `track_model.track_id` (the venue) by track model id [D].
     pub venues: BTreeMap<i32, i32>,
     /// `event_driver_grid_position` rows [D].
@@ -899,6 +901,20 @@ impl Catalogue {
             .rows()
             .map(|r| Ok((int(&r, "id")?, (int(&r, "vehicle_id")?, text(&r, "file_string")?))))
             .collect::<Result<_>>()?;
+        let mut sale_pictures = super::ebay::Pictures {
+            liveries: table(db, "vehicle_livery")?
+                .rows()
+                .map(|r| {
+                    let file = text(&r, "file_string")?;
+                    let shown = r.int("not_in_free_race") != Some(1) && !["hero", "user"].iter().any(|kind| file.contains(kind));
+                    Ok((int(&r, "id")?, int(&r, "vehicle_id")?, shown.then_some(file)))
+                })
+                .collect::<Result<_>>()?,
+            ..Default::default()
+        };
+        for r in table(db, "event_driver")?.rows() {
+            sale_pictures.races.entry(int(&r, "driver_id")?).or_default().push(int(&r, "vehicle_livery_id")?);
+        }
         let mut driver_offers = BTreeMap::new();
         for r in table(db, "driver_offer")?.rows() {
             let id = int(&r, "id")?;
@@ -1143,6 +1159,7 @@ impl Catalogue {
             team_types,
             drivers: all_drivers,
             liveries,
+            sale_pictures,
             venues,
             named_slots,
             legends,

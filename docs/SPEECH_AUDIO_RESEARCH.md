@@ -153,8 +153,10 @@ message (+0x62C).
      - no speech: F is accepted silently;
      - the file is the speech's `long` file while the long-played flag (+0x48) is clear, else
        `variations[int(0, n)]` (0x46D930, 0xA68410, uniform);
-     - if that path equals the one already in the line stream (the previous line), the load
-       fails and F is dropped. The same file never plays twice in a row;
+     - if that path equals the one in the line stream, the load fails and F is dropped. The name
+       leaves the stream as soon as its line plays (0x43021A → 0x42BED0), so this holds back only
+       a line that waits to play; the same file may play twice in a row [V, corrected in
+       F2084];
      - after a successful load, `int(0, 100)` ≤ linkedPhrasePercentage arms the player-name
        phrase of the message's nameToSay. The phrase is `Names_Player/man/Man_<name>`, chosen in
        the profile; 0x465690 skips the names when the profile has none.
@@ -796,8 +798,8 @@ keeps them until the record is cleared again. So:
 - 0x430350(p) drops an armed name and the pending playback. With p = 1 it also empties a line
   stream that is not loading (pause, a load error); preemption calls it with p = 0.
 - The reset 0x444E30 clears +0x60E, +0x60A and both streams.
-- The port now tracks the line stream's ready flag (+0x1D4) separately from the file name: the
-  repeat test still compares the last file, and a line is played once.
+- The port tracks the line stream's ready flag (+0x1D4) separately from the file name; both go
+  when the line plays.
 
 **Checks.**
 - Unit test: the name follows the line once the voice is free, with the 2.0 s silence base; entry

@@ -126,7 +126,8 @@ impl Library<'_, '_> {
     }
 
     /// Fetches the material channels that are kept in the other package. A
-    /// glyph's own channel of the same name goes over them.
+    /// glyph's own channel of the same name goes over them. The own ones keep
+    /// their places: [`Joint::moves`] counts them.
     pub(crate) fn link(&mut self) -> Loaded<()> {
         let ids: BTreeSet<String> = self.clips.iter().flat_map(|c| &c.external).map(|link| link.channel.clone()).collect();
         let curves = osd::read_channel_curves(self.trees[1], ids.iter().map(String::as_str))?;
@@ -136,8 +137,10 @@ impl Library<'_, '_> {
                 target: link.target,
                 semantic: link.semantic,
             });
-            let own = std::mem::take(&mut clip.channels);
-            clip.channels = linked.chain(own).collect();
+            let linked: Vec<_> = linked
+                .filter(|link| !clip.channels.iter().any(|own| own.target == link.target && own.semantic == link.semantic))
+                .collect();
+            clip.channels.extend(linked);
         }
         Ok(())
     }
@@ -369,7 +372,8 @@ pub(crate) fn textures<'a>(materials: impl Iterator<Item = &'a osd::Material>) -
         .collect()
 }
 
-/// The `wanted` textures of the packages `files`.
+/// The `wanted` textures of the packages `files`. Not from the two databases:
+/// theirs are 4 by 4 stand-ins of the real ones in the `b_*.pssg` bundles [O].
 pub(crate) fn images(root: &Path, files: &[&str], wanted: &BTreeSet<String>) -> Loaded<HashMap<String, Image>> {
     let ids: Vec<&[u8]> = wanted.iter().map(String::as_bytes).collect();
     let mut images = HashMap::new();
@@ -432,8 +436,18 @@ impl Rig {
 
     /// Sends the event `name` to the glyph instance `at`.
     pub(crate) fn send(&mut self, at: usize, name: &str) {
+        self.start(at, name, None);
+    }
+
+    /// Sends an event that goes to a `share` of the way between two frames.
+    pub(crate) fn send_share(&mut self, at: usize, name: &str, share: f32) {
+        self.start(at, name, Some(share));
+    }
+
+    fn start(&mut self, at: usize, name: &str, share: Option<f32>) {
         for t in self.joints[at].tracks.clone() {
-            let Some(event) = self.clips[self.tracks[t].clip].event(name).cloned() else { continue };
+            let Some(event) = self.clips[self.tracks[t].clip].event(name) else { continue };
+            let event = share.map_or_else(|| event.clone(), |share| event.with_share(share));
             for cue in event.sample(self.tracks[t].frame, f32::INFINITY).1 {
                 let style = cue.attribute("style").filter(|_| cue.name == "parameters");
                 if let Some(&fade) = style.and_then(|style| self.fades.get(style)) {
@@ -534,11 +548,17 @@ impl Rig {
 
     /// The values of a material now, with the fades of the glyphs around it.
     pub(crate) fn paint(&self, paint: &Paint, joint: usize) -> fe3d::Values {
+        self.paint_at(paint, joint, None)
+    }
+
+    /// The same with the clocks of its channels at `frame`: a glyph's copies
+    /// share its tracks, but not each its state.
+    pub(crate) fn paint_at(&self, paint: &Paint, joint: usize, frame: Option<f32>) -> fe3d::Values {
         let mut values = paint.values;
         for &(track, channel) in &paint.channels {
             let track = &self.tracks[track];
             let channel = &self.clips[track.clip].channels[channel];
-            let at = |k: usize| channel.components.get(k).map(|curve| curve.sample(track.frame));
+            let at = |k: usize| channel.components.get(k).map(|curve| curve.sample(frame.unwrap_or(track.frame)));
             let Some(first) = at(0) else { continue };
             match channel.target.split_once('#').map(|(_, parameter)| parameter) {
                 Some("DiffuseColour") => {

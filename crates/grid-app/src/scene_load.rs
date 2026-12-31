@@ -2,7 +2,7 @@
 
 use super::*;
 
-#[derive(Resource)]
+#[derive(Default, Resource)]
 pub(crate) struct Car {
     pub(crate) parts: Vec<Part>,
     pub(crate) textures: BTreeMap<String, Vec<u8>>,
