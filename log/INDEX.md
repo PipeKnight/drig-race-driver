@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2188](F2188.md) | 2026-12-31 | Row 940: Queue::submit sizes its encoders-in-flight list up front |
 | [F2187](F2187.md) | 2026-12-31 | Damaged wheels wobble |
 | [F2186](F2186.md) | 2026-12-31 | A car reset renews the car but not its damage |
 | [F2185](F2185.md) | 2026-12-30 | Open wheels have their boxes in contacts |

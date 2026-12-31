@@ -1252,7 +1252,16 @@ impl Queue {
                 break 'error Err(e.into());
             }
 
-            let mut active_executions = Vec::new();
+            // DRIG patch (row 940): size the list for every command buffer plus the
+            // pending writes up front. Upstream grows it from empty each submit, and an
+            // `EncoderInFlight` is 824 bytes, so a frame of ~17 command buffers paid one
+            // allocation and three reallocations that copied up to 26 KB.
+            // `GRID_WGPU_SUBMIT_PRESIZE=0` keeps upstream's growth.
+            let mut active_executions = if track::submit_presize() {
+                Vec::with_capacity(command_buffers.len() + 1)
+            } else {
+                Vec::new()
+            };
 
             // DRIG patch (F1964): reuse the scope of the last submit,
             // which was emptied but kept its storage (upstream builds a new one

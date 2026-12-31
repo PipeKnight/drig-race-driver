@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2188](log/F2188.md) | 2026-12-31 | Row 940: Queue::submit sizes its encoders-in-flight list up front |
 | [F2187](log/F2187.md) | 2026-12-31 | Damaged wheels wobble |
 | [F2186](log/F2186.md) | 2026-12-31 | A car reset renews the car but not its damage |
 | [F2185](log/F2185.md) | 2026-12-30 | Open wheels have their boxes in contacts |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2131](log/F2131.md) | 2026-12-29 | The final crash in slow motion |
 | [F2130](log/F2130.md) | 2026-12-29 | The drift meter fills as fast as the original's |
 | [F2129](log/F2129.md) | 2026-12-29 | The cars that stand in the race intro smoke |
-| [F2128](log/F2128.md) | 2026-12-29 | Replay views from the car move between samples |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

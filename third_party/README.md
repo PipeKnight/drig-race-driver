@@ -313,6 +313,12 @@ Test: `crates/grid-app/tests/pass_name.rs`.
     encode loop; `src/command/transfer.rs`: copies; `src/present.rs`: the report hook.
   - Why: row 469 needs to know which objects still get individual draws each frame. With the
     switch off the cost is one cached atomic load per pass.
+- `Queue::submit` sizes its list of encoders in flight up front (row 940):
+  `src/device/queue.rs`, `Vec::with_capacity(command_buffers.len() + 1)` instead of `Vec::new()`
+  (`GRID_WGPU_SUBMIT_PRESIZE=0` grows it from empty, as upstream; switch in `src/track/metadata.rs`).
+  Why: an `EncoderInFlight` is 824 bytes, and upstream grows the list from empty every submit.
+  With about 17 command buffers a frame that is one allocation and three reallocations that copy
+  up to 26 KB, about a sixth of `Queue::submit` in a render-thread profile on Linux and Vulkan.
 - Free command encoders are destroyed at an idle wait (row 566):
   - `src/command/allocator.rs`: `CommandAllocator::drop_free_encoders`; `src/device/resource.rs`:
     `Device::maintain` calls it after a `PollType::Wait` without a submission index that left the

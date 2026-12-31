@@ -518,6 +518,11 @@ pub(crate) fn submit_scope_reuse() -> bool {
     metadata::submit_scope_reuse()
 }
 
+/// DRIG patch (row 940): see [`metadata::submit_presize`].
+pub(crate) fn submit_presize() -> bool {
+    metadata::submit_presize()
+}
+
 /// DRIG patch (row 452): buffer and texture trackers kept between compute
 /// passes. Upstream builds a fresh intermediate [`Tracker`] for every compute
 /// pass and sizes its buffer vectors to the device's highest buffer index, so

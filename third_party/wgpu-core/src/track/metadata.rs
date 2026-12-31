@@ -230,6 +230,18 @@ pub(crate) fn submit_scope_reuse() -> bool {
     false
 }
 
+/// DRIG patch (row 940): whether `Queue::submit` sizes its list of encoders in
+/// flight up front (`GRID_WGPU_SUBMIT_PRESIZE=0` grows it from empty, as upstream).
+pub(crate) fn submit_presize() -> bool {
+    #[cfg(feature = "std")]
+    {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| !std::env::var_os("GRID_WGPU_SUBMIT_PRESIZE").is_some_and(|v| v == "0"))
+    }
+    #[cfg(not(feature = "std"))]
+    false
+}
+
 /// DRIG patch (row 452): whether compute passes reuse pooled intermediate
 /// buffer and texture trackers. Off with `GRID_WGPU_COMPUTE_TRACKER_POOL=0`
 /// and whenever `GRID_WGPU_FULL_SCOPE_CLEAR=1` (that clear shortens the
