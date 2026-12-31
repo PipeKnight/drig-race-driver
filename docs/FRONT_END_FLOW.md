@@ -749,7 +749,9 @@ switch uses `fade_to_black_quickest` (0.5 s) and waits for it [D states.xml]. Th
   `career_introduces = CAR EVENT`; the grid intro looks at that car, speaks the line as
   the look begins and hands over by the rules above. Every race's draw follows from the
   event's drawn field, so the car of the race before is known without saving it.
-  `reveal/zoom.rs` narrows the view from `reveal_end` to the hand-over. [I] The car list
+  `reveal/zoom.rs` narrows the view from `reveal_end` to the hand-over. The staged intros send the same message
+  with their own state's values (`0x59D615`) [D]: a drift, touge or head-to-head intro widens slowly (−50 at
+  0.04 per second), a test offer narrows by 0.5 in a sixth of a second, a derby stays. [I] The car list
   is taken to be in grid order (it matters for ties and records 0 and 13).
 
 **The title and the introduced car's panel (rows 613 and 580)** [D static, V recorded 23 December 2026 on
@@ -770,10 +772,25 @@ Detroit: an ordinary race and a derby].
   | grid | any | `race_intro_round`, `Round 0[ROUND]`, counted from 1 |
   | staged | Race Day (mode 5) | `race_intro_single_race` |
   | staged | Drift GP and both touges (`0x4D11B0`) | the round; the last two are `comp_tree_semifinal_title` and `comp_tree_final_title` (4 rounds for 16 entrants, 3 for 8, else 1, `0x672970`) |
-  | staged | test offer | `test_offer_test_intro_title` (the port plays no intro for these offers) |
+  | staged | test offer | `test_offer_test_intro_title` |
   | staged | derby | the round |
   | staged | the rest | `cpodium_h2h_title` |
 
+- **A driver's test offer** (a lap time or a top speed, driven alone; rows 925 and 928) [D, V recorded 29 December 2026:
+  offer 16, Nürburgring, 13 pictures over 6 s: the words, the target, the path, the zoom and the length]. `driver_offer_decision_maker`
+  in `flow.bin` sends `top_speed` and `time_trial` to `race_intro_driver_offer`, a StateRaceIntroDrift with
+  `driver_offer_sequence`; the other offers get their discipline's own intro. What differs from the drift intro:
+  - the opening is the drift intro's; `reveal_end` then starts `driver_offer_intro` (`0x59D5A8`);
+  - the one car stays on its own slot, and `0x5986F0` takes that slot for both records of the pair;
+  - its clip fires `1st_driver` only. That cue means the rival (`0x59D754` passes 1), and `0x599650` returns at once for
+    a rival in a test offer, so `target_magnet_speed` and `target_magnet_max_fraction` of the state have no effect: the
+    camera glides past the car without a turn;
+  - only `pre_race_info_1.left` is filled (`0x58D440`): `name` holds the target, a speed in the player's units
+    (`0x4C8360`, `%d mph` or `%d kph`) or a lap time (`0x908860`, `MM:SS.cc`), and `team` the task
+    (`race_intro_top_speed_title`, `race_intro_time_trial_title`). The target follows the difficulty;
+  - the line is the offer's own `race_intro_speech`, else `DriverOfferTopSpeed` or `DriverOfferFastLap` (`0x5A2364`).
+  Port: the career writes `career_test_offer = speed MPH` or `lap SECONDS` to the race profile;
+  `race_start/test_offer.rs`, `Intro::TestOffer`. The start that follows, the pan and the lights, is the ordinary one.
 - **Alignment changes nothing.** Both writers send `SetRelativePosition` (`0x489940`) to the shorter lines:
   the grid intro to the left edge of the longest line, the staged one to the right edge. It moves the text
   boxes, which already share both edges, so the lines stay centred on each other as recorded.
@@ -818,6 +835,10 @@ Detroit: an ordinary race and a derby].
   | grid | `intro_post_process` | bloom 0.4, no vignette, eye adaptation 0 to 1 at rate 1 |
   | grid, route with `use_track_tone_map` (0x58E5D0; not looked at in Haruna) | `intro_post_process_no_tonemap` | bloom 0.4, no vignette |
   | drift, touge, head-to-head, derby, driver offer | `drift_intro_post_process` | bloom 0.4, vignette 0.5 |
+
+  The three staged results (Drift GP, head-to-head, touge) take the drift line too: `flow.bin` runs
+  `drift_intro_copy_game_pps` and `drift_intro_enable_blur` before each [D]. Port: `DriftScene::picture`
+  ([F2107](../log/F2107.md)).
 
   Port: `race_postprocess::intro_effects`, chosen by `Presentation::intro_picture` ([F2025](../log/F2025.md)). [M] Milan, the title shot against
   the original's back buffer: median error 1.3 to 1.8 of 255 levels, 9 to 29 before.
@@ -1065,6 +1086,10 @@ points, 0.08 below 10,000 and 0.001 above. At the limit:
   stays and leaves (`new_licence_text_on`, 1.6 s) and the
   camera shakes (`licence_box_explode`).
 - All of it runs at a tenth of the speed until `explode_timer` (0.66 s) is over: 6.6 s for the player.
+- In the same frame the guide announces the licence (0x537740 calls 0x5209B0 right after it starts the
+  burst; F2108): `New_licence_euro_b` and `_euro_a`, `New_licence_arl_pro` and `_arl_national`,
+  `New_licence_super_two` and `_super_one`, or `New_licence_international`. The recordings last 5 to 9 s
+  and run at normal speed.
 - Then the speed is normal again (0x521630) and the rest of the points runs on; only after that does
   Select work.
 
@@ -1076,8 +1101,10 @@ within 11 points of it from the first second on (`career::reputation`, tested).
 and runs this course; the numbers come from `grid_tools::career::reputation`. The loading screen pays
 the event on a copy of the career for them, and the career screen then leaves its text page out. The
 text page stays for a driver offer, whose own update comes before it (row 781), on Android, and
-when the panel cannot be read. The guide's lines for this page are spoken with the next page, because
-the loading screen has no voice. `GRID_CAREER_RETURN=1` with `--career` opens the pages of a result
+when the panel cannot be read. The loading screen has the guide's voice only
+for a won licence; the guide's other two lines for this page (`speech_little_rep_remains`,
+`speech_license_unlocks`, in the original just before it opens) are spoken with the next page
+(row 927). `GRID_CAREER_RETURN=1` with `--career` opens the pages of a result
 that waits in the data folder.
 
 **Race Licence, the second part** [D 0x5382A2, 0x52F740, 0x5303E0, 0x521460, 0x5207F0; V, recorded 29
@@ -1108,8 +1135,7 @@ page took two Enters after ordinary events too.
 begins [D]. The port cuts the coloured set at that height instead (`fe_graft::cut`). In the recording LI the International
 box is full once its licence is won, and its `1,000,000` light, until the card covers it 1.5 s after Select [V].
 
-**Open.** The spoken line for a licence (0x5209B0) and the post effect `fe_rep_explosion` (0.1 s in, 0.5 s
-out) are missing (rows 927 and 926): in LI the whole picture is brighter while the pieces fly.
+**Open.** The post effect `fe_rep_explosion` (0.1 s in, 0.5 s out) is missing (row 926): in LI the whole picture is brighter while the pieces fly.
 
 ## 4. Open
 

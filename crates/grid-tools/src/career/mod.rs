@@ -8,6 +8,7 @@ pub mod field;
 pub mod guide;
 pub mod intro;
 pub mod leaderboard;
+pub mod music;
 pub mod podium;
 pub mod reputation;
 pub mod rules;

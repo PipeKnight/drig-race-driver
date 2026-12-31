@@ -835,7 +835,7 @@ row 60). Labels as above.
   the rookie licence in Europe, USA and Japan) and 0x4DD090 (`grant_all_global`, grants all; [I] a
   cheat or debug path). 0x4E4890 (`fill_required_to_unlock`) fills the tile's "required to unlock"
   text.
-- Roles corrected: 0x6766B0 is `pre_event_audio_index` (it picks a pre-event speech index), and
+- Roles corrected: 0x6766B0 is `key_race_song` (it names the race music of a key race, [MUSIC_RESEARCH.md](MUSIC_RESEARCH.md) §4), and
   0x675F40 is `win_earns_next_licence`, not availability code. 0x58A200 (named `tier_open` after the
   port function) is `le_mans_flow_branch`: it branches on `season_state == 1`.
 - 0x656D40 (head-to-head, §2.2) is unchanged: a head-to-head opens when every other event of its tier

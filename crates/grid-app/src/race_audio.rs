@@ -102,10 +102,16 @@ pub(crate) fn install_race_audio(
             }
             Err(error) => warn!("Reverb unavailable; driving continues dry: {error}"),
         }
+        // The race's and the replay's music; without the group mix there is none.
+        if let Some(mix) = &mix {
+            music_sound::install(app, root, mix.clone(), profile.sound_race_music.unwrap_or_default(), profile.race_song);
+        }
         match grid_tools::hud_audio::Bank::load(root) {
             Ok(bank) => hud_sound::install(app, bank, mix.clone()),
             Err(error) => warn!("HUD audio unavailable; driving continues: {error}"),
         }
+        // The replay's tape sounds, paused bed and crash boom (docs/REPLAY.md §2.7).
+        replay_sound::install(app, root.to_path_buf(), mix.clone());
         // Speech needs a race of the shared world (its standings) or a drift event's scorer.
         let discipline = profile.discipline.as_deref();
         let drift = discipline.is_some_and(|d| d.starts_with("drift_"));
@@ -214,6 +220,9 @@ mod tests {
                     files.sort();
                     files.dedup();
                     let names = files.iter().filter_map(|p| p.strip_prefix(&root).ok()).map(|p| p.to_string_lossy().replace('\\', "/"));
+                    // The race only looks whether these two are there; a phone has no music.
+                    let signs = grid_tools::music::signs();
+                    let names = names.filter(|n| !signs.iter().any(|s| s.eq_ignore_ascii_case(n)));
                     let (known, missing): (Vec<_>, Vec<_>) = names.partition(|n| listed.contains(&n.to_ascii_lowercase()));
                     assert!(known.len() > 15, "{known:?}");
                     assert!(missing.is_empty(), "not on the import list (tools/push_android_data.ps1): {missing:?}");

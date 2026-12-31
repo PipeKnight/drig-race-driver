@@ -27,6 +27,7 @@ pub(crate) mod flag_demand;
 pub(crate) mod flag_phase;
 pub(crate) mod flags;
 pub mod frame;
+pub(crate) mod opening;
 pub mod player;
 pub mod stream;
 #[cfg(test)]
@@ -94,6 +95,20 @@ enum FinishFade {
     Exit,
 }
 
+impl Session {
+    /// Paused, scrubbed or in slow motion (the controller's modes 2, 0xB and 5), as the player
+    /// left it, or standing at its end before it rewinds: the mix mode PausedReplay.
+    pub(crate) fn wound(&self) -> bool {
+        self.opening == Some(opening::Opening::Cover)
+            || !self.held && (self.player.mode != player::Mode::Play || self.player.slow)
+    }
+
+    /// The race's replay ends: the screen darkens (`c_post_post_replay_hide_transition_noise`).
+    pub(crate) fn leaving(&self) -> bool {
+        self.finish_fade == Some(FinishFade::Exit)
+    }
+}
+
 pub struct Session {
     pub kind: Kind,
     pub origin: Origin,
@@ -108,6 +123,9 @@ pub struct Session {
     /// while one plays).
     pub(crate) resume_paused: bool,
     finish_fade: Option<FinishFade>,
+    /// The rewind on the black screen (`opening`), and whether the end leads to it again.
+    pub(crate) opening: Option<opening::Opening>,
+    rewinds: bool,
     pub cameras: Vec<Choice>,
     pub camera: usize,
     /// The state shown this frame.
@@ -129,11 +147,13 @@ pub struct Session {
     pub heard: Vec<frame::Shot>,
     /// The recorded contacts of the ticks of `advanced`, for `contact_sparks`.
     pub touched: Vec<frame::Touch>,
-    /// Replay ticks crossed forward this frame, at most [`MAX_ADVANCED`]:
-    /// the tyre and whine models run once per crossed tick.
+    /// Replay ticks crossed forward this frame, at most [`MAX_ADVANCED`].
     pub advanced: u32,
+    /// The ticks crossed this frame in either direction, at most [`MAX_ADVANCED`]: the tyre and
+    /// whine models, which the original also runs in a rewind.
+    pub sounded: u32,
     /// The player did not step this frame: a flashback freeze, a finish
-    /// replay's fade or its first-sample preparation. The shown frame is held,
+    /// replay's fade or its first-sample preparation, an opening rewind. The shown frame is held,
     /// so its sounds take the paused replay level (row 95).
     pub held: bool,
     /// Each shown car's words with its replayed state written in, for the
@@ -311,6 +331,8 @@ pub struct Replay {
     /// The requested session is the terminal-damage replay, anchored at the
     /// crash time (simulation seconds) when known.
     terminal_request: Option<Option<f64>>,
+    /// The screen is fading to black for `request`; whether the race was paused before.
+    covered: Option<bool>,
 }
 
 /// The camera a Flashback transition state selects [D 0x579D70]; flash 1's
@@ -359,6 +381,7 @@ impl Replay {
             frozen: false,
             flash_camera: None,
             terminal_request: None,
+            covered: None,
         }
     }
 
@@ -460,6 +483,7 @@ impl Replay {
     }
 
     fn clear(&mut self) {
+        self.covered = None;
         self.stream.clear();
         self.encoder = Encoder::default();
         self.decoder = Decoder::default();
@@ -993,6 +1017,8 @@ impl Replay {
             player: player::Player { loops: !terminal, ..player::Player::new(start, end, from) },
             resume_paused: paused,
             finish_fade: None,
+            opening: None,
+            rewinds: false,
             cameras,
             camera: 0,
             shown: None,
@@ -1008,6 +1034,7 @@ impl Replay {
             heard: Vec::new(),
             touched: Vec::new(),
             advanced: 0,
+            sounded: 0,
             held: true,
             words: Vec::new(),
             audio_camera: None,
@@ -1335,16 +1362,26 @@ pub fn control(
         replay.request(Kind::Instant, Origin::Race);
     }
     let exit = actions.pressed(Action::ReplayExit);
+    if let Some(fade) = fade.as_deref_mut()
+        && !replay.cover(&mut driving, fade, exit)
+    {
+        return;
+    }
     if let Some((kind, origin)) = replay.request.take() {
+        let covered = replay.covered.take();
         let fallback = crate::camera::Views::fallback();
         let views = cameras.as_ref().map_or(&fallback, |c| &c.views);
-        if replay.start(kind, origin, driving.paused, views) {
+        if replay.start(kind, origin, covered.unwrap_or(driving.paused), views) {
             driving.paused = true;
             let s = replay.session.as_mut().unwrap();
+            if covered.is_some() {
+                s.open();
+            }
             s.player.slow = crate::settings::diagnostics().replay_slow;
             if kind == Kind::Full && origin == Origin::Results
-                && post.as_ref().is_some_and(|p| p.stage == crate::post_race::Stage::FinishReplay)
                 && let Some(fade) = fade.as_mut()
+                // By itself after the statistics, or chosen on a board, which has darkened.
+                && (fade.is_black() || post.as_ref().is_some_and(|p| p.stage == crate::post_race::Stage::FinishReplay))
             {
                 fade.cover();
                 s.finish_fade = Some(FinishFade::Prepare);
@@ -1379,7 +1416,7 @@ pub fn control(
     };
     session.heard.clear();
     session.touched.clear();
-    session.advanced = 0;
+    (session.advanced, session.sounded) = (0, 0);
     session.held = true;
     *shifts = crate::input::ShiftQueue::default();
     if replay.frozen {
@@ -1425,10 +1462,20 @@ pub fn control(
             "drive_race_replay version=1 event=exit origin={origin:?} time={:.3}",
             session.player.time
         );
+        if session.opening.is_some() && let Some(fade) = fade.as_mut() {
+            fade.fade_to_clear(Speed::Normal, "instant_replay_exit");
+        } else if session.leaving()
+            && post.as_ref().is_some_and(|p| p.stage != crate::post_race::Stage::FinishReplay)
+            && let Some(fade) = fade.as_mut()
+        {
+            // Back on the board it was chosen on.
+            fade.fade_to_clear(Speed::Normal, "post_race_results");
+        }
         // `present` restores the live view and HUD this frame.
         replay.finish();
         return;
     }
+    let preparing = session.wind(dt, fade.as_deref_mut()) || preparing;
     let step = if preparing { player::Input::default() } else { input(&actions) };
     let n = session.cameras.len().max(1);
     if !preparing && actions.pressed(Action::ReplayNextCamera) {
@@ -1460,6 +1507,8 @@ pub fn control(
             session.player.time = session.player.end;
             session.finish_fade = Some(FinishFade::Loop);
             fade.fade_to_black(Speed::Normal, "post_race_replay_loop");
+        } else if session.rewinds && let Some(fade) = fade.as_mut() {
+            session.close(fade);
         }
     }
     if event == Some(player::Event::End) {
@@ -1491,7 +1540,7 @@ pub fn control(
     let activation = shown.as_ref().and_then(|s| replay.activation_at(s.tick));
     let session = replay.session.as_mut().unwrap();
     session.shown = shown;
-    if preparing && let Some(fade) = fade.as_mut() {
+    if session.finish_fade == Some(FinishFade::Prepare) && let Some(fade) = fade.as_mut() {
         session.finish_fade = Some(FinishFade::Reveal);
         fade.fade_to_clear(Speed::Normal, "post_race_replay");
     }
@@ -1500,6 +1549,7 @@ pub fn control(
         session.deformation = deformation;
     }
     session.advanced = advanced;
+    session.sounded = if event == Some(player::Event::Loop) { 0 } else { to.abs_diff(from).min(u64::from(MAX_ADVANCED)) as u32 };
     session.heard = heard;
     session.touched = touched;
     if let Some(shown) = &session.shown {

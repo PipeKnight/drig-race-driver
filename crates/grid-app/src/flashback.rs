@@ -825,6 +825,9 @@ fn target(world: &World) -> Result<u64, &'static str> {
     if session.kind != Kind::Instant {
         return Err("not an instant replay");
     }
+    if session.opening.is_some() {
+        return Err("rewinding");
+    }
     if !flashback.manager.available() {
         return Err("no flashbacks left");
     }

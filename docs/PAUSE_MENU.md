@@ -145,8 +145,9 @@ Leaving a settings screen autosaves the profile (`*_st_*_autosave`) [D].
   back from the aids.
 - **Speech and Music Volume** (F481) are 10 % sliders like Effects, saved as `[sound] speech` and
   `music`. The original trims the speech groups 14, 15, 19 and the music groups 10, 18 with the
-  same dB law (4124A0/411DE0 [O], docs/AUDIO_RESEARCH.md). The port plays no speech or music yet,
-  so for now the values are only kept.
+  same dB law (4124A0/411DE0 [O], docs/AUDIO_RESEARCH.md). Race Music (`race_music`)
+  is the original's own switch, which its Sound Setup hides (docs/MUSIC_RESEARCH.md section 4). An
+  installation without the songs (a phone's) has no such row; PC Settings greys it and says why.
 - **Shown but not selectable** (dimmed), because the prototype has no counterpart yet:
   - Ghost Car (a test-drive feature of its own);
   - 900 degree wheel: what it changes was not traced. A search of the decoded front-end strings

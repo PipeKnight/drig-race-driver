@@ -3,8 +3,10 @@
 mod letters;
 pub(crate) mod name_fit;
 mod reveal;
+mod test_offer;
 pub(crate) mod drift_stage;
 pub(crate) use reveal::{rival_intro_cue, Grid, Intro, Reveal};
+pub(crate) use test_offer::TestTarget;
 
 use bevy::prelude::*;
 use grid_formats::{binxml, game_fs, osd, pssg, xml_document};
@@ -159,6 +161,8 @@ struct Source {
     scripted_intro: bool,
     staged_pair: bool,
     derby: bool,
+    /// A test offer's target and the slot its one car stands on.
+    test_offer: Option<(TestTarget, letters::Corners)>,
     letters: Option<letters::Design>,
 }
 
@@ -188,6 +192,10 @@ impl Source {
         let derby = grid.as_ref().is_some_and(|grid| matches!(grid.intro, Intro::Derby(_)));
         let intro_state = grid.as_ref().map_or("race_intro", |grid| grid.intro.state());
         let staged_pair = grid.as_ref().is_some_and(|grid| matches!(grid.intro, Intro::DriftGp(_)));
+        let test_offer = grid.as_ref().and_then(|grid| match grid.intro {
+            Intro::TestOffer(player, target) => Some((target, player.corners)),
+            _ => None,
+        });
         let reveal = grid.and_then(|grid| {
             let route = grid.route;
             match reveal::Reveal::load(root, grid, &states, &tree, &scene) {
@@ -211,7 +219,7 @@ impl Source {
                         sideways: setting("info_glyph_sideways_offset")?,
                     })
                 }).transpose()?;
-                letters::Design::load(&tree, &scene, reveal, pair)
+                letters::Design::load(&tree, &scene, reveal, pair, test_offer.is_some())
             };
             design().inspect_err(|error| warn!("Race intro lettering unavailable: {error}")).ok()
         });
@@ -232,6 +240,7 @@ impl Source {
             scripted_intro,
             staged_pair,
             derby,
+            test_offer,
         })
     }
 }
@@ -277,6 +286,8 @@ pub(crate) struct Presentation {
     approach: reveal::Playback,
     voice_holds: bool,
     bars_cover_hud: bool,
+    /// The bars are this intro's until they are off; later scenes show their own.
+    holds_bars: bool,
     segment: u64,
     /// The opening's `sfx` keys already played.
     opening_samples: usize,
@@ -291,6 +302,7 @@ impl Presentation {
             approach: reveal::Playback::default(),
             voice_holds: false,
             bars_cover_hud: false,
+            holds_bars: true,
             segment: 0,
             opening_samples: 0,
         }
@@ -328,6 +340,8 @@ impl Presentation {
         } else if self.source.derby {
             // 0x5A2636.
             "DemoDerbyHighlight"
+        } else if let Some((target, _)) = self.source.test_offer {
+            target.cue()
         } else {
             "TougeIntro"
         })
@@ -397,6 +411,7 @@ impl Presentation {
         self.approach = reveal::Playback::default();
         self.voice_holds = false;
         self.bars_cover_hud = false;
+        self.holds_bars = true;
         self.segment = segment;
         self.opening_samples = 0;
     }
@@ -437,12 +452,16 @@ impl Presentation {
     // The HUD cue can precede the end of the pan. Let the bars clear
     // before the cue, and respect their slower clock on a stalled frame.
     fn release_bars(&mut self, bars: &mut crate::transition::Borders) {
+        if !self.holds_bars {
+            return;
+        }
         let approaching = self.phase == Phase::Pan
             && self.elapsed + crate::transition::BORDER_SECONDS >= self.source.hud_on;
         if approaching || matches!(self.phase, Phase::FadeIn | Phase::PreLights | Phase::Lights) {
             bars.slide_off();
         }
         self.bars_cover_hud = !bars.off();
+        self.holds_bars = !bars.off();
     }
 
     pub(crate) fn hud_hidden(&self) -> bool {
@@ -639,6 +658,7 @@ pub(crate) fn install_letters(
     let grid_intro = !presentation.source.scripted_intro;
     let reveal = presentation.source.reveal.as_ref().ok_or("lettering without an intro")?;
     let zone = reveal.lighting().ok_or("race intro has no lighting cue")?.to_owned();
+    let test_offer = presentation.source.test_offer;
     let introduced = reveal.introduced.map(|shown| -> Result<_, Box<dyn Error>> {
         let body = if shown.car == 0 { Some(&driving.runtime) } else {
             driving.opponents.as_ref().and_then(|field| field.multi.cars.get(shown.car))
@@ -653,8 +673,11 @@ pub(crate) fn install_letters(
         .map(|pair| (pair.markers.each_ref().map(|marker| marker.corners), [pair.player_pose, pair.rival_pose]));
     let touge = world.get_resource::<drift_stage::LoadedPair>()
         .map(|pair| (pair.markers.each_ref().map(|marker| marker.corners), [pair.player_pose, pair.rival_pose]));
+    // A test offer's one car stands on its own slot.
+    let alone = test_offer.map(|(_, corners)| ([corners; 2], [Mat4::from_cols_array(&driving.runtime.pose()); 2]));
     let race = letters::Race {
         grid_intro,
+        test_offer: test_offer.map(|(target, _)| target),
         route,
         event: career_result.and(profile.career_event).map(|event| {
             let result = crate::career_screen::ResultPath::new(career_result.unwrap().to_owned(), None);
@@ -672,7 +695,7 @@ pub(crate) fn install_letters(
     };
     let installed = letters::install(design, app, root, &zone, &race, letters::Cast {
         track: driving.runtime.track(), roster: &roster, labels: &labels, profile,
-        touge: touge.is_some(), pair: stage.or(touge), introduced,
+        touge: touge.is_some(), pair: stage.or(touge).or(alone), introduced,
     });
     app.insert_resource(roster).insert_resource(labels);
     installed
@@ -758,7 +781,7 @@ fn advance(
         }
     }
     // A harness without the overlay has no system advancing the bars.
-    if fade.is_some() && (!borders.off() || presentation.bars_cover_hud) {
+    if fade.is_some() && presentation.holds_bars {
         presentation.release_bars(&mut borders);
     }
     if let Some(voice) = voice.as_mut() {
@@ -889,6 +912,11 @@ mod tests {
         assert!(!p.hud_hidden() && p.camera_locked());
         p.advance(0.6, true, false, None);
         assert_eq!(p.phase, Phase::PreLights);
+        // The staged results show their own bars after the race.
+        let mut results = crate::transition::Borders::over_scene();
+        p.release_bars(&mut results);
+        results.advance(1.);
+        assert!(!results.off() && !p.bars_cover_hud);
         // Pan exit 0x57A9C0 restores S = 0 (full throttle) up to the go.
         assert_eq!(p.start_state(1), 0);
         p.advance(0.99, true, false, None);
@@ -997,6 +1025,109 @@ mod tests {
             assert!(eyes[0].distance(*eyes.last().unwrap()) > 1., "{path}");
             p.advance(0.1, true, false, None);
             assert_eq!(p.phase, Phase::Handoff(2));
+        }
+    }
+
+    /// Rows 925 and 928: every driver's test offer opens on its own scene,
+    /// with the target beside the car and the line for its task.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn every_test_offer_opens_on_its_car_and_target() {
+        use crate::post_race::drift_scene::panels::Stand;
+        use grid_tools::{car::Car, career::{data::Catalogue, rules}, route, source_vehicle::Runtime};
+
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let db = grid_tools::read_database(&root).unwrap();
+        let cat = Catalogue::from_database(&db).unwrap();
+        let routes = crate::career_screen::track_routes(&db);
+        let bank = grid_tools::speech::Bank::load(&root).unwrap();
+        let labels = crate::pause_menu::Labels::load(&root);
+        let mut seen = std::collections::BTreeMap::new();
+        for offer in cat.driver_offers.values().filter(|offer| rules::is_test_offer(offer)) {
+            for star in 0..6 {
+                let target = TestTarget::of(offer, star).unwrap_or_else(|| panic!("offer {} star {star}", offer.id));
+                assert_eq!(TestTarget::parse(&target.to_string()), Some(target));
+            }
+            let target = TestTarget::of(offer, 3).unwrap();
+            let [task, value] = target.texts(&labels, false);
+            assert!(!task.contains('_') && !value.contains('_') && value.starts_with(|c: char| c.is_ascii_digit()), "{task} {value}");
+            assert!(bank.speeches.iter().any(|line| line.name == target.cue() && !line.variations.is_empty()));
+            for race in &offer.races {
+                if let Some(path) = routes.get(&race.track_model_id) {
+                    seen.entry(path.clone()).or_insert((offer, target, task.clone(), value.clone()));
+                }
+            }
+        }
+        assert!(!seen.is_empty());
+        for (path, (offer, target, task, value)) in seen {
+            let Ok(route) = route::Route::new(&path) else { continue };
+            if !root.join(route.file("grids.pssg")).exists() { continue }
+            let marker = drift_stage::slot(&root, &route, 0).unwrap();
+            let car = Car::new(&cat.vehicles[&offer.vehicle_id.unwrap()].stem).unwrap();
+            let runtime = Runtime::load(&root, &route, &car, "slot_00", 200679).unwrap();
+            let track = runtime.track();
+            let pose = Mat4::from_cols_array(&runtime.pose());
+            let body = pose.w_axis.truncate();
+            const STARTS: u16 = 8;
+            let (mut before, mut end) = (Vec2::ZERO, Vec2::ZERO);
+            for start in 0..STARTS {
+                let mut source = Source::load(&root, Some(Grid {
+                    route: &route, track, cars: 1, player_slot: 0, introduces: None,
+                    intro: Intro::TestOffer(&marker, target),
+                })).unwrap();
+                // The view sways from a random start, a tenth of the screen at San Francisco.
+                source.reveal.as_mut().unwrap_or_else(|| panic!("{path}: no intro")).set_start(start * 2657);
+                let reveal = source.reveal.as_ref().unwrap();
+                let letters = source.letters.as_ref().unwrap();
+                assert!(letters.target_panel().is_some() && !letters.has_pair());
+                // The panel stands left of the car, over the ground.
+                let states = game_fs::read(root.join("system/states.bin")).unwrap();
+                let states = binxml::read(&states).unwrap();
+                let state = states.elements.iter().find(|node| attribute(node, "id") == Some("race_intro_driver_offer")).unwrap();
+                let setting = |key| seconds(attribute(state, key)).unwrap();
+                let stand = Stand { height: setting("info_glyph_height"), sideways: setting("info_glyph_sideways_offset") };
+                let panel = stand.beside(stand.level(track, marker.corners).unwrap(), marker.corners, pose, false).w_axis.truncate();
+                let (name, opening) = (reveal.opening.name.clone(), reveal.duration);
+                let mut p = Presentation::new(source);
+                assert_eq!(p.intro_cue(None), Some(target.cue()));
+                assert!(p.fades_after_intro() && !p.uses_drift_stage());
+                p.advance(0., true, false, None);
+                p.advance(0.1, true, false, None);
+                assert_eq!(p.phase, Phase::Reveal);
+                let (mut heard, mut frames, mut on_screen) = (Vec::new(), 0, Vec::new());
+                let screen = |shot: crate::camera::Shot, point: Vec3| {
+                    let seen = shot.rotation.inverse() * (point - shot.eye);
+                    Vec2::new(seen.x * 9. / 16., seen.y) / (-seen.z * (shot.fov * 0.5).tan())
+                };
+                let (mut fovs, mut last) = (Vec::new(), None);
+                while matches!(p.phase, Phase::Reveal | Phase::Approach) && frames < 900 {
+                    let before = p.phase;
+                    p.advance(1. / 30., true, false, Some((track, None)));
+                    heard.extend(p.sounds(before, false));
+                    if let Some(shot) = p.reveal_shot() {
+                        assert!(shot.eye.is_finite() && shot.rotation.is_normalized(), "{path} frame {frames}");
+                        let ahead = |point: Vec3| (shot.rotation * Vec3::NEG_Z).angle_between(point - shot.eye).to_degrees();
+                        on_screen.push(screen(shot, body));
+                        fovs.push(shot.fov.to_degrees());
+                        last = Some((shot.eye.distance(body), ahead(body), ahead(panel)));
+                    }
+                    frames += 1;
+                }
+                // Every half second, as in the recording of offer 16.
+                let seen: Vec<_> = on_screen.iter().step_by(15).collect();
+                println!("{path} start {start} offer {}: {task} {value}, {name} {opening:.2} s of {:.2} s, car on the screen {seen:.2?}, \
+                    fov {:.1} -> {:.1}, last (m, deg car, deg panel) {last:?}, heard {heard:?}",
+                    offer.id, frames as f32 / 30., fovs[0], fovs.last().unwrap());
+                assert_eq!(p.phase, Phase::FadeOut, "{path}");
+                let points = [on_screen[on_screen.len() * 5 / 9], *on_screen.last().unwrap()];
+                assert!(points[0].x > 0. && points[1].x < 0. && points.iter().all(|p| p.y < 0.), "{path} start {start}: {points:?}");
+                before += points[0] / f32::from(STARTS);
+                end += points[1] / f32::from(STARTS);
+            }
+            // [V] The recording: the car comes up right of the middle, below the target, and ends left of it.
+            // The point is the body's, so it lies nearer to the middle than the car's nose.
+            assert!(before.x > 0.05 && end.x < -0.05 && end.x > -0.5, "{path}: {before} {end}");
+            assert!(before.y.max(end.y) < -0.05 && before.y.min(end.y) > -0.5, "{path}: {before} {end}");
         }
     }
 
@@ -1316,8 +1447,12 @@ mod tests {
             let bytes = game_fs::read(root.join(route.file("grids.pssg"))).unwrap();
             let pair = grid_formats::grid::drift_intro_pair(&pssg::read_tree(&bytes).unwrap(), [2.4, 6.]).unwrap();
             let grid = Grid { route: &route, track: &track, cars: 2, player_slot: 0, introduces: None, intro: Intro::DriftGp(&pair) };
-            let crate::post_race::drift_scene::Source { reveal, timing, stingers, panels } =
+            let crate::post_race::drift_scene::Source { mut reveal, timing, stingers, panels } =
                 drift_results(&root, grid, "drift_results_sequence").unwrap();
+            assert!(reveal.turns().is_empty());
+            reveal.look_at_pair(pair.each_ref().map(|marker| Vec3::from_array(marker.center)));
+            // The opening's cue, then one in each turn of the loops.
+            assert!(matches!(reveal.turns()[..], [0., next, ..] if (3.9..4.1).contains(&next)), "{path}: {:?}", reveal.turns());
             assert!(panels.is_ok(), "{path}: installed panel bounds and materials");
             // Both panels' reveals carry the two stingers as `sample` keys.
             let samples: Vec<Vec<&str>> = stingers.iter().map(|s| s.samples(0, 60.).1).collect();

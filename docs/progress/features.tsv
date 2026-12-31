@@ -207,7 +207,7 @@ sound-kick-up	sound	Stones and grass rattling against the car	AUDIO_RESEARCH.md 
 sound-collisions	sound	Crashes, scrapes and landings	AUDIO_RESEARCH.md 9-10, 15; CollisionInfos.bin, ImpactVarieties.bin	working	2026-10-19	F479	2026-10-20	F502		
 sound-damage-parts	sound	Broken glass, loose parts and a damaged engine	AUDIO_RESEARCH.md 17, 27, 53.5; car_collisions.WIP, car_genmec.WIP	working	2026-10-20	F511	2026-12-22	F1698	681	A bumper dragged along the road is silent.
 sound-props	sound	Cones, barriers and signs that are hit or broken	AUDIO_RESEARCH.md 53; audioProps.bin, env_trackprops.WIP	working	2026-12-22	F1656	2026-12-22	F1674		Checked by traces of races, not yet by ear.
-sound-crowd	sound	Crowd noise that reacts to the race	AUDIO_RESEARCH.md 31, 34; env_crowd.WIP	working	2026-10-31	F667	2026-11-09	F766	646	In a paused replay the crowd stays loud.
+sound-crowd	sound	Crowd noise that reacts to the race	AUDIO_RESEARCH.md 31, 34; env_crowd.WIP	working	2026-10-31	F667	2026-11-09	F766		
 sound-ambience	sound	Background sounds of the place, on the track and in the garage	AUDIO_RESEARCH.md 30, 56; loc_*.WIP, gar_level*.WIA	working	2026-10-30	F656	2026-12-22	F1700	646	
 sound-reverb	sound	Echo in tunnels and between buildings	AUDIO_RESEARCH.md 39; ambience_triggers.xml, effects.bin	working			2026-12-02	F1092	142	
 sound-camera-mix	sound	Different sound inside the cockpit and outside the car	AUDIO_RESEARCH.md 2; GroupModeVolumes.bin	working			2026-10-18	F422		
@@ -228,7 +228,7 @@ replay-look-around	replay	Looking around and behind the car	CAMERA_VIEWS.md 2 (L
 replay-camera-motion	replay	Cameras that lean, shake and tremble with the car	CAMERA_VIEWS.md 2 (Mounted movement, Head); VEHICLE_CHASSIS.md	working	2026-10-19	F472	2026-12-11	F1376	160,332	The cockpit moves a little too much when revving on the grid.
 replay-race-intro	replay	Camera flight over the grid before the start	FRONT_END_FLOW.md (race intro); cutscene/*.xml, intro_sequence.xml	partial	2026-12-01	F1065			224	The grid pan, the career introduction of a rival and the special openings work; the slow-motion reveal is not reproduced.
 replay-finish-cameras	replay	Finish replay and moving cameras behind the results	REPLAY.md 2.5; RACE_HUD.md (Stats cameras); flow.bin	working	2026-12-01	F1067	2026-12-11	F1348	331	The framing of the Drift GP result scene differs.
-replay-instant-replay	replay	Instant Replay with pause, rewind, fast forward and slow motion	REPLAY.md 2.4-2.5; flow.bin ScreenReplayInterface	working	2026-10-17	F360	2026-12-24	F1773	65,643,646	The controls show as a plain line of text; replay music is counted under music.
+replay-instant-replay	replay	Instant Replay with pause, rewind, fast forward and slow motion	REPLAY.md 2.4-2.5; flow.bin ScreenReplayInterface	working	2026-10-17	F360	2026-12-24	F1773	65,643	The controls show as a plain line of text; replay music is counted under music.
 replay-tv-cameras	replay	Trackside television cameras that follow the race	REPLAY.md 2.6; REPLAY_DIRECTOR_RESEARCH.md; replay_camera_config.xml	working	2026-10-17	F360	2026-10-19	F441	65,267	Camera shake is missing, and the choice of highlights is simpler.
 replay-camera-choice	replay	Switching between cameras during a replay	CAMERA_VIEWS.md 2 (replay camera cycle)	working			2026-10-17	F360	376,377,379	Looking around from a car's camera is not possible in a replay.
 replay-flashback	replay	Flashback: rewind a mistake and drive on from there	FLASHBACK.md 2; database difficulty.available_flashbacks	working	2026-10-18	F366	2026-12-20	F1622	268	

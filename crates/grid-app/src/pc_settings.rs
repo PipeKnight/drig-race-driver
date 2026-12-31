@@ -183,6 +183,17 @@ pub enum Entry {
     Row(Setting),
 }
 
+/// Why a music row does nothing: the installation holds no songs for it.
+fn without_music(field: Field, found: grid_tools::music::Installed) -> Option<&'static str> {
+    let silent = match field {
+        Field::Music => !found.menu && !found.race,
+        Field::RaceMusic => !found.race,
+        _ => false,
+    };
+    let why = if cfg!(target_os = "android") { "The phone version has no music yet." } else { "Your game folder has no music files." };
+    silent.then_some(why)
+}
+
 /// A category's page, in order.
 pub fn entries(category: Category) -> Vec<Entry> {
     use Entry::{Header, Row};
@@ -214,7 +225,7 @@ pub fn entries(category: Category) -> Vec<Entry> {
             fields(&crate::pause_menu::SOUND),
             vec![Header("Speech")],
             fields(&crate::pause_menu::VOICES),
-            vec![Header("Race"), Row(S::Option(Field::ExtraDamage))],
+            vec![Header("Race"), Row(S::Option(Field::RaceMusic)), Row(S::Option(Field::ExtraDamage))],
             vec![Header("Output"), Row(S::Option(Field::Speakers)), Row(S::Option(Field::Hrtf))],
         ]
         .concat(),
@@ -385,6 +396,7 @@ impl Setting {
                 Some("Not with mono speakers.")
             }
             Setting::Input(row) => row.off(&values.input),
+            Setting::Option(field) => without_music(field, crate::music_sound::installed()),
             _ => None,
         }
     }
@@ -793,6 +805,15 @@ mod tests {
                 assert!((got - at).abs() <= 0.5 / (places.len() - 1) as f32 + 1e-5, "{row:?} {at} -> {got}");
             }
         }
+    }
+
+    #[test]
+    fn the_music_rows_say_when_there_is_no_music() {
+        use grid_tools::music::Installed;
+        let off = |field, menu, race| without_music(field, Installed { menu, race }).is_some();
+        assert!(off(Field::RaceMusic, true, false) && off(Field::Music, false, false));
+        assert!(!off(Field::RaceMusic, false, true) && !off(Field::Music, true, false) && !off(Field::Music, false, true));
+        assert!(!off(Field::Speech, false, false));
     }
 
     #[test]

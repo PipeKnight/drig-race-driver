@@ -697,6 +697,8 @@ pub struct Settings {
     pub rival_team: Option<i32>,
     /// Generated Career profile: this event uses the generic grid reveal.
     pub career_grid_reveal: bool,
+    /// What a driver's test offer asks for, for its intro.
+    pub(crate) career_test_offer: Option<crate::race_start::TestTarget>,
     /// The car a career race's grid intro introduces (port car index, 0 the
     /// player) and why; the career screen draws it.
     pub career_introduces: Option<(usize, grid_tools::career::intro::Reason)>,
@@ -733,6 +735,9 @@ pub struct Settings {
     /// `T,D,B`) and `speech_wrecked_races` (earlier races that ended in a wreck). The points table is `[game] points`. Without any of them the race is not a
     /// career race for speech.
     pub career_speech: Option<grid_tools::speech::CareerRace>,
+    /// `[game] race_song`: the song (1 to 8) of a career's key race, written by the career
+    /// screen (`grid_tools::career::music`).
+    pub race_song: Option<u32>,
     /// `[game] points`: the event's points table by finishing position
     /// (career races), shown in the results' Points column.
     pub points: Option<Vec<i32>>,
@@ -783,9 +788,12 @@ pub struct Settings {
     /// `[sound] effects`, percent (the pause menu's Effects Volume).
     pub sound_effects: Option<u8>,
     /// `[sound] speech` / `music`, percent (the pause menu's Speech and
-    /// Music Volume; the port plays neither yet).
+    /// Music Volume).
     pub sound_speech: Option<u8>,
     pub sound_music: Option<u8>,
+    /// `[sound] race_music`: `off`, `key_events` (the default, as the original) or `on`
+    /// (`grid_tools::music::Mode`).
+    pub sound_race_music: Option<grid_tools::music::Mode>,
     /// `[sound] speakers`: `auto` (the default, voice_out::DEFAULT_SPEAKERS: the output device's
     /// layout), `mono`, `stereo`, `quad`, `5.1` or `7.1` (voice_out.rs; FIDELITY_BACKLOG rows
     /// 142, 177, 397, 398). The pause menu's Sound Setup has a Speakers row for it.
@@ -1117,6 +1125,10 @@ impl Settings {
                     self.career_introduces =
                         Some(introduced.ok_or_else(|| at("[game] career_introduces needs a car number and a speech event".into()))?);
                 }
+                ("game", "career_test_offer") => {
+                    self.career_test_offer = Some(crate::race_start::TestTarget::parse(value)
+                        .ok_or_else(|| at("[game] career_test_offer needs `speed MPH` or `lap SECONDS`".into()))?);
+                }
                 ("game", "career_grid_reveal") => {
                     self.career_grid_reveal = on(&key, value).map_err(at)?;
                 }
@@ -1129,6 +1141,10 @@ impl Settings {
                 }
                 ("game", "race_day_circuit_results") => {
                     self.race_day_circuit_results = on(&key, value).map_err(at)?;
+                }
+                ("game", "race_song") => {
+                    let song = value.trim().parse().ok().filter(|n| (1..=grid_tools::music::SONGS).contains(n));
+                    self.race_song = Some(song.ok_or_else(|| at("[game] race_song needs 1 to 8".into()))?);
                 }
                 ("game", "career_event") => {
                     self.career_event =
@@ -1274,6 +1290,12 @@ impl Settings {
                 }
                 ("sound", "hrtf") => self.sound_hrtf = Some(on(&key, value).map_err(at)?),
                 ("sound", "extra_damage") => self.sound_extra_damage = Some(on(&key, value).map_err(at)?),
+                ("sound", "race_music") => {
+                    self.sound_race_music = Some(
+                        grid_tools::music::Mode::parse(value.trim())
+                            .ok_or_else(|| at("`race_music` needs off, key_events or on".into()))?,
+                    );
+                }
                 ("sound", "effects" | "speech" | "music") => {
                     let v = count(value).map_err(at)?;
                     if v > 100 {
@@ -1853,7 +1875,7 @@ pub fn save_input(path: &Path, input: &crate::input::Settings) -> Result<(), Str
 /// Saves the pause menu's options in the settings file `path`
 /// (`<data dir>/settings.ini`), as the original autosaves its profile when
 /// a settings screen is left (`*_st_*_autosave`, docs/PAUSE_MENU.md):
-/// `[sound] effects / speech / music / speakers / hrtf / extra_damage` (`speakers` only when not `auto`),
+/// `[sound] effects / speech / music / race_music / speakers / hrtf / extra_damage` (`speakers` only when not `auto`),
 /// `[game] extra_content` (only when not the default), `speech_language` and `audio_name` (only when chosen), `[osd] lap_timer / position / minimap / dials /
 /// speed_units` and, with `tunes`, the `[input]` dead zones and saturations.
 pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) -> Result<(), String> {
@@ -1871,6 +1893,7 @@ pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) ->
             ("effects", Some(o.effects.to_string())),
             ("speech", Some(o.speech.to_string())),
             ("music", Some(o.music.to_string())),
+            ("race_music", Some(o.race_music.key().to_owned())),
             (
                 "speakers",
                 (o.speakers != crate::voice_out::Speakers::Auto).then(|| o.speakers.key().to_owned()),
@@ -2691,6 +2714,7 @@ display_mode_hz = 30
             mph: true,
             hrtf: true,
             extra_damage: false,
+            race_music: grid_tools::music::Mode::On,
             extra_content: Content::Packs,
             voices: Some(Voices::German),
             audio_name: Some(Some((Voices::German, NameId::parse("F_07").unwrap()))),
@@ -2719,6 +2743,7 @@ display_mode_hz = 30
         assert_eq!((back.effects, back.speech, back.music), (40, 30, 0));
         assert_eq!((s.sound_hrtf, back.hrtf), (Some(true), true));
         assert_eq!((s.sound_extra_damage, back.extra_damage), (Some(false), false));
+        assert_eq!(back.race_music, grid_tools::music::Mode::On);
         assert_eq!((s.extra_content, back.extra_content), (Some(Content::Packs), Content::Packs));
         assert_eq!((back.voices, back.audio_name), (o.voices, o.audio_name));
         assert!(text.contains("audio_name = german F_07"), "{text}");

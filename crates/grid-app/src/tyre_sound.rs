@@ -259,7 +259,7 @@ fn replayed(mut sound: ResMut<TyreSound>, driving: Res<super::Driving>, listenin
         restart_voices(&sound.shared, &drivers.iter().map(Driver::voices).collect::<Vec<_>>());
         sound.replay_drivers = drivers;
     }
-    for _ in 0..session.advanced {
+    for _ in 0..session.sounded {
         for (car, ((driver, shared), words)) in
             sound.replay_drivers.iter_mut().zip(&sound.shared).zip(&session.words).enumerate()
         {

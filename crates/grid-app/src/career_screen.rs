@@ -4937,7 +4937,20 @@ fn write_next_profile(dir: &Path, cat: &Catalogue, labels: &Labels, career: &Car
     let team = offer.map_or_else(|| career.team_name.clone(), |offer| team_name(cat, offer.team_id, labels));
     let team = team.replace(['\r', '\n'], " ");
     let reveal = if ordinary && introduced_field { "career_grid_reveal = on\n" } else { "" };
-    let speech = speech_lines(cat, career, e, next, points.as_deref());
+    let test = offer.and_then(|offer| crate::race_start::TestTarget::of(offer, career.race_options.star_level))
+        .map_or(String::new(), |target| format!("career_test_offer = {target}\n"));
+    let mut speech = speech_lines(cat, career, e, next, points.as_deref());
+    // The song of a key race (docs/MUSIC_RESEARCH.md §5).
+    let ahead = grid_tools::career::music::NextRace {
+        event_id: e.event_id,
+        offer: e.offer,
+        results: &e.results,
+        races: e.races.len(),
+        settings: &e.settings.unwrap_or_else(|| RaceSettings { star_level: star_level(), ..RaceSettings::default() }),
+    };
+    if let Some(song) = grid_tools::career::music::key_song(cat, career, &ahead) {
+        speech += &format!("race_song = {song}\n");
+    }
     let rival = rival_line(cat, e, next, points.as_deref());
     let introduced = introduces(cat, e, e.results.len(), points.as_deref())
         .filter(|_| introduced_field)
@@ -4945,7 +4958,7 @@ fn write_next_profile(dir: &Path, cat: &Catalogue, labels: &Labels, career: &Car
     let livery = team_livery_line(cat, career, e);
     let dirt = career_dirt_line(cat, career, e);
     let damage = career_damage_line(cat, career, e);
-    profile = profile.replacen("[game]\n", &format!("[game]\ncareer_event = {}\n{reveal}{results}results_team = {team}\n{speech}{rival}{introduced}{livery}{dirt}{damage}", e.event_id), 1);
+    profile = profile.replacen("[game]\n", &format!("[game]\ncareer_event = {}\n{reveal}{results}results_team = {team}\n{test}{speech}{rival}{introduced}{livery}{dirt}{damage}", e.event_id), 1);
     crate::settings::write_replacing(&dir.join(PROFILE), profile).map_err(|err| err.to_string())?;
     log_line!(
         "drive_career version=1 event=go event_id={} race={} route={} laps={} grid={}",
@@ -5035,6 +5048,11 @@ impl LoadingStandings {
             pages.extend(name.and_then(|name| self.sponsors(cat, labels, name, team_mate)).map(LoadingBoard::Sponsors));
         }
         pages
+    }
+
+    /// The career before the event is paid.
+    pub(crate) fn career(&self) -> &Career {
+        &self.career
     }
 
     /// What the event that ended just now does to the reputation, for the
@@ -5694,6 +5712,8 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     // `update` plays the widget and popup sounds through the same sink.
     let effects = profile.sound_effects.unwrap_or(crate::pause_menu::Options::default().effects);
     crate::hud_sound::install_front_end(&mut app, &root, effects);
+    let music = profile.sound_music.unwrap_or(crate::pause_menu::Options::default().music);
+    crate::music_sound::install_menu(&mut app, &root, music);
     let voice_level = profile.sound_speech.unwrap_or(crate::pause_menu::Options::default().speech);
     crate::guide_voice::install(&mut app, &root, voice_level, crate::speech_sound::Voice::of(&profile, &root), &screen.career);
     crate::frame_pacing::install_window_shots(&mut app);
@@ -6277,7 +6297,8 @@ fn update(
         }
     }
     let Some(action) = chosen else {
-        let moved = garage_moved || table_moved || screen.cursor != cursor_before;
+        let moved = garage_moved || !in_table && screen.cursor != cursor_before;
+        screen.sounds.extend(in_table.then(|| table_cue(&nav, table_moved)).flatten());
         if let Some(changed) = side {
             screen.sounds.extend(crate::hud_sound::menu_cue(&nav, false, false, changed, true));
         }
@@ -6320,6 +6341,16 @@ fn sounds(
 ) {
     queue.extend(step_cues(nav, action, moved, popup_before, popup_after));
     crate::hud_sound::drain(queue, sink);
+}
+
+/// The sound of a step in the garage's rankings, which is not the menus' own.
+fn table_cue(nav: &Nav, moved: bool) -> Option<grid_tools::hud_audio::Cue> {
+    use grid_tools::hud_audio::Cue;
+    if moved {
+        Some(Cue::LeaderboardMove)
+    } else {
+        (nav.up || nav.down || nav.left || nav.right).then_some(Cue::DeadEnd)
+    }
 }
 
 /// The cues of [`sounds`], in order.
@@ -8098,6 +8129,16 @@ speech_wrecked_races = 0
         assert_eq!(crate::hud_sound::menu_cue(&nav, false, false, true, true), Some(Cue::ItemDiscrete));
         let nav = Nav { select: true, ..Nav::default() };
         assert_eq!(step_cues(&nav, Some(&Action::RandomiseLivery), false, false, false), [Cue::Randomize]);
+    }
+
+    #[test]
+    fn a_step_in_the_rankings_has_the_leaderboards_sound() {
+        use grid_tools::hud_audio::Cue;
+        let down = Nav { down: true, ..Default::default() };
+        assert_eq!(table_cue(&down, true), Some(Cue::LeaderboardMove));
+        assert_eq!(table_cue(&down, false), Some(Cue::DeadEnd), "the last entry");
+        assert_eq!(table_cue(&Nav::default(), true), Some(Cue::LeaderboardMove), "the wheel and the find button");
+        assert_eq!(table_cue(&Nav::default(), false), None);
     }
 
     /// The career pages' widget and popup sounds: a cursor move, an

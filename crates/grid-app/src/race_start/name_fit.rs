@@ -255,7 +255,7 @@ mod tests {
     use super::{super::{reveal::{Grid, Intro}, Source}, *};
     use crate::{camera::front_end_scene, post_race::drift_scene::panels::Stand, scene_letters::Field};
     use grid_formats::{game_fs, grid, pssg};
-    use grid_tools::{career::intro::Reason, route::Route, track::Track};
+    use grid_tools::{career::intro::Reason, route::Route, source_vehicle::{Formation, Runtime}, track::Track};
 
     /// The share of the picture's height by which `points` leave it.
     fn out(points: &[Vec3], frame: &Frame) -> f32 {
@@ -288,11 +288,25 @@ mod tests {
         }
     }
 
-    fn stands(marker: &grid::Marker) -> Mat4 {
-        let forward = Vec3::from_array(marker.forward).normalize();
-        let right = Vec3::Y.cross(forward).normalize();
-        Mat4::from_cols(right.extend(0.), forward.cross(right).extend(0.), forward.extend(0.), Vec3::from_array(marker.center).extend(1.))
+    /// A car as the game loads it: its place on a slot depends on its size.
+    fn load(root: &std::path::Path, route: &Route, stem: &str) -> Runtime {
+        Runtime::load(root, route, &grid_tools::car::Car::new(stem).unwrap(), "slot_00", 200679).unwrap()
     }
+
+    /// Where copies of `car` stand on `markers`.
+    fn places_on<const N: usize>(car: &Runtime, markers: &[grid::Marker; N]) -> [Mat4; N] {
+        let mut formation = Formation::default();
+        markers.each_ref().map(|marker| Mat4::from_cols_array(&car.grid_pose(marker, &mut formation).unwrap()))
+    }
+
+    /// The staged pair's slots for two copies of `car` ([`LoadedPair`](super::super::drift_stage::LoadedPair)).
+    fn pair_slots(tree: &pssg::Tree<'_>, car: &Runtime) -> [grid::Marker; 2] {
+        let body = car.body_extents();
+        grid::drift_intro_pair(tree, [2. * body.half_width.abs(), body.front.abs() + body.rear.abs()]).unwrap()
+    }
+
+    /// A touring car and a low, long prototype.
+    const CARS: [&str; 2] = ["bmw", "787"];
 
     fn block(x: [f32; 2], y: [f32; 2]) -> Names {
         let corners = x.into_iter().flat_map(|x| y.map(|y| Vec3::new(x, y, -5.))).collect();
@@ -362,10 +376,24 @@ mod tests {
                 continue;
             }
             let track = Track::read(&game_fs::read(root.join(route.file("track.jpk"))).unwrap()).unwrap();
-            let pair = grid::drift_intro_pair(&pssg::read_tree(&bytes).unwrap(), [2., 4.8]).unwrap();
+            let car = load(root, &route, CARS[0]);
+            let pair = pair_slots(&pssg::read_tree(&bytes).unwrap(), &car);
+            let bodies = places_on(&car, &pair);
             let place = Grid { route: &route, track: &track, cars: 2, player_slot: 0, introduces: None, intro: Intro::DriftGp(&pair) };
             let mut source = super::super::drift_results(root, place, "drift_results_sequence").unwrap();
-            let names = source.panels.unwrap().names(root, (&track, pair.each_ref().map(|marker| marker.corners), pair.each_ref().map(stands)),
+            let places = bodies.map(|body| body.w_axis.truncate());
+            let aside = |reveal: &crate::race_start::Reveal| -> Vec<f32> {
+                (0..10).map(|second| reveal.results_shot(second as f32)).map(|shot| {
+                    (shot.rotation * Vec3::NEG_Z).angle_between(places[0].midpoint(places[1]) + Vec3::Y * 0.5 - shot.eye).to_degrees()
+                }).collect()
+            };
+            let alone = aside(&source.reveal);
+            source.reveal.look_at_pair(places);
+            let turned = aside(&source.reveal);
+            println!("LOOK {path}: degrees from the pair's middle, clips alone {alone:.1?}, with the look {turned:.1?}");
+            assert!((turned[0] - alone[0]).abs() < 0.05, "{path}: the look begins at rest");
+            assert!(turned.iter().sum::<f32>() < alone.iter().sum::<f32>(), "{path}: {alone:?} {turned:?}");
+            let names = source.panels.unwrap().names(root, (&track, pair.each_ref().map(|marker| marker.corners), bodies),
                 |field| if field == Field::Name { "1,234,567" } else { text(true)(field) });
             let (mut worst, mut moves, mut smallest) = (f32::NEG_INFINITY, 0, 1f32);
             for start in 0..8 {
@@ -413,17 +441,46 @@ mod tests {
             ("drift", "japan/shibuya/route_1", &[0]),
             ("pro touge", "japan/haruna/route_1", &[0]),
             ("midnight touge", "japan/haruna/route_1", &[0]),
+            ("test offer", "europe/nurburgring/route_0", &[0]),
+            ("test offer", "europe/donington/route_0", &[0]),
+            ("test offer", "europe/le_mans/route_0", &[0]),
+            ("test offer", "europe/spa_francorchamps/route_0", &[0]),
+            ("test offer", "europe/jarama/route_0", &[0]),
+            ("test offer", "europe/milan/route_0", &[0]),
+            ("test offer", "japan/okutama/route_1", &[0]),
+            ("test offer", "usa/san_fran/route_0", &[0]),
+            ("test offer", "usa/washington/route_0", &[0]),
         ] { scope.spawn(move || {
             let route = Route::new(&format!("tracks/{path}")).unwrap();
             let track = Track::read(&game_fs::read(root.join(route.file("track.jpk"))).unwrap()).unwrap();
             let grids = game_fs::read(root.join(route.file("grids.pssg"))).unwrap();
             let tree = pssg::read_tree(&grids).unwrap();
-            for &slot in slots {
-                let pair = (kind != "grid").then(|| grid::drift_intro_pair(&tree, [2., 4.8]).unwrap());
+            let own_car;
+            let stems = if kind == "test offer" {
+                own_car = [match path {
+                    "europe/nurburgring/route_0" => "bmw",
+                    "europe/donington/route_0" => "lam",
+                    "europe/le_mans/route_0" => "r10",
+                    "europe/spa_francorchamps/route_0" => "787",
+                    "europe/jarama/route_0" => "lac",
+                    "europe/milan/route_0" => "dbr",
+                    "japan/okutama/route_1" => "nsx",
+                    "usa/san_fran/route_0" => "cha",
+                    _ => "zon",
+                }];
+                &own_car[..]
+            } else {
+                &CARS[..]
+            };
+            for (&slot, stem) in slots.iter().flat_map(|slot| stems.iter().map(move |stem| (slot, *stem))) {
+                let car = load(root, &route, stem);
+                let own = grid::read_slot(&tree, format!("slot_{slot:02}").as_bytes(), route.subroute()).unwrap();
+                let pair = (!matches!(kind, "grid" | "test offer")).then(|| pair_slots(&tree, &car));
                 let (cars, player_slot, introduces, intro) = match kind {
                     "grid" => (12, 11, Some((if slot == 11 { 0 } else { slot + 1 }, Reason::EventLeader)), Intro::Grid),
                     "head to head" => (2, 0, None, Intro::HeadToHead(pair.as_ref())),
                     "drift" => (8, 0, None, Intro::DriftGp(pair.as_ref().unwrap())),
+                    "test offer" => (1, 0, None, Intro::TestOffer(&own, crate::race_start::TestTarget::Lap(107.))),
                     "pro touge" => (2, 0, None, Intro::Touge(Format::Pro, pair.as_ref())),
                     _ => (2, 0, None, Intro::Touge(Format::Midnight, pair.as_ref())),
                 };
@@ -431,18 +488,28 @@ mod tests {
                     route: &route, track: &track, cars, player_slot, introduces, intro,
                 })).unwrap();
                 let design = source.letters.take().unwrap();
+                let [body] = places_on(&car, std::array::from_ref(&own));
                 let blocks = |long| -> (Vec<Names>, Option<Vec3>) {
                     if let Some((panel, shown)) = design.introduced() {
                         assert_eq!(shown.slot, slot);
-                        let marker = grid::read_slot(&tree, format!("slot_{slot:02}").as_bytes(), route.subroute()).unwrap();
                         let stand = Stand { height: shown.height, sideways: 0. };
-                        let place = stand.beside(stand.level(&track, marker.corners).unwrap(), marker.corners, stands(&marker), shown.right);
+                        let place = stand.beside(stand.level(&track, own.corners).unwrap(), own.corners, body, shown.right);
                         let names = panel.names(root, place, 0., text(long)).unwrap();
-                        (vec![names], Some(Vec3::from_array(marker.center)))
+                        (vec![names], Some(body.w_axis.truncate()))
+                    } else if let Some((panel, stand, frame)) = design.target_panel() {
+                        let place = stand.beside(stand.level(&track, own.corners).unwrap(), own.corners, body, false);
+                        let names = panel.names(root, place, frame, |field| match (field, long) {
+                            (Field::Team, false) => "Target Lap Time",
+                            (Field::Name, false) => "01:47.00",
+                            (Field::Team, true) => "Target Speed",
+                            (Field::Name, true) => "369 km/h",
+                            _ => "",
+                        }).unwrap();
+                        (vec![names], None)
                     } else {
                         let (panels, stand, frames) = design.pair_panels().unwrap();
                         let markers = pair.as_ref().unwrap();
-                        let places = stand.pair(&track, markers.each_ref().map(|marker| marker.corners), markers.each_ref().map(stands)).unwrap();
+                        let places = stand.pair(&track, markers.each_ref().map(|marker| marker.corners), places_on(&car, markers)).unwrap();
                         let names = |side: usize| panels[side].names(root, places[side], frames[side],
                             |field| if field == Field::Grid { "" } else { text(long)(field) }).unwrap();
                         (vec![names(0), names(1)], None)
@@ -462,12 +529,14 @@ mod tests {
                         for (long, (blocks, _)) in sets.iter().enumerate() {
                             let before = blocks.iter().flat_map(|block| frames.iter().map(|frame| out(&block.corners, frame)))
                                 .fold(f32::NEG_INFINITY, f32::max);
-                            let label = format!("{kind} {path} slot {slot} start {start} aspect {aspect:.2} long {long}");
+                            let label = format!("{kind} {path} slot {slot} {stem} start {start} aspect {aspect:.2} long {long}");
                             let Some(fit) = fit(blocks, &frames) else {
                                 assert!(before <= 1e-4, "{label}: cut by {before} and left alone");
                                 kept += 1;
                                 continue;
                             };
+                            // [V] The recording of offer 16 shows the target whole in the original's place.
+                            assert!(kind != "test offer", "{label}: {before}, {fit:?}");
                             moved += 1;
                             (smallest, lowest) = (smallest.min(fit.scale), lowest.max(fit.down));
                             widest = fit.across.iter().fold(widest, |most, by| most.max(by.abs()));
@@ -487,7 +556,7 @@ mod tests {
                         }
                     }
                 }
-                println!("NF {kind} {path} slot {slot}: {kept} left alone, {moved} moved; down to {lowest:.2} m, the number to {shrunk:.2}, sideways {widest:.2} m, size {smallest:.2}; short lines in 16:9 {usual:.2?}");
+                println!("NF {kind} {path} slot {slot} {stem}: {kept} left alone, {moved} moved; down to {lowest:.2} m, the number to {shrunk:.2}, sideways {widest:.2} m, size {smallest:.2}; short lines in 16:9 {usual:.2?}");
             }
         }); });
     }

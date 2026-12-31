@@ -138,6 +138,11 @@ impl Fade {
         self.elapsed >= self.seconds
     }
 
+    /// Black, or on the way to it.
+    pub(crate) fn darkens(&self) -> bool {
+        self.to == TO_BLACK
+    }
+
     /// Fully black and not moving.
     pub fn is_black(&self) -> bool {
         self.done() && self.alpha() >= 1.

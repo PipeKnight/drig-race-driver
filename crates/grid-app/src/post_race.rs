@@ -606,7 +606,7 @@ pub struct PostRace {
     pub(crate) player_name: Option<String>,
     results_replay: bool,
     touge_round: usize,
-    touge_continue: bool,
+    pub(crate) touge_continue: bool,
     /// Camera and both loaded car poses are available for the combined scene.
     touge_scene: bool,
     /// Adjusted leg durations, by car then leg, held through the board's fade.
@@ -635,6 +635,9 @@ pub struct PostRace {
     stat_time: f32,
     /// Keep the last Stats page up until the quick no-replay fade is black.
     stats_to_results: bool,
+    /// Replay or Restart, chosen on a board: it waits until the screen is black
+    /// (flow.bin `c_post_generic_replay_darken`, `c_post_generic_restart_darken`) [D].
+    darkened: Option<Command>,
     new_achievements: Vec<crate::achievements::Achievement>,
     /// Menu widget and popup sounds of the last steps (drained to the
     /// race's HUD sink by `update`).
@@ -675,6 +678,7 @@ impl PostRace {
             stat_page: 0,
             stat_time: 0.,
             stats_to_results: false,
+            darkened: None,
             new_achievements: Vec::new(),
             sounds: Vec::new(),
         }
@@ -701,6 +705,28 @@ impl PostRace {
     /// `pause_increase_blur`) [D].
     pub(crate) fn wreck_effect(&self) -> bool {
         matches!(self.stage, Stage::Wreck | Stage::Confirm(_, Return::Wreck))
+    }
+
+    /// The mode in which the original leaves the boards: their darkening stands inside
+    /// `*_replay_audio` (Transition), Continue after a touge's first run inside
+    /// `c_post_set_audio_paused` [D flow.bin].
+    pub(crate) fn darken_mode(&self) -> Option<usize> {
+        use grid_tools::audio_mix::{PAUSED, TRANSITION};
+        self.board().map(|_| if self.touge_continue { PAUSED } else { TRANSITION })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn choose(&mut self, pill: Pill) {
+        self.cursor = self.pills().iter().position(|(p, _)| *p == pill).expect("the board has this button");
+    }
+
+    /// The board on show, also behind its question.
+    fn board(&self) -> Option<Stage> {
+        match self.stage {
+            Stage::Results | Stage::Confirm(_, Return::Results) => Some(Stage::Results),
+            Stage::Scoreboard | Stage::Confirm(_, Return::Scoreboard) => Some(Stage::Scoreboard),
+            _ => None,
+        }
     }
 
     pub(crate) fn shows_results(&self) -> bool {
@@ -1238,8 +1264,24 @@ pub fn update(
         let segment = driving.segment;
         if post.stats_to_results && let Some(fade) = leave.overlay() {
             fade.fade_to_clear(crate::transition::Speed::Quick, "post_race_restart");
+        } else if post.darkened.is_some() && let Some(fade) = leave.overlay() {
+            fade.fade_to_clear(crate::transition::Speed::Normal, "post_race_restart");
         }
         post.reset(segment);
+    }
+    if let Some(command) = post.darkened {
+        if leave.overlay().is_some_and(|fade| !fade.is_black()) {
+            return;
+        }
+        if let (Command::Replay(kind), Some(replay)) = (command, replay.as_mut()) {
+            post.darkened = None;
+            replay.request(kind, crate::replay::Origin::Results);
+        } else {
+            // The new segment clears the picture and `darkened` on the next frame.
+            post.stage = Stage::Hidden;
+            crate::touge_event::restart_event(&mut driving, trial.as_deref_mut(), Some(&post), touge.as_deref_mut());
+        }
+        return;
     }
     if let Some(touge) = touge.as_ref() {
         post.touge_round = touge.run;
@@ -1384,6 +1426,7 @@ pub fn update(
     *shifts = ShiftQueue::default();
     let leaving_stats = post.stage == Stage::Stats && !post.stats_to_results;
     let wreck_confirm = post.stage == Stage::Confirm(Confirm::Restart, Return::Wreck);
+    let board = post.board();
     let command = if post.stats_to_results {
         if leave.overlay().is_some_and(|fade| !fade.is_black()) {
             return;
@@ -1474,6 +1517,20 @@ pub fn update(
         driving.runtime.ticks,
         post.stage
     );
+    let darkens = match command {
+        Command::Restart => Some("post_race_restart"),
+        Command::Replay(kind) if replay.as_ref().is_some_and(|r| r.window(kind).is_some_and(|(start, end)| start < end)) => {
+            Some("post_race_replay")
+        }
+        _ => None,
+    };
+    if let (Some(reason), Some(board), Some(fade)) = (darkens, board, leave.overlay()) {
+        fade.fade_to_black(crate::transition::Speed::Normal, reason);
+        // The question goes; the board stays under the darkening.
+        post.stage = board;
+        post.darkened = Some(command);
+        return;
+    }
     match command {
         Command::Finalize => {
             finalize_standings(&mut driving, trial.as_deref(), None);

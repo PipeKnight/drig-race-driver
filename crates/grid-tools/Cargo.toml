@@ -17,6 +17,8 @@ grid-world = { path = "../grid-world" }
 bevy_tasks = { version = "=0.19.1", default-features = false, features = ["multi_threaded"] }
 # Checksums of game files, as in grid-app.
 sha2 = "0.11"
+# The menu's songs (`femusic*.WIO`, Ogg Vorbis).
+lewton = "=0.10.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_System_Registry"] }

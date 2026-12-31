@@ -54,6 +54,7 @@ $items = @(
     # The track props' sounds: a trace run with GRID_AUDIO=off never opens them,
     # and v0.1.4 on a phone lost all collision sounds without the bank.
     'audio\env_trackprops.WIP',
+    'audio\env_swooshzing.WIP',
     'audio\audioProps.bin',
     # The crowd's hand flags (row 645). The garage behind the menus is desktop only.
     'anims\props_flag_large.clo',

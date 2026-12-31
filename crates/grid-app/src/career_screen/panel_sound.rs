@@ -209,6 +209,8 @@ pub(super) struct PanelSound {
     panel: Panel,
     /// The page's cars (rows before the eBay button) and the shown one.
     car: usize,
+    /// The front pane of an open driver offer.
+    pane: usize,
     clock: f32,
     /// Orders not yet due, by time.
     due: Orders,
@@ -230,6 +232,10 @@ impl PanelSound {
                     .map(|(_, order)| order)
                     .filter(|o| matches!(o, Message::StopSample(_))),
             );
+            // The glyph's `exitback`, which only the Back links run.
+            if self.panel == Panel::Cars && matches!(page, Page::Details(_) | Page::Home) {
+                out.push(Message::Sample("carselect_zoom_out".to_owned()));
+            }
             out.extend(
                 change_samples(self.panel, panel)
                     .into_iter()
@@ -257,10 +263,25 @@ impl PanelSound {
         if cursor < cars || panel != Panel::Cars {
             self.car = cursor;
         }
+        if panel != self.panel {
+            // An offer opens with its first pane, whatever the last one showed.
+            self.pane = 0;
+        }
         self.panel = panel;
         let due = self.due.partition_point(|(at, _)| *at <= self.clock);
         out.extend(self.due.drain(..due).map(|(_, order)| order));
         out
+    }
+
+    /// The panes of an open offer turn: the tabs' `next` and `previous`.
+    fn turn(&mut self, pane: usize) -> Option<&'static str> {
+        let before = std::mem::replace(&mut self.pane, pane);
+        match pane.cmp(&before) {
+            _ if self.panel != Panel::OfferDetails => None,
+            std::cmp::Ordering::Greater => Some("minitab_up"),
+            std::cmp::Ordering::Less => Some("minitab_down"),
+            std::cmp::Ordering::Equal => None,
+        }
     }
 }
 
@@ -272,10 +293,12 @@ pub(super) fn play_frame(screen: &mut super::Screen, dt: f32, sink: Option<&HudS
         Page::Cars(_) => screen.actions().len().saturating_sub(1),
         _ => 0,
     };
-    for order in screen
+    let mut orders = screen
         .panel_sound
-        .step(&screen.page, screen.cursor, cars, dt)
-    {
+        .step(&screen.page, screen.cursor, cars, dt);
+    let turned = screen.panel_sound.turn(screen.offer_tab);
+    orders.extend(turned.map(|name| Message::Sample(name.to_owned())));
+    for order in orders {
         if let Some(sink) = sink {
             sink.send(order);
         }
@@ -430,5 +453,26 @@ mod tests {
         assert_eq!(go(Page::DriverOffers, 0), []);
         assert_eq!(go(Page::OfferDetails(1), 0), [sample("tab_slide_down")]);
         assert_eq!(go(Page::DriverOffers, 0), [sample("tab_slide_up")]);
+        // Only Back runs the cars' `exitback`.
+        go(Page::Cars(0), 0);
+        assert_eq!(go(Page::Ebay(Some(0)), 0), []);
+        go(Page::Cars(0), 0);
+        assert_eq!(
+            go(Page::Details(0), 0),
+            ["carselect_zoom_out", "podium_lower", "tab_slide_down"].map(sample)
+        );
+    }
+
+    #[test]
+    fn the_panes_of_an_offer_turn_with_their_sounds() {
+        let mut sound = PanelSound::default();
+        sound.step(&Page::DriverOffers, 0, 0, 0.1);
+        assert_eq!(sound.turn(1), None, "no offer is open");
+        sound.step(&Page::OfferDetails(0), 0, 0, 0.1);
+        assert_eq!([0, 1, 1, 0].map(|pane| sound.turn(pane)), [None, Some("minitab_up"), None, Some("minitab_down")]);
+        sound.turn(1);
+        sound.step(&Page::DriverOffers, 0, 0, 0.1);
+        sound.step(&Page::OfferDetails(1), 0, 0, 0.1);
+        assert_eq!(sound.turn(0), None, "an offer opens with its first pane");
     }
 }

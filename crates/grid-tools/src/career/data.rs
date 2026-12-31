@@ -534,6 +534,8 @@ pub struct LeMansRival {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Catalogue {
+    /// The songs of the key races (`career::music`).
+    pub key_songs: super::music::KeySongs,
     pub ranks: Vec<Rank>,
     pub tiers: Vec<Tier>,
     pub events: BTreeMap<i32, Event>,
@@ -1148,7 +1150,26 @@ impl Catalogue {
             .next()
             .ok_or_else(|| Error("career_global_settings has no row".into()))?;
 
+        let songs: BTreeMap<i32, u32> = table(db, "audio_index")?
+            .rows()
+            .map(|r| Ok((int(&r, "id")?, int(&r, "audio_index")? as u32)))
+            .collect::<Result<_>>()?;
+        let song = |r: &Row<'_>, column: &str| Ok::<_, Error>(songs.get(&int(r, column)?).copied());
+        let mut key_songs = super::music::KeySongs { founding: song(&global, "start_team_audio_index_id")?, ..Default::default() };
+        for r in table(db, "event")?.rows() {
+            if let Some(song) = song(&r, "audio_index_id")? {
+                key_songs.events.insert(int(&r, "id")?, song);
+            }
+        }
+        for r in table(db, "license_audio")?.rows() {
+            let rank_id = int(&r, "career_rank_id")?;
+            if let (Some(rank), Some(song)) = (ranks.iter().position(|r| r.id == rank_id), song(&r, "audio_index_id")?) {
+                key_songs.licences.insert((rank, int(&r, "career_region_id")?), song);
+            }
+        }
+
         Ok(Self {
+            key_songs,
             ranks,
             tiers,
             events,

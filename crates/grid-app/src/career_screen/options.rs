@@ -909,6 +909,43 @@ mod tests {
         assert_eq!((Names::default().car("bmw"), Names::default().route("tracks/usa/detroit/route_5")), ("bmw".into(), "detroit route_5".into()));
     }
 
+    /// Rows 925 and 928: a time trial or a speed test races alone and hands
+    /// its intro the target of the chosen difficulty; a race offer has none.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn a_test_offer_hands_its_target_to_the_intro() {
+        use crate::race_start::TestTarget;
+        let (cat, routes, root, _) = game();
+        let dir = data_dir("test-offer");
+        let mut career = new_career(&cat);
+        career.first_race_done = true;
+        let mut s = Screen::new(cat, career, dir.clone(), Labels::default(), root.clone());
+        s.career.race_options = RaceOptions { star_level: 3, ..s.career.race_options };
+        let ids: Vec<i32> = s.cat.driver_offers.keys().copied().collect();
+        s.driver_offers = offer_runs(&s.cat, &ids, &routes, &s.labels, 3, |p| grid_formats::game_fs::exists(root.join(p)));
+        let (mut tests, mut races) = (0, 0);
+        for index in 0..s.driver_offers.len() {
+            let offer = s.cat.driver_offers[&s.driver_offers[index].offer_id].clone();
+            let target = TestTarget::of(&offer, 3);
+            if target.is_none() && races > 3 {
+                continue;
+            }
+            s.take_offer(index).unwrap();
+            s.go().unwrap();
+            let set = race(&s);
+            assert_eq!(set.career_test_offer, target, "offer {}", offer.id);
+            if let Some(target) = target {
+                tests += 1;
+                assert!(set.career_grid_reveal && set.career_introduces.is_none(), "offer {}", offer.id);
+                println!("test offer {}: {} own line {:?}", offer.id, target, offer.intro_speech);
+            } else {
+                races += 1;
+            }
+        }
+        assert!(tests > 0 && races > 0, "{tests} tests, {races} races");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
     fn the_first_race_runs_until_it_is_finished_once() {

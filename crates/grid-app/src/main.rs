@@ -210,6 +210,7 @@ mod mobile;
 mod cpu_place;
 mod thermal;
 mod motion_capture;
+mod music_sound;
 mod skid_phase_ledger;
 mod smoke_ct_neutral;
 mod smoke_boundary_core;
@@ -272,6 +273,7 @@ mod sky_filter;
 mod refresh_pace;
 mod replay;
 mod replay_effects;
+mod replay_sound;
 mod scene_probe;
 mod settings;
 mod sidewall_filter;
@@ -2319,7 +2321,17 @@ fn scene_app(
         } else {
             None
         };
-        if standard_grid || head_to_head || no_intro_discipline || derby_start || touge_intro.is_some() || drift_gp_start {
+        // A driver's test offer: the player alone, on the ordinary grid slot.
+        let test_offer = profile.career_test_offer.filter(|_| {
+            windowed && !cfg!(target_os = "android") && career_result.is_some() && trial_laps.is_some() && driving.opponents.is_none()
+        });
+        let test_slot = test_offer.filter(|_| profile.career_grid_reveal).and_then(|target| {
+            race_start::drift_stage::slot(&root, &route, player_slot)
+                .inspect_err(|error| warn!("Test offer intro unavailable for {}: {error}", route.path()))
+                .ok()
+                .map(|marker| (target, marker))
+        });
+        if test_offer.is_some() || standard_grid || head_to_head || no_intro_discipline || derby_start || touge_intro.is_some() || drift_gp_start {
             let reveal = drift_stage.as_ref().map(|stage| race_start::Grid {
                 route: &route,
                 track: driving.runtime.track(),
@@ -2327,7 +2339,10 @@ fn scene_app(
                 player_slot: 0,
                 introduces: None,
                 intro: race_start::Intro::DriftGp(&stage.markers),
-            }).or_else(|| driving.opponents.as_ref()
+            }).or_else(|| test_slot.as_ref().map(|(target, marker)| race_start::Grid {
+                route: &route, track: driving.runtime.track(), cars: 1, player_slot, introduces: None,
+                intro: race_start::Intro::TestOffer(marker, *target),
+            })).or_else(|| driving.opponents.as_ref()
                 .filter(|_| touge_intro.is_some() || head_to_head || derby_row.is_some()
                     || !demolition && career_result.is_some() && profile.career_grid_reveal)
                 .map(|field| {

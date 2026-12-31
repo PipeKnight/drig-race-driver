@@ -304,7 +304,7 @@ impl Series {
 /// The original's random number generator: MT19937 with the old Knuth
 /// seeding (0xA68440: `mt[0] = seed | 1`, `mt[i] = mt[i-1] * 69069`),
 /// standard generation and tempering (0xA682A0, 0xA68380) [V, docs/SERIES.md].
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Mt {
     mt: [u32; 624],
     index: usize,

@@ -2205,6 +2205,8 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     crate::transition::borders(&mut app);
     let effects = profile.sound_effects.unwrap_or(crate::pause_menu::Options::default().effects);
     crate::hud_sound::install_front_end(&mut app, &root, effects);
+    let music = profile.sound_music.unwrap_or(crate::pause_menu::Options::default().music);
+    crate::music_sound::install_menu(&mut app, &root, music);
     crate::frame_pacing::install_window_shots(&mut app);
     crate::input::install(&mut app, actions);
     #[cfg(target_os = "android")]

@@ -155,7 +155,7 @@ fn the_terminal_damage_replay_pauses_at_its_end_and_falls_silent() {
                 Some(player::Event::End) => ends += 1,
                 None => {}
             }
-            level = step_replay_level(level, replay_level_target(p.mode, p.shuttle, p.slow));
+            level = step_replay_level(level, replay_level_target(p.mode));
         }
         (loops, ends, level)
     };
@@ -731,6 +731,98 @@ fn one_exit_tap_during_the_finish_reveal_or_loop_returns_under_black() {
     });
 }
 
+/// An Instant Replay opens and loops as the flow does: to black, ten recorded seconds wound back
+/// in one, then it plays while the picture clears.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
+fn an_instant_replay_rewinds_on_the_black_screen() {
+    use super::opening::Opening;
+    use crate::transition::Fade;
+    big_stack(|| {
+        let mut app = with_replay(race_app_with(DONINGTON, &["lac", "bmw"], 2, false), DONINGTON);
+        app.insert_resource(Fade::clear());
+        // On the grid there is nothing to show yet: the race goes on.
+        app.world_mut().resource_mut::<Replay>().request(Kind::Instant, Origin::Race);
+        frame(&mut app);
+        assert!(!app.world().resource::<Driving>().paused && replay(&app).session.is_none() && !replay(&app).owns_input());
+        assert_eq!(app.world().resource::<Fade>().next(), None);
+        drive_to(&mut app, 900);
+        let step = |app: &mut App| {
+            app.world_mut().resource_mut::<Fade>().advance_exact(1. / 60.);
+            frame(app);
+        };
+        let alpha = |app: &App| app.world().resource::<Fade>().alpha();
+        let paused = |app: &App| app.world().resource::<Driving>().paused;
+        let opening = |app: &App| replay(app).session.as_ref().unwrap().opening;
+        // Exit while it fades: the race goes on.
+        app.world_mut().resource_mut::<Replay>().request(Kind::Instant, Origin::Race);
+        step(&mut app);
+        assert!(paused(&app) && replay(&app).session.is_none() && replay(&app).owns_input());
+        keys(&mut app).press(KeyCode::Escape);
+        step(&mut app);
+        keys(&mut app).release(KeyCode::Escape);
+        assert!(!paused(&app) && replay(&app).session.is_none() && replay(&app).exited);
+        app.insert_resource(Fade::clear());
+
+        let before = digest(&app);
+        app.world_mut().resource_mut::<Replay>().request(Kind::Instant, Origin::Race);
+        let mut frames = 0;
+        while replay(&app).session.is_none() {
+            step(&mut app);
+            frames += 1;
+            assert!(frames < 90, "no session");
+        }
+        assert!((60..=63).contains(&frames), "{frames} frames to black");
+        assert_eq!(alpha(&app), 1.);
+        // Twice: the opening, and the loop at the end.
+        for pass in 0..2 {
+            assert!(matches!(opening(&app), Some(Opening::Rewind(_))));
+            let from = replay(&app).session.as_ref().unwrap().player.loop_from;
+            let mut frames = 0;
+            while opening(&app).is_some() {
+                let s = replay(&app).session.as_ref().unwrap();
+                assert!(s.held && s.player.time == from, "pass {pass}: it stands");
+                assert_eq!(alpha(&app), 1.);
+                step(&mut app);
+                frames += 1;
+                assert!(frames < 90, "pass {pass}: no end");
+            }
+            assert!((58..=62).contains(&frames), "pass {pass}: ten seconds in {frames} frames");
+            for _ in 0..30 {
+                step(&mut app);
+            }
+            let s = replay(&app).session.as_ref().unwrap();
+            assert!(!s.held && (s.player.time - from - 0.5).abs() < 0.05, "it plays while the picture clears");
+            assert!((0.01..0.99).contains(&alpha(&app)));
+            {
+                let mut r = app.world_mut().resource_mut::<Replay>();
+                let p = &mut r.session.as_mut().unwrap().player;
+                p.time = p.end - 0.01;
+            }
+            step(&mut app);
+            assert_eq!(opening(&app), Some(Opening::Cover));
+            let s = replay(&app).session.as_ref().unwrap();
+            assert_eq!(s.player.time, s.player.end);
+            let mut frames = 0;
+            while opening(&app) == Some(Opening::Cover) {
+                step(&mut app);
+                frames += 1;
+                assert!(frames < 90, "pass {pass}: not black");
+            }
+        }
+        // Nothing raced behind it; Exit on the black screen shows the race again.
+        assert_eq!(digest(&app), before);
+        keys(&mut app).press(KeyCode::Escape);
+        step(&mut app);
+        keys(&mut app).release(KeyCode::Escape);
+        assert!(replay(&app).session.is_none() && !paused(&app));
+        for _ in 0..60 {
+            app.world_mut().resource_mut::<Fade>().advance_exact(1. / 60.);
+        }
+        assert!(alpha(&app) < 1e-4);
+    });
+}
+
 /// A regular finish requests the recorded race before showing its results.
 #[test]
 #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
@@ -807,6 +899,52 @@ fn the_finish_replay_keeps_results_hidden_until_exit() {
         assert!(!app.world().resource::<Fade>().done(), "Results reveals under the same overlay");
         assert!(!app.world().resource::<PauseMenu>().open);
         assert!(app.world().resource::<Driving>().opponents.as_ref().unwrap().standings.over());
+
+        // Row 215: View Replay on the board darkens the screen first, and its end leads back.
+        let black = |app: &App| app.world().resource::<Fade>().is_black();
+        advance_fade(&mut app, 1.);
+        app.world_mut().resource_mut::<PostRace>().choose(crate::post_race::Pill::Replay);
+        tap(&mut app, KeyCode::Enter);
+        advance_fade(&mut app, 0.5);
+        frame(&mut app);
+        assert!(replay(&app).session.is_none() && !black(&app));
+        assert_eq!(stage(&app), Stage::Results, "the board stays under the darkening");
+        advance_fade(&mut app, 0.5);
+        for _ in 0..3 {
+            frame(&mut app);
+        }
+        let session = replay(&app).session.as_ref().expect("the board's replay");
+        assert_eq!((session.kind, session.origin), (Kind::Full, Origin::Results));
+        assert!(!app.world().resource::<Fade>().darkens(), "the replay shows itself");
+        advance_fade(&mut app, 1.);
+        frame(&mut app);
+        tap(&mut app, KeyCode::Escape);
+        assert!(replay(&app).session.as_ref().unwrap().leaving() && app.world().resource::<Fade>().darkens());
+        advance_fade(&mut app, 1.);
+        frame(&mut app);
+        assert!(replay(&app).session.is_none());
+        assert!(!app.world().resource::<Fade>().darkens(), "the board shows itself");
+        advance_fade(&mut app, 1.);
+        frame(&mut app);
+        assert_eq!((stage(&app), ticks(&app)), (Stage::Results, replay_tick));
+
+        // Restart: the question goes, the race begins again on the black screen.
+        let segment = |app: &App| app.world().resource::<Driving>().segment;
+        let first = segment(&app);
+        app.world_mut().resource_mut::<PostRace>().choose(crate::post_race::Pill::Restart);
+        tap(&mut app, KeyCode::Enter);
+        assert!(matches!(stage(&app), Stage::Confirm(..)));
+        tap(&mut app, KeyCode::Enter);
+        assert_eq!((stage(&app), segment(&app)), (Stage::Results, first));
+        advance_fade(&mut app, 0.5);
+        frame(&mut app);
+        assert_eq!(segment(&app), first);
+        advance_fade(&mut app, 0.5);
+        for _ in 0..3 {
+            frame(&mut app);
+        }
+        assert_eq!((stage(&app), segment(&app)), (Stage::Hidden, first + 1), "it restarts once");
+        assert!(!app.world().resource::<Fade>().darkens(), "the grid shows itself");
     });
 }
 

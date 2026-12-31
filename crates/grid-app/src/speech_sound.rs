@@ -467,7 +467,7 @@ impl IntroVoice {
         let state = self.playback.load(Ordering::Relaxed);
         let playing = active && state == VOICE_PLAYING;
         if let Some(Ok(mut mix)) = mode.map(|mode| mode.0.lock()) {
-            if playing && !self.talking && mix.mode() != audio_mix::INTRO {
+            if playing && !self.talking && mix.mode() != audio_mix::INTRO && ducks(listening.speech_trim()) {
                 self.talking = mix.set_tied(audio_mix::TALKING);
             } else if !playing && self.talking {
                 mix.release();
@@ -873,6 +873,7 @@ fn tick(
                 log_line!("speech_audio version=1 event=play message={} file={}/{} tick={}", line.message, line.folder, line.file, now.1);
                 // 0x42FFC0 → 0x411D40: Talking while the line plays, not for PA lines.
                 if !line.pa
+                    && ducks(trim)
                     && let Some(Ok(mut mix)) = mode.as_ref().map(|m| m.0.lock())
                     && mix.set_tied(audio_mix::TALKING)
                 {
@@ -885,9 +886,21 @@ fn tick(
     }
 }
 
+/// Whether a line lowers the other sounds: not with the Speech Volume at 0. Three races of the
+/// original recorded that way hold no Talking mix (docs/MUSIC_RESEARCH.md §7).
+fn ducks(speech_trim: f32) -> bool {
+    speech_trim > audio_mix::NOISE_FLOOR
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_nobody_hears_does_not_quiet_the_race() {
+        assert!(!ducks(audio_mix::slider_db(0.)));
+        assert!(ducks(audio_mix::slider_db(0.1)) && ducks(audio_mix::slider_db(1.)));
+    }
 
     #[test]
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]

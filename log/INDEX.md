@@ -8,6 +8,17 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2108](F2108.md) | 2026-12-29 | A new licence is announced on the reputation page |
+| [F2107](F2107.md) | 2026-12-30 | The staged results have the original's own picture effect |
+| [F2106](F2106.md) | 2026-12-30 | The results camera turns to the two cars, and the bars stay on |
+| [F2105](F2105.md) | 2026-12-30 | The original's music in menus, races and replays |
+| [F2104](F2104.md) | 2026-12-30 | The import list test counts only its own reads |
+| [F2103](F2103.md) | 2026-12-30 | The head-to-head and touge results against recordings |
+| [F2102](F2102.md) | 2026-12-28 | Replay buttons have the original's sounds |
+| [F2101](F2101.md) | 2026-12-30 | Leaving the results darkens the screen in the Transition mix |
+| [F2100](F2100.md) | 2026-12-30 | Driver offers, Select Car and the rankings have their own sounds |
+| [F2099](F2099.md) | 2026-12-29 | An Instant Replay opens with its rewind on the black screen |
+| [F2098](F2098.md) | 2026-12-29 | A test offer opens on its car, with the target and the line for it |
 | [F2097](F2097.md) | 2026-12-30 | Side lamps, badges and letters on car bodies take the original's lamp program |
 | [F2096](F2096.md) | 2026-12-29 | A barrier post left standing after a break stops cars and stays in the picture (row 520) |
 | [F2095](F2095.md) | 2026-12-31 | Rivals crash and recover as in the original |
