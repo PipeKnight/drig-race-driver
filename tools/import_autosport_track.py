@@ -204,22 +204,33 @@ def on_strip(x, z, strip):
     return min(turns) > 0 or max(turns) < 0
 
 
-def ai_classes(source, original, brakes):
-    """GRID's class list with Autosport's braking data of the matching class."""
+def ai_classes(source, original, line, brakes):
+    """GRID's class list with Autosport's braking data of the matching class.
+
+    Some layouts have no class file (`source` is None) or an empty one. Every class then gets the braking data of
+    the racing line itself (`line`, a converted `ai_track.xml`), with the drift speed at its top speed,
+    as in most lines of the class files that exist.
+    """
     def types(data):
         root = read_binary_xml(data)
         track = next(t for t in root.all('vehicle_track') if t.get('name') == 'default')
-        return root, {t.get('name'): t for t in track.one('vehicle_types').all('vehicle_type')}
-    root, theirs = types(source)
-    _, ours = types(original)
+        return root, {t.get('name'): t for kinds in track.all('vehicle_types') for t in kinds.all('vehicle_type')}
+    grid, ours = types(original)
+    root, theirs = types(source) if source else (grid, {})
+    own = []
+    for b in read_binary_xml(line).one('track').one('brake_lines').all('brake_line'):
+        data = b.one('brake_data')
+        data = Element('brake_data', [(k, data.get('max_speed') if k == 'drift_speed' else v) for k, v in data.attributes])
+        own.append(Element('brake_line', [('id', b.get('id'))], None, [brake_data(data, True)]))
     out = []
     for name in ours:
-        chosen = next((theirs[c] for c in [name, *CLASSES.get(name, []), 'touring'] if c in theirs), next(iter(theirs.values())))
-        lines = [Element('brake_line', [('id', str(brakes.index(b.get('id'))))], None, [brake_data(b.one('brake_data'), True)])
-                 for b in chosen.one('brake_lines').all('brake_line') if b.get('id') in brakes]
+        chosen = next((theirs[c] for c in [name, *CLASSES.get(name, []), 'touring', *theirs] if c in theirs), None)
+        lines = own if chosen is None else [
+            Element('brake_line', [('id', str(brakes.index(b.get('id'))))], None, [brake_data(b.one('brake_data'), True)])
+            for b in chosen.one('brake_lines').all('brake_line') if b.get('id') in brakes]
         out.append(Element('vehicle_type', [('name', name)], None,
                            [Element('brake_lines', [('num_brake_lines', str(len(lines)))], None, lines)]))
-    print('AI classes in the source:', ' '.join(theirs))
+    print('AI classes in the source:', ' '.join(theirs) or "none, the racing line's own braking data is used")
     return write_binary_xml(Element('vehicle_type_track_data', root.attributes, None, [
         Element('vehicle_track', [('name', 'default')], None, [Element('vehicle_types', [], None, out)])]))
 
@@ -1089,7 +1100,8 @@ def distances(data, factor, kinds):
 
     Placed `kinds` that the list lacks get its median distances: DRIG's own default ends at 100 m.
     """
-    root = ElementTree.fromstring(data)
+    # Yas Marina's route_7 lacks the space between two attributes.
+    root = ElementTree.fromstring(re.sub(rb'(="[^"]*")(?=\w)', rb'\1 ', data))
     listed = [e for e in root if 'lod_distance_02' in e.attrib]
     middle = {k: f'{statistics.median(float(e.get(k)) for e in listed):.2f}'
               for k in ('lod_distance_00', 'lod_distance_01', 'lod_distance_02')}
@@ -1584,8 +1596,10 @@ def convert(source, filler, out, skip, view, share, drift):
         standing = crowd(unpacked(people), min(share, 1), track_strips(line))
         if standing:
             (route/'crowd_standing.bin').write_bytes(standing)
+    classes = source/'ai_vehicle_track.xml'
+    classes = classes.read_bytes() if classes.is_file() else None
     for file in route.glob('ai_vehicle_track*.xml'):
-        file.write_bytes(ai_classes((source/'ai_vehicle_track.xml').read_bytes(), (filler/file.name).read_bytes(), brakes))
+        file.write_bytes(ai_classes(classes, (filler/file.name).read_bytes(), line, brakes))
     (route/'collision.obj').write_text(collision(
         (source/'track.jpk').read_bytes(), slot_places((route/'grids.pssg').read_bytes())))
     verify(out, DRIFTERS if drift else 12)
