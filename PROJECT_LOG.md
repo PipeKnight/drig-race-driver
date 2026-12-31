@@ -205,6 +205,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2079](log/F2079.md) | 2026-12-31 | Intact cars and standing display animations cost less |
+| [F2078](log/F2078.md) | 2026-12-30 | Bevy plugins the game does not use are left out |
 | [F2077](log/F2077.md) | 2026-12-31 | Row 903: the phone's day freezes came with lighting code the see-through scenery never needs; it is no longer compiled in |
 | [F2076](log/F2076.md) | 2026-12-31 | Publish DRIG v0.1.5, the New Year release |
 | [F2075](log/F2075.md) | 2026-12-31 | Prepare DRIG v0.1.5: version, player change notes, the New Year release |
@@ -263,8 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2022](log/F2022.md) | 2026-12-29 | With touch buttons the drift meter stands opposite the handbrake |
 | [F2021](log/F2021.md) | 2026-12-28 | The Milan pile-up: dents and impacts cost less, loose parts keep their graphics copy |
 | [F2020](log/F2020.md) | 2026-12-28 | The window net shows its weave and the outer mirrors show the road |
-| [F2019](log/F2019.md) | 2026-12-28 | The small map follows the road, not the racing line |
-| [F2018](log/F2018.md) | 2026-12-28 | SMAA looks for its edges in display values |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

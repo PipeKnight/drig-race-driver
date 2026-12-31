@@ -124,9 +124,9 @@ struct Removals(Vec<fn(&mut App)>);
 
 /// Runs `remove`, which takes systems out of a main schedule. That builds the
 /// schedule, and [`wrap`] reaches only the systems of one that is not built
-/// yet, so while the timer is on `remove` waits until the wrapping is done.
+/// yet, so in an app with the timer `remove` waits until the wrapping is done.
 pub(crate) fn remove_systems(app: &mut App, remove: fn(&mut App)) {
-    if window_frames().is_some() {
+    if app.is_plugin_added::<MainSystemsPlugin>() {
         app.world_mut().get_resource_or_init::<Removals>().0.push(remove);
     } else {
         remove(app);

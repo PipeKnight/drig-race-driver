@@ -305,8 +305,6 @@ pub(crate) mod tests {
             bevy::input::InputPlugin,
             bevy::image::ImagePlugin::default(),
             TransformPlugin,
-            bevy::picking::PickingPlugin,
-            bevy::picking::InteractionPlugin,
             bevy::input_focus::InputFocusPlugin,
             bevy::camera::visibility::VisibilityPlugin,
             bevy::text::TextPlugin,
@@ -315,6 +313,8 @@ pub(crate) mod tests {
         app.init_asset::<Mesh>()
             .init_asset::<TextureAtlasLayout>()
             .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
+        // As in the game, which runs without Bevy's picking.
+        let _ = crate::unused_plugins::remove_leftovers(&mut app);
         crate::ui_font::install(&mut app);
         let target_info = Some(RenderTargetInfo { physical_size: size, scale_factor: 1. });
         let computed = ComputedCameraValues { target_info, ..default() };

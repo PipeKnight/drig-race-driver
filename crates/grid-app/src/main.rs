@@ -202,6 +202,7 @@ mod button_art;
 mod input;
 mod input_options;
 mod lean_pieces;
+mod unused_plugins;
 mod mesh_stream;
 mod mobile;
 mod cpu_place;
