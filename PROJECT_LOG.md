@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2076](log/F2076.md) | 2026-12-31 | Publish DRIG v0.1.5, the New Year release |
 | [F2075](log/F2075.md) | 2026-12-31 | Prepare DRIG v0.1.5: version, player change notes, the New Year release |
 | [F2074](log/F2074.md) | 2026-12-31 | Row 940: the lamp replay's share of command recording; projecting marking vertices once saves nothing |
 | [F2073](log/F2073.md) | 2026-12-30 | Most of the postponed work begins now |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2019](log/F2019.md) | 2026-12-28 | The small map follows the road, not the racing line |
 | [F2018](log/F2018.md) | 2026-12-28 | SMAA looks for its edges in display values |
 | [F2017](log/F2017.md) | 2026-12-27 | Engineer lines the original never plays |
-| [F2016](log/F2016.md) | 2026-12-28 | The voices in the game's own language and the player's name |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
