@@ -626,6 +626,25 @@ fn apply_pbr_lighting(
         let enable_diffuse = true;
 #endif  // LIGHTMAP
 
+#ifdef GRID_SKIP_ZERO_DIRECTIONAL
+#ifndef STANDARD_MATERIAL_DIFFUSE_TRANSMISSION
+#ifndef DIRECTIONAL_LIGHT_SHADOW_MAP_DEBUG_CASCADES
+        // Both BRDFs multiply by saturate(N.L). Check the same layer
+        // normals as directional_light before fetching any shadows.
+        // Transmission has its own shadow test on the opposite side.
+        let toward_light = (*light).direction_to_light.xyz;
+        if dot(lighting_input.layers[LAYER_BASE].N, toward_light) <= 0.0 {
+#ifdef STANDARD_MATERIAL_CLEARCOAT
+            if dot(lighting_input.layers[LAYER_CLEARCOAT].N, toward_light) <= 0.0 {
+                continue;
+            }
+#else
+            continue;
+#endif
+        }
+#endif
+#endif
+#endif
         var shadow: f32 = 1.0;
         if ((in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u
                 && (view_bindings::lights.directional_lights[i].flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
@@ -647,6 +666,16 @@ fn apply_pbr_lighting(
 #endif
 #endif
 
+#ifdef GRID_SKIP_ZERO_DIRECTIONAL
+#ifndef STANDARD_MATERIAL_DIFFUSE_TRANSMISSION
+#ifndef DIRECTIONAL_LIGHT_SHADOW_MAP_DEBUG_CASCADES
+        // The visibility below weights only this directional contribution.
+        if shadow == 0.0 {
+            continue;
+        }
+#endif
+#endif
+#endif
         var light_contrib = lighting::directional_light(i, &lighting_input, enable_diffuse);
 
 #ifdef DIRECTIONAL_LIGHT_SHADOW_MAP_DEBUG_CASCADES

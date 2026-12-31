@@ -3405,6 +3405,10 @@ impl SpecializedMeshPipeline for MeshPipeline {
 
         // Let the shader code know that it's running in a mesh pipeline.
         shader_defs.push("MESH_PIPELINE".into());
+        // DRIG: measured in the Apple silicon forward mesh pipeline.
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            shader_defs.push("GRID_SKIP_ZERO_DIRECTIONAL".into());
+        }
         if self.view_layouts.day_shadow_mask() {
             shader_defs.push("GRID_DAY_SHADOW_MASK".into());
         }

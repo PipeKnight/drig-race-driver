@@ -1969,6 +1969,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G540](G0540.md) | 2026-12-31 | Skip zero directional light contributions on Apple silicon |
 | [G539](G0539.md) | 2026-12-31 | Integrate diffuse sky lighting from the frozen mip chain on Apple silicon |
 | [G538](G0538.md) | 2026-12-30 | Bound per-sample scenery glass copies on Apple silicon |
 | [G537](G0537.md) | 2026-12-30 | Reuse retired Metal upload buffers for full queue writes on Apple silicon |

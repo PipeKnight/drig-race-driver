@@ -34,8 +34,8 @@ pub(crate) const SOURCE_PROJECTOR_TAG: u32 = 0x47524944;
 const IMPORT_PATH: &str = "bevy_pbr::lighting";
 const ADAPTER_MARKER: &str = "// GRID_SOURCE_PROJECTOR_AGGREGATE_V2";
 // Filled from exact installed Bevy0.19.1 source before proposal delivery.
-// Issue 102: with the light-loop guards and the given sun shadow (anchors unchanged).
-const FUNCTIONS_SHA256: &str = "9196da2813b0c0209bd9f8bf087191701644037b037e499d9cdf9dc93984acb1";
+// Vendored light-loop guards, shared road shadow and Apple silicon directional culling.
+const FUNCTIONS_SHA256: &str = "0e782aa034a5d35399a69391fcec2d3aa2c06a3591652c1dc53530d5d786287c";
 const SUPPORTED_SHA256: &str = "ec609c97f380d1d18d180763ffffb253a1349a4ab4739435bccf7ca829f4c8b2";
 
 #[derive(Component, Clone)]
