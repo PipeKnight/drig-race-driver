@@ -1011,6 +1011,10 @@ impl Osd {
             a.stop = r.start;
         }
     }
+    /// Holds an animation at fraction `v` of a named range (0x8D5880).
+    pub fn seek_range(&mut self, anim: &str, range: &str, v: f32) {
+        self.play_part_once(anim, range, v.clamp(0., 1.), v.clamp(0., 1.));
+    }
     /// Holds an animation at a time.
     pub fn seek(&mut self, anim: &str, time: f32) {
         if let Some(a) = self.anim_index.get(anim).map(|&i| &mut self.anims[i]) {

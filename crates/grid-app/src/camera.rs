@@ -756,6 +756,8 @@ pub struct History {
     pending: f32,
     /// The sample of the last camera frame (Clock::Fps interpolates from it).
     sample: Option<Sample>,
+    /// The shots of the last two ticks in the car's frame ([`replay_shot`]).
+    drawn: Option<[Shot; 2]>,
 }
 
 /// The look input of a frame: x = Look Left − Look Right, y = Look Up − Look
@@ -1601,6 +1603,7 @@ pub fn rig_audio_camera(rig: &Rig) -> grid_tools::audio_mix::Camera {
 /// Advances `history` by the simulation time `dt` with the look input `look`
 /// and frames the view. `orbit` rotates a chase eye about its target (AUTHORED
 /// free look).
+#[cfg(test)]
 pub fn shot(
     rig: &Rig,
     history: &mut History,
@@ -1610,6 +1613,43 @@ pub fn shot(
     orbit: impl Fn(Vec3) -> Vec3,
 ) -> Shot {
     shot_clocked(Clock::Tick, rig, history, sample, dt, look, orbit)
+}
+
+/// [`shot`] for a replay, which shows any time between two ticks: `dt` of race
+/// time after the last picture. The view steps at the ticks passed (shake and
+/// springs run on the race's time) and stands between the last two of them
+/// relative to the car, as live driving blends its shots. So it moves with the
+/// car on every picture, however slow the replay or fast the screen.
+pub fn replay_shot(rig: &Rig, history: &mut History, sample: &Sample, dt: f32) -> Shot {
+    let step = grid_tools::source_vehicle::DELTA;
+    let relative = |shot: Shot, pose: &Mat4| {
+        let (_, rotation, position) = pose.to_scale_rotation_translation();
+        Shot { eye: rotation.inverse() * (shot.eye - position), rotation: rotation.inverse() * shot.rotation, ..shot }
+    };
+    let advance = |history: &mut History, s: &Sample, steps: u32| {
+        let shot = advance(rig, history, s, steps as f32 * step, steps, step, Look::default(), &|o| o, false);
+        relative(shot, &s.pose)
+    };
+    let from = history.sample.replace(*sample).unwrap_or(*sample);
+    let ticks = frames(&mut history.pending, dt, step);
+    let mut drawn = match history.drawn {
+        Some(drawn) => drawn,
+        None => [advance(history, &from, 0); 2],
+    };
+    for k in 1..=ticks {
+        // Where the car stood at that tick, counted back from this picture.
+        let t = 1. - ((history.pending + (ticks - k) as f32 * step) / dt).clamp(0., 1.);
+        drawn = [drawn[1], advance(history, &sample.from(&from, t), 1)];
+    }
+    history.drawn = Some(drawn);
+    let ([a, b], t) = (drawn, (history.pending / step).clamp(0., 1.));
+    let (_, rotation, position) = sample.pose.to_scale_rotation_translation();
+    Shot {
+        eye: position + rotation * a.eye.lerp(b.eye, t),
+        rotation: rotation * a.rotation.slerp(b.rotation, t),
+        fov: a.fov + (b.fov - a.fov) * t,
+        ..b
+    }
 }
 
 /// [`shot`] on the given camera clock.
@@ -3837,6 +3877,34 @@ mod tests {
         // 30 fps: a tick that ends no frame leaves the views as they were.
         let slow = head_cam(Clock::Fps(30.), 3, full);
         assert_eq!(slow, [0., 0., 0., 0.2]);
+    }
+
+    /// A braking, turning car at a tenth of the speed: every replay view moves
+    /// against the car on every picture, not in one step per tick.
+    #[test]
+    fn replay_views_move_between_ticks() {
+        let views = lacetti();
+        let step = grid_tools::source_vehicle::DELTA;
+        for view in &views.0 {
+            let mut history = History::default();
+            let mut places = Vec::new();
+            for i in 0..600 {
+                let time = i as f32 * step / 10.;
+                let velocity = Vec3::Z * (40. + 10. * (time * 9.).sin());
+                let pose = Mat4::from_rotation_translation(
+                    Quat::from_rotation_y(0.4 * (time * 5.).sin()),
+                    Vec3::Z * (40. * time - 10. / 9. * ((time * 9.).cos() - 1.)),
+                );
+                let shot = replay_shot(&view.rig, &mut history, &Sample::moving(pose, velocity, i / 10, 0), if i == 0 { 0. } else { step / 10. });
+                places.push(pose.inverse().transform_point3(shot.eye));
+            }
+            // The largest move of one picture against its whole tick's.
+            for tick in places[200..].windows(11).step_by(10) {
+                let whole: f32 = tick.windows(2).map(|w| w[0].distance(w[1])).sum();
+                let most = tick.windows(2).map(|w| w[0].distance(w[1])).fold(0., f32::max);
+                assert!(most < 0.2 * whole + 1e-4, "{}: {most} of {whole}", view.ident);
+            }
+        }
     }
 
     #[test]

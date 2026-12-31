@@ -684,7 +684,13 @@ order (`drift_osd::DriftOsd::update`).
 
 - Meter (`object/drift_main=drift`, bind 0x6B48D0, update 0x6B8D60) [D]: the signed slip value
   (scorer +0x50, −1..1) is smoothed by s += (x − s)·0.3 per frame; `car` seeks to p = clamp((s+1)/2),
-  `meter_left` to clamp(1 − 2p), `meter_right` to clamp(2p − 1). A side swap after a value above
+  `meter_left` to clamp(1 − 2p), `meter_right` to clamp(2p − 1). A seek (0x6C01A0 → 0x8D5880) takes
+  a fraction of the animation's active range. A play sets that range (0x8D5D00); without one it is
+  the whole animation (0x8D61CE). The set-up 0x6B48D0 plays `start` (0.6667 s) for `car` and both
+  bars. The bars' keys end at 0.3333 s, so a bar is full at half the value. The max markers get no
+  play and are 0.3333 s long, so their seek at twice the value (0xCB8DA4) puts them at the bar's
+  tip [D]. A seek above 1 does nothing (0x8D5880), so a marker in the original can stop short of a
+  full bar; the port clamps it to the end [AUTHORED]. A side swap after a value above
   0.25 resets `meter_max_left/right` (0x6B4AA0), as does a new combo. The port applies the 0.3 at
   a 60 Hz reference, 1 − 0.7^(60·dt), so the meter does not depend on the frame rate [I]. The
   max markers (0x6B4C80/0x6B4B90) rise with the highest bar only while a combo runs, and after a

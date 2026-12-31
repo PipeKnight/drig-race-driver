@@ -19,7 +19,8 @@ menu keys. --history uses automated menu entry after Main and also
 checks the saved lap count across Pause Restart, retirement, Results Restart
 and a two-lap finish. --paired checks both Pro Touge leg boards, Replay,
 direction-specific records and the return to Main after a complete, skipped
-or retired second leg. --field checks a special-event classification and
+or retired second leg. --field checks a special-event classification (for a
+Midnight Touge the closing scene of the two cars instead: it has no table) and
 the return to Main. --rewind checks pause, camera cycling, stepping and
 slow motion, Flashback on both sides of a Pause restart, and pause,
 camera cycling and stepping in Full Replay after field retirement.
@@ -142,7 +143,7 @@ def read_log(pipe, log, events, rewind):
                                  "drive_autopilot ", "raceday_garage ", "results_shot ", "pipeline_warmup phase=Done",
                                  "drive_replay ", "drive_trial_event ", "drive_race_history ", "prototype_build ",
                                  "drive_touge ", "results_art enter ", "window_shot at_s=",
-                                 "drive_drift_scoreboard_pills ", "start_lights enabled=",
+                                 "drive_drift_scoreboard_pills ", "start_lights enabled=", "drift_scene_shot ",
                                  "screen_transition ", "race_start_drift_stage ", "drive_drift_event "))
                     or (rewind and line.startswith(("drive_sample ", "drive_flashback ")))
                     or "pause_input screen=" in line or "replay_input mode=" in line
@@ -591,6 +592,7 @@ def exercise(process, events, out, args):
 
     def field_race():
         kind, route, car, _ = FIELDS[args.field]
+        touge = kind == "illegal_touge"
         start = expect(fr"event=go type={kind} route={route} car={car} laps=1 .*subroute=(\d+)$")
         # Seed 17 draws 7, so this Random fixture launches uphill.
         if int(start[1]) != int(args.field in ("uphill-finish", "midnight-random")):
@@ -608,7 +610,7 @@ def exercise(process, events, out, args):
         else:
             expect("type=countdown remaining=GO", 180)
         # A staged intro can run beyond tick 700, unlike a standing start.
-        shot_tick = 1500 if kind == "illegal_touge" else 700
+        shot_tick = 1500 if touge else 700
         shot(f"window-shot-tick-{shot_tick}.png", "field-race.png")
         if args.rewind:
             profile = (out / "event-menu.ini").read_bytes()
@@ -631,19 +633,25 @@ def exercise(process, events, out, args):
                 expect(r"drive_trial_event .*type=finish .*laps=1 .*invalid_attempts=0$")
                 accepted = 1
             expect("stage=stats$")
-            press_until(ENTER, "stage=finish_replay$", "finish replay opened")
+            if touge:
+                press_until(ENTER, "drift_scene=start ", "closing scene opened")
+                scene = expect(r"drift_scene_shot path=.*[/\\]([^/\\]+\.png) beat=Result ")[1]
+                shot(scene, "field-scene.png")
+            else:
+                press_until(ENTER, "stage=finish_replay$", "finish replay opened")
             expect("event=finish_replay_ready$")
             press_until(BACK, "event=exit origin=Results", "finish replay closed")
         else:
             press_until(BACK, "action=open screen=Main", "pause opened")
             retire()
-        if args.field != "solo" and kind != "illegal_touge":
-            expect(r"items=\[Continue, Replay, Restart\] focus=0 art=true$")
-        expect(r"results_art board rows=\d+ drift=false drawn=[1-9]\d* screen=Results ")
-        shot("window-shot-results.png", "field-table.png")
-        if args.rewind:
-            replay_from_results()
-        press_until(ENTER, "command=Continue stage=Results", "leave field table")
+        if not touge:
+            if args.field != "solo":
+                expect(r"items=\[Continue, Replay, Restart\] focus=0 art=true$")
+            expect(r"results_art board rows=\d+ drift=false drawn=[1-9]\d* screen=Results ")
+            shot("window-shot-results.png", "field-table.png")
+            if args.rewind:
+                replay_from_results()
+            press_until(ENTER, "command=Continue stage=Results", "leave field table")
         expect("event=exit screen=Race code=21")
         expect("event=attach screen=Menu")
         window()
@@ -657,7 +665,7 @@ def exercise(process, events, out, args):
                 raise RuntimeError(f"Saved PB {record} does not match the best accepted lap {best}")
         elif record is not None:
             raise RuntimeError("Retirement without a lap produced a record")
-        if kind == "illegal_touge":
+        if touge:
             if f"{route}:{1-int(start[1])}:{car}" in records:
                 raise RuntimeError("Single-run PB not isolated by direction")
             selection = (out / "settings.ini").read_text(encoding="utf-8")
@@ -861,11 +869,11 @@ def check_paired_rewind(text, restart=False):
             raise RuntimeError(f"No Flashback, or a split time shown, on leg {leg+1}")
 
 
-def check_replay_controls(text):
+def check_replay_controls(text, results=True):
     """Compare keyboard acknowledgements with the two paused frames and playback clocks."""
     events = iter(line for line in text.splitlines() if "replay_input mode=" in line
                   or line.startswith("drive_race_replay ") and "event=start " in line)
-    for kind in ("Instant", "Instant", "Full"):
+    for kind in ("Instant", "Instant") + ("Full",) * results:
         start = next(events, "")
         if f"kind={kind} " not in start:
             raise RuntimeError(f"Expected {kind} Replay, got {start}")
@@ -892,6 +900,8 @@ def check_replay_controls(text):
             last = after
     if extra := next(events, ""):
         raise RuntimeError(f"Unexpected extra Replay event: {extra}")
+    if not results:
+        return
     full = text.partition("event=start kind=Full origin=Results ")[2]
     playing, _, returned = full.partition("event=exit origin=Results ")
     visibility = re.findall(r"results_replay active=true dim=(\w+) board=(\w+)", playing)
@@ -901,7 +911,7 @@ def check_replay_controls(text):
         raise RuntimeError("Results did not return after replay")
 
 
-def check_rewind(text, timed, progress):
+def check_rewind(text, timed, progress, results=True):
     """Follow both branches from the same grid through the adopted replay frame."""
     events = iter(text.splitlines())
 
@@ -977,6 +987,8 @@ def check_rewind(text, timed, progress):
     if not math.isclose(added, distance, abs_tol=0.5) or not math.isclose(
             added, sum(progress["car_m"].values()), abs_tol=1e-5):
         raise RuntimeError(f"Retained distance {distance} differs from saved {added} or per-car totals")
+    if not results:
+        return
     replay = take(fr"drive_race_replay .*event=start kind=Full origin=Results segment=1 tick={paused} "
                   r".* end=([\d.]+) .* frames=[1-9]\d* ")
     # The 30 Hz recording stores the first simulation tick in each frame
@@ -989,16 +1001,47 @@ def check_rewind(text, timed, progress):
     take(fr"drive_post_race .*segment=1 tick={paused} command=Continue stage=Results$")
 
 
+def check_midnight(text, case, size):
+    """One run of two cars, their closing scene and a replay; no table on any way out."""
+    if size != 2 or "event=run_start run=2" in text or "event=combined_start" in text:
+        raise RuntimeError("Expected one two-car run")
+    side = 0 if case == "downhill-finish" else 1
+    if (f"event=setup runs=1 subroute={side} player_slot=0\n" not in text
+            or "opponents=1 grid_position=1 " not in text
+            or text.count("segment=0 phase=Reveal ") != 1
+            or re.findall(r"^osd_stack groups=(.+)$", text, re.M) != ["race_group"]):
+        raise RuntimeError("Wrong single-run setup, intro or timer")
+    if (not re.search(r"^paired_intro_panels event=ready .*", text, re.M)
+            or "paired_intro_panels event=visible" not in text or "paired_intro_panels event=hidden" not in text):
+        raise RuntimeError("The intro did not name the two drivers")
+    if "stage=Results\n" in text or re.search(r"^results_art board .*screen=Results", text, re.M):
+        raise RuntimeError("A Midnight Touge showed a results table")
+    scenes = [m.start() for m in re.finditer(r"^drive_head_to_head .*event=results_scene ", text, re.M)]
+    replays = [(m.start(), int(m[1])) for m in re.finditer(
+        r"^drive_race_replay .*event=start kind=Full origin=Results segment=0 tick=(\d+) .* frames=[1-9]\d* ", text, re.M)]
+    stats = [(m.start(), int(m[1])) for m in re.finditer(r"^drive_post_race .*tick=(\d+) stage=stats$", text, re.M)]
+    finished = re.findall(r"^drive_trial_event .*type=finish tick=(\d+) ", text, re.M)
+    if not case.endswith("-finish"):
+        if "action=retire-race " not in text or scenes or replays or stats or finished:
+            raise RuntimeError("Retirement did not leave the event at once")
+        return
+    if (any(len(found) != 1 for found in (finished, stats, scenes, replays))
+            or not stats[0][0] < scenes[0] < replays[0][0]
+            or not int(finished[0]) <= stats[0][1] <= replays[0][1]):
+        raise RuntimeError(f"Invalid finish, Stats, scene or Full Replay: {finished}, {stats}, {scenes}, {replays}")
+
+
 def check_field(text, case, rewind_progress=None):
+    touge = FIELDS[case][0] == "illegal_touge"
     if rewind_progress is not None:
-        check_rewind(text, case == "endurance", rewind_progress)
+        check_rewind(text, case == "endurance", rewind_progress, results=not touge)
     # A full race logs every driving input. Keep only the events used
     # below before making repeated passes over the trace.
     prefixes = ("front_end ", "drive_replay ", "drive_post_race", "drive_trial_event ",
                 "drive_race_replay ", "drive_menu ", "drive_race_history ", "drive_lap_event ",
                 "drive_demolition ", "drive_touge ", "drive_le_mans ", "drive_lemans_result ",
                 "drive_time_of_day ", "osd_stack ", "race_start_presentation ",
-                "paired_intro_panels ", "results_art board ")
+                "paired_intro_panels ", "results_art board ", "drive_head_to_head ")
     text = "".join(line for line in text.splitlines(keepends=True) if line.startswith(prefixes))
     if text.count("event=attach screen=Race\n") != 1 or text.count("event=exit screen=Race code=21\n") != 1:
         raise RuntimeError("Expected one complete race session")
@@ -1009,6 +1052,13 @@ def check_field(text, case, rewind_progress=None):
         if not grid:
             raise RuntimeError("No starting grid")
         size = int(grid[1]) + 1
+    if touge:
+        check_midnight(text, case, size)
+        history = re.findall(r"^drive_race_history .*accepted_laps=(\d+) total_laps=(\d+) saved=true$", text, re.M)
+        expected = int(case.endswith("-finish"))
+        if history != [(str(expected), str(7 + expected))]:
+            raise RuntimeError(f"Unexpected accepted lap history: {history}")
+        return
     board = re.search(r"^results_art board rows=(\d+) .*screen=Results .*teams=(\d+) .*classes=(\d+)$", text, re.M)
     rows = [r.split("|") for r in re.findall(r"^drive_post_race_table .* cells=(.*)$", text, re.M)]
     if rewind_progress is not None:
@@ -1071,22 +1121,6 @@ def check_field(text, case, rewind_progress=None):
             raise RuntimeError("Retired driver received a classification time")
         if case == "endurance" and rows[0][2] != "1440:00.00 *":
             raise RuntimeError(f"Wrong scaled time: {rows[0]}")
-    elif FIELDS[case][0] == "illegal_touge":
-        if size != 2 or "event=run_start run=2" in text or "event=combined_start" in text:
-            raise RuntimeError("Expected one two-car run")
-        side = 0 if case == "downhill-finish" else 1
-        if (f"event=setup runs=1 subroute={side} player_slot=0\n" not in text
-                or "opponents=1 grid_position=1 " not in text or "items=[Continue, Replay, Restart] focus=0 art=true" not in text
-                or text.count("segment=0 phase=Reveal ") != 1
-                or re.findall(r"^osd_stack groups=(.+)$", text, re.M) != ["race_group"]):
-            raise RuntimeError("Wrong single-run setup, intro, timer or Results controls")
-        if header[5] != "Fastest Lap" or any(not r[1] or r[1].startswith("AI ") for r in rows):
-            raise RuntimeError(f"Wrong single-run drivers or columns: {header}, {rows}")
-        rival = next(r for r in rows if r[1] != "You")
-        panel = re.search(r"^paired_intro_panels event=ready .*", text, re.M)
-        if (not panel or any(f'"{value}"' not in panel[0] for value in (rival[1], rival[3]))
-                or "paired_intro_panels event=visible" not in text or "paired_intro_panels event=hidden" not in text):
-            raise RuntimeError("Rival identity or vehicle changed between intro and Results")
     elif case.startswith("derby"):
         if size != (12 if case == "derby" else 2) or f"drive_demolition version=1 event=setup cars={size} " not in text:
             raise RuntimeError("Unexpected Derby field")
@@ -1127,6 +1161,7 @@ def main():
     mode.add_argument("--field", choices=FIELDS)
     mode.add_argument("--drift-gp", choices=DRIFT_GP)
     parser.add_argument("--rewind", action="store_true", help="rewind across Pause Restart or on each paired leg")
+    parser.add_argument("--silent", action="store_true", help="run with all volumes at 0")
     parser.add_argument("--check-audio", action="store_true",
                         help="record and verify game audio during each race")
     parser.add_argument("--observe-focus", action="store_true",
@@ -1176,6 +1211,9 @@ def main():
         "[update]\ncheck = off\n" if args.first_visit else
         f"[event]\n{event}"
         f"laps = {2 if args.history else 1}\ndifficulty = normal\ngrid = back\n[update]\ncheck = off\n", encoding="utf-8")
+    if args.silent:
+        with (out / "settings.ini").open("a", encoding="utf-8") as settings:
+            settings.write("[sound]\neffects = 0\nspeech = 0\nmusic = 0\n")
     env = {k: v for k, v in os.environ.items() if not k.startswith("GRID_")}
     env["GRID_EXTRA_CONTENT"] = "off"  # the original's pages, cars and fields
     if not args.navigation:
@@ -1241,12 +1279,17 @@ def main():
     if args.field:
         progress = json.loads((out / "achievements/progress.json").read_bytes()) if args.rewind else None
         if args.rewind:
-            check_replay_controls(text)
+            check_replay_controls(text, results=kind != "illegal_touge")
         check_field(text, args.field, progress)
-        images += ["field-race.png", "field-table.png"]
+        images += ["field-race.png"]
+        if kind != "illegal_touge":
+            images += ["field-table.png"]
+        elif args.field.endswith("-finish"):
+            images += ["field-scene.png"]
         description = f"field ({args.field})"
         if args.rewind:
-            description += " + two Flashbacks, Pause Restart and Results Replay"
+            description += " + two Flashbacks and Pause Restart"
+            description += " and Results Replay" if kind != "illegal_touge" else ""
     elif args.drift_gp:
         if args.check_audio:
             cue = re.search(r"^race_start_drift_stage event=ready .*cue=(\w+) ", text, re.M)[1]

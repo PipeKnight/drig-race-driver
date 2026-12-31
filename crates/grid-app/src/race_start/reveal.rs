@@ -173,11 +173,9 @@ impl Reveal {
     }
 
     /// `drift_results_sequence`: the same StateRaceIntroDrift scene after a
-    /// Drift GP, on the staged pair. 0x5A1BD0 opens it with
-    /// `drift_results_intro` (the Haruna clip needs Midnight's state; the
-    /// Shibuya clip's comparison with "Shibuya" never matches the lowercase
-    /// track file), then 0x59D4F0 plays `drift_results_loop_1` and `_0` in
-    /// turn.
+    /// Drift GP, a head-to-head or a touge, on the staged pair. 0x5A1BD0 opens
+    /// it with [`results_clip`], then 0x59D4F0 plays `drift_results_loop_1`
+    /// and `_0` in turn.
     pub(crate) fn load_results(
         root: &Path,
         grid: Grid<'_>,
@@ -186,7 +184,7 @@ impl Reveal {
         scene: &osd::Scene<'_>,
         state_id: &str,
     ) -> Result<Self, Box<dyn Error>> {
-        if !matches!(grid.intro, Intro::DriftGp(_)) {
+        if grid.intro.staged_markers().is_none() || matches!(grid.intro, Intro::Derby(_)) {
             return Err("the drift results scene needs the staged pair".into());
         }
         Self::load_scene(root, grid, states, tree, scene, Some(state_id))
@@ -286,7 +284,7 @@ impl Reveal {
             .into_iter()
             .find_map(|animation| {
                 let event = if results {
-                    animation.event("drift_results_intro")
+                    animation.event(results_clip(&grid.intro, route.track_name()))
                 } else if let Some(drift_variant) = drift_variant {
                     animation.event(drift_variant).or_else(|| animation.event("drift_intro_reveal"))
                 } else {
@@ -803,6 +801,17 @@ fn drift_reveal(intro: &Intro<'_>, track: &str) -> Option<&'static str> {
     }
 }
 
+/// The results scene's opening clip (0x5A1BD0): `drift_results_intro_haruna`
+/// under the condition of `haruna_drift_intro_reveal`, else the generic one.
+/// It names the light of the drivers' panels, on Haruna a dark one. The clip
+/// for "Shibuya" never plays: the track file is lowercase.
+fn results_clip(intro: &Intro<'_>, track: &str) -> &'static str {
+    match drift_reveal(intro, track) {
+        Some("haruna_drift_intro_reveal") => "drift_results_intro_haruna",
+        _ => "drift_results_intro",
+    }
+}
+
 /// Locate the authored cue in seconds using the same eased event as the player.
 fn cue_time(event: &osd::Event, start: f32, cue: &str) -> Result<f32, Box<dyn Error>> {
     let (mut low, mut high) = (0f32, event.seconds(start));
@@ -986,6 +995,13 @@ mod tests {
         // The Haruna clip needs Midnight's state, the Shibuya one a Drift GP.
         for track in ["haruna", "shibuya"] {
             assert_eq!(drift_reveal(&Intro::HeadToHead(None), track), Some("drift_intro_reveal"));
+        }
+        assert_eq!(results_clip(&midnight, "haruna"), "drift_results_intro_haruna");
+        for (intro, track) in [
+            (midnight, "shibuya"), (Intro::Touge(Format::Pro, None), "haruna"), (drift_gp, "haruna"),
+            (drift_gp, "shibuya"), (Intro::HeadToHead(None), "haruna"),
+        ] {
+            assert_eq!(results_clip(&intro, track), "drift_results_intro", "{track}");
         }
     }
 

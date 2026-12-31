@@ -3282,6 +3282,53 @@ mod tests {
             .unwrap();
     }
 
+    /// A car moved along its own ground keeps its wheel travel: the suspension
+    /// must not take the move for a bump and throw the car up.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS"]
+    fn a_moved_car_is_not_thrown_up() {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(|| {
+                let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+                let root = Path::new(&root);
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let table = read("GRID_CONTACT_DIRECTIONS");
+                let events = Some(
+                    crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS")).unwrap(),
+                );
+                let route = Route::new("tracks/europe/nurburgring/route_1").unwrap().with_drift_flags();
+                let mut multi =
+                    MultiRuntime::lacetti_on(root, &route, &["slot_00", "slot_01"], &table, events).unwrap();
+                let brake = [Controls { brake: 1., ..Controls::default() }; 2];
+                for _ in 0..120 {
+                    multi.tick(&brake).unwrap();
+                }
+                // Sideways within the lane, then lifted by a metre: the ground
+                // under the first is the same, the second must simply fall.
+                for (side, lift) in [(1., 0.), (0., 1.)] {
+                    let mut pose = multi.cars[0].pose();
+                    for k in 0..3 {
+                        pose[12 + k] += side * pose[k];
+                    }
+                    pose[13] += lift;
+                    multi.set_moving_state(0, pose, [0.; 4], [0.; 4]).unwrap();
+                    let words = &multi.cars[0].state.car.owner.vehicle;
+                    assert_eq!(words[0xb40 / 4..0xb80 / 4], words[0x15e0 / 4..0x1620 / 4]);
+                    let height = pose[13];
+                    let mut top = height;
+                    for _ in 0..30 {
+                        multi.tick(&brake).unwrap();
+                        top = top.max(multi.cars[0].pose()[13]);
+                    }
+                    assert!(top - height < 0.05, "thrown up by {} m (side {side}, lift {lift})", top - height);
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
     /// `PredictiveWakeUp` (0x7CA8F0): the player's car breaks a stack ahead
     /// of it above 15 m/s, before any contact and without losing speed. The
     /// same car below 15 m/s and an opponent at any speed break it by a

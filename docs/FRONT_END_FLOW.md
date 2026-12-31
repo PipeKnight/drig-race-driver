@@ -821,12 +821,18 @@ Detroit: an ordinary race and a derby].
   | Intro | Override | What it sets |
   |---|---|---|
   | grid | `intro_post_process` | bloom 0.4, no vignette, eye adaptation 0 to 1 at rate 1 |
-  | grid, route with `use_track_tone_map` (0x58E5D0; not looked at in Haruna) | `intro_post_process_no_tonemap` | bloom 0.4, no vignette |
+  | grid, route with `use_track_tone_map` (0x58E5D0) | `intro_post_process_no_tonemap` | bloom 0.4, no vignette |
   | drift, touge, head-to-head, derby, driver offer | `drift_intro_post_process` | bloom 0.4, vignette 0.5 |
 
   The three staged results (Drift GP, head-to-head, touge) take the drift line too: `flow.bin` runs
   `drift_intro_copy_game_pps` and `drift_intro_enable_blur` before each [D]. Port: `DriftScene::picture`
   ([F2107](../log/F2107.md)).
+  **Haruna is left out of all this**: 0x58E5D0 returns at once for the track name `haruna`, so nothing is copied and no
+  override is laid, and the effects stand as the files have them [D]. Its files bring their own for that: `effects.xml` has
+  `fepause_drift_intro` (21) for the day, and the five night routes a darker one with half of the race's tint. No other
+  track has effects 16, 17, 18 or 21 [V]. The same state pair runs before the staged scenes after a race (flow.bin
+  `c_post_h2h_results_copy_game_pps`, `c_post_drift_results_enable_pps`, `c_post_touge_round_2_results_enable_pps`), so
+  those have the picture of the staged intro.
 
   Port: `race_postprocess::intro_effects`, chosen by `Presentation::intro_picture` ([F2025](../log/F2025.md)). [M] Milan, the title shot against
   the original's back buffer: median error 1.3 to 1.8 of 255 levels, 9 to 29 before.

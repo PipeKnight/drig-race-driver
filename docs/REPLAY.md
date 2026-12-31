@@ -171,6 +171,26 @@ From `flow.bin` and `states.bin` [D]:
   shipped crash replay therefore shows Effect_0000, where `terminal_fade` left it. The terminal
   rewind variants (0x596C90: 0xE6DFF8 + 0.6 s + 2.0 s)
   are used by no flow node [O]; §6.
+- **The final crash in slow motion** (`terminal_damage_slowmo_replay`, `slowmo="true"` at +0x2C; no
+  flow node uses it) [D]:
+  - Its rewind is `terminal_replay_rewind_forslow` [I: by its name]. 0x596C90 rewinds from now by the
+    time of the wait at the wreck (0xE6DFF8), 2 s for the two picture transitions before it, and
+    0.6 s (0xDB4FE8): to 0.6 s before the crash [I: if the transitions count race seconds].
+  - The enter 0x57F530 sets the effect name TerminalFX_02, the replay camera and the director's
+    TERMINAL flag, and mode 4 of the replay controller (mode 3 without `slowmo`). Both modes take
+    the ordinary replay input (0x6BA130).
+  - Each frame 0x57F770 sets the time scale (0x91CEE0, the player's shuttle) to 0.1 (0xDB4FF0) while the replay time is more than
+    1 s (0xDB4FE0) before the end of the window, then to 1.
+  - The link check 0x57F630 returns `terminal_damage_menu` (action 0x20), `jump_in` (0x1C, when a
+    Flashback is allowed), `loop` at the end of the window (+0xA11), and `interact` when the controller has
+    gone to mode 2, which pauses the player (0x9440F0(2)) and drops the effect. Who sets mode 2 was
+    not traced.
+  - The exit 0x57F5C0 clears the TERMINAL flag and moves the start of the window to 10 s before the crash.
+  - TerminalFX_02 has the values of FlashbackFX_01 (FLASHBACK.md §2.5) [O].
+  - Port: Slow Motion, the last button of the wreck menu (row 835), only with `[game] extra_content` on. `player::Player::crash`
+    plays from 0.6 s before the crash at a tenth of the speed, the last second at full speed, and
+    repeats. Any playback control pauses it and gives the ordinary crash replay with its whole window;
+    a change of camera does not (AUTHORED). `flashback::wreck_grade` draws the effect.
 
 ### 2.6 Replay cameras
 

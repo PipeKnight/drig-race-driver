@@ -138,6 +138,8 @@ pub struct Session {
     activation: Option<(director::Activation, u64)>,
     shots: Option<Shots>,
     history: crate::camera::History,
+    /// The car view `history` belongs to.
+    view: Option<usize>,
     last_time: Option<f64>,
     hidden: Vec<(Entity, Visibility)>,
     idle: f32,
@@ -333,6 +335,8 @@ pub struct Replay {
     terminal_request: Option<Option<f64>>,
     /// The screen is fading to black for `request`; whether the race was paused before.
     covered: Option<bool>,
+    /// That session plays the crash in slow motion ([`player::Player::crash`]).
+    crash_slow_request: bool,
 }
 
 /// The camera a Flashback transition state selects [D 0x579D70]; flash 1's
@@ -382,6 +386,7 @@ impl Replay {
             flash_camera: None,
             terminal_request: None,
             covered: None,
+            crash_slow_request: false,
         }
     }
 
@@ -467,6 +472,7 @@ impl Replay {
     pub fn request(&mut self, kind: Kind, origin: Origin) {
         self.request = Some((kind, origin));
         self.terminal_request = None;
+        self.crash_slow_request = false;
     }
 
     /// The wreck screen's Replay: the terminal-damage replay of the
@@ -480,6 +486,25 @@ impl Replay {
     pub fn request_terminal(&mut self, wreck: Option<f64>) {
         self.request = Some((Kind::Instant, Origin::Results));
         self.terminal_request = Some(wreck);
+        self.crash_slow_request = false;
+    }
+
+    /// The wreck screen's Slow Motion, an extra: the same replay, begun with
+    /// the crash in slow motion ([`player::Player::crash`]).
+    pub fn request_crash_slow(&mut self, wreck: Option<f64>) {
+        self.request_terminal(wreck);
+        self.crash_slow_request = true;
+    }
+
+    /// A replay is on the screen.
+    pub(crate) fn playing(&self) -> bool {
+        self.session.is_some()
+    }
+
+    /// The final crash plays in slow motion, with the picture effect of
+    /// `StateTerminalDamageReplay`.
+    pub(crate) fn crash_slow(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.player.crash_slow_until.is_some())
     }
 
     fn clear(&mut self) {
@@ -977,6 +1002,7 @@ impl Replay {
     pub fn start(&mut self, kind: Kind, origin: Origin, paused: bool, views: &crate::camera::Views) -> bool {
         let terminal_request = self.terminal_request.take();
         let terminal = terminal_request.is_some();
+        let crash_slow = std::mem::take(&mut self.crash_slow_request);
         let Some((mut start, end)) = self.window(kind) else {
             return false;
         };
@@ -988,6 +1014,10 @@ impl Replay {
             }
             (Kind::Instant, _) => end - INSTANT_REWIND,
             (Kind::Full, _) => start,
+        };
+        let player = match terminal_request {
+            Some(Some(wreck)) if crash_slow => player::Player::crash(start, end, wreck),
+            _ => player::Player { loops: !terminal, ..player::Player::new(start, end, from) },
         };
         let mut cameras = Vec::new();
         if self.director.is_some() {
@@ -1014,7 +1044,7 @@ impl Replay {
             kind,
             origin,
             terminal,
-            player: player::Player { loops: !terminal, ..player::Player::new(start, end, from) },
+            player,
             resume_paused: paused,
             finish_fade: None,
             opening: None,
@@ -1027,6 +1057,7 @@ impl Replay {
             activation: None,
             shots: None,
             history: Default::default(),
+            view: None,
             last_time: None,
             hidden: Vec::new(),
             idle: 0.,
@@ -1345,7 +1376,12 @@ pub fn control(
         && !driving.paused
     {
         if crate::settings::diagnostics().replay_terminal {
-            replay.request_terminal(None);
+            let wreck = post.as_ref().and_then(|p| p.wreck_tick).map(seconds);
+            if crate::settings::diagnostics().replay_slow {
+                replay.request_crash_slow(wreck);
+            } else {
+                replay.request_terminal(wreck);
+            }
         } else {
             replay.request(Kind::Instant, Origin::Race);
         }
@@ -1377,7 +1413,7 @@ pub fn control(
             if covered.is_some() {
                 s.open();
             }
-            s.player.slow = crate::settings::diagnostics().replay_slow;
+            s.player.slow = crate::settings::diagnostics().replay_slow && s.player.crash_slow_until.is_none();
             if kind == Kind::Full && origin == Origin::Results
                 && let Some(fade) = fade.as_mut()
                 // By itself after the statistics, or chosen on a board, which has darkened.
@@ -1645,11 +1681,21 @@ pub fn frame_camera(
             };
             session.audio_camera = Some(crate::camera::rig_audio_camera(&views.0[index].rig));
             let sample = crate::camera::Sample::moving(car.drawn_pose(), car.velocity, shown.tick, 0);
-            let shot = crate::camera::shot(&views.0[index].rig, &mut session.history, &sample, dt, crate::camera::Look::default(), |o| o);
+            // A cut to another view starts it anew.
+            if session.view.replace(index) != Some(index) {
+                session.history = Default::default();
+            }
+            let shot = crate::camera::replay_shot(&views.0[index].rig, &mut session.history, &sample, dt);
             let fov = cameras.as_ref().map_or(shot.fov, |c| c.fov.apply(views.fov_group(index), shot.fov));
             (shot.eye, shot.rotation, fov, shot.near, None)
         }
     };
+    // Row 835's measurement: the car's place on the screen, in half heights.
+    trace!("replay_shot time={time:.5} tick={} car={:?} eye={eye:?} view={:?} fov={fov:.5} place={:?}",
+        shown.tick, car.drawn_pose().w_axis.truncate(), rotation * Vec3::NEG_Z, {
+            let p = rotation.inverse() * (car.drawn_pose().w_axis.truncate() - eye);
+            p.truncate() / (-p.z * (fov * 0.5).tan())
+        });
     let (transform, projection) = &mut *camera;
     **transform = Transform::from_translation(eye).with_rotation(rotation);
     if let Some(Projection::Perspective(p)) = projection.as_deref_mut() {

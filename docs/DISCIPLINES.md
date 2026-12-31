@@ -132,7 +132,7 @@ far); our cars the Chevrolet Lacetti (FWD) and BMW 320si (RWD).
   head-to-head run with traffic (`touge_traffic`).
 - **Engine: Pro Touge supported** (F407/F412, docs/TOUGE.md: Haruna both directions, point-to-point
   timing, two-car grids; two runs with touge.xml penalties and Round 1 / Round 2 / Total Times
-  results, the fault geometry AUTHORED); not supported: Midnight Touge traffic.
+  results, the fault geometry AUTHORED).
 
 #### Drift (drift_battle, drift_grand_prix, drift_freestyle)
 
@@ -891,7 +891,9 @@ pre-results scene, or on the grid) was not traced.
     `drift_results_intro_shibuya` for "Shibuya" with a capital S, which the case-sensitive
     comparison 0x48E4C0 → 0xA66720 never matches on the lowercase track names [I: unreachable],
     `drift_results_intro_haruna` under the same Haruna condition, otherwise
-    `drift_results_intro`. All clips are in `fePersistentDatabase.pssg`.
+    `drift_results_intro`. All clips are in `fePersistentDatabase.pssg`. The clip's `material` cue names
+    the light of the drivers' panels: `race_intro_haruna_dark_drift` in the Haruna clips, else
+    `race_intro_shibuya_drift` [D: data]. Port: `reveal::results_clip`.
   - Cues [D 0x59D4F0]. `reveal_end` starts `drift_intro` (or `driver_offer_intro`) before the
     race and `drift_results_loop_1` after it; `1st_driver` / `2nd_driver` send the look-magnet
     message, not the panels, as was noted here first: before the race to the rival's and the player's car (0x599650,
@@ -916,9 +918,15 @@ pre-results scene, or on the grid) was not traced.
     (`c_post_post_replay_current_event_type_decision`), a Drift GP's opens the scoreboard. A driver who
     retires from the pause menu gets the ordinary results. Port: `Kind::HeadToHead` in
     `post_race/drift_scene.rs`, for the career's head-to-heads. A Midnight Touge links to the same
-    scene and also ends after its replay (`c_post_post_touge_stats_decision` and the round decision's
-    `midnight` link [D]; not recorded); the career does the same, Race Day still shows its table
-    (row 882).
+    scene and also ends after its replay (`c_post_post_touge_stats_decision`,
+    `f_post_post_touge_stats_decision` and the round decision's `midnight` link [D]). Recorded in the
+    career on 30 December 2026 [V]: one run, the statistics with the time difference (`+02.09`), the
+    scene with both times (01:27.38 and 01:29.47) and then WINNER and LOSER in their place, the
+    replay, the knockout tree and the event's standings; no results table.
+    The port does the same in the career and in Race Day (the career runs format 7 as a Midnight
+    Touge since [Fnew-a-career-midnight-touge-runs-as-1533](../log/new-a-career-midnight-touge-runs-as-1533.md)). Its statistics are
+    `post_race_stats_touge`: the place and the time difference. The `midnight` link also stands
+    behind a retirement and a race without a replay, so a Midnight has no results table at all [D].
   - Results timing [D 0x59D220, 0x599A30]. After `pre_score_count_delay` (1 s) the player's
     drift score and the rival's count up on the panels `C.pre_race_info_1.left` /
     `C.pre_race_info_2.right` over `points_countup_time` (5 s, at the larger score's rate); 1.2 s

@@ -21,7 +21,7 @@ Speech is paraphrased; no original text, sound or picture is stored in this repo
 | 5 | Two garage lines about the player's earlier off-road racing, and a sponsor that comes with it (5.2) | speech complete; the rule is missing | link to a DiRT save | an own condition and a sponsor offer | an extra sponsor at the start of a career | row 832 |
 | 6 | **Restored with the port of the music.** The switch for race music (6.2) | complete: all three modes and the signal for a key event work in the exe; only the menu entry was hidden | no | – | music in every race, or none | row 833 |
 | 7 | **Playable with the Prestige Pack (F1955).** Ferrari F430 GT2 and Ferrari 550 GT1 (3.2) | sounds, set-up, statistics and livery rows complete; no models | no | a model, an interior and tuning by somebody else | two GT cars with their own original sound | row 834 |
-| 8 | Slow-motion replay of the final crash (6.3) | usable with work: two states, no way to reach them | no | a link from the wreck menu | the crash in slow motion with its own picture effect | row 835 |
+| 8 | **Restored (Fnew-the-final-crash-in-slow-motion-3391).** Slow-motion replay of the final crash (6.3) | complete; it had no way to reach it | no | a link from the wreck menu | the crash in slow motion with its own picture effect | row 835 |
 | 9 | **Restored (F2122).** Regional points systems (4.2) | complete as data | no | an extras option | Rookie to class A events score differently, as real series do | row 836 |
 | 10 | Teams, drivers and sponsors that never appear (4.3) | complete as data; pictures partly | no | the wider driver roster of the extras mode | bigger and more varied fields | row 837 |
 | 11 | Repair of damage part by part, with times (4.4) | data and its reader; no screens | likely | a new garage rule | repair time or cost between races | row 838 |
@@ -221,6 +221,7 @@ Of 4,872 texts, 1,022 have no user; 67 of 833 front end states are never reached
 ### 6.3 Slow-motion crash replay
 
 - [O] `terminal_damage_replay` and `terminal_damage_slowmo_replay` (the second with `slowmo="true"`), both of the class `StateTerminalDamageReplay`, which also applies its own picture effect. The flow leads to neither; the crash replay of the finished game takes another way ([REPLAY.md](REPLAY.md)).
+- Restored (row 835): with "Extra content" on (the default on computers) the wreck menu has a fourth button, Slow Motion. It plays the crash at a tenth of the speed with the state's own picture effect, as its code does ([REPLAY.md](REPLAY.md) §2.5).
 
 ### 6.4 Trophy Room, videos
 

@@ -908,6 +908,11 @@ mod tests {
         }
         assert!(bars.off());
         assert!(!p.hud_hidden() && p.camera_locked());
+        // The closing scene's bars stay.
+        let mut closing = crate::transition::Borders::over_scene();
+        p.release_bars(&mut closing);
+        closing.advance(1.);
+        assert!(!closing.off() && !p.hud_hidden());
         p.advance(0.6, true, false, None);
         assert_eq!(p.phase, Phase::PreLights);
         // The staged results show their own bars after the race.
@@ -1460,6 +1465,14 @@ mod tests {
                 assert_eq!(panel, &["raceout_winlose_prewhoosh", "raceout_winlose_whack"], "{path}");
             }
             assert_eq!(reveal.opening.name, "drift_results_intro", "{path}");
+            assert_eq!(reveal.lighting(), Some("race_intro_shibuya_drift"), "{path}");
+            // Haruna's night has the clip with the dark light, and the same course.
+            let midnight = Intro::Touge(crate::touge_event::Format::Midnight, Some(&pair));
+            let night = drift_results(&root, Grid { route: &route, track: &track, cars: 2, player_slot: 0, introduces: None, intro: midnight }, "drift_results_sequence").unwrap();
+            let haruna = path.contains("haruna");
+            assert_eq!(night.reveal.lighting(), Some(if haruna { "race_intro_haruna_dark_drift" } else { "race_intro_shibuya_drift" }), "{path}");
+            eprintln!("{path}: midnight {} cues {:?}", night.reveal.opening.name, night.reveal.results_cues());
+            assert_eq!((night.reveal.results_cues().1, night.timing), (Some(1), timing), "{path}");
             assert_eq!(reveal.wheel_locks, [Some(-0.9), Some(0.8)]);
             let (cues, first) = reveal.results_cues();
             eprintln!("{path}: opening {:.2} s cues [{cues}] first loop {first:?}", reveal.duration);

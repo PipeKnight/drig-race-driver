@@ -1680,7 +1680,8 @@ pub fn update(
             if let Some(post) = post.as_mut() {
                 post.on_race_retirement(&mut driving, touge.as_deref_mut(), drift.as_deref_mut());
             }
-            if !post.as_ref().is_some_and(|post| post.drift_gp)
+            // A Midnight Touge leaves the event from the black.
+            if !post.as_ref().is_some_and(|post| post.drift_gp || post.midnight)
                 && let Some(fade) = leave.overlay()
             {
                 fade.fade_to_clear(crate::transition::Speed::Normal, "retire_race_results");

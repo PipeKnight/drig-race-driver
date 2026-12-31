@@ -28,6 +28,12 @@ const DEAD_ZONE: f32 = 0.1;
 const AXIS_SCALE: f32 = 1. / 0.9;
 /// Shuttle gain while playing (0xCB1790).
 const SHUTTLE_GAIN: f32 = 3.;
+/// The final crash in slow motion starts this long before the crash (0xDB4FE8)
+/// and runs at full speed again this long before its end (0xDB4FE0).
+const CRASH_LEAD: f64 = 0.6;
+const CRASH_FULL_SPEED: f64 = 1.;
+/// Its time scale (0xDB4FF0), which 0x91CEE0 writes to the shuttle (+0xA7C) [D].
+const CRASH_SHUTTLE: f32 = 0.1;
 /// Slow motion rate (modes 5/6) and the frame step (modes 8/9) [D 0x944430].
 const SLOW: f64 = 0.1;
 pub const FRAME_STEP: f64 = 1. / 60.;
@@ -56,6 +62,20 @@ pub struct Input {
     pub step_forward: bool,
 }
 
+impl Input {
+    /// Any of the playback controls is used.
+    fn touched(&self) -> bool {
+        self.rewind > DEAD_ZONE
+            || self.fast_forward > DEAD_ZONE
+            || self.pause
+            || self.next_lap
+            || self.previous_lap
+            || self.slow
+            || self.step_back
+            || self.step_forward
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     /// Reached the end while playing forward: the flow loops.
@@ -79,6 +99,9 @@ pub struct Player {
     pub shuttle: f32,
     /// Slow motion: play and its shuttle run at a tenth.
     pub slow: bool,
+    /// The final crash's own slow motion ([`Player::crash`]): up to this time
+    /// play has a shuttle of a tenth; `slow` stays off.
+    pub crash_slow_until: Option<f64>,
 }
 
 impl Player {
@@ -93,7 +116,19 @@ impl Player {
             mode: Mode::Play,
             shuttle: 1.,
             slow: false,
+            crash_slow_until: None,
         }
+    }
+
+    /// The crash at `wreck` in slow motion, over and over, until the player
+    /// takes the controls: `StateTerminalDamageReplay` with `slowmo`, a state
+    /// of the original that its flow never enters. Each frame it sets the time
+    /// scale to 0.1 until 1 s before the end of the window, then to 1
+    /// (0x57F770 [D]); its rewind goes back to 0.6 s before the crash (0x596C90
+    /// [D]: the wait at the wreck, 2 s for the two picture transitions, and
+    /// that lead). At the end the state takes a `loop` link.
+    pub fn crash(start: f64, end: f64, wreck: f64) -> Self {
+        Self { crash_slow_until: Some(end - CRASH_FULL_SPEED), ..Self::new(start, end, wreck - CRASH_LEAD) }
     }
 
     /// A window without a `loop` link paused at its END (nothing plays on).
@@ -122,7 +157,15 @@ impl Player {
 
     /// Lap markers (seconds): Next Lap jumps to the first after now,
     /// Previous Lap to the last more than a second before now (AUTHORED).
-    pub fn step(&mut self, input: Input, dt: f64, laps: &[f64]) -> Option<Event> {
+    pub fn step(&mut self, mut input: Input, dt: f64, laps: &[f64]) -> Option<Event> {
+        if self.crash_slow_until.is_some() && input.touched() {
+            // The `interact` link (0x57F630 [D]): the ordinary crash replay
+            // takes over, paused here, with its whole window.
+            self.crash_slow_until = None;
+            self.loops = false;
+            self.mode = Mode::Pause;
+            input.pause = false;
+        }
         if input.pause {
             self.mode = match self.mode {
                 Mode::Play => Mode::Pause,
@@ -150,7 +193,10 @@ impl Player {
                     f * SHUTTLE_GAIN + 1.
                 };
             }
-            (Mode::Play, false) => self.shuttle = 1.,
+            (Mode::Play, false) => {
+                let crash = self.crash_slow_until.is_some_and(|t| self.time < t);
+                self.shuttle = if crash { CRASH_SHUTTLE } else { 1. };
+            }
             (Mode::Pause, true) | (Mode::Scrub, true) => {
                 self.mode = Mode::Scrub;
                 self.shuttle = f;
@@ -238,6 +284,35 @@ mod tests {
             p.step(input(1., 0.), 1., &[]);
         }
         assert_eq!(p.time, 0.);
+    }
+
+    #[test]
+    fn the_final_crash_plays_slowly_until_the_player_takes_the_controls() {
+        // Crash at 20 s, the car at rest and the wait over at 23 s.
+        let show = Player::crash(10., 23., 20.);
+        let mut p = show.clone();
+        assert!((p.time - 19.4).abs() < 1e-9);
+        p.step(Input::default(), 1., &[]);
+        assert!((p.time - 19.5).abs() < 1e-6 && !p.slow && p.shuttle == 0.1);
+        // Full speed for the last second, then the same again.
+        p.time = 22.;
+        assert_eq!(p.step(Input::default(), 0.5, &[]), None);
+        assert_eq!((p.time, p.shuttle), (22.5, 1.));
+        assert_eq!(p.step(Input::default(), 0.6, &[]), Some(Event::Loop));
+        assert!((p.time - 19.4).abs() < 1e-9);
+        p.step(Input::default(), 0., &[]);
+        assert_eq!(p.shuttle, 0.1);
+        // Pause stops it; play then runs at full speed to the end, once.
+        p.step(Input { pause: true, ..Default::default() }, 1., &[]);
+        assert_eq!((p.mode, p.crash_slow_until), (Mode::Pause, None));
+        p.step(Input { pause: true, ..Default::default() }, 1., &[]);
+        assert_eq!(p.rate(), 1.);
+        assert_eq!(p.step(Input::default(), 10., &[]), Some(Event::End));
+        // Rewind goes back past the start of the slow part.
+        let mut p = show;
+        p.step(input(1., 0.), 5., &[]);
+        assert_eq!(p.mode, Mode::Scrub);
+        assert!(p.time < 15. && p.time >= 10.);
     }
 
     #[test]

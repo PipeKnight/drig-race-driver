@@ -1372,9 +1372,11 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0057F140	terminal_damage_delay_enter	func	not ported	docs/RACE_HUD.md:506	F770			not a function entry in the master analysis; base-class stub) ends by itself. Enter 0x57F140 zeroes its timers. Update 0x57F1A0 waits for the
 0x0057F170	terminal_damage_delay_exit	func	not ported	docs/RACE_HUD.md:513	F770			not a function entry in the master analysis; (0x944430). Exit 0x57F170 stores the state's total time in 0xE6DFF8, which the terminal replay's
 0x0057F1A0	terminal_damage_delay_update	func	crates/grid-app/src/post_race.rs:315 grid-app::post_race::WRECK_REST_LIMIT	docs/RACE_HUD.md:506 ; docs/REPLAY.md:470	F794 F770	[D]	WRECK_REST_LIMIT	rest, giving up this long after entering the state (0x57F1A0) [D] ...
-0x0057F530	state_terminal_damage_replay_enter	func	not ported	docs/REPLAY.md:152	F794 F780 F778	[D]		factory 0x5AB670, enter 0x57F530), the state that applies TerminalFX_02, backs the ids
-0x0057F5C0		func	not ported	docs/FLASHBACK.md:255 ; docs/REPLAY.md:64		[D]		not a function entry in the master analysis; at 0xDB4FEC, 10.0, as the rewind; 0x63EBC0 seeks to `now − 10.0` (and 0x57F5C0 / the flashback
-0x0057F630		func	not ported	docs/REPLAY.md:293 ; docs/FLASHBACK.md:80	F778	[I]		input queries `push ID; call [vtable+0x2C]` exist for Jump In 0x1C (0x57B220, 0x57F630, 0x6DE370)
+0x0057F530	state_terminal_damage_replay_enter	func	not ported	docs/REPLAY.md 2.5	F794 F780 F778	[D]		sets TerminalFX_02, the replay camera, the TERMINAL flag and the replay controller mode 3, or 4 with slowmo
+0x0057F5C0	state_terminal_damage_replay_exit	func	not ported	docs/REPLAY.md 2.5		[D]		clears the TERMINAL flag; with slowmo the window starts 10 s before the crash
+0x0057F630	state_terminal_damage_replay_link	func	crates/grid-app/src/replay/player.rs grid-app::replay::player::Player::step	docs/REPLAY.md 2.5	F778	[D]		terminal_damage_menu (0x20), jump_in (0x1C), loop at the end, interact when the controller is in mode 2
+0x0057F770	state_terminal_damage_replay_update	func	crates/grid-app/src/replay/player.rs grid-app::replay::player::Player::crash	docs/REPLAY.md 2.5		[D]		with slowmo: time scale 0.1 until 1 s before the end of the window, then 1
+0x0057F7E0	state_terminal_damage_replay_load	func	not ported	docs/REPLAY.md 2.5		[D]		reads slowmo into +0x2C
 0x0057FC60	tick_garage_zone_transition	func	not ported	docs/GARAGE_WORLD.md:49		[V]		not a function entry in the master analysis; [V] `enter_garage_zone_state` (0x586CF0) attaches a garage listener, reads the previous zone, writes the destination immediately, clears the pending flag and...
 0x0057FF90	race_difficulty_level	func	crates/grid-app/src/career_screen/options.rs	docs/CAREER_SCREEN.md	F1868	[D]		star level of the race; mode 6 uses level 1
 0x00580670	StateEnumerateDLC	func	not ported	docs/DLC_PACKS.md		[D]		looks for *.id in the game folder and only then goes on
@@ -2546,7 +2548,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006BFCD0	fe_anim_sfx_event	func	not ported	docs/AUDIO_RESEARCH.md:2391	F788	[O]		not a function entry in the master analysis; the front-end animations' `sfx` events (handler 0x6BFCD0 plays the event's sample, a3 = 1):
 0x006C0050		func	not ported	docs/RACE_HUD.md:575				not a function entry in the master analysis; block into a flag and shows or hides the `boost` animation (0x6C1030, 0x6C0050, 0x8CFE00); no value
 0x006C0070		func	not ported	docs/AUDIO_RESEARCH.md:1698				not a function entry in the master analysis; Start 0x6A0390 (from the deferred OSD command 0x6C0070, queued by 0x6C1240): +0x140 = the
-0x006C01A0		func	not ported	docs/RACE_HUD.md:415		[D]		not a function entry in the master analysis; animation's slot 0x2C (command vtable 0xCEC6AC, execute 0x6C01A0); the node (+0x260) is shown
+0x006C01A0	anim_seek_command_execute	func	crates/grid-app/src/drift_osd.rs grid-app::drift_osd::Sink	docs/RACE_HUD.md 6.5		[D]		command vtable 0xCEC6AC: calls slot 0x2C of the animation, 0x8D5880, with the value
 0x006C0680	race_osd_default	func	crates/grid-app/src/race_osd.rs:586 grid-app::race_osd::default	docs/RACE_HUD.md:432		[D]	MAP_FOV default	The minimap's built-in values (0x6C0680 [D]), for a route the
 0x006C0F80		func	crates/grid-app/src/race_osd.rs:573 grid-app::race_osd::MapView	docs/RACE_HUD.md:429				the HUD's 0x6BA460 reads and hands to the minimap (0x6C0F80 queues them,
 0x006C0FD0		func	not ported	docs/RACE_HUD.md:418		[D]		0.3 s (show/hide command 0x6C0FD0). Haruna's routes ship only `dummy.rm`, so touge and drift
@@ -3866,12 +3868,16 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x008D4410	osd_text_size	func	crates/grid-app/src/osd_scene.rs grid-app::osd_scene::EM_PER_HEIGHT	docs/RACE_HUD.md section 6.8		[D]		em = 1.2 x box height
 0x008D4670	osd_element_show	func	not ported	docs/RACE_HUD.md:614	F814	[D]		0x8D4670 (hide 0x8D46A0). Provider slot 0x24 (index 9) is the time limit: 0x80E5E0 is true only
 0x008D46A0	osd_element_hide	func	not ported	docs/RACE_HUD.md:614	F814	[D]		0x8D4670 (hide 0x8D46A0). Provider slot 0x24 (index 9) is the time limit: 0x80E5E0 is true only
+0x008D4BD0	attach_anim_set_time	func	not ported	docs/RACE_HUD.md 6.5		[D]		clamps or wraps the time to the active range by the mode +0x10C and applies it
 0x008D4F40	osd_text_init	func	crates/grid-app/src/osd_scene.rs grid-app::osd_scene::place	docs/RACE_HUD.md section 6.8		[D]		box from the node mesh bounds, alignment, size; width and height below 0.1 count as 1
 0x008D52D0		func	not ported	docs/RACE_HUD.md:581	F770	[V]		Stacker re-flow [D]: the attach type "stacker" (0xD0A974; constructor 0x8D52D0, vtable 0xD0AB20;
 0x008D5370		func	not ported	docs/RACE_HUD.md:582		[I]		not a function entry in the master analysis; factory probably 0x8D5370 [I]). Build 0x8D3730 collects up to 32 children with their rest
 0x008D5820	play_part_once	func	crates/grid-app/src/osd_scene.rs:724 grid-app::osd_scene::play_part_once	docs/RACE_HUD.md:366				(0x8D5820).
+0x008D5880	attach_anim_seek_fraction	func	crates/grid-app/src/osd_scene.rs grid-app::osd_scene::Osd::seek_range	docs/RACE_HUD.md 6.5		[D]		slot 0x2C (vtable 0xD0A9F4): a fraction 0..1 of the active range +0x100..+0x104; other values do nothing
 0x008D5900		func	not ported	docs/RACE_HUD.md:244	F383	[D]		`1.6` 16:10, `1.3` 4:3, `1.2` 5:4); a name without a range (0x8D5900) changes nothing, so a 20:9
 0x008D5CB0		func	crates/grid-app/src/race_osd.rs:9 grid-app::race_osd	docs/RACE_HUD.md:242	F383	[D]		grid.exe 0x8D5CB0; no range for other aspects keeps the default layout).
+0x008D5D00	attach_anim_play_range	func	crates/grid-app/src/osd_scene.rs grid-app::osd_scene::Osd::play	docs/RACE_HUD.md 6.5		[D]		sets the active range from the named range(s) and seeks into it
+0x008D61CE	attach_anim_default_range	site	not ported	docs/RACE_HUD.md 6.5		[D]		when an animation is attached its active range is 0 to its duration
 0x008D6EC0	finish_material_pass_batch	func	not ported	docs/ROAD_MATERIAL_RESPONSE.md#planar-camera-height-and-its-clip-plane	F1521	[D]		Flushes and closes the active material batch following a render-list walk.
 0x008D9480		func	not ported	docs/RACE_HUD.md:605	F810	[D]		0x6F9D70) exists and its flag (session+0x10)+0x30 (0x8D9480) is set. The constructor 0x5EA0D0 does
 0x008E08E0	ne_networkdw_platform_init_start	func	not ported	docs/ONLINE_REVIVAL_RESEARCH.md	F1936 F998	[D]		DemonWare start: Winsock, STUN hosts, discovery server
@@ -6745,9 +6751,11 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00DB4F5C		global	crates/grid-app/src/name_tag.rs:18 grid-app::name_tag::RANGE	docs/RACE_HUD.md:548				Beyond this distance the tag is hidden, and its alpha reaches the minimum (0xDB4F60, 0xDB4F5C).
 0x00DB4F60	RANGE	global	crates/grid-app/src/name_tag.rs:18 grid-app::name_tag::RANGE	docs/RACE_HUD.md:547				Beyond this distance the tag is hidden, and its alpha reaches the minimum (0xDB4F60, 0xDB4F5C).
 0x00DB4F68	FADE_POWER	global	crates/grid-app/src/name_tag.rs:20 grid-app::name_tag::FADE_POWER	docs/RACE_HUD.md:548				The fade's exponent (0xDB4F68).
+0x00DB4FE0	TERMINAL_WAIT_AFTER_REST	global	crates/grid-app/src/replay/player.rs grid-app::replay::player::CRASH_FULL_SPEED	docs/REPLAY.md 2.5		[D]		1.0 s: the wait after the wreck rests (0x58E35F) and the full-speed end of the slow crash (0x57F798)
 0x00DB4FE4	replay_rewind_window	global	crates/grid-app/src/replay.rs:406 grid-app::replay::request_terminal	docs/REPLAY.md:65	F780 F778	[O]		max(crash − 10 s [0xDB4FE4], oldest frame) (0x91CC00); rewind stops
-0x00DB4FE8	terminal_rewind_short_pad	global	not ported	docs/REPLAY.md:498	F778	[O]		`_visual`, `_special`; enter 0x596C90 rewinds by 0xE6DFF8 + 0.6 s (0xDB4FE8) or 10 s + 2.0 s, or
+0x00DB4FE8	terminal_rewind_short_pad	global	crates/grid-app/src/replay/player.rs grid-app::replay::player::CRASH_LEAD	docs/REPLAY.md 2.5	F778	[D]		0.6 s: how long before the crash the slow replay starts (0x596C90)
 0x00DB4FEC	INSTANT_REWIND	global	crates/grid-app/src/replay.rs:48 grid-app::replay::INSTANT_REWIND	docs/FLASHBACK.md:95 ; docs/PAUSE_MENU.md:62 ; docs/REPLAY.md:64	F360	[D]		last 10 s [D: 0xDB4FEC, read by StateInstantReplayRewind and 0x63EBC0],
+0x00DB4FF0	TERMINAL_SLOWMO_SCALE	global	crates/grid-app/src/replay/player.rs grid-app::replay::player::SLOW	docs/REPLAY.md 2.5		[D]		0.1: time scale of the slow crash (0x57F7C9)
 0x00DB52C8	SMOOTHING	global	crates/grid-app/src/drift_osd.rs:43 grid-app::drift_osd::SMOOTHING			[D]		Meter smoothing per original frame [D 0.3 at 0xDB52C8]; the port applies
 0x00DB5308	livery_body_part_suffixes	vtable	crates/grid-formats/src/livery_map.rs:33 grid-formats::livery_map::BODY_PARTS	docs/TEAM_LIVERY.md:65	F798	[V]		(0x6C4130, table 0xDB5308) accepts; a joint qualifies when its id also
 0x00DB79D4	nightlights_other_car_range	global	crates/grid-app/src/night_lights.rs:51 grid-app::night_lights::FOCUS_RANGE	docs/NIGHT_LIGHTS.md:33		[V]		Headlight range of the focus car and of every other car (0xDB79D8, 0xDB79D4).

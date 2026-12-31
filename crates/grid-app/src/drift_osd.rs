@@ -60,12 +60,21 @@ const SHAKE_SEED: u32 = 0x5A5A_A5A5;
 /// value to the new total over 1 s (0xCAF888).
 const ROLL_TIME: f32 = 1.;
 
+/// The max markers' seek per bar value (0xCB8DA4) [D 0x6B4B90, 0x6B4C80]. A
+/// seek takes a fraction of the animation's active range (0x8D5880). The bars
+/// play `start` when bound, twice as long as their keys, so they are full at
+/// half the value; the markers never play a range and have their own length,
+/// so the factor puts each at its bar's tip.
+const MAX_MARKER_RATE: f32 = 2.;
+
 /// What the drift OSD does to the scene: `Osd` in the game, a recorder in
 /// the tests.
 pub(crate) trait Sink {
     fn play(&mut self, anim: &str, range: &str);
     /// Seeks an animation to a 0..1 fraction of its length (0x6C1910).
     fn fraction(&mut self, anim: &str, v: f32);
+    /// Seeks an animation to a 0..1 fraction of its named range (0x8D5880).
+    fn range_fraction(&mut self, anim: &str, range: &str, v: f32);
     fn text(&mut self, node: &str, text: &str);
     fn show(&mut self, node: &str, on: bool);
     /// Sets a node's own `scrollY` (a digit glyph, 0x6A7AC0).
@@ -81,6 +90,9 @@ impl Sink for Osd {
     fn fraction(&mut self, anim: &str, v: f32) {
         let d = self.duration(anim);
         self.seek(anim, d * v.clamp(0., 1.));
+    }
+    fn range_fraction(&mut self, anim: &str, range: &str, v: f32) {
+        self.seek_range(anim, range, v);
     }
     fn text(&mut self, node: &str, text: &str) {
         self.set_text(node, text);
@@ -276,19 +288,19 @@ impl DriftOsd {
         self.previous = self.smoothed;
         self.smoothed = s;
         let p = ((s + 1.) / 2.).clamp(0., 1.);
-        sink.fraction("car", p);
+        sink.range_fraction("car", "start", p);
         let bars = [(1. - 2. * p).clamp(0., 1.), (2. * p - 1.).clamp(0., 1.)];
         for (i, (anim, max_anim)) in [("meter_left", "meter_max_left"), ("meter_right", "meter_max_right")]
             .into_iter()
             .enumerate()
         {
             if bars[i] != self.bars[i] {
-                sink.fraction(anim, bars[i]);
+                sink.range_fraction(anim, "start", bars[i]);
                 self.bars[i] = bars[i];
             }
             if raise && bars[i] > self.max[i] {
                 self.max[i] = bars[i];
-                sink.fraction(max_anim, bars[i]);
+                sink.fraction(max_anim, bars[i] * MAX_MARKER_RATE);
             }
         }
     }
@@ -606,6 +618,10 @@ mod tests {
         fn fraction(&mut self, anim: &str, v: f32) {
             self.fractions.insert(anim.into(), v);
         }
+        fn range_fraction(&mut self, anim: &str, range: &str, v: f32) {
+            assert_eq!(range, "start");
+            self.fractions.insert(anim.into(), v);
+        }
         fn text(&mut self, node: &str, text: &str) {
             self.texts.insert(node.into(), text.into());
         }
@@ -743,11 +759,12 @@ mod tests {
         assert!(!rec.fractions.contains_key("meter_max_right"), "no combo, no marker");
         (s.combo, s.combo_timer, s.rating) = (1, 4., 1);
         run(&s, &mut rec, 2);
-        assert!(rec.fractions["meter_max_right"] > 0.7);
+        // At the bar's tip: the marker's animation is half as long as the bar's range.
+        assert_eq!(rec.fractions["meter_max_right"], 2. * rec.fractions["meter_right"]);
         // The marker stays when the angle falls.
         s.wrong_way = 0.3;
         run(&s, &mut rec, 30);
-        assert!(rec.fractions["meter_right"] < 0.4 && rec.fractions["meter_max_right"] > 0.7);
+        assert!(rec.fractions["meter_right"] < 0.4 && rec.fractions["meter_max_right"] > 1.4);
         // A jump to the other side clears both markers until the next combo.
         s.wrong_way = 1.;
         run(&s, &mut rec, 30);

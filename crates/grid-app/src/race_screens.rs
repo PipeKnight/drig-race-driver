@@ -138,6 +138,7 @@ pub(crate) fn install_player_screens(
     let own_touge = !from_menu && career_result.is_none() && driving.scripted_ticks.is_none();
     let race_day_touge = (race_day || own_touge) && touge == Some(touge_event::Format::Pro);
     let midnight = touge == Some(touge_event::Format::Midnight);
+    let own_midnight = midnight && (race_day || career_result.is_some());
     let race_day_drift = race_day
         && matches!(profile.discipline.as_deref(), Some("drift_battle" | "drift_freestyle" | "drift_grand_prix"));
     let race_day_derby = race_day && profile.discipline.as_deref() == Some("demolition_derby");
@@ -178,6 +179,7 @@ pub(crate) fn install_player_screens(
     let field_presentation = standard_grid || race_day_derby || (race_day && midnight);
     post_race::install(app, variant, field_presentation || touge_legs || race_day_freestyle, results_mode);
     let mut post = app.world_mut().resource_mut::<post_race::PostRace>();
+    post.midnight = own_midnight;
     post.drift_gp = (race_day || career_result.is_some()) && profile.discipline.as_deref() == Some("drift_grand_prix");
     post.player_name = profile.player_name.clone();
     post.wreck_rules = (rules.pro_mode(), rules.first_race());
@@ -191,8 +193,10 @@ pub(crate) fn install_player_screens(
     }
     // The staged pair is the event's own intro (main.rs). A Midnight Touge
     // links to the head-to-head's scene (`c_post_post_touge_stats_decision` [D]).
-    let head_to_head = career_result.is_some()
-        && (midnight || touge.is_none() && profile.career_speech.as_ref().is_some_and(|race| race.head_to_head))
+    let head_to_head = (own_midnight
+        || career_result.is_some()
+            && touge.is_none()
+            && profile.career_speech.as_ref().is_some_and(|race| race.head_to_head))
         && app.world().contains_resource::<crate::race_start::drift_stage::LoadedPair>();
     let scene = if touge_legs {
         post_race::drift_scene::Kind::Touge

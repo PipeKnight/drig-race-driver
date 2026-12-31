@@ -380,7 +380,10 @@ pub fn with_competition_format(profile: String, format: i32, race: &EventRace, s
         6 => set(touge(profile), "drive", "discipline", Some("pro_touge")),
         // [I] the original draws the direction (StateMidnightTouge: 2 →
         // reverse, 3 → forwards; docs/TOUGE.md); AUTHORED seeded draw.
-        7 => set(touge(profile), "game", "subroute", Some(if seed & 1 == 1 { "1" } else { "0" })),
+        7 => {
+            let p = set(touge(profile), "game", "subroute", Some(if seed & 1 == 1 { "1" } else { "0" }));
+            set(p, "drive", "discipline", Some("midnight_touge"))
+        }
         _ => profile,
     }
 }
@@ -9264,6 +9267,7 @@ speech_wrecked_races = 0
                     4 => Some("drift_grand_prix"),
                     5 => Some("drift_freestyle"),
                     6 => Some("pro_touge"),
+                    7 => Some("midnight_touge"),
                     _ => None,
                 };
                 assert_eq!(s.discipline.as_deref(), expected, "event {} format {format}", o.event_id);
@@ -9336,7 +9340,8 @@ speech_wrecked_races = 0
         for pair in [&pro, &down, &up] {
             assert_eq!(pair.grid_option, crate::settings::GridOption::parse("front"), "the player has slot 0");
         }
-        assert_eq!((down.discipline, down.subroute, up.subroute), (None, Some(0), Some(1)));
+        assert_eq!([&down, &up].map(|s| s.discipline.as_deref()), [Some("midnight_touge"); 2]);
+        assert_eq!((down.subroute, up.subroute), (Some(0), Some(1)));
         assert_eq!(down.opponents, Some(1));
         assert_eq!(load(2, 0).discipline.as_deref(), Some("demolition_derby"));
         assert_eq!(load(3, 0).discipline.as_deref(), Some("drift_battle"));
