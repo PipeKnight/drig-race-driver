@@ -128,6 +128,7 @@ Keys [D] (preset 0 / pad preset 4):
 | Replay Prev / Next Camera | F7 / F8 | LB / RB |
 | Replay Jump In (Flashback) | F12 | X |
 | Replay Save | S | X after a race (the original reads it nowhere; an extra, §3.4) |
+| Start / end of the part to save | I / O (AUTHORED, §3.4) | D-pad up / down |
 | Replay Exit | Escape | Y, Start |
 | Slow motion, frame step back / forward | F6, comma / period (AUTHORED) | — |
 
@@ -561,11 +562,20 @@ and no screen (docs/CUT_CONTENT.md 6.1). Format, folder and limits are AUTHORED.
   the damage option. A field drawn by chance is saved as the cars that raced. A file can set only the
   keys in `scene::KEYS`; the viewer's picture, sound and control settings stay. When the scene is
   built, its cars are compared with the recorded ones.
-- **Replay Theatre.** A row of that name on the Race Day page opens the list, newest first: track and
-  date, and for the chosen race the car, place, time, length and size, and what the folder holds.
+- **Replay Theatre.** A row of that name on the Race Day page opens the list, newest first: track,
+  date and time of day on the player's clock, and for the chosen race the car, place, time, length and size, and what the folder holds.
   Select plays, Button 3 deletes after a question. A file that cannot be played stays in the list
   with the reason. After the replay the list opens again. The page does not know who opened it, so an
   Extras menu (backlog row 809) can offer it too.
+- **Clips** (`replay/clip.rs`). In the whole-race replay, after the race or of a saved file, I marks the
+  start and O the end of a part (pad: D-pad up and down) and S (pad X) saves the part as a replay file of
+  its own, `..._clip.drigreplay`. A missing mark is the replay's own start or end; the shortest part is
+  0.5 s. Without marks S saves the whole race. The frames of the part are decoded and encoded again as
+  a recording of their own, because a frame refers to earlier ones; the same states come out. The file
+  begins 10 to 30 s before the mark, back to where the replay camera was chosen: smoke, skid marks and
+  the camera's movement in the first picture follow from them. They are computed under black and never shown.
+  Skid marks older than that are missing. `META` says `clip` and holds the shown ticks. The list names a
+  clip and its length, "(clip 0:11)"; a clip can be cut again.
 - **Playing.** `--saved-replay FILE`. The race loads as usual but never runs: the full replay opens
   under black, once the scene can be drawn, and Replay Exit leaves the race. No start show, results,
   records or career.

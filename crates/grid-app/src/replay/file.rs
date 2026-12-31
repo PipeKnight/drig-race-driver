@@ -81,8 +81,10 @@ pub struct Meta {
     pub version: String,
     /// Unix seconds.
     pub saved: u64,
-    /// First and last recorded tick.
+    /// First and last tick shown. A clip has frames before the first.
     pub ticks: (u64, u64),
+    /// A part of a race (clip.rs).
+    pub clip: bool,
     /// Bytes of the recording before compression.
     pub bytes: u64,
     /// The player's place from 1 and race time in seconds, when classified.
@@ -130,6 +132,7 @@ impl Meta {
     fn to_json(&self) -> Value {
         json!({
             "frames": super::frame::VERSION,
+            "clip": self.clip,
             "version": self.version,
             "saved": self.saved,
             "ticks": [self.ticks.0, self.ticks.1],
@@ -147,6 +150,7 @@ impl Meta {
             version: v.get("version")?.as_str()?.to_owned(),
             saved: v.get("saved")?.as_u64()?,
             ticks: (ticks.0 <= ticks.1).then_some(ticks)?,
+            clip: v.get("clip").and_then(Value::as_bool).unwrap_or(false),
             bytes: v.get("bytes")?.as_u64()?,
             place: v.get("place").and_then(Value::as_u64).and_then(|p| p.try_into().ok()),
             time: v.get("time").and_then(Value::as_f64),
@@ -159,13 +163,24 @@ impl Meta {
         })
     }
 
-    /// Seconds from the first to the last frame.
+    /// Seconds from the first to the last tick shown.
     pub fn seconds(&self) -> f64 {
         super::seconds(self.ticks.1 - self.ticks.0)
     }
 }
 
 impl Side {
+    /// Without what comes after tick `end`. What came before a clip's first
+    /// tick stays: cameras, marshals and stands act on it.
+    pub(super) fn until(mut self, end: u64) -> Self {
+        self.laps.retain(|&t| t <= end);
+        self.entries.retain(|e| e.0 <= end);
+        self.cues.retain(|e| e.0 <= end);
+        self.demand.retain(|e| e.0 <= end);
+        self.crashes.retain(|e| e.0 <= end);
+        self
+    }
+
     fn to_json(&self) -> Value {
         let crashes: Vec<_> = self.crashes.iter().map(|(tick, [x, y, z])| json!([tick, x, y, z])).collect();
         json!({
@@ -364,6 +379,7 @@ impl SavedChunks {
 
 /// A saved race, open for playback.
 pub struct Saved {
+    pub path: PathBuf,
     pub meta: Meta,
     pub side: Side,
     pub stream: Stream,
@@ -404,7 +420,7 @@ pub fn open(path: &Path) -> Result<Saved, Error> {
     if index.is_empty() || index.iter().any(|e| !at.contains_key(&e.chunk)) {
         return Err(Error::Damaged("index"));
     }
-    Ok(Saved { meta, side, stream: Stream::saved(first, index, SavedChunks { file: sections.file, at }) })
+    Ok(Saved { path: path.to_owned(), meta, side, stream: Stream::saved(first, index, SavedChunks { file: sections.file, at }) })
 }
 
 /// The first frame's number and the frames.
@@ -455,7 +471,7 @@ pub fn list(dir: &Path) -> Vec<Listed> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::{
         super::{
             frame::{Decoder, Encoder, Snapshot, tests::snapshot},
@@ -464,7 +480,7 @@ mod tests {
         *,
     };
 
-    fn folder(name: &str) -> PathBuf {
+    pub fn folder(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("grid-replay-file-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -472,33 +488,27 @@ mod tests {
     }
 
     /// A race of `n` frames, recorded as `Replay::record` does.
-    fn race(n: u64, spool: Option<PathBuf>) -> Stream {
-        let mut stream = Stream::new(Limits { memory: 40_000, chunk: 15_000, spool: 1 << 30 }, spool);
+    pub fn race(n: u64, spool: Option<PathBuf>, memory: usize) -> Stream {
+        let mut stream = Stream::new(Limits { memory, chunk: 15_000, spool: 1 << 30 }, spool);
         let mut encoder = Encoder::default();
         for k in 0..n {
-            let (s, number) = (snapshot(k * 2), stream.next());
-            let mut bytes = encoder.encode(&s, number);
-            if stream.opens_chunk(bytes.len()) {
-                encoder = Encoder::default();
-                bytes = encoder.encode(&s, number);
-            }
-            assert!(stream.push(s.tick, &bytes));
-            encoder.forget_before(stream.frames().start as u32);
+            assert!(stream.record(&mut encoder, &snapshot(k * 2)));
         }
         stream
     }
 
-    fn all(stream: &mut Stream) -> Vec<Snapshot> {
+    pub fn all(stream: &mut Stream) -> Vec<Snapshot> {
         let mut decoder = Decoder::default();
         stream.frames().map(|n| decoder.snapshot(n, |k| stream.read(k)).unwrap()).collect()
     }
 
-    fn meta(stream: &Stream) -> Meta {
+    pub fn meta(stream: &Stream) -> Meta {
         let frames = stream.frames();
         Meta {
             version: "0.0.0-test".into(),
             saved: 1_798_329_600,
             ticks: (stream.tick(frames.start), stream.tick(frames.end - 1)),
+            clip: false,
             bytes: stream.export().unwrap().bytes(),
             place: Some(3),
             time: Some(61.5),
@@ -506,7 +516,7 @@ mod tests {
         }
     }
 
-    fn side() -> Side {
+    pub fn side() -> Side {
         Side { laps: vec![4, 90], entries: vec![(0, 2), (17, 0)], cues: vec![(0, 0), (12, 5)], demand: vec![(0, 8)], go: Some(3), crashes: vec![(9, [1.5, -0.1, 300.25])] }
     }
 
@@ -517,7 +527,7 @@ mod tests {
         // oldest frames are gone.
         for spool in [Some(dir.join("replay.spool")), None] {
             let whole = spool.is_some();
-            let mut live = race(300, spool);
+            let mut live = race(300, spool, 40_000);
             assert_eq!(live.frames().start == 0, whole);
             assert_eq!(live.spooled_bytes() > 0, whole);
             let path = dir.join("race.drigreplay");
@@ -542,12 +552,20 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn a_clip_forgets_what_comes_after_it() {
+        let side = Side { crashes: vec![(9, [1.; 3]), (30, [2.; 3])], ..side() };
+        let cut = side.until(12);
+        assert_eq!((cut.laps, cut.entries, cut.cues), (vec![4], vec![(0, 2)], vec![(0, 0), (12, 5)]));
+        assert_eq!((cut.demand, cut.go, cut.crashes), (vec![(0, 8)], Some(3), vec![(9, [1.; 3])]));
+    }
+
     /// Every byte of a file matters or is reported; nothing panics.
     #[test]
     fn a_damaged_file_is_reported() {
         let dir = folder("damage");
         let path = dir.join("race.drigreplay");
-        let live = race(40, None);
+        let live = race(40, None, 40_000);
         write(&path, &meta(&live), &side(), live.export().unwrap()).unwrap();
         let good = std::fs::read(&path).unwrap();
         let readable = |bytes: &[u8]| -> Result<bool, Error> {
@@ -575,7 +593,7 @@ mod tests {
     fn a_section_of_a_later_version_is_skipped() {
         let dir = folder("later");
         let path = dir.join("race.drigreplay");
-        let live = race(40, None);
+        let live = race(40, None, 40_000);
         write(&path, &meta(&live), &side(), live.export().unwrap()).unwrap();
         let good = std::fs::read(&path).unwrap();
         let mut more = good[..12].to_vec();
@@ -589,7 +607,7 @@ mod tests {
     #[test]
     fn the_list_shows_the_newest_first_and_names_what_it_cannot_play() {
         let dir = folder("list");
-        let live = race(10, None);
+        let live = race(10, None, 40_000);
         for (name, saved) in [("a", 5), ("b", 9)] {
             let meta = Meta { saved, ..meta(&live) };
             write(&dir.join(name).with_extension(EXTENSION), &meta, &side(), live.export().unwrap()).unwrap();
@@ -614,7 +632,7 @@ mod tests {
     fn a_file_of_version_1_still_plays() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/replay/saved/v1.drigreplay");
         if std::env::var_os("GRID_WRITE_REPLAY_SAMPLE").is_some() {
-            let live = race(70, None);
+            let live = race(70, None, 40_000);
             write(&path, &meta(&live), &side(), live.export().unwrap()).unwrap();
         }
         let mut saved = open(&path).unwrap();

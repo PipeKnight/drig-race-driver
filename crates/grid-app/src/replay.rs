@@ -22,6 +22,7 @@
 //! While a replay plays the simulation is held (`Driving::paused`), the live
 //! presentation keeps computing and the replay overwrites it last, so
 //! leaving the replay shows the live race again unchanged.
+pub mod clip;
 pub mod director;
 pub mod file;
 pub(crate) mod flag_demand;
@@ -164,6 +165,8 @@ pub struct Session {
     /// replay's fade or its first-sample preparation, an opening rewind. The shown frame is held,
     /// so its sounds take the paused replay level (row 95).
     pub held: bool,
+    /// The part to save as a clip (save.rs).
+    pub marks: clip::Marks,
     /// Each shown car's words with its replayed state written in, for the
     /// tyre and whine models (`ReplayedWords`); car 0 is the player.
     pub words: Vec<ReplayedWords>,
@@ -171,6 +174,14 @@ pub struct Session {
     /// director trackside shot is DetachedMultiCar, a car view its rig's class. `None` until
     /// the first shot is placed; the listeners then use the live view.
     pub audio_camera: Option<grid_tools::audio_mix::Camera>,
+}
+
+impl Session {
+    /// A whole race is on show, after it or from its file: the replays a part
+    /// can be saved of.
+    pub(crate) fn can_mark(&self) -> bool {
+        self.kind == Kind::Full && matches!(self.origin, Origin::Results | Origin::Saved)
+    }
 }
 
 /// The most replay ticks the tyre and whine models run in one frame (fast
@@ -347,6 +358,16 @@ pub struct Replay {
     /// asks to leave once its replay ended.
     saved: bool,
     left: bool,
+    /// The file the recording came from.
+    played: Option<Box<Played>>,
+}
+
+/// What a clip of a saved race takes over from its file.
+struct Played {
+    path: std::path::PathBuf,
+    meta: file::Meta,
+    go: Option<u64>,
+    crashes: Vec<(u64, [f32; 3])>,
 }
 
 /// The camera a Flashback transition state selects [D 0x579D70]; flash 1's
@@ -399,19 +420,21 @@ impl Replay {
             crash_slow_request: false,
             saved: false,
             left: false,
+            played: None,
         }
     }
 
     /// Plays a saved race in place of the one just built, which never runs.
     pub fn play(&mut self, saved: file::Saved) {
         self.clear();
-        let file::Saved { meta, side, stream } = saved;
+        let file::Saved { path, meta, side, stream } = saved;
         self.stream = stream;
         self.laps = side.laps;
         let zones = self.director.as_ref().map_or(0, |d| d.zones.len() as u64);
         self.entries = side.entries.into_iter().filter(|e| e.1 < zones).map(|(t, z)| (t, z as usize)).collect();
         self.flag_cues = flags::Lane::load(&side.cues);
         self.flag_demand = flag_demand::History::load(&side.demand, meta.ticks.1);
+        self.played = Some(Box::new(Played { path, meta, go: side.go, crashes: side.crashes }));
         self.saved = true;
         self.request(Kind::Full, Origin::Saved);
     }
@@ -433,15 +456,40 @@ impl Replay {
     pub fn save(&self) -> Option<(file::Side, stream::Export, (u64, u64))> {
         let race = (!self.saved).then(|| self.stream.export()).flatten()?;
         let frames = self.stream.frames();
-        let side = file::Side {
+        Some((self.side(), race, (self.stream.tick(frames.start), self.stream.tick(frames.end - 1))))
+    }
+
+    /// Start and crashes are the race's own; the saver adds them.
+    fn side(&self) -> file::Side {
+        file::Side {
             laps: self.laps.clone(),
             entries: self.entries.iter().map(|&(t, z)| (t, z as u64)).collect(),
             cues: self.flag_cues.save(),
             demand: self.flag_demand.save(),
-            go: None,
-            crashes: vec![],
+            go: self.played.as_ref().and_then(|p| p.go),
+            crashes: self.played.as_ref().map(|p| p.crashes.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// The marked part of the shown replay for a clip: where its frames are
+    /// read, which ones, and what playback needs beside them.
+    fn clip(&self) -> Option<(clip::Source, clip::Part, file::Side)> {
+        let session = self.session.as_ref()?;
+        let (start, end) = session.marks.part((session.player.start, session.player.end))?;
+        let near = |time: f64| (time / f64::from(DELTA)).round() as u64;
+        let part = clip::part(&self.stream, (near(start), near(end)), |t| self.activation_at(t).map(|a| a.1))?;
+        let source = match &self.played {
+            Some(played) => clip::Source::File(played.path.clone()),
+            None => clip::Source::Race(self.stream.export()?),
         };
-        Some((side, race, (self.stream.tick(frames.start), self.stream.tick(frames.end - 1))))
+        let side = self.side().until(part.ticks.1);
+        Some((source, part, side))
+    }
+
+    /// The first tick shown when frames before it are only there to compute
+    /// the first picture (a clip).
+    pub fn begins(&self) -> Option<u64> {
+        self.played.as_ref().filter(|p| p.meta.clip).map(|p| p.meta.ticks.0)
     }
 
     /// Diagnostics `replay_capture`: the offscreen capture waits for the
@@ -838,16 +886,7 @@ impl Replay {
             }
         }
         self.last_target = Some(target);
-        let number = self.stream.next();
-        let mut bytes = self.encoder.encode(&snapshot, number);
-        if self.stream.opens_chunk(bytes.len()) {
-            // A chunk starts with a frame that refers to no earlier one, so a
-            // memory-only stream stays readable when it drops older chunks.
-            self.encoder = Encoder::default();
-            bytes = self.encoder.encode(&snapshot, number);
-        }
-        self.stream.push(tick, &bytes);
-        self.encoder.forget_before(self.stream.frames().start as u32);
+        self.stream.record(&mut self.encoder, &snapshot);
         self.recorded = Some((segment, tick));
     }
 
@@ -1044,7 +1083,7 @@ impl Replay {
         }
         let first = match kind {
             Kind::Instant => self.stream.memory_start().min(frames.end - 1),
-            Kind::Full => frames.start,
+            Kind::Full => self.begins().and_then(|t| self.stream.at_or_before(t)).unwrap_or(frames.start),
         };
         Some((
             seconds(self.stream.tick(first)),
@@ -1121,6 +1160,7 @@ impl Replay {
             advanced: 0,
             sounded: 0,
             held: true,
+            marks: Default::default(),
             words: Vec::new(),
             audio_camera: None,
         });
@@ -2011,9 +2051,9 @@ pub fn present(
     );
     if session.idle < INTERFACE_TIMEOUT && !touch.is_some_and(|t| t.shows()) {
         text.push_str("\nF1 pause   F2/F3 seek   F4/F5 lap   F6 slow   ,/. step   F7/F8 camera   Esc exit");
-        if let Some(saver) = saver.filter(|_| session.kind == Kind::Full && session.origin == Origin::Results) {
-            let words = saver.state(driving.segment).words(labels.as_deref().unwrap_or(&crate::pause_menu::Labels::default()));
-            text.push_str(&format!("   S: {words}"));
+        if let Some(saver) = saver.filter(|_| session.can_mark()) {
+            let fallback = crate::pause_menu::Labels::default();
+            text.push_str(&saver.hint(session, driving.segment, labels.as_deref().unwrap_or(&fallback)));
         }
     }
     // The Flashback icon and count show while a jump-in is possible.

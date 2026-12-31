@@ -81,6 +81,9 @@ pub enum Action {
     /// Bound to S by the shipped presets and read by nothing there; here it
     /// saves the race replay (replay/save.rs).
     ReplaySave,
+    /// AUTHORED: the start and the end of the part to save (replay/clip.rs).
+    ReplayClipStart,
+    ReplayClipEnd,
     // The front-end camera's stick spring (camera_spring.rs): ids 0x2B..0x2E
     // of the shipped presets, read by 0x47F660 [D].
     FeViewTweakLeft,
@@ -91,7 +94,7 @@ pub enum Action {
     MenuButton6,
 }
 
-pub const ACTIONS: usize = 49;
+pub const ACTIONS: usize = 51;
 
 const ALL: [Action; ACTIONS] = {
     use Action::*;
@@ -140,6 +143,8 @@ const ALL: [Action; ACTIONS] = {
         ReplayStepBack,
         ReplayStepForward,
         ReplaySave,
+        ReplayClipStart,
+        ReplayClipEnd,
         FeViewTweakLeft,
         FeViewTweakRight,
         FeViewTweakUp,
@@ -194,6 +199,8 @@ const NAMES: [&str; ACTIONS] = [
     "Replay Step Back",
     "Replay Step Forward",
     "Replay Save",
+    "Replay Clip Start",
+    "Replay Clip End",
     "Fe View Tweak Left",
     "Fe View Tweak Right",
     "Fe View Tweak Up",
@@ -389,6 +396,8 @@ impl ActionMap {
             (ReplayPreviousLap, &[KeyCode::F4], button),
             (ReplayExit, &[KeyCode::Escape, ANDROID_BACK], button),
             (ReplaySave, &[KeyCode::KeyS], button),
+            (ReplayClipStart, &[KeyCode::KeyI], button),
+            (ReplayClipEnd, &[KeyCode::KeyO], button),
             (ReplayJumpIn, &[KeyCode::F12], button),
             // AUTHORED (no shipped key): slow motion and frame step.
             (ReplaySlowMotion, &[KeyCode::F6], button),
@@ -445,6 +454,9 @@ impl ActionMap {
                 );
             }
         }
+        // AUTHORED: free in a replay, where the preset rewinds with left and right.
+        map.bind(Action::ReplayClipStart, Source::PadButton(GamepadButton::DPadUp), Calibration::default());
+        map.bind(Action::ReplayClipEnd, Source::PadButton(GamepadButton::DPadDown), Calibration::default());
         (map, unknown)
     }
 

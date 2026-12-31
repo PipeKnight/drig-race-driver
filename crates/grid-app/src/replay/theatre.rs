@@ -57,9 +57,46 @@ pub struct Theatre {
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-fn date(saved: u64) -> String {
+/// Year, month, day, hour and minute.
+type Clock = [u64; 5];
+
+fn utc(saved: u64) -> Clock {
     let (y, m, d) = save::civil(saved / 86_400);
-    format!("{d} {} {y}", MONTHS[m as usize - 1])
+    [y, m, d, saved / 3600 % 24, saved / 60 % 60]
+}
+
+/// The time on the player's own clock; `None` if the system does not tell it.
+#[cfg(windows)]
+fn local(saved: u64) -> Option<Clock> {
+    /// `SYSTEMTIME`: year, month, day of the week, day, hour, minute, second,
+    /// milliseconds.
+    type Fields = [u16; 8];
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SystemTimeToTzSpecificLocalTime(zone: *const std::ffi::c_void, utc: *const Fields, local: *mut Fields) -> i32;
+    }
+    let [y, m, d, hour, minute] = utc(saved).map(|v| v as u16);
+    let (from, mut to) = ([y, m, 0, d, hour, minute, 0, 0], [0; 8]);
+    // SAFETY: a null zone is the system's own; both times are readable and
+    // writable for the call and laid out as SYSTEMTIME.
+    let told = unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &from, &mut to) } != 0;
+    told.then(|| [to[0], to[1], to[3], to[4], to[5]].map(u64::from))
+}
+
+/// The time on the player's own clock; `None` if the system does not tell it.
+#[cfg(unix)]
+fn local(saved: u64) -> Option<Clock> {
+    let time = libc::time_t::try_from(saved).ok()?;
+    // SAFETY: all-zero bytes are a valid `tm`; both pointers are good for the call.
+    let tm = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        (!libc::localtime_r(&time, &mut tm).is_null()).then_some(tm)
+    }?;
+    Some([tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min].map(|v| v as u64))
+}
+
+fn date([y, m, d, hour, minute]: Clock) -> String {
+    format!("{d} {} {y}, {hour:02}:{minute:02}", MONTHS[m as usize - 1])
 }
 
 fn size_text(bytes: u64) -> String {
@@ -82,7 +119,13 @@ fn entry(l: file::Listed, names: &Names) -> Entry {
     };
     let scene = Scene(meta.scene.clone());
     let track = scene.route().map(|r| r.path().to_owned());
-    let name = track.as_deref().and_then(names.track).unwrap_or(stem);
+    let mut name = track.as_deref().and_then(names.track).unwrap_or(stem);
+    let length = meta.seconds().round() as u64;
+    let length = format!("{}:{:02}", length / 60, length % 60);
+    if meta.clip {
+        // The clips of one race differ in nothing else.
+        name.push_str(&format!(" (clip {length})"));
+    }
     let car = scene.car().map(|c| (names.car)(c).unwrap_or_else(|| c.to_owned()));
     let mut told: Vec<String> = car.into_iter().collect();
     if let Some(place) = meta.place {
@@ -91,10 +134,9 @@ fn entry(l: file::Listed, names: &Names) -> Entry {
     if let Some(time) = meta.time {
         told.push(crate::race_hud::lap_time(time));
     }
-    let length = meta.seconds().round() as u64;
-    told.push(format!("Length {}:{:02}", length / 60, length % 60));
+    told.push(format!("Length {length}"));
     told.push(size);
-    Entry { path: l.path, name, date: date(meta.saved), help: told.join(", "), playable: true, size: l.size }
+    Entry { path: l.path, name, date: date(local(meta.saved).unwrap_or_else(|| utc(meta.saved))), help: told.join(", "), playable: true, size: l.size }
 }
 
 impl Theatre {
@@ -299,6 +341,31 @@ mod tests {
         assert_eq!(t.step(press(|n| n.select = true)), Step::Play);
         assert_eq!(save::take_chosen(), Some(t.entries[t.row].path.clone()));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_clip_is_named_as_one() {
+        let names = Names { track: &|_| Some("Haruna".into()), car: &|_| None };
+        let scene = [("game.route".to_owned(), "tracks/japan/haruna/route_1".to_owned())].into();
+        let meta = file::Meta { clip: true, ticks: (4000, 4500), scene, ..Default::default() };
+        let e = entry(file::Listed { path: "x.drigreplay".into(), size: 1, meta: Ok(meta) }, &names);
+        assert!(e.name.ends_with(" (clip 0:08)") && e.help.contains("Length 0:08"), "{} {}", e.name, e.help);
+    }
+
+    #[test]
+    fn the_date_has_the_time_on_the_players_clock() {
+        // 31 December 2026, 22:35 UTC, and half a year later.
+        for saved in [1_798_756_500_u64, 1_814_394_900] {
+            let minutes = |c: Clock| {
+                let day = (saved / 86_400 - 1..=saved / 86_400 + 1).find(|d| save::civil(*d) == (c[0], c[1], c[2])).unwrap();
+                (day * 1440 + c[3] * 60 + c[4]) as i64
+            };
+            assert_eq!(minutes(utc(saved)), (saved / 60) as i64);
+            let zone = minutes(local(saved).unwrap()) - minutes(utc(saved));
+            assert!(zone.abs() <= 14 * 60 && zone % 15 == 0, "{zone}");
+        }
+        assert_eq!(date(utc(1_798_756_500)), "31 Dec 2026, 22:35");
+        assert_eq!(date([2027, 1, 1, 0, 5]), "1 Jan 2027, 00:05");
     }
 
     #[test]

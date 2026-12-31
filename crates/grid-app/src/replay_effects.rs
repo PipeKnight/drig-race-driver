@@ -176,7 +176,9 @@ pub fn run(world: &mut World) {
             let started = Instant::now();
             if let Some(target) = target_tick(world, time) {
                 // Diagnostics replay_full compares pictures: every tick counts.
-                let exact = crate::settings::diagnostics().replay_full;
+                // A clip opens under black with what lay there before it.
+                let clip = fx.shown.is_none() && world.resource::<Replay>().begins().is_some();
+                let exact = clip || crate::settings::diagnostics().replay_full;
                 fx.seek(world, target, (!exact).then(|| started + BUDGET));
             }
             fx.longest = fx.longest.max(started.elapsed());
@@ -313,7 +315,7 @@ impl ReplayEffects {
         self.shown = Some(from);
         // A saved replay has no race behind it that left checkpoints: they
         // are kept as it plays, so a long rewind does not start from GO.
-        let saved = world.get_resource::<Replay>().is_some_and(Replay::is_saved);
+        let (saved, begins) = world.get_resource::<Replay>().map_or((false, None), |r| (r.is_saved(), r.begins()));
         let mut tick = from;
         while tick < target {
             if deadline.is_some_and(|d| Instant::now() >= d) {
@@ -322,7 +324,7 @@ impl ReplayEffects {
             tick += 1;
             self.step(world, tick);
             self.shown = Some(tick);
-            if saved && tick.is_multiple_of(SPARSE) && !self.live.iter().any(|c| c.tick == tick) {
+            if saved && (tick.is_multiple_of(SPARSE) || begins == Some(tick)) && !self.live.iter().any(|c| c.tick == tick) {
                 self.live.push(State::save(world, tick));
             }
             if tick.is_multiple_of(LOCAL_EVERY)

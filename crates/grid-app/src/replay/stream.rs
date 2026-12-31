@@ -18,7 +18,10 @@
 //! A finished recording leaves through [`Stream::export`] (a saved replay,
 //! file.rs) and comes back as [`Stream::saved`], which reads its chunks from
 //! that file and records nothing.
-use super::file::SavedChunks;
+use super::{
+    file::SavedChunks,
+    frame::{Encoder, Snapshot},
+};
 use std::{
     collections::VecDeque,
     fs::File,
@@ -72,6 +75,8 @@ struct Chunk {
 struct Spool {
     file: Arc<SpoolFile>,
     written: u64,
+    /// The handle an opened [`Export`] reads with.
+    own: Option<File>,
 }
 
 /// The cache file, removed once neither the stream nor an [`Export`] needs it.
@@ -124,7 +129,8 @@ pub struct Export {
     /// Number of the first frame: frames refer to each other by number.
     pub(super) first: u32,
     pub(super) index: Vec<Entry>,
-    chunks: Vec<(u32, Held)>,
+    /// Number, place and length.
+    chunks: Vec<(u32, Held, usize)>,
     spool: Option<Arc<SpoolFile>>,
 }
 
@@ -138,11 +144,28 @@ impl Export {
         self.index.iter().map(|e| u64::from(e.len)).sum()
     }
 
+    /// The recording as a stream to read, apart from the one it came from.
+    pub(super) fn open(self) -> std::io::Result<Stream> {
+        let own = self.spool.as_ref().map(|s| File::open(&s.path)).transpose()?;
+        let mut stream = Stream::new(Limits::default(), None);
+        stream.chunks = self
+            .chunks
+            .into_iter()
+            .map(|(number, held, len)| match held {
+                Held::Memory(data) => Chunk { number, data: Some(data), spooled: None, len },
+                Held::Spooled { at, .. } => Chunk { number, data: None, spooled: Some(at), len },
+            })
+            .collect();
+        stream.starts_at(self.first, self.index);
+        stream.spool = self.spool.map(|file| Spool { file, written: 0, own });
+        Ok(stream)
+    }
+
     /// Every chunk in order, with its number.
     pub(super) fn each(self, mut take: impl FnMut(u32, &[u8]) -> std::io::Result<()>) -> std::io::Result<()> {
         // A handle of its own: the stream moves the position of the other.
         let mut file = self.spool.as_ref().map(|s| File::open(&s.path)).transpose()?;
-        for (number, held) in self.chunks {
+        for (number, held, _) in self.chunks {
             match (held, &mut file) {
                 (Held::Memory(data), _) => take(number, &data)?,
                 (Held::Spooled { at, len }, Some(file)) => {
@@ -175,7 +198,7 @@ pub struct Stream {
 impl Stream {
     /// `spool`: the cache file; `None` keeps memory only.
     pub fn new(limits: Limits, spool: Option<PathBuf>) -> Self {
-        let spool = spool.and_then(|path| Some(Spool { file: SpoolFile::create(&path)?, written: 0 }));
+        let spool = spool.and_then(|path| Some(Spool { file: SpoolFile::create(&path)?, written: 0, own: None }));
         Self {
             limits,
             chunks: VecDeque::new(),
@@ -197,12 +220,43 @@ impl Stream {
             .chunk_by(|a, b| a.chunk == b.chunk)
             .map(|c| Chunk { number: c[0].chunk, data: None, spooled: None, len: c.iter().map(|e| e.len as usize).sum() })
             .collect();
-        stream.first = first as usize;
-        stream.index = vec![Entry { tick: 0, chunk: 0, offset: 0, len: 0 }; stream.first];
-        stream.index.extend(index);
+        stream.starts_at(first, index);
         stream.saved = Some(chunks);
-        stream.full = true;
         stream
+    }
+
+    /// Frames from number `first` on, and no more to come.
+    fn starts_at(&mut self, first: u32, index: Vec<Entry>) {
+        self.first = first as usize;
+        self.index = vec![Entry { tick: 0, chunk: 0, offset: 0, len: 0 }; self.first];
+        self.index.extend(index);
+        self.full = true;
+    }
+
+    /// A recording held in memory alone, without a copy of it.
+    pub(super) fn into_export(mut self) -> Option<Export> {
+        let index = self.index.split_off(self.first);
+        let chunks = self
+            .chunks
+            .into_iter()
+            .map(|c| Some((c.number, Held::Memory(c.data?), c.len)))
+            .collect::<Option<_>>()?;
+        (!index.is_empty()).then_some(Export { first: self.first as u32, index, chunks, spool: None })
+    }
+
+    /// Encodes and appends the next frame.
+    pub(super) fn record(&mut self, encoder: &mut Encoder, snapshot: &Snapshot) -> bool {
+        let number = self.next();
+        let mut bytes = encoder.encode(snapshot, number);
+        if self.opens_chunk(bytes.len()) {
+            // A chunk starts with a frame that refers to no earlier one, so a
+            // memory-only stream stays readable when it drops older chunks.
+            *encoder = Encoder::default();
+            bytes = encoder.encode(snapshot, number);
+        }
+        let pushed = self.push(snapshot.tick, &bytes);
+        encoder.forget_before(self.frames().start as u32);
+        pushed
     }
 
     /// The readable frames for a saved replay; `None` without any.
@@ -217,7 +271,7 @@ impl Stream {
                     (Some(data), _) => Held::Memory(data.clone()),
                     (None, Some(at)) => Held::Spooled { at, len: c.len },
                     (None, None) => return None,
-                }))
+                }, c.len))
             })
             .collect::<Option<_>>()?;
         Some(Export { first: self.first as u32, index, chunks, spool: self.spool.as_ref().map(|s| s.file.clone()) })
@@ -422,7 +476,8 @@ impl Stream {
             } else {
                 let at = chunk.spooled?;
                 let mut buffer = vec![0; chunk.len];
-                let mut file = &self.spool.as_ref()?.file.file;
+                let spool = self.spool.as_ref()?;
+                let mut file = spool.own.as_ref().unwrap_or(&spool.file.file);
                 file.seek(SeekFrom::Start(at)).ok()?;
                 file.read_exact(&mut buffer).ok()?;
                 buffer

@@ -115,6 +115,8 @@ pub struct Diagnostics {
     /// `replay_save` it is saved too (replay/save.rs), as after a race.
     pub replay_full: bool,
     pub replay_save: bool,
+    /// `A,B`: seconds of that replay to save as a clip (replay/clip.rs).
+    pub replay_clip: Option<(f64, f64)>,
     /// Seconds: in a scripted run, the stats and results screens select
     /// Continue by themselves after this long (unattended career checks,
     /// docs/CAREER_SCREEN.md).
@@ -218,6 +220,7 @@ impl Default for Diagnostics {
             replay_capture: None,
             replay_full: false,
             replay_save: false,
+            replay_clip: None,
             flashback_capture: None,
             replay_slow: false,
             replay_terminal: false,
@@ -277,6 +280,7 @@ impl Diagnostics {
             replay_terminal: text("GRID_REPLAY_TERMINAL").is_some_and(|v| v == "1"),
             replay_full: text("GRID_REPLAY_FULL").is_some_and(|v| v == "1"),
             replay_save: text("GRID_REPLAY_SAVE").is_some_and(|v| v == "1"),
+            replay_clip: text("GRID_REPLAY_CLIP").and_then(|v| seconds_pair(&v)),
             results_continue: text("GRID_RESULTS_CONTINUE").and_then(|v| v.parse().ok()),
             wreck_restart: text("GRID_WRECK_RESTART").and_then(|v| v.parse().ok()),
             results_shot: text("GRID_RESULTS_SHOT").and_then(|v| v.parse().ok()),
@@ -332,6 +336,7 @@ impl Diagnostics {
             "replay_terminal" => self.replay_terminal = on(key, value)?,
             "replay_full" => self.replay_full = on(key, value)?,
             "replay_save" => self.replay_save = on(key, value)?,
+            "replay_clip" => self.replay_clip = Some(seconds_pair(value).ok_or_else(|| number(key))?),
             "results_continue" => {
                 self.results_continue = Some(value.parse().map_err(|_| number(key))?)
             }
@@ -2393,6 +2398,13 @@ impl GridOption {
             Self::Random => draw(cars as u32) as usize % cars,
         }
     }
+}
+
+/// `A,B` with A before B.
+fn seconds_pair(text: &str) -> Option<(f64, f64)> {
+    let (a, b) = text.split_once(',')?;
+    let (a, b) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+    (a >= 0. && a < b).then_some((a, b))
 }
 
 #[cfg(test)]
