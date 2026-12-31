@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2155](F2155.md) | 2026-12-31 | Replays have touch buttons, and Flashback works from Instant Replay on a phone |
+| [F2154](F2154.md) | 2026-12-30 | A part of a race replay can be saved as a small clip |
 | [F2153](F2153.md) | 2026-12-31 | Light shafts blend as in the original |
 | [F2152](F2152.md) | 2026-12-31 | Road paint and tyre marks lie under the light rays |
 | [F2151](F2151.md) | 2027-01-01 | Correction to F2142: why the staged hit into the rear wheel is harder now |

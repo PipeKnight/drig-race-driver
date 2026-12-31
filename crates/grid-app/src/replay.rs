@@ -566,6 +566,31 @@ impl Replay {
         Some(session.origin)
     }
 
+    /// What the touch controls show of the replay on the screen; `saves` when
+    /// the program can save one ([`save::Saver`]).
+    pub(crate) fn touch_buttons(&self, saves: bool) -> crate::touch_controls::ReplayButtons {
+        let Some(session) = self.session.as_ref().filter(|_| !self.frozen) else { return Default::default() };
+        let marks = (saves && session.can_mark()).then(|| (session.marks.start.is_some(), session.marks.end.is_some()));
+        let paused = session.player.mode != player::Mode::Play;
+        crate::touch_controls::ReplayButtons {
+            awake: paused || session.idle < INTERFACE_TIMEOUT,
+            laps: session.kind == Kind::Full,
+            flashback: session.kind == Kind::Instant && self.flashback.is_some_and(|f| f.possible),
+            marks,
+            // A race from a file is saved already, a part of it is not.
+            save: marks.is_some() && (session.marks.any() || session.origin == Origin::Results),
+            paused,
+            slow: session.player.slow,
+        }
+    }
+
+    /// A finger is on the screen.
+    pub(crate) fn touched(&mut self) {
+        if let Some(session) = &mut self.session {
+            session.idle = 0.;
+        }
+    }
+
     /// The menus leave the input alone while this is true.
     pub fn owns_input(&self) -> bool {
         self.session.is_some() || self.exited || self.request.is_some()
@@ -1975,7 +2000,7 @@ pub fn present(
         (Entity, &mut Visibility),
         (With<Node>, Without<ChildOf>, Without<Panel>, Without<StaysInReplay>, Without<crate::transition::Overlay>, Without<crate::dynamic_props::IntactProp>, Without<crate::dynamic_props::PropPiece>),
     >,
-    mut panel: Query<(&mut Text, &mut Visibility), (With<Panel>, Without<crate::dynamic_props::IntactProp>, Without<crate::dynamic_props::PropPiece>)>,
+    mut panel: Query<(&mut Text, &mut Visibility, &mut Node), (With<Panel>, Without<crate::dynamic_props::IntactProp>, Without<crate::dynamic_props::PropPiece>)>,
     viewer: Query<Entity, With<crate::ViewerCamera>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut presentation: ResMut<crate::DeformationPresentation>,
@@ -1991,7 +2016,7 @@ pub fn present(
                 *v = visibility;
             }
         }
-        for (_, mut v) in &mut panel {
+        for (_, mut v, _) in &mut panel {
             *v = Visibility::Hidden;
         }
         // Live dents are projected again by drive_present.
@@ -2049,11 +2074,19 @@ pub fn present(
         clock(p.time - p.start),
         clock(p.end - p.start)
     );
-    if session.idle < INTERFACE_TIMEOUT && !touch.is_some_and(|t| t.shows()) {
+    let touch = touch.filter(|t| t.shows());
+    if session.idle < INTERFACE_TIMEOUT && touch.is_none() {
         text.push_str("\nF1 pause   F2/F3 seek   F4/F5 lap   F6 slow   ,/. step   F7/F8 camera   Esc exit");
-        if let Some(saver) = saver.filter(|_| session.can_mark()) {
+        if let Some(saver) = saver.as_ref().filter(|_| session.can_mark()) {
             let fallback = crate::pause_menu::Labels::default();
             text.push_str(&saver.hint(session, driving.segment, labels.as_deref().unwrap_or(&fallback)));
+        }
+    }
+    // Buttons have no names of keys, but what was marked and saved is told.
+    if touch.is_some() && let Some(saver) = saver.filter(|_| session.can_mark()) {
+        let fallback = crate::pause_menu::Labels::default();
+        if let Some(status) = saver.status(session, driving.segment, labels.as_deref().unwrap_or(&fallback)) {
+            text.push_str(&format!("\n{status}"));
         }
     }
     // The Flashback icon and count show while a jump-in is possible.
@@ -2064,13 +2097,25 @@ pub fn present(
         let label = labels
             .as_ref()
             .map_or("FLASHBACKS AVAILABLE:", |l| l.get("flashbacks_available"));
-        text.push_str(&format!("\nF12 flashback   {label} {}", f.remaining));
+        let key = if touch.is_some() { "" } else { "F12 flashback   " };
+        text.push_str(&format!("\n{key}{label} {}", f.remaining));
     }
-    for (mut t, mut v) in &mut panel {
+    // Touch buttons have the lower corners: the text stands in the upper left
+    // one then, and comes and goes with them.
+    let place = touch.map(|t| t.replay_text());
+    for (mut t, mut v, mut node) in &mut panel {
         if t.0 != text {
             t.0.clone_from(&text);
         }
-        v.set_if_neq(Visibility::Inherited);
+        v.set_if_neq(if place == Some(None) { Visibility::Hidden } else { Visibility::Inherited });
+        let (left, top, bottom) = match place.flatten() {
+            Some((left, top)) => (percent(left), percent(top), Val::Auto),
+            None if place.is_some() => (node.left, node.top, node.bottom),
+            None => (px(24.), Val::Auto, px(24.)),
+        };
+        if (node.left, node.top, node.bottom) != (left, top, bottom) {
+            (node.left, node.top, node.bottom) = (left, top, bottom);
+        }
     }
     let Some(shown) = session.shown.clone() else {
         return;

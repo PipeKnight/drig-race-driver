@@ -1048,6 +1048,57 @@ fn a_real_wreck_plays_the_crash_replay_by_itself() {
 
 /// The collision one-shots of the frames crossed forward, oldest first;
 /// frames at or before `after` and after `upto` play none.
+/// The touch buttons go after the original's six seconds without a touch, but
+/// not from a paused replay, and each replay has those it can use.
+/// An Instant Replay that is running, and the seconds since its last touch,
+/// for the tests of the touch buttons.
+pub(crate) fn running_replay() -> Replay {
+    let mut replay = Replay::new(file::tests::race(3000, None, 1 << 30), None);
+    assert!(replay.start(Kind::Instant, Origin::Race, false, &crate::camera::Views::fallback()));
+    replay
+}
+
+pub(crate) fn fall_asleep(replay: &mut Replay) {
+    replay.session.as_mut().unwrap().idle = INTERFACE_TIMEOUT;
+}
+
+#[test]
+fn touch_buttons_follow_the_replay_and_leave_after_a_while() {
+    let views = crate::camera::Views::fallback();
+    let mut replay = Replay::new(file::tests::race(3000, None, 1 << 30), None);
+    assert!(!replay.touch_buttons(true).awake);
+    assert!(replay.start(Kind::Instant, Origin::Race, false, &views));
+    let buttons = replay.touch_buttons(true);
+    assert!(buttons.awake && !buttons.laps && !buttons.flashback && buttons.marks.is_none() && !buttons.save);
+    replay.flashback = Some(FlashbackStatus { remaining: 2, possible: true });
+    assert!(replay.touch_buttons(true).flashback);
+
+    let session = |replay: &mut Replay, change: fn(&mut Session)| change(replay.session.as_mut().unwrap());
+    session(&mut replay, |s| s.idle = INTERFACE_TIMEOUT);
+    assert!(!replay.touch_buttons(true).awake);
+    replay.touched();
+    assert!(replay.touch_buttons(true).awake);
+    session(&mut replay, |s| (s.idle, s.player.mode) = (INTERFACE_TIMEOUT, player::Mode::Pause));
+    let buttons = replay.touch_buttons(true);
+    assert!(buttons.awake && buttons.paused);
+    // The flash of a jump-in shows no buttons.
+    replay.freeze(0.);
+    assert!(!replay.touch_buttons(true).awake);
+    replay.finish();
+
+    // After a race a part can be marked and saved, and Flashback is no use.
+    assert!(replay.start(Kind::Full, Origin::Results, false, &views));
+    let buttons = replay.touch_buttons(true);
+    assert!(buttons.laps && buttons.save && buttons.marks == Some((false, false)) && !buttons.flashback);
+    let buttons = replay.touch_buttons(false);
+    assert!(buttons.laps && !buttons.save && buttons.marks.is_none());
+    // A race from a file is saved already; a marked part of it is not.
+    session(&mut replay, |s| s.origin = Origin::Saved);
+    assert!(!replay.touch_buttons(true).save);
+    session(&mut replay, |s| s.marks.set_end(s.player.end));
+    assert!(replay.touch_buttons(true).save && replay.touch_buttons(true).marks == Some((false, true)));
+}
+
 #[test]
 fn collision_shots_play_back_from_the_frames_crossed() {
     let mut r = Replay::new(stream::Stream::new(stream::Limits::default(), None), None);

@@ -382,7 +382,7 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
   menu shows on its exit.
 - A replay hides every root node of the interface except those with `StaysInReplay`: the scene's own
   picture when it is drawn at another size than the window's (`render_scale.rs`), and the touch
-  controls, which show only BACK then.
+  controls, which have buttons of their own for a replay (ANDROID.md "Controls", row 980).
 - Interpolation between two samples: translation lerp and rotation slerp for car bodies, lost
   wheels and prop pieces [D 0x92F9E0]. Wheel displacement and steering lerp; the wheel angle is the
   sample's angle plus spin × time, as the live presentation does. Deformation, wheel geometry and
@@ -568,7 +568,7 @@ and no screen (docs/CUT_CONTENT.md 6.1). Format, folder and limits are AUTHORED.
   with the reason. After the replay the list opens again. The page does not know who opened it, so an
   Extras menu (backlog row 809) can offer it too.
 - **Clips** (`replay/clip.rs`). In the whole-race replay, after the race or of a saved file, I marks the
-  start and O the end of a part (pad: D-pad up and down) and S (pad X) saves the part as a replay file of
+  start and O the end of a part (pad: D-pad up and down) and S (pad X; a phone has a button for each, row 980) saves the part as a replay file of
   its own, `..._clip.drigreplay`. A missing mark is the replay's own start or end; the shortest part is
   0.5 s. Without marks S saves the whole race. The frames of the part are decoded and encoded again as
   a recording of their own, because a frame refers to earlier ones; the same states come out. The file

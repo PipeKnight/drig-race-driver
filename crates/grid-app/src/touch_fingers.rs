@@ -7,7 +7,7 @@
 //! still counts once. No code of theirs is used. Ours: a quick tap on a pedal
 //! gives full force, a finger that slips off a pedal's edge keeps it, and the
 //! point a drag steers from follows a finger that goes past full lock.
-use crate::touch_controls::{BUTTONS, Button, MAX_TOUCHES, Rect, Zone};
+use crate::touch_controls::{BUTTONS, Button, Layer, MAX_TOUCHES, Rect, Zone};
 
 /// The force at the bottom edge of a pedal (AUTHORED).
 const PEDAL_MIN: f32 = 0.2;
@@ -197,6 +197,12 @@ impl Fingers {
             };
             finger.at = touch.at;
             finger.age += dt;
+            // On a replay's buttons a finger stays with its own: a long
+            // rewind must not slip onto the lap above it.
+            if zones.iter().any(|zone| zone.layer == Layer::Replay) {
+                finger.zone = finger.zone.filter(|zone| zones.contains(zone));
+                continue;
+            }
             // A finger that began on the steering area steers until it lifts.
             if finger.zone.is_some_and(|zone| zone.button.steers() && zones.contains(&zone)) {
                 continue;
@@ -240,7 +246,7 @@ impl Fingers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::touch_controls::{Layer, Steering, layout, live};
+    use crate::touch_controls::{Steering, layout, live};
 
     const DT: f32 = 1. / 60.;
     const GAS: (f32, f32) = (0.95, 0.75);
@@ -253,6 +259,24 @@ mod tests {
     #[track_caller]
     fn near(value: f32, wanted: f32) {
         assert!((value - wanted).abs() < 1e-5, "{value} instead of {wanted}");
+    }
+
+    #[test]
+    fn a_finger_stays_with_a_replays_button() {
+        let zones = crate::touch_grid::Frame::default().replay();
+        let middle = |button| {
+            let r = zones.iter().find(|z| z.button == button).unwrap().rect;
+            ((r.x0 + r.x1) / 2., (r.y0 + r.y1) / 2.)
+        };
+        let mut f = Fingers::default();
+        let touch = |button| [at(1, middle(button))];
+        assert!(f.step(&touch(Button::ReplayRewind), &[], &zones, DT).down(Button::ReplayRewind));
+        let held = f.step(&touch(Button::ReplayLapBack), &[], &zones, DT);
+        assert!(held.down(Button::ReplayRewind) && !held.down(Button::ReplayLapBack));
+        // The buttons went: it presses nothing, also when they come back.
+        let fewer: Vec<_> = zones.iter().copied().filter(|z| z.button != Button::ReplayRewind).collect();
+        assert_eq!(f.step(&touch(Button::ReplayRewind), &[], &fewer, DT), Held::default());
+        assert_eq!(f.step(&touch(Button::ReplayRewind), &[], &zones, DT), Held::default());
     }
 
     fn drive() -> Vec<Zone> {

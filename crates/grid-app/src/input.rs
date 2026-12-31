@@ -557,7 +557,7 @@ impl ActionMap {
     /// drag and the virtual stick are one bi-axis source like the pad stick:
     /// biLower/biUpper with dz 0.05 and sat 1, the values 4CC630 sets for
     /// steering on controller types 1-3; the Advanced Controls overrides
-    /// apply on top. Menu Back also exits a replay, like Escape.
+    /// apply on top. A replay's buttons are actions of its own.
     pub fn touch(steering: crate::touch_controls::Steering) -> Self {
         use crate::touch_controls::{Button as B, Steering};
         use Action::*;
@@ -581,7 +581,18 @@ impl ActionMap {
             (MenuRight, B::MenuRight, button),
             (MenuSelect, B::MenuSelect, button),
             (MenuBack, B::MenuBack, button),
-            (ReplayExit, B::MenuBack, button),
+            (ReplayExit, B::ReplayBack, button),
+            (ReplayRewind, B::ReplayRewind, button),
+            (ReplayFastForward, B::ReplayForward, button),
+            (ReplayPreviousLap, B::ReplayLapBack, button),
+            (ReplayNextLap, B::ReplayLapNext, button),
+            (ReplayNextCamera, B::ReplayView, button),
+            (ReplayPause, B::ReplayPause, button),
+            (ReplaySlowMotion, B::ReplaySlow, button),
+            (ReplayJumpIn, B::ReplayFlashback, button),
+            (ReplayClipStart, B::ReplayClipStart, button),
+            (ReplayClipEnd, B::ReplayClipEnd, button),
+            (ReplaySave, B::ReplaySave, button),
         ] {
             map.bind(action, Source::Touch(b), calibration);
         }
@@ -2466,12 +2477,27 @@ mod tests {
             )
             .unwrap();
         assert_eq!(steer(&mut actions, 0.45), 0.);
-        // Gear buttons edge once per press; Menu Back also exits a replay.
+        // Gear buttons edge once per press.
         run(&mut actions, &[B::GearUp, B::MenuBack], None);
         assert_eq!(actions.shifts().collect::<Vec<_>>(), vec![Shift::Up]);
-        assert!(actions.pressed(Action::ReplayExit) && actions.pressed(Action::MenuBack));
+        assert!(actions.pressed(Action::MenuBack) && !actions.pressed(Action::ReplayExit));
         run(&mut actions, &[B::GearUp], None);
         assert_eq!(actions.shifts().count(), 0);
+        // A replay's buttons do what its keys do, and nothing in the menus.
+        for (button, action) in [
+            (B::ReplayBack, Action::ReplayExit),
+            (B::ReplayLapNext, Action::ReplayNextLap),
+            (B::ReplayPause, Action::ReplayPause),
+            (B::ReplayView, Action::ReplayNextCamera),
+            (B::ReplayFlashback, Action::ReplayJumpIn),
+            (B::ReplaySave, Action::ReplaySave),
+        ] {
+            run(&mut actions, &[], None);
+            run(&mut actions, &[button], None);
+            assert!(actions.pressed(action) && !actions.pressed(Action::MenuBack) && !actions.pressed(Action::Pause));
+        }
+        run(&mut actions, &[B::ReplayRewind], None);
+        assert_eq!((actions.value(Action::ReplayRewind), actions.value(Action::ReplayFastForward)), (1., 0.));
         // The steering buttons are full lock, like the arrow keys.
         let mut actions = Actions::new(ActionMap::touch(Steering::Buttons), Pads::Off);
         assert_eq!(run(&mut actions, &[B::SteerLeft], None).steering, 1.);

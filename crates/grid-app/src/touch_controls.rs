@@ -42,9 +42,22 @@ pub enum Button {
     MenuRight,
     MenuSelect,
     MenuBack,
+    ReplayRewind,
+    ReplayForward,
+    ReplayLapBack,
+    ReplayLapNext,
+    ReplayView,
+    ReplayPause,
+    ReplaySlow,
+    ReplayBack,
+    /// Takes the wheel at the shown moment.
+    ReplayFlashback,
+    ReplayClipStart,
+    ReplayClipEnd,
+    ReplaySave,
 }
 
-pub const BUTTONS: usize = 19;
+pub const BUTTONS: usize = 31;
 
 impl Button {
     /// An area whose finger steers by its place instead of pressing a button.
@@ -78,12 +91,57 @@ impl From<Steering> for Setup {
     }
 }
 
-/// Driving zones while the car is driven; menu zones while the pause menu,
-/// the post-race screens or a replay own the input.
+/// Driving zones while the car is driven; menu zones while the pause menu or
+/// the post-race screens own the input, a replay's while one does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer {
     Drive,
     Menu,
+    Replay,
+}
+
+/// What the replay on the screen has buttons for.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ReplayButtons {
+    /// The buttons and the panel are on the screen. A few seconds without a
+    /// touch they leave the picture free; the next touch brings them back and
+    /// presses nothing.
+    pub awake: bool,
+    /// A whole race, which has laps to go to.
+    pub laps: bool,
+    pub flashback: bool,
+    /// A part of it can be marked, and what is marked.
+    pub marks: Option<(bool, bool)>,
+    pub save: bool,
+    pub paused: bool,
+    pub slow: bool,
+}
+
+impl ReplayButtons {
+    fn shows(&self, button: Button) -> bool {
+        self.awake
+            && match button {
+                Button::ReplayLapBack | Button::ReplayLapNext => self.laps,
+                Button::ReplayFlashback => self.flashback,
+                Button::ReplayClipStart | Button::ReplayClipEnd => self.marks.is_some(),
+                Button::ReplaySave => self.save,
+                _ => true,
+            }
+    }
+
+    /// Lit without a finger on it.
+    fn lit(&self, button: Button) -> bool {
+        match button {
+            Button::ReplaySlow => self.slow,
+            Button::ReplayClipStart => self.marks.is_some_and(|m| m.0),
+            Button::ReplayClipEnd => self.marks.is_some_and(|m| m.1),
+            _ => false,
+        }
+    }
+
+    fn icon(&self, button: Button) -> Icon {
+        if button == Button::ReplayPause && self.paused { Icon::Play } else { touch_art::icon(button) }
+    }
 }
 
 /// A screen rectangle in fractions of the window (x right, y down).
@@ -189,6 +247,7 @@ pub fn layout(steering: Steering) -> Vec<Zone> {
 }
 
 /// The live zones of a layer: gear buttons only with the manual gearbox.
+#[cfg(test)]
 pub fn live(zones: &[Zone], layer: Layer, manual: bool) -> Vec<Zone> {
     zones.iter().filter(|z| shown(z, layer, manual)).copied().collect()
 }
@@ -236,8 +295,7 @@ pub struct Mobile {
     pub editing: bool,
     /// Hidden, for the editor or a gamepad.
     off: bool,
-    /// A replay runs: only BACK, which leaves it, is shown.
-    replay: bool,
+    replay: ReplayButtons,
     pub layer: Layer,
     pub manual: bool,
     pub held: Held,
@@ -263,7 +321,7 @@ impl Mobile {
             drawn: false,
             editing: false,
             off: false,
-            replay: false,
+            replay: ReplayButtons::default(),
             layer: Layer::Drive,
             manual: false,
             held: Held::default(),
@@ -284,7 +342,7 @@ impl Mobile {
     fn shown(&self, zone: &Zone) -> bool {
         !self.off
             && shown(zone, self.layer, self.manual)
-            && (!self.replay || zone.button == Button::MenuBack)
+            && (zone.layer != Layer::Replay || self.replay.shows(zone.button))
     }
 
     /// Takes a new arrangement and feel at once; the way to steer stays until
@@ -327,6 +385,37 @@ impl Mobile {
     pub fn stand(&self) -> Option<Stand> {
         let before = self.setup.changes.before(self.setup.steering);
         (!before && !self.pad).then(|| self.frame().stand())
+    }
+
+    /// A replay's text while the buttons are on the screen: its left and upper
+    /// edge on the grid's margins, in percent; `None` while they are hidden.
+    pub fn replay_text(&self) -> Option<(f32, f32)> {
+        let margin = crate::touch_grid::MARGIN * 50.;
+        self.replay.awake.then(|| (self.sides.0 * 100. + margin / self.safe.1, margin))
+    }
+
+    /// Taps for tests of a replay without a finger or a mouse, also in a
+    /// `--render` run: `GRID_REPLAY_TAPS=T:LABEL:HOLD,...` holds the replay's
+    /// button of that label from `T` seconds after its start for `HOLD`.
+    fn rehearsed_taps(&self, since: f32, dt: f32) -> Vec<Touch> {
+        static TAPS: std::sync::OnceLock<Vec<(f32, String, f32)>> = std::sync::OnceLock::new();
+        let taps = TAPS.get_or_init(|| {
+            let text = crate::dev::var("GRID_REPLAY_TAPS").unwrap_or_default();
+            let tap = |tap: &str| {
+                let mut parts = tap.split(':');
+                Some((parts.next()?.parse().ok()?, parts.next()?.to_owned(), parts.next()?.parse().ok()?))
+            };
+            text.split(',').filter_map(tap).collect()
+        });
+        let down = |(tap, id): (&(f32, String, f32), u64)| {
+            let (at, label, hold) = tap;
+            let zone = &self.placed.iter().find(|p| p.zone.layer == Layer::Replay && p.zone.label == label)?.zone;
+            let middle = ((zone.rect.x0 + zone.rect.x1) / 2., (zone.rect.y0 + zone.rect.y1) / 2.);
+            // At least one frame, however long that is.
+            let new = (since - dt..since).contains(at);
+            (new || (*at..at + hold).contains(&since)).then_some(Touch { id, at: middle, new })
+        };
+        taps.iter().zip(2000..).filter_map(down).collect()
     }
 
     /// The tilt steering's bar.
@@ -395,13 +484,14 @@ fn update(
     window: Query<&Window, With<PrimaryWindow>>,
     driving: Option<Res<crate::Driving>>,
     post: Option<Res<crate::post_race::PostRace>>,
-    replay: Option<Res<crate::replay::Replay>>,
+    mut replay: Option<ResMut<crate::replay::Replay>>,
     reading: Option<Res<TiltReading>>,
     time: Res<Time<Real>>,
     pads: Query<(), (With<crate::input::PlayerPad>, With<Gamepad>)>,
     covered: Option<Res<crate::text_layers::Covered>>,
     safe: Option<Res<crate::safe_area::SafeArea>>,
     viewer: Query<&Camera, With<crate::ViewerCamera>>,
+    saver: Option<Res<crate::replay::save::Saver>>,
     mut driven: Local<f32>,
 ) {
     // Bevy keeps a touch that ends while another app is in front.
@@ -423,11 +513,14 @@ fn update(
     let off = pad || mobile.editing;
     let off_changed = off != mobile.off;
     mobile.off = off;
-    mobile.replay = replay.as_ref().is_some_and(|r| r.owns_input());
-    let menu = driving.as_ref().is_none_or(|d| d.paused)
-        || post.as_ref().is_some_and(|p| p.active())
-        || mobile.replay;
-    let layer = if menu { Layer::Menu } else { Layer::Drive };
+    mobile.replay = replay.as_ref().map(|r| r.touch_buttons(saver.is_some())).unwrap_or_default();
+    let in_replay = replay.as_ref().is_some_and(|r| r.owns_input());
+    let menu = driving.as_ref().is_none_or(|d| d.paused) || post.as_ref().is_some_and(|p| p.active());
+    let layer = match (in_replay, menu) {
+        (true, _) => Layer::Replay,
+        (_, true) => Layer::Menu,
+        _ => Layer::Drive,
+    };
     let window = window.iter().next();
     let size = window.map(|w| Vec2::new(w.width(), w.height())).filter(|s| s.min_element() > 0.);
     // A --render capture has no window: there the picture's shape counts.
@@ -449,7 +542,7 @@ fn update(
     }
     // The menus take the mouse themselves.
     if cfg!(not(target_os = "android"))
-        && !menu
+        && layer != Layer::Menu
         && let (Some(mouse), Some(size)) = (mouse, size)
         && let Some(at) = window.filter(|w| w.focused).and_then(Window::cursor_position).map(|at| at / size)
     {
@@ -461,8 +554,12 @@ fn update(
         }
     }
     let dt = time.delta_secs();
-    *driven = if menu { 0. } else { *driven + dt };
-    down.extend(rehearsed(*driven, dt));
+    *driven = if layer == Layer::Menu || layer != mobile.layer { 0. } else { *driven + dt };
+    match layer {
+        Layer::Drive => down.extend(rehearsed(*driven, dt)),
+        Layer::Replay => down.extend(mobile.rehearsed_taps(*driven, dt)),
+        Layer::Menu => {}
+    }
     let ids: Vec<u64> = down.iter().map(|t| t.id).collect();
     let changed = layer != mobile.layer || off_changed;
     lifted.retain(|t| !mobile.blocked.contains(&t.id));
@@ -477,14 +574,23 @@ fn update(
     for touch in down.iter_mut().chain(&mut lifted) {
         touch.at.0 = touch.at.0.clamp(left, 1. - right);
     }
+    // A touch keeps a replay's buttons on the screen. The one that brings them
+    // back presses none of them.
+    if layer == Layer::Replay && !mobile.off && !(down.is_empty() && lifted.is_empty()) {
+        if !mobile.replay.awake {
+            mobile.blocked.clone_from(&ids);
+        }
+        if let Some(replay) = replay.as_mut() {
+            replay.touched();
+        }
+    }
     down.retain(|t| !mobile.blocked.contains(&t.id) && !mobile.off);
     mobile.layer = layer;
     mobile.manual = driving.as_ref().is_some_and(|d| {
         d.runtime.assists.transmission == grid_tools::source_vehicle::assists::Transmission::Manual
     });
     mobile.previous = mobile.held;
-    let zones: Vec<Zone> = mobile.placed.iter().map(|p| p.zone).collect();
-    let mut zones = live(&zones, mobile.layer, mobile.manual);
+    let mut zones: Vec<Zone> = mobile.placed.iter().map(|p| p.zone).filter(|zone| mobile.shown(zone)).collect();
     // What is not drawn over a page (the pause button) takes no touch there.
     if covered.is_some_and(|c| c.hides(crate::text_layers::TextLayer::Hud)) {
         zones.retain(|zone| text_layer(zone) != crate::text_layers::TextLayer::Hud);
@@ -525,13 +631,14 @@ fn rehearsed(driven: f32, dt: f32) -> Vec<Touch> {
 /// long pages, and a page has Back.
 fn text_layer(zone: &Zone) -> crate::text_layers::TextLayer {
     match (zone.layer, zone.button) {
+        (Layer::Replay, _) => crate::text_layers::TextLayer::Over,
         (Layer::Menu, button) if button != Button::Pause => crate::text_layers::TextLayer::Over,
         _ => crate::text_layers::TextLayer::Hud,
     }
 }
 
-/// The race's buttons lie below the race HUD, the menus' above the pages and
-/// the black bars, which reach over the lowest ones on a phone.
+/// The race's buttons lie below the race HUD, the menus' and a replay's above
+/// the pages and the black bars, which reach over the lowest ones on a phone.
 fn height(zone: &Zone) -> i32 {
     match text_layer(zone) {
         crate::text_layers::TextLayer::Over => crate::transition::BARS_Z + 2,
@@ -680,11 +787,12 @@ fn present(
         };
         // The slider under the thumb takes the double arrow's place.
         let opacity = if button == Button::DragArea && drag.is_some() { 0. } else { placed.opacity };
-        let glow = arts.get(&picture.0).map_or(0., |art| art.glow(mobile.held.down(button), time.delta_secs()));
-        touch_art::show(&mut arts, &picture.0, ButtonArt::new(touch_art::icon(button), value, glow, opacity));
+        let lit = mobile.held.down(button) || mobile.replay.lit(button);
+        let glow = arts.get(&picture.0).map_or(0., |art| art.glow(lit, time.delta_secs()));
+        touch_art::show(&mut arts, &picture.0, ButtonArt::new(mobile.replay.icon(button), value, glow, opacity));
     }
     for (picture, mut visibility) in &mut bar {
-        visibility.set_if_neq(visible(!mobile.off && !mobile.replay));
+        visibility.set_if_neq(visible(!mobile.off && mobile.layer != Layer::Replay));
         touch_art::show(&mut arts, &picture.0, ButtonArt::new(Icon::Tilt, mobile.steer_shown(), 1., 1.));
     }
     for (picture, mut visibility, mut node) in &mut slider {
@@ -791,7 +899,7 @@ mod tests {
         for steering in ALL {
             for placed in &Mobile::new(steering.into()).placed {
                 let zone = &placed.zone;
-                let over = zone.layer == Layer::Menu && zone.button != Button::Pause;
+                let over = zone.layer == Layer::Replay || zone.layer == Layer::Menu && zone.button != Button::Pause;
                 assert_eq!(height(zone) > crate::transition::BARS_Z, over, "{}", zone.label);
                 menu += usize::from(over);
             }
@@ -850,18 +958,121 @@ mod tests {
         assert!(has(&menu, MenuBack) && has(&menu, Pause) && !has(&menu, Throttle));
     }
 
+    /// Every replay has the same buttons in the same places; what only some
+    /// of them can do comes on top. Nothing lies on anything else, on any
+    /// screen, and BACK stands where the menus have it.
     #[test]
-    fn a_replay_shows_only_the_button_that_leaves_it() {
-        let mut mobile = Mobile::new(Steering::Drag.into());
-        mobile.layer = Layer::Menu;
-        let seen = |m: &Mobile| -> Vec<Button> {
-            m.placed.iter().filter(|p| m.shown(&p.zone)).map(|p| p.zone.button).collect()
+    fn a_replay_has_its_own_buttons_apart_from_each_other() {
+        use super::Button::*;
+        let common = [ReplayRewind, ReplayForward, ReplayView, ReplayPause, ReplaySlow, ReplayBack];
+        let instant = ReplayButtons { awake: true, flashback: true, ..default() };
+        let whole = ReplayButtons { awake: true, laps: true, marks: Some((true, false)), save: true, ..default() };
+        for steering in ALL {
+            for aspect in [4. / 3., 1.5, 16. / 10., 16. / 9., 2., 20. / 9., 21. / 9., 2.4] {
+                let mut m = Mobile::new(steering.into());
+                m.keep_clear(&Default::default(), aspect);
+                m.layer = Layer::Replay;
+                let seen = |m: &Mobile| -> Vec<Zone> { m.placed.iter().map(|p| p.zone).filter(|z| m.shown(z)).collect() };
+                assert!(seen(&m).is_empty(), "asleep");
+                let mut places = Vec::new();
+                for (replay, more) in [(instant, 1), (whole, 5)] {
+                    m.replay = replay;
+                    let zones = seen(&m);
+                    assert_eq!(zones.len(), common.len() + more);
+                    assert!(zones.iter().all(|z| text_layer(z) == crate::text_layers::TextLayer::Over));
+                    for (i, a) in zones.iter().enumerate() {
+                        let r = a.rect;
+                        assert!(0. <= r.x0 && r.x1 <= 1. && 0. <= r.y0 && r.y1 <= 1., "{a:?}");
+                        for b in &zones[i + 1..] {
+                            let s = b.rect;
+                            let apart = r.x1 <= s.x0 + 1e-5 || s.x1 <= r.x0 + 1e-5 || r.y1 <= s.y0 + 1e-5 || s.y1 <= r.y0 + 1e-5;
+                            assert!(apart, "{aspect}: {a:?} overlaps {b:?}");
+                        }
+                    }
+                    places.push(common.map(|button| zones.iter().find(|z| z.button == button).unwrap().rect));
+                }
+                assert_eq!(places[0], places[1]);
+            }
+        }
+        let zones = placed(ALL[0], &Changes::default(), false, Frame::default());
+        let at = |button| {
+            let r = zones.iter().find(|p| p.zone.button == button).unwrap().zone.rect;
+            Vec2::new(r.x0 + r.x1, r.y0 + r.y1) / 2.
         };
-        assert!(seen(&mobile).len() > 1);
-        mobile.replay = true;
-        assert_eq!(seen(&mobile), [Button::MenuBack]);
-        mobile.off = true;
-        assert!(seen(&mobile).is_empty());
+        assert!(at(ReplayBack).distance(at(MenuBack)) < 0.06);
+        // The camera button is the race's.
+        assert!(at(ReplayView).distance(at(ChangeView)) < 1e-4);
+    }
+
+    #[test]
+    fn a_replays_buttons_show_what_is_on() {
+        let mut replay = ReplayButtons { awake: true, marks: Some((true, false)), ..default() };
+        assert!(replay.lit(Button::ReplayClipStart) && !replay.lit(Button::ReplayClipEnd) && !replay.lit(Button::ReplaySlow));
+        assert_eq!(replay.icon(Button::ReplayPause), Icon::Pause);
+        (replay.paused, replay.slow) = (true, true);
+        assert!(replay.lit(Button::ReplaySlow) && replay.icon(Button::ReplayPause) == Icon::Play);
+    }
+
+    /// The whole way of a finger, and of a desktop's mouse, to a replay's
+    /// button. The touch that wakes the buttons presses none.
+    #[test]
+    fn a_finger_and_the_mouse_press_a_replays_button() {
+        use bevy::input::touch::{TouchInput, TouchPhase, touch_screen_input_system};
+        use crate::replay::{Replay, race_tests::{fall_asleep, running_replay}};
+        let mut app = App::new();
+        app.add_message::<WindowFocused>()
+            .add_message::<TouchInput>()
+            .init_resource::<Touches>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<Time<Real>>()
+            .insert_resource(running_replay())
+            .insert_resource(Mobile::new(ALL[0].into()))
+            .add_systems(Update, (touch_screen_input_system, update).chain());
+        let size = Vec2::new(1600., 720.);
+        let window = app.world_mut().spawn((Window { resolution: (1600, 720).into(), ..default() }, PrimaryWindow)).id();
+        let place = {
+            let mobile = app.world().resource::<Mobile>();
+            let rect = mobile.placed.iter().find(|p| p.zone.button == Button::ReplayPause).unwrap().zone.rect;
+            Vec2::new(rect.x0 + rect.x1, rect.y0 + rect.y1) / 2. * size
+        };
+        let held = |app: &App| app.world().resource::<Mobile>().held.down(Button::ReplayPause);
+        let finger = |app: &mut App, phase| {
+            app.world_mut().write_message(TouchInput { phase, position: place, window, force: None, id: 5 });
+            app.update();
+        };
+        let mouse = |app: &mut App, down: bool| {
+            app.world_mut().get_mut::<Window>(window).unwrap().set_cursor_position(Some(place));
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.clear();
+            if down { mouse.press(MouseButton::Left) } else { mouse.release(MouseButton::Left) }
+            app.update();
+        };
+        app.update();
+        assert!(app.world().resource::<Mobile>().layer == Layer::Replay && !held(&app));
+        finger(&mut app, TouchPhase::Started);
+        assert!(held(&app));
+        finger(&mut app, TouchPhase::Ended);
+        app.update();
+        assert!(!held(&app));
+
+        fall_asleep(&mut app.world_mut().resource_mut::<Replay>());
+        finger(&mut app, TouchPhase::Started);
+        app.update();
+        assert!(!held(&app) && app.world().resource::<Mobile>().replay.awake);
+        finger(&mut app, TouchPhase::Ended);
+        finger(&mut app, TouchPhase::Started);
+        assert!(held(&app));
+        finger(&mut app, TouchPhase::Ended);
+        app.update();
+
+        if cfg!(not(target_os = "android")) {
+            mouse(&mut app, true);
+            assert!(held(&app));
+            // The second frame clears what the first has seen, as in the game.
+            mouse(&mut app, false);
+            mouse(&mut app, false);
+            assert!(!held(&app));
+        }
     }
 
     /// One brake: under the left thumb when that has nothing to steer, else

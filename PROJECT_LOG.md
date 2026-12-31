@@ -205,6 +205,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2155](log/F2155.md) | 2026-12-31 | Replays have touch buttons, and Flashback works from Instant Replay on a phone |
+| [F2154](log/F2154.md) | 2026-12-30 | A part of a race replay can be saved as a small clip |
 | [F2153](log/F2153.md) | 2026-12-31 | Light shafts blend as in the original |
 | [F2152](log/F2152.md) | 2026-12-31 | Road paint and tyre marks lie under the light rays |
 | [F2151](log/F2151.md) | 2027-01-01 | Correction to F2142: why the staged hit into the rear wheel is harder now |
@@ -263,8 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2098](log/F2098.md) | 2026-12-29 | A test offer opens on its car, with the target and the line for it |
 | [F2097](log/F2097.md) | 2026-12-30 | Side lamps, badges and letters on car bodies take the original's lamp program |
 | [F2096](log/F2096.md) | 2026-12-29 | A barrier post left standing after a break stops cars and stays in the picture (row 520) |
-| [F2095](log/F2095.md) | 2026-12-31 | Rivals crash and recover as in the original |
-| [F2094](log/F2094.md) | 2026-12-31 | Row 751: CPU-written buffers in host memory, measured and rejected for boards with Resizable BAR |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

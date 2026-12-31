@@ -105,6 +105,42 @@ impl Frame {
         self.rect([0., (BAR[0] + BAR[1]) / 2.], [MIDDLE, (BAR[1] - BAR[0]) / 2.])
     }
 
+    /// A replay's buttons, with the race's sizes and margins on one line: on the
+    /// left the ways through the time, two by two, on the right the ways out,
+    /// in the middle the camera (where the race has it), pause and slow
+    /// motion. The same for both hands and in every replay; a button that one
+    /// cannot use leaves its place empty (`ReplayButtons`).
+    pub fn replay(&self) -> Vec<Zone> {
+        use self::Button::*;
+        let size = self.columns().0;
+        let zone = |button, label, at: [f32; 2], high: f32, half: f32| {
+            let rect = self.rect(at, [half, high / touch_art::share(button) / 2.]);
+            Zone { button, layer: Layer::Replay, rect, label }
+        };
+        let block = |button, label, right, column: u8, up: u8| {
+            let step = |n: u8| (MARGIN + ROUND / 2. + f32::from(n) * (ROUND + GAP)) * size;
+            let at = [self.from(right, step(column)), MARGIN * (1. - size) - 1. + step(up)];
+            zone(button, label, at, ROUND * size, (ROUND + GAP) / 2. * size)
+        };
+        let row = MARGIN - 1. + ROUND / 2. * size;
+        let small = |button, label, x| zone(button, label, [x, row], SMALL, SMALL * 0.7);
+        vec![
+            block(ReplayRewind, "<<", false, 0, 0),
+            block(ReplayForward, ">>", false, 1, 0),
+            block(ReplayLapBack, "LAP -", false, 0, 1),
+            block(ReplayLapNext, "LAP +", false, 1, 1),
+            small(ReplayView, "VIEW", -PAIR),
+            // Never smaller than the two beside it.
+            zone(ReplayPause, "II", [0., row], (ROUND * size).max(SMALL), PAIR - SMALL * 0.7),
+            small(ReplaySlow, "SLOW", PAIR),
+            block(ReplayBack, "BACK", true, 0, 0),
+            block(ReplayFlashback, "FLASHBACK", true, 0, 1),
+            block(ReplaySave, "SAVE", true, 1, 0),
+            block(ReplayClipStart, "[", true, 1, 1),
+            block(ReplayClipEnd, "]", true, 0, 1),
+        ]
+    }
+
     /// A box by its middle and half its size, in fractions of the window.
     fn rect(&self, at: [f32; 2], half: [f32; 2]) -> Rect {
         let x = |x: f32| ((x / self.aspect + 1.) / 2.).clamp(0., 1.);
