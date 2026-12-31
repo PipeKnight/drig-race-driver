@@ -35,7 +35,7 @@ const IMPORT_PATH: &str = "bevy_pbr::lighting";
 const ADAPTER_MARKER: &str = "// GRID_SOURCE_PROJECTOR_AGGREGATE_V2";
 // Filled from exact installed Bevy0.19.1 source before proposal delivery.
 // Vendored light-loop guards, shared road shadow and Apple silicon directional culling.
-const FUNCTIONS_SHA256: &str = "0e782aa034a5d35399a69391fcec2d3aa2c06a3591652c1dc53530d5d786287c";
+const FUNCTIONS_SHA256: &str = "0876a879d147b8a9e7e457229f28fcd5c86896fa2c01090d3a42861aa254212c";
 const SUPPORTED_SHA256: &str = "ec609c97f380d1d18d180763ffffb253a1349a4ab4739435bccf7ca829f4c8b2";
 
 #[derive(Component, Clone)]
