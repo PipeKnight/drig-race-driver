@@ -8,6 +8,10 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2120](F2120.md) | 2026-12-31 | The scene behind the results is cut as in the original and sways slowly |
+| [F2119](F2119.md) | 2026-12-31 | The letters of the loading screen cast shadows, and its lamp stands where the original's does |
+| [F2118](F2118.md) | 2026-12-31 | The boards after a race mirror the track, as in the original |
+| [F2117](F2117.md) | 2026-12-31 | The sponsor pages have their dust, shake, sounds and a running total |
 | [F2116](F2116.md) | 2026-12-31 | The present that loses the graphics device is counted for each device, not each swapchain |
 | [F2115](F2115.md) | 2026-12-31 | Trees lit as in the original, leaves cut at a quarter, sheared scenery upright |
 | [F2114](F2114.md) | 2026-12-31 | A race can stand still at its start on Linux: two cases, no cause yet |

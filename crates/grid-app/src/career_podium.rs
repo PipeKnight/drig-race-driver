@@ -461,6 +461,7 @@ pub(crate) fn install(app: &mut App, path: &Path, room: &str, content: &Content<
         let texture = |name: &str| images.get(name).cloned().unwrap_or_default();
         let slot = |param: &str| material.texture(param).map_or_else(Handle::default, texture);
         let make = || fe3d::Fe3dMaterial {
+            shadow: Handle::default(),
             cull_back_faces: false,
             solid: true,
             two_sided: !fe3d::one_sided(material),

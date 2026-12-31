@@ -2018,7 +2018,8 @@ impl PostRace {
                 let best = player.and_then(|r| r.best);
                 [
                     l("post_race_stats_fastest_lap_title"),
-                    best.map_or_else(String::new, |(t, _)| crate::race_hud::lap_time(t)),
+                    // [M] The clock of the race display: 01:27.86.
+                    best.map_or_else(String::new, |(t, _)| crate::race_hud::split_clock(t)),
                     best.map_or_else(String::new, |(_, lap)| {
                         l("post_race_stats_fastest_lap_details").replace("[LAPNO]", &lap.to_string())
                     }),
@@ -2918,6 +2919,8 @@ mod tests {
         let second = page(&post).unwrap();
         assert!(!second.big);
         assert_eq!(second.lines[0], "post_race_stats_fastest_lap_title");
+        let lap = Row { best: Some((87.867, 1)), ..solo_row("You", "BMW", None) };
+        assert_eq!(post.view(&[lap], &Labels::default()).stat.unwrap().lines[1], "01:27.86");
         assert_eq!(post.step(Nav::default()), None);
         assert_eq!(post.stage, Stage::Stats);
         post.on_stats_time(STAT_PAUSE);

@@ -148,11 +148,12 @@ position), `zone_03`, `zone_04`, `tree_cam`. Anchors for the FE panels that appe
   - Spot [D, 0x4DFC00 and the programs]: it stands at `camera=lightsource` (−306.2, 201.4, 334.9)
     and points at `target=lightsource` (−34.5, −105.3, −25.4). Colour `s1_colour` 74/68/60,
     `s1_falloff` the full cone in degrees (150), `s1_size` its reach (3000), `s1_intensity` 1.5.
-    The reach is a length in the scaled world: 0x4CD600 opens `loading` with the scale 0.01 [V], as
-    the garages, so it is 300,000 of the scene's units. The buildings, 5,000 to 9,000 units away,
-    get nearly all of the light [V, by brightness].
+    The loading world is drawn at the scale 0.01 (0x4CD600 opens `loading` with it), but the lamp's place
+    and reach stay in the file's units [O: the constants of the recording below]. So the lamp stands
+    hundreds of metres away, its light is even over the whole street, and its reach of 3000 m
+    ends before the sky, which begins farther out.
     Its share is N·L × cone × (sat(1 − distance / reach) × intensity)², cone = the cosine's way
-    from the cone's edge to its axis. The sky lies beyond the reach.
+    from the cone's edge to its axis.
   - The overhead light is `d3_colour` along bearing 0.25, elevation 0.4222 (`d3_locked`).
   - Lights 1 and 2 are locked: the constructor 0x4CFA70 starts them so, and only
     the `loading` group leaves the value out (garages and `ingame` name it). Locked does not mean
@@ -175,23 +176,6 @@ position), `zone_03`, `zone_04`, `tree_cam`. Anchors for the FE panels that appe
   - The camera's lens is the garage's (0x48F080, docs/GARAGE_WORLD.md). The strips of the menus
     stay, and "LOADING, PLEASE WAIT" with its circle stands in capitals at the picture's lower
     right (docs/SCREEN_FLOW.md 2.6).
-  - Original's brightness over the port's (value + 0.0649, so that the grading's offset drops out),
-    pictures at 1920x1080 [M]:
-
-    | place | reach 3000 units | reach 300,000 units | with the stand-in for the mask |
-    |---|---|---|---|
-    | sky | 1.04 | 1.04 | 1.05 |
-    | tank | 1.5 to 2.1 | 1.00 | 1.00 to 1.05 |
-    | gantry | 1.6 to 1.7 | 1.06 | 1.03 |
-    | wall and rails | not measured without letters | 0.77 to 0.91 | 0.95 to 0.99 |
-    | kerb and road | not measured without letters | 0.78 to 0.88 | 0.98 to 1.11 |
-
-  - The rest of the difference near the camera is the shadow mask that the programs read
-    (`TShadowMask`): dark, it takes away the overhead light and half of the surfaces' spotlight, and
-    the letters' whole spotlight. The pictures fit a mask of 0.25 to 0.55 up to 8 m from the eye and
-    of 1 from the gantry on (14 m) [M]. The
-    port has a stand-in by distance, `front_end_mask`: up to 8 m 0.4, or 0.55 on what faces the
-    overhead light (kerb and road), 1 from 14 m [M].
   - **How the original fills the mask here** [O: a recording of the original, three loading scenes of one
     session, the same constants in each]. The loading world draws shadows of its own, in the shadow
     system's mode 3 (docs/SUN_SHADOWS.md 2.5). The light is the world's spotlight, taken as a parallel light
@@ -201,9 +185,14 @@ position), `zone_03`, `zone_04`, `tree_cam`. Anchors for the FE panels that appe
     nearer to the light. With `d` the distance to the eye in metres: up to 2.5 m the near map, blended into
     the far one from 2.35 m on; then `V + (1 - V) * sat(0.00314 d² - 0.0173)`; past 18 m the mask is 1. So a
     shadow fades with the square of the distance.
-  - Computed so with the world's meshes alone, road and kerb have a mask of 0.8 to 0.9 and the gantry 0.6 to 1
-    [V]. The rest of the measured darkness near the camera must be the shadows of the letters and boards
-    [I]. The port draws none yet (row 935).
+  - With the lamp far away the mask is nearly 1 in most of the picture and 0.81 to 0.82 on the ground close to the
+    eye, which there shades itself on its own roughness; the letters' shadows lie on rails, wall and
+    road [O]. An earlier reading, 0.25 to 0.55 near the camera, came from pictures and from a lamp
+    taken 100 times too near.
+  - Port of the shadows: `fe_shadow.rs` draws every piece of the world and of the page a second time, seen from
+    the lamp, into one picture with both maps; `fe_spot.wgsl` reads it. A place counts as dark from
+    6 cm (near map) and 12 cm (far map) behind the nearest surface. Phones and `GRID_LOADING_SHADOWS=off` have no maps: there the mask is 0.82
+    up to 2.35 m from the eye and rises to 1 with the original's fade.
   - The strips above and below the picture (`scroller_bg`, 85 % black) keep 15 % of the picture's
     display value [M: 12.4 of 98 above, 4.4 of 29 below]. The port blends light, so
     `transition::STRIP_COLOUR` is fitted to both.
@@ -211,9 +200,8 @@ position), `zone_03`, `zone_04`, `tree_cam`. Anchors for the FE panels that appe
     0.263 in `swiss_black*`) but no shape [D]. `osd::read_font` keeps it as a glyph without a shape, for
     every screen, so a line fitted to its box has the original's size (2.5 % larger than before).
   - Port: `fe_world.wgsl`, `fe_spot.wgsl`, `fe3d::Spot`, `fe_world::lights`,
-    `loading_screen::install_picture`, `track_grade/depth_blur.rs`. Phones keep their
-    multisampling and go without the depth blur. Not ported: the true shadow
-    mask, so the letters cast no shadow on the barrier.
+    `loading_screen::install_picture`, `track_grade/depth_blur.rs`, `fe_shadow.rs`. Phones keep their
+    multisampling and go without the depth blur and the shadows.
 - **Cube reflection (F813, static analysis; no longer drawn since F2023).** This program
   belongs to the list `instanced`, which the loading world does not wear; the quad below was the
   port's own.  `fe3d_tracksurface.cg.fp` in full [D, shaderpack
@@ -923,8 +911,13 @@ Detroit: an ordinary race and a derby].
     slot). Each of the eight gadgets shows the logo `<sponsor.file_string>_%d`, the money
     or `sponsor_objective_failed_report`, a tick or a cross, and `pill` (met) or `pill01`
     (missed). The gadgets turn up in the order 0, 2, 4, 6, 1, 3, 5, 7 (`0xCC3CF4`), each
-    after a pause of `spin_pause_time`, with `show_reward_passed` or `_failed` (0.2 s);
-    its end adds the money to the total. Select leaves only after the last one. The
+    after a pause of `spin_pause_time`, with `show_reward_passed` or `_failed` (0.2 s).
+    Near its end (frame 0.6333 of 0.6667) that event shakes the camera (`driver_offer_vibrate`) and
+    plays `postrace_driveroffer_whack` and `postrace_bank_whooshes`; its last cue,
+    `spin_complete_passed` or `_failed`, makes `0x53EE30` send `explode_green` or `explode_red` to
+    the gadget's `explosion` (glyph `sponsor_objective_dust`, eleven particles, 1 s) and, for an
+    objective that was met, aims the total at the new sum at 50,000 a second. Select first ends a
+    running count (`0x4A0F50`) and leaves with the next press, after the last gadget. The
     enter and exit events are `enter_%d_line` and `exit_%d_line` with the number of
     sponsors rounded up to pairs (`0x523080`).
   - `sponsors_decision` (`StateSponsorsDecision`, vtable `0xCDB370`, link getter
@@ -1315,8 +1308,9 @@ After the two tables follow, on both routes, the pages of §3 ("Loading standing
 Fame when this win ended the event and moved the player in its list, the sponsors' verdict on the last
 race, and the same for the team mate when they raced. The career save counts the player's wins per event
 (`event_win EVENT WINS`); older saves start at none, so the first win after an update counts as the first.
-The sponsor pages use the authored gadgets, enter and exit events, reveal order and timing; the dust,
-shake, sounds and counting are row 574. `career_loading page=` in the
+The sponsor pages use the authored gadgets, enter and exit events, reveal order and timing
+(`results_art.rs`), and their dust, camera shake, sounds and running total (`sponsor_effects.rs`). What is
+paid does not depend on the page. `career_loading page=` in the
 log names each page.
 
 What the tables show (`LoadingStandings::boards`, `results_art`) follows pictures of the original after

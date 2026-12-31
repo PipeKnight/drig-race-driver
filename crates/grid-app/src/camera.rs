@@ -828,6 +828,14 @@ pub(crate) fn front_end_fov(authored: f32, aspect: f32) -> f32 {
     2. * ((authored * 0.5).tan() * scale).atan()
 }
 
+/// The race's view behind the pages after a race: a window wider than 14:9 cuts
+/// its top and bottom, up to 2:1, as it does with the boards in front of it
+/// (`results_art::after_race_focal`) [M: 13 recorded pages at 16:9].
+pub(crate) fn after_race_fov(race: f32, aspect: f32) -> f32 {
+    let scale = (14. / 9. / aspect.min(2.)).min(1.);
+    2. * ((race * 0.5).tan() * scale).atan()
+}
+
 /// [`front_end_fov`] for the scenes on the track. A window narrower than 5:4,
 /// the original's narrowest, keeps the width that 5:4 shows [authored].
 pub(crate) fn front_end_scene(mut shot: Shot, aspect: f32) -> Shot {
@@ -2347,6 +2355,15 @@ mod tests {
         let width = |aspect: f32| (front_end_scene(shot, aspect).fov * 0.5).tan() * aspect;
         assert!((width(9. / 16.) - width(5. / 4.)).abs() < 1e-5);
         assert_eq!(front_end_scene(shot, 0.), shot);
+    }
+
+    #[test]
+    fn the_view_behind_the_results_is_cut_beyond_14_to_9() {
+        let race = 52f32.to_radians();
+        let size = |aspect| (race * 0.5).tan() / (after_race_fov(race, aspect) * 0.5).tan();
+        assert!((size(16. / 9.) - 8. / 7.).abs() < 1e-5);
+        assert_eq!([size(5. / 4.), size(14. / 9.)], [1., 1.]);
+        assert_eq!(size(2.), size(20. / 9.));
     }
 
     fn chase(position: Vec3, target: Vec3) -> Chase {

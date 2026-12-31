@@ -262,7 +262,7 @@ mod tests {
                 .init_asset::<Image>()
                 .init_asset::<Mesh>()
                 .init_asset::<bevy::shader::Shader>();
-            let (camera, pages) = install_world(&mut app, &root, &labels, exit, shown, gain, false).unwrap();
+            let (camera, pages) = install_world(&mut app, &root, &labels, exit, shown, gain, false, true).unwrap();
             assert_eq!(pages.iter().map(|page| page.0).collect::<Vec<_>>(), expected, "a page is missing");
             app.world_mut().entity_mut(camera).insert(SavedLens(1.));
             app.insert_resource(Progress::new(exit, pages));
@@ -432,7 +432,8 @@ pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Bo
         Err("GRID_LOADING_WORLD=off".to_owned())
     } else {
         let imperial = crate::pause_menu::initial_options(&profile, None).mph;
-        install_world(&mut app, &root, &labels, exit, &boards, gain, imperial)
+        let shadows = crate::fe_shadow::wanted(profile.shadows != Some(crate::shadow_layout::Quality::Off));
+        install_world(&mut app, &root, &labels, exit, &boards, gain, imperial, shadows)
     };
     let (camera, timings) = match world {
         Ok((camera, timings)) => (Some(camera), timings),
@@ -523,6 +524,7 @@ fn narrow(mut cameras: Query<(&SavedLens, &mut Projection)>) {
 /// The pages of a loading screen: name and timing.
 type NamedBoards = Vec<(&'static str, BoardTiming)>;
 
+#[expect(clippy::too_many_arguments)] // The screen's pages and the player's settings.
 fn install_world(
     app: &mut App,
     root: &Path,
@@ -531,6 +533,7 @@ fn install_world(
     boards: &[crate::results_art::LoadingBoard],
     gain: Option<grid_tools::career::reputation::Gain>,
     imperial: bool,
+    shadows: bool,
 ) -> Result<(Entity, NamedBoards), String> {
     use crate::fe_world::{self, WorldAssets};
     use grid_formats::{osd, pssg};
@@ -556,7 +559,7 @@ fn install_world(
         Some(view) => fe_world::Spec { camera: &view.camera, zone: Some(&view.light.zone), ..spec },
         None => spec,
     };
-    let camera = fe_world::install(app, root, &spec, &assets, &tree)?;
+    let camera = fe_world::install(app, root, &spec, &assets, &tree, shadows)?;
     let mut timings: NamedBoards = if boards.is_empty() {
         Vec::new()
     } else {
@@ -564,7 +567,13 @@ fn install_world(
         let mut cues: Vec<_> = views.iter().take(boards.len()).map(light).collect();
         cues[0] = light(&first);
         let installed = match crate::results_art::install_loading_boards(app, root, &assets, boards, cues) {
-            Ok(timings) => boards.iter().map(crate::results_art::LoadingBoard::name).zip(timings).collect(),
+            Ok(timings) => {
+                match crate::sponsor_effects::install(app, root, camera, &assets, &tree, boards) {
+                    Ok(dust) => crate::results_art::light_with_the_page(app, dust),
+                    Err(error) => eprintln!("loading screen: no effects on the sponsor pages ({error})"),
+                }
+                boards.iter().map(crate::results_art::LoadingBoard::name).zip(timings).collect()
+            }
             Err(error) => {
                 eprintln!("loading screen: no standings artwork ({error})");
                 // Only the facts are left: their view comes first.

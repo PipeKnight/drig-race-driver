@@ -703,13 +703,18 @@ impl Reveal {
     }
 }
 
+/// A new start for a camera's noise.
+pub(crate) fn noise_seed() -> u32 {
+    zoom::clock_seed().into()
+}
+
 /// The intros' `in_game_cameras` noise from a new start, and the share of it
 /// a clip with this `noisedampen` value keeps.
 fn sway(root: &Path, dampen: f32) -> Result<(CameraNoise, f32), Box<dyn Error>> {
     let render = read(root.join("frontend/persistentdatarender.xml"))?;
     let tweaks = camera_noise::Tweaks::read(&String::from_utf8_lossy(&render), "in_game_cameras")
         .ok_or("no in_game_cameras noise tweaks")?;
-    Ok((CameraNoise::seeded(tweaks, zoom::clock_seed().into()), camera_noise::fade(dampen)))
+    Ok((CameraNoise::seeded(tweaks, noise_seed()), camera_noise::fade(dampen)))
 }
 
 impl PairLook {

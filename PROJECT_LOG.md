@@ -205,6 +205,10 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2120](log/F2120.md) | 2026-12-31 | The scene behind the results is cut as in the original and sways slowly |
+| [F2119](log/F2119.md) | 2026-12-31 | The letters of the loading screen cast shadows, and its lamp stands where the original's does |
+| [F2118](log/F2118.md) | 2026-12-31 | The boards after a race mirror the track, as in the original |
+| [F2117](log/F2117.md) | 2026-12-31 | The sponsor pages have their dust, shake, sounds and a running total |
 | [F2116](log/F2116.md) | 2026-12-31 | The present that loses the graphics device is counted for each device, not each swapchain |
 | [F2115](log/F2115.md) | 2026-12-31 | Trees lit as in the original, leaves cut at a quarter, sheared scenery upright |
 | [F2114](log/F2114.md) | 2026-12-31 | A race can stand still at its start on Linux: two cases, no cause yet |
@@ -261,10 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2063](log/F2063.md) | 2026-12-30 | Quiet mode: builds yield to everything else on the efficiency cores |
 | [F2062](log/F2062.md) | 2026-12-29 | Road and terrain cast no sun shadow |
 | [F2061](log/F2061.md) | 2026-12-30 | Open Wheel and Prototype races start on Shibuya's short sprint |
-| [F2060](log/F2060.md) | 2026-12-29 | The downloadable packs and the cut content are on by default, and the game says what it found |
-| [F2059](log/F2059.md) | 2026-12-30 | The intro's spoken line lasts as long as the name rule reckons |
-| [F2058](log/F2058.md) | 2026-12-29 | The driver's name stays whole in a race intro |
-| [F2057](log/F2057.md) | 2026-12-30 | Car batches: parts counted while they are tested, settled groups skipped |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

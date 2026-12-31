@@ -868,9 +868,10 @@ Front-end materials (`fe3d`, shared by every screen that draws front-end package
   `GlowAmount`). Textures hold raw (gamma-space) values (`Rgba8Unorm`); the shader converts only its
   result for the target.
 - [D] Pass states in `shaderpack.pssg`: every `fei3d_*`, `feig3d_*` and `feigd3d_*` generic pass tests
-  depth (`LEQUAL`), writes it and culls `CW`; `feir3d_*` (garage) culls nothing. The port's flat
-  screens still draw without depth, in fixed layers; only the solid letters use the original's
-  states (`Fe3dMaterial::solid`: the texts of every screen; row 723 for the plates).
+  depth (`LEQUAL`), writes it and culls `CW`; `feir3d_*` (garage) culls nothing. In the
+  port the boards after a race, the loading tables and facts and every solid letter use these states
+  (`Fe3dMaterial::solid`); a piece with `TwoSided` keeps both sides. The layers of the boards are only the order of
+  blending. The plates of the garage menus and the livery page still draw without depth (row 723).
 - Lighting comes from `frontend/fe_paramcontrol.xml`, read as `FE::MaterialLibrary` does: zones
   0x4D04B0, values 0x4D6EE0, defaults 0x4CFA70 (used for every value a zone leaves out), zone change
   ease 0x4D0100, constant registration 0x4D0960. The global constants are built as 0x4DFC00 does,
@@ -1330,6 +1331,24 @@ zero duration). Compare
 static background landmarks before changing the world lens, and validate
 the overlay, art and postprocess changes separately.
 
+**Lens and sway of the scene behind the results** (30 December 2026). Our pages on five routes
+(Nurburgring 1 and 2, Milan 0, San Francisco 0 and 4) were laid over 13 recorded pages of the
+original at 1280x720, by the edges outside the board.
+
+- [M] The place is the original's on every route: F1072's anchor holds.
+- [M] The original shows less: the match is best at a scale of 1.12 to 1.143 and falls off at 1.165.
+  So the scene has the lens of the boards, the race's 52 degrees cut beyond 14:9 (8/7 at 16:9), and
+  not the 0.954 of the intros and staged results (1.198). Port: `camera::after_race_fov`.
+- The view sways. [M] Between two recordings of one place the scene is shifted by up to 60 of 1280
+  pixels sideways and 70 up and down, the board by at most a fifth of that and not up or down. So the
+  camera goes round a point near the board, the front end's noise in its usual form
+  (`camera_noise::orbit`). The art confirms it: the target of `camera1` lies 195.4 units ahead and the
+  results 246.8, so the board should move by 0.21 of the scene's shift; 0.2 was measured. [D] 0x4CD3B0 (message 0xDAAD94) reads the noise and spring values from the
+  block `pause` if the message's byte +0x10 is set, else from `in_game_cameras`; the race intros
+  (0x59DC9E, 0x5A203F) clear it, 0x503932 and 0x59762A set it. [I] The pages after a race use `pause`
+  (0.05 rad, rate 0.15): which of the senders runs before them was not traced.
+  Port: `post_race/results_camera.rs` turns the scene and the board's camera together.
+
 **The board's size** (26 December 2026). Three things place the results and the drift scoreboard:
 
 - The key. After a race the camera state 0x537170 plays `chase_close_back` (from 14:9) or
@@ -1349,6 +1368,14 @@ the overlay, art and postprocess changes separately.
   hidden `text=title_0` [D]. So the pile stands 1.2 units higher than authored, and each row under
   twelve lowers title and table by half a row and lifts the pills by half a row
   (`results_art::pile_lift`). [M] -1.06 and 2.74 units for 12 and 8 rows, -1.2 and 2.8 computed.
+- The statistics keep their own key, 1.333 s, and take the race's lens too: with the key 6.333 s their
+  text was a fifth smaller than the original's [M].
+
+**The boards' surface** (30 December 2026). A board, its frame and its buttons mirror the track around the
+car (`car_reflections::SceneryEnvironment`) and take the race's colour balance, as the original draws
+its effect over them (`results_art::in_the_race`) [M: pictures of the same track]. The original's
+scratch map must not cover the board: in San Francisco, Washington's streets, Detroit and Okutama
+every piece is clean, so the port reads the map at one point only, as the pause menu does.
 
 The statistics keep their old key and lens until they are compared with a picture of the original.
 The race behind the boards is not dimmed; it has the pause effect (`PostRace::board_effect`). The
@@ -1389,11 +1416,12 @@ Donington reference. This data is not yet attached to the port's Results rows.
   Points are written only for those four formats. The row state is `player` for
   the local player, `friends` for a friend, else `deactivate`.
 - [D] No writer on the generic path (`0x54D270`, `0x51BBB0`, `0x53FE10`) sets a
-  `.team` cell, although the generic titles at 0x52E4F0 include Team. Only the
-  drift and touge fills write `.team`. The F1075 hosted comparison reads team
-  text in the original's generic rows; the two observations disagree, and a
-  matched capture of the generic Team column is needed before the port changes
-  (row 223).
+  `.team` cell was found, although the generic titles at 0x52E4F0 include Team and
+  the drift and touge fills write it. [O] The generic rows do show it: 26 of 26
+  recorded pages (career races, driver offers, own events, derbies, test drives and
+  the Le Mans class table, 27 December 2026) name every driver's team, as in F1075.
+  The static search missed the writer. The port fills the column from the driver's
+  team; a race from a settings file with drivers called "AI n" has none.
 - The car cell (`0x4D6860`) starts as "NOT INITIALISED!", looks up the car's
   `vehicle_livery` row by `vehicle_id` and joins two localized names with a
   space (`0x6014A0`: the strings at +0x1C/+0x44 then +0x14/+0x3C). [I] The

@@ -734,6 +734,7 @@ pub(super) fn install(app: &mut App, art: Art, textures: &HashMap<String, Handle
         constants.letters.z = 1. / crate::garage_world::TRACK_SCALE;
         let texture = |slot| piece.source.texture(slot).and_then(|id| textures.get(id)).cloned().unwrap_or_default();
         let template = Fe3dMaterial {
+            shadow: Handle::default(),
             cull_back_faces: fe3d::one_sided(&piece.source) || piece.body,
             two_sided: false,
             solid: piece.text.is_some(),

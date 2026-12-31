@@ -582,6 +582,7 @@ pub(crate) fn install(app: &mut App, path: &Path, room: &str) -> Loaded<()> {
                 mesh: meshes.get(&piece.mesh).filter(|_| text.is_none()).cloned(),
                 bounds: prepared.bounds[&piece.joint],
                 material: Fe3dMaterial {
+                    shadow: Handle::default(),
                     cull_back_faces: false,
                     solid: true,
                     two_sided: !fe3d::one_sided(source),
