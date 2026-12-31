@@ -176,6 +176,16 @@ pub fn event_standings(catalogue: &Catalogue, event_id: i32, points: &[i32], rac
     fold_standings(points, races, count_unfinished)
 }
 
+/// The standings of an event whose places are known: a knockout's pages give
+/// each place the points of the ordinary table [V: Drift GP, 29 December 2026].
+/// Places without points are equal as in any event: of 16 drivers the last
+/// four share the 13th, which the event then pays [V: 31 December 2026].
+pub fn placed(points_table: &[i32], order: &[Entrant]) -> Vec<Standing> {
+    let points = |rank: usize| points_table.get(rank).copied().unwrap_or(0);
+    let row = |(rank, &entrant)| Standing { entrant, points: points(rank), wins: (rank == 0) as i32, races: 1, rank };
+    ranked(order.iter().enumerate().map(row).collect())
+}
+
 fn fold_standings(points_table: &[i32], races: &[RaceResult], count_unfinished: bool) -> Vec<Standing> {
     let mut table: Vec<Standing> = Vec::new();
     for race in races {
@@ -202,6 +212,10 @@ fn fold_standings(points_table: &[i32], races: &[RaceResult], count_unfinished: 
             }
         }
     }
+    ranked(table)
+}
+
+fn ranked(mut table: Vec<Standing>) -> Vec<Standing> {
     table.sort_by_key(|s| (std::cmp::Reverse(s.points), s.entrant != Entrant::Player));
     let mut rank = 0;
     for i in 0..table.len() {

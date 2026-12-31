@@ -178,12 +178,12 @@ pub(crate) fn install_player_screens(
     let field_presentation = standard_grid || race_day_derby || (race_day && midnight);
     post_race::install(app, variant, field_presentation || touge_legs || race_day_freestyle, results_mode);
     let mut post = app.world_mut().resource_mut::<post_race::PostRace>();
-    post.race_day_drift_gp = race_day && profile.discipline.as_deref() == Some("drift_grand_prix");
+    post.drift_gp = (race_day || career_result.is_some()) && profile.discipline.as_deref() == Some("drift_grand_prix");
     post.player_name = profile.player_name.clone();
     post.wreck_rules = (rules.pro_mode(), rules.first_race());
     if field_presentation {
         match post_race::ResultsCamera::load(
-            root, route, driving.runtime.track(), format!("slot_{player_slot:02}").as_bytes(),
+            root, route, driving.runtime.track(), &format!("slot_{player_slot:02}"),
         ) {
             Ok(camera) => { app.insert_resource(camera); }
             Err(error) => warn!("Results camera unavailable for {}: {error}", route.path()),
@@ -203,6 +203,9 @@ pub(crate) fn install_player_screens(
     };
     if let Err(error) = post_race::drift_scene::install(app, root, route, driving, profile, scene) {
         warn!("Staged results scene unavailable for {}: {error}", route.path());
+    }
+    if let Some(result) = career_result {
+        crate::career_tree::install(app, root, route, driving, profile, result);
     }
     match post_race::StatsCamera::load(root) {
         Ok(camera) => { app.insert_resource(camera); }

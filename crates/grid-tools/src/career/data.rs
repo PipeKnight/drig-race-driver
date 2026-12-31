@@ -202,6 +202,8 @@ pub struct Driver {
     pub team_id: i32,
     /// The grid key's skill (0x5C2E48) [V].
     pub skill: f32,
+    /// `ai_driver.Virtual_Performance` (0x62B170), 1 without a row [D].
+    pub virtual_performance: f32,
 }
 
 /// An `event_legend` row: a famous winner of the event, for its Hall of
@@ -534,6 +536,8 @@ pub struct LeMansRival {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Catalogue {
+    /// The songs of the key races (`career::music`).
+    pub key_songs: super::music::KeySongs,
     pub ranks: Vec<Rank>,
     pub tiers: Vec<Tier>,
     pub events: BTreeMap<i32, Event>,
@@ -586,6 +590,11 @@ pub struct Catalogue {
     pub currency_rates: Vec<f64>,
     /// What the pages show money in.
     pub currency: super::currency::Currency,
+    /// The nationalities the player can choose from.
+    pub nations: Vec<super::currency::Nation>,
+    /// The flag of the player's nationality (`nationality.file_string`), once
+    /// chosen.
+    pub player_flag: Option<String>,
     /// `gameconfig/ebay.xml` (the shipped values when absent).
     pub ebay: super::ebay::Settings,
     pub livery_choices: LiveryChoices,
@@ -613,6 +622,9 @@ impl Catalogue {
     /// name under `db_<key>` [D]. `text` looks a language key up.
     pub fn localize_names(&mut self, text: impl Fn(&str) -> Option<String>) {
         self.currency.localize(&text);
+        for nation in &mut self.nations {
+            nation.currency.localize(&text);
+        }
         let names = self
             .drivers
             .values_mut()
@@ -632,6 +644,25 @@ impl Catalogue {
                 driver.surname.clear();
             }
         }
+    }
+
+    /// Gives the player the nationality of that name
+    /// (`nationality.name_string_id`): the money and the flag follow it. An
+    /// unknown one changes nothing and returns false.
+    pub fn set_nationality(&mut self, key: &str) -> bool {
+        let Some(nation) = self.nations.iter().find(|n| n.key.eq_ignore_ascii_case(key)) else { return false };
+        self.currency = nation.currency.clone();
+        self.player_flag = Some(nation.flag.clone());
+        true
+    }
+
+    /// Takes the choice back: the money of
+    /// [`super::currency::PLAYER_NATIONALITY`], and no flag.
+    pub fn clear_nationality(&mut self) {
+        if let Some(nation) = self.nations.iter().find(|n| n.id == super::currency::PLAYER_NATIONALITY) {
+            self.currency = nation.currency.clone();
+        }
+        self.player_flag = None;
     }
 
     /// Stored money as the pages write it (`FEMoney`, 0x4DF4A0) [V].
@@ -957,6 +988,10 @@ impl Catalogue {
             .rows()
             .map(|r| Ok((int(&r, "id")?, int(&r, "team_type_id")?)))
             .collect::<Result<BTreeMap<_, _>>>()?;
+        let performance = |id: Option<i32>| {
+            let row = db.table("ai_driver")?.rows().find(|r| r.int("id") == id && id.is_some())?;
+            row.float("Virtual_Performance")
+        };
         let all_drivers = table(db, "driver")?
             .rows()
             .map(|r| {
@@ -968,6 +1003,7 @@ impl Catalogue {
                         surname: text(&r, "surname_string_id")?,
                         team_id: int(&r, "team_id")?,
                         skill: float(&r, "skill")?,
+                        virtual_performance: performance(r.int("ai_driver_id")).unwrap_or(1.).clamp(0., 1.),
                     },
                 ))
             })
@@ -1148,7 +1184,26 @@ impl Catalogue {
             .next()
             .ok_or_else(|| Error("career_global_settings has no row".into()))?;
 
+        let songs: BTreeMap<i32, u32> = table(db, "audio_index")?
+            .rows()
+            .map(|r| Ok((int(&r, "id")?, int(&r, "audio_index")? as u32)))
+            .collect::<Result<_>>()?;
+        let song = |r: &Row<'_>, column: &str| Ok::<_, Error>(songs.get(&int(r, column)?).copied());
+        let mut key_songs = super::music::KeySongs { founding: song(&global, "start_team_audio_index_id")?, ..Default::default() };
+        for r in table(db, "event")?.rows() {
+            if let Some(song) = song(&r, "audio_index_id")? {
+                key_songs.events.insert(int(&r, "id")?, song);
+            }
+        }
+        for r in table(db, "license_audio")?.rows() {
+            let rank_id = int(&r, "career_rank_id")?;
+            if let (Some(rank), Some(song)) = (ranks.iter().position(|r| r.id == rank_id), song(&r, "audio_index_id")?) {
+                key_songs.licences.insert((rank, int(&r, "career_region_id")?), song);
+            }
+        }
+
         Ok(Self {
+            key_songs,
             ranks,
             tiers,
             events,
@@ -1181,6 +1236,8 @@ impl Catalogue {
                 .map(|r| float(&r, "conversion_rate").map(f64::from))
                 .collect::<Result<_>>()?,
             currency: super::currency::Currency::of_nationality(db, super::currency::PLAYER_NATIONALITY)?,
+            nations: super::currency::nations(db)?,
+            player_flag: None,
             ebay: super::ebay::Settings::default(),
             livery_choices: LiveryChoices::from_database(db)?,
             default_livery: None,

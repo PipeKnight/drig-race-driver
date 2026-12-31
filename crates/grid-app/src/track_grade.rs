@@ -382,13 +382,15 @@ type EffectView<'w> = (
 );
 
 /// What else sets the picture effect: the pause menu, a Le Mans event, the
-/// garage's camera, the boards after a race and the intro before it.
+/// garage's camera, the boards after a race, the intro before it and the
+/// staged results.
 type MenuState<'w> = (
     Option<Res<'w, crate::pause_menu::PauseMenu>>,
     Option<Res<'w, crate::le_mans_event::LeMansEvent>>,
     Option<Res<'w, crate::garage_world::GarageCamera>>,
     Option<Res<'w, crate::post_race::PostRace>>,
     Option<Res<'w, crate::race_start::Presentation>>,
+    Option<Res<'w, crate::post_race::drift_scene::DriftScene>>,
 );
 
 #[expect(clippy::too_many_arguments)] // Separate camera, adaptation and image resources.
@@ -398,14 +400,14 @@ fn set_effect(
     cameras: Option<Res<crate::camera::Cameras>>,
     replay: Option<Res<crate::replay::Replay>>,
     history: Option<Res<history::History>>,
-    (menu, event, garage, post, start): MenuState,
+    (menu, event, garage, post, start, results): MenuState,
     static_timeline: Option<Res<StaticTimeline>>,
     time: Res<Time<Real>>,
     mut share: Local<f32>,
 ) {
     let post = post.filter(|_| !replay.as_ref().is_some_and(|replay| replay.owns_input()));
     let board = post.as_ref().is_some_and(|post| post.board_effect());
-    let open = menu.as_ref().is_some_and(|menu| menu.open) || post.is_some_and(|post| post.wreck_effect());
+    let open = menu.as_ref().is_some_and(|menu| menu.open) || post.as_ref().is_some_and(|post| post.wreck_effect());
     *share = crate::pause_menu::pause_share(*share, open, board, time.delta_secs());
     if let Some(garage) = &garage {
         *share = garage.travel_blur();
@@ -434,7 +436,8 @@ fn set_effect(
                 .map(|sample| (&sample.timeline, sample.day_fraction))
         });
     let intro = start.filter(|_| !replay.as_ref().is_some_and(|replay| replay.owns_input()))
-        .and_then(|start| start.intro_picture());
+        .and_then(|start| start.intro_picture())
+        .or_else(|| results.as_ref()?.picture(post.as_ref()?));
     for (view, effects, current, motion_view) in &views {
         if history.is_some() {
             commands.entity(view).insert(history::GradeRoute {
@@ -1898,6 +1901,44 @@ mod timeline_tests {
                 Some(Command::Open)
             );
             assert_sample(sample(&mut app, 150), midpoint);
+        }
+    }
+
+    /// The staged results show the staged intros' effect, the replay after them the race's own.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and the original results scene"]
+    fn purchased_drift_results_scene_shows_the_staged_picture() {
+        use crate::pause_menu::Variant;
+        use crate::post_race::{drift_scene::DriftScene, PostRace, Stage};
+        use crate::race_start::{drift_results, Grid, Intro};
+        use grid_formats::{game_fs, pssg};
+
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        for path in ["tracks/japan/okutama/route_2", "tracks/japan/haruna/route_0", "tracks/japan/haruna/route_6", "tracks/europe/donington/route_0"] {
+            let route = Route::new(path).unwrap();
+            let track = grid_tools::track::Track::read(&game_fs::read(root.join(route.file("track.jpk"))).unwrap()).unwrap();
+            let grids = game_fs::read(root.join(route.file("grids.pssg"))).unwrap();
+            let pair = grid_formats::grid::drift_intro_pair(&pssg::read_tree(&grids).unwrap(), [2.4, 6.]).unwrap();
+            let grid = Grid { route: &route, track: &track, cars: 2, player_slot: 0, introduces: None, intro: Intro::DriftGp(&pair) };
+            let scene = DriftScene::playing(drift_results(&root, grid, "drift_results_sequence").unwrap());
+
+            let data = load(&root, &route).unwrap();
+            let staged = data.intro.unwrap().staged;
+            // Haruna by day has no effect of its own for the scene: the race's picture stays.
+            if path != "tracks/japan/haruna/route_0" {
+                assert_ne!(staged, data.exterior, "{path}");
+            }
+            let mut post = PostRace::new(Variant::FreeRace);
+            post.stage = Stage::DriftScene;
+            let mut app = App::new();
+            app.insert_resource(Time::<Real>::default()).insert_resource(post).insert_resource(scene).add_systems(Last, set_effect);
+            let camera = app.world_mut().spawn(TrackGrade::new(data, None, Default::default())).id();
+            for (stage, effect) in [(Stage::DriftScene, staged), (Stage::Hidden, data.exterior), (Stage::DriftScene, staged)] {
+                app.world_mut().resource_mut::<PostRace>().stage = stage;
+                app.update();
+                let (shown, wanted) = (app.world().get::<EffectUniform>(camera).unwrap(), EffectUniform::from(effect));
+                assert_eq!((shown.exposure, shown.mix_amounts, shown.balance, shown.tint), (wanted.exposure, wanted.mix_amounts, wanted.balance, wanted.tint), "{path} {stage:?}");
+            }
         }
     }
 

@@ -32,6 +32,8 @@ enum Place {
     Introduced(Introduced),
     /// The two panels of a staged pair.
     Pair { stand: panels::Stand, frames: [f32; 2] },
+    /// A test offer's one panel, which names the target.
+    Target { stand: panels::Stand, frame: f32 },
 }
 
 /// 0x58C150: the introduced car, its grid slot and the side of the panel.
@@ -59,9 +61,10 @@ pub(super) struct Design {
 }
 
 impl Design {
-    /// `pair` brings the staged drivers' panels; the derby has none [V].
+    /// `pair` brings the staged drivers' panels; the derby has none [V], and a
+    /// test offer has the left one alone (0x5991E9, 0x58D440).
     pub(super) fn load(
-        tree: &pssg::Tree<'_>, scene: &osd::Scene<'_>, reveal: &Reveal, pair: Option<panels::Stand>,
+        tree: &pssg::Tree<'_>, scene: &osd::Scene<'_>, reveal: &Reveal, pair: Option<panels::Stand>, alone: bool,
     ) -> Result<Self, Box<dyn Error>> {
         let (node, anchor) = reveal.title();
         let title = Panel::read(scene, node, &[], 3)?;
@@ -79,10 +82,10 @@ impl Design {
         if let Some(stand) = pair {
             let sides = panels::read_pair(tree, scene)?;
             let frames = sides.each_ref().map(|side| side.default_frame);
-            for side in sides {
+            for side in sides.into_iter().take(if alone { 1 } else { 2 }) {
                 design.letters.add(scene, side.panel)?;
             }
-            design.places.push(Place::Pair { stand, frames });
+            design.places.push(if alone { Place::Target { stand, frame: frames[0] } } else { Place::Pair { stand, frames } });
         }
         Ok(design)
     }
@@ -113,11 +116,21 @@ impl Design {
     pub(super) fn has_pair(&self) -> bool {
         self.places.iter().any(|place| matches!(place, Place::Pair { .. }))
     }
+
+    #[cfg(test)]
+    pub(super) fn target_panel(&self) -> Option<(&Panel, panels::Stand, f32)> {
+        match self.places[..] {
+            [Place::Title(_), Place::Target { stand, frame }] => Some((self.letters.panel(1), stand, frame)),
+            _ => None,
+        }
+    }
 }
 
 /// The race a title names.
 pub(super) struct Race<'a> {
     pub(super) grid_intro: bool,
+    /// The target of a driver's test offer.
+    pub(super) test_offer: Option<super::TestTarget>,
     pub(super) route: &'a Route,
     /// The career event's id and the race's zero-based number in it; `None`
     /// in Race Day.
@@ -137,8 +150,7 @@ enum Heading {
 /// 0x58CC00: a grid intro always counts the round. 0x5A0CC0: Race Day (mode 5)
 /// is a single race; the formats with knock-out rounds (0x4D11B0: Drift GP and
 /// both touges) name the last two; a derby counts its rounds; what is left is
-/// a head-to-head. The original also has `test_offer_test_intro_title` for its
-/// test offers' intro, which the port does not play.
+/// a head-to-head. A test offer has a title of its own.
 fn heading(grid_intro: bool, event: Option<(usize, Format)>) -> Heading {
     const DEMOLITION: i32 = 2;
     const KNOCK_OUT: [i32; 3] = [4, 6, 7];
@@ -188,7 +200,12 @@ fn title(db: &Database, labels: &Labels, race: &Race<'_>) -> Texts {
             table.rows().filter(|driver| driver.int("event_id") == row.int("id")).count()
         }),
     });
-    let first = match heading(race.grid_intro, race.event.map(|(_, round)| round).zip(format)) {
+    let heading = if race.test_offer.is_some() {
+        Heading::Text("test_offer_test_intro_title")
+    } else {
+        heading(race.grid_intro, race.event.map(|(_, round)| round).zip(format))
+    };
+    let first = match heading {
         Heading::Round(round) => labels.get("race_intro_round").replace("[ROUND]", &(round + 1).to_string()),
         Heading::Text(id) => labels.get(id).to_owned(),
     };
@@ -283,6 +300,15 @@ pub(super) fn install(
                     ].into(), frame));
                 }
                 paired = true;
+            }
+            Place::Target { stand, frame } => {
+                let (Some(target), Some(([corners, _], [body, _]))) = (race.test_offer, cast.pair) else {
+                    return Err("the test offer's target or car is missing".into());
+                };
+                let [task, value] = target.texts(cast.labels, cast.profile.osd_mph.unwrap_or(false));
+                log_line!("race_intro_target event=ready task={task:?} target={value:?}");
+                anchors.push((stand.beside(stand.level(cast.track, corners)?, corners, body, false), frame));
+                texts.push(([(Field::Team, task), (Field::Name, value)].into(), frame));
             }
         }
     }
@@ -406,7 +432,7 @@ mod tests {
         let labels = Labels::load(&root);
         let detroit = Route::new("tracks/usa/detroit/route_8").unwrap();
         let lines = |grid_intro, route: &Route, event, discipline| {
-            let texts = title(&db, &labels, &Race { grid_intro, route, event, discipline });
+            let texts = title(&db, &labels, &Race { grid_intro, test_offer: None, route, event, discipline });
             [Field::Round, Field::TrackName, Field::TrackType].map(|field| texts[&field].clone())
         };
         assert_eq!(lines(false, &detroit, None, Some("demolition_derby")), ["Single Race", "Detroit", "Demolition Derby"]);

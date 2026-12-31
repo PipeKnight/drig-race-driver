@@ -5,10 +5,47 @@
 
 use super::data::{Error, Result, float, int, table, text};
 use grid_formats::database::Database;
+use std::collections::BTreeMap;
 
-/// The player's nationality (`nationality.id`): american. AUTHORED: the
-/// original asks for it with the profile, the port does not yet.
+/// The player's nationality (`nationality.id`) without a choice: american.
+/// AUTHORED: the original asks for it with the profile.
 pub const PLAYER_NATIONALITY: i32 = 2;
+
+/// A nationality the player can have.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Nation {
+    /// `nationality.id`.
+    pub id: i32,
+    /// `nationality.name_string_id`: its name in the language is `db_<key>`.
+    pub key: String,
+    /// `nationality.file_string`, the flag's picture.
+    pub flag: String,
+    /// Whether its speeds are in miles: the original sets the unit with the
+    /// nationality (0x4C7C60) [D].
+    pub imperial: bool,
+    pub currency: Currency,
+}
+
+/// Every nationality, in the database's order.
+pub fn nations(db: &Database) -> Result<Vec<Nation>> {
+    let units: BTreeMap<i32, bool> = table(db, "units")?
+        .rows()
+        .map(|r| Ok((int(&r, "id")?, text(&r, "name")? != "metric")))
+        .collect::<Result<_>>()?;
+    table(db, "nationality")?
+        .rows()
+        .map(|r| {
+            let id = int(&r, "id")?;
+            Ok(Nation {
+                id,
+                key: text(&r, "name_string_id")?,
+                flag: text(&r, "file_string")?,
+                imperial: units.get(&int(&r, "units_id")?).copied().unwrap_or_default(),
+                currency: Currency::of_nationality(db, id)?,
+            })
+        })
+        .collect()
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Currency {
@@ -92,6 +129,11 @@ impl Currency {
         (stored as f32 * self.rate + 0.5) as i64
     }
 
+    /// What stands between the groups of three digits.
+    pub fn separator(&self) -> &str {
+        &self.separator
+    }
+
     /// Stored money as the pages write it.
     pub fn text(&self, stored: i64) -> String {
         let shown = self.convert(stored);
@@ -156,5 +198,28 @@ mod tests {
         let shown = |nationality| Currency::of_nationality(&db, nationality).unwrap().text(1_000);
         // English, japanese (dollars, not the unused yen) and german.
         assert_eq!([shown(1), shown(3), shown(4)], ["£1,000", "$2,000", "€1.500"]);
+    }
+
+    /// The choice changes the money's text and the flag, no stored amount.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn the_player_chooses_a_nationality() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT"));
+        let mut cat = crate::career::Catalogue::load(&root).unwrap();
+        assert_eq!((cat.nations.len(), cat.player_flag.as_deref()), (60, None));
+        let miles: Vec<_> = cat.nations.iter().filter(|n| n.imperial).map(|n| n.key.as_str()).collect();
+        println!("miles: {miles:?}");
+        assert!(miles.contains(&"english") && miles.contains(&"american") && !miles.contains(&"german"));
+        let founding = cat.start_money;
+        assert!(cat.set_nationality("German"));
+        assert_eq!((cat.money(founding), cat.start_money), ("€60.000".into(), founding));
+        assert_eq!(cat.player_flag.as_deref(), Some(cat.nations.iter().find(|n| n.key == "german").unwrap().flag.as_str()));
+        assert!(!cat.set_nationality("martian") && cat.money(1_000) == "€1.500");
+        // The language's own symbols, whether read before or after the choice.
+        cat.localize_names(|key| (key == "pounds_symbol").then(|| "GBP ".into()));
+        assert!(cat.set_nationality("english"));
+        assert_eq!(cat.money(1_000), "GBP 1,000");
+        cat.clear_nationality();
+        assert_eq!((cat.money(1_000), cat.player_flag), ("$2,000".into(), None));
     }
 }

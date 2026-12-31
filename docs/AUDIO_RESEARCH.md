@@ -2329,8 +2329,9 @@ the mode rows of `GroupModeVolumes.bin`. GRID was not launched.
   inside, and the port's pause-menu replay was silent until then). The state sets its mode on
   entry (0x579210) and restores nothing on exit, so the replay itself sets the mode (next item).
 - **A replay's own mode [O static].** The audio manager's ReplayStateChange handler 0x431470 →
-  0x429640 takes the replay player's state: 1 (playing) sets Normal, 2, 3 and 5 (paused, wound,
-  stepped) set PausedReplay, 0 (ended) sets nothing. It does nothing in EndOfRace, and Normal is
+  0x429640 takes the replay player's state: 1 (playing, also fast or backwards) sets
+  Normal, 2, 3 and 5 (paused, the reverse mode, slow motion) set PausedReplay, 0 (ended) and 0xB (a
+  scrub, which starts from a pause) set nothing. It does nothing in EndOfRace, and Normal is
   not set while +0x34D68 holds (0x412420: the game was paused from outside during a replay).
   When the replay ends, the flow enters `c_pause_set_audio_paused` again. 0x44C670 subscribes each
   handler just before it writes that message's name, as its RaceResults handler 0x41BC60 shows.
@@ -2363,6 +2364,8 @@ the mode rows of `GroupModeVolumes.bin`. GRID was not launched.
 - results: EndOfRace;
 - a race's grid intro (reveal, approach, hand-off): Intro; a scripted intro: Normal;
 - the countdown: StartLine;
+- the darkening that leaves a results board (replay, restart, continue, exit), and the one at the end of the
+  replay after the race: Transition; Continue after a touge's first run: Paused ([F2101](../log/F2101.md));
 - otherwise Normal.
 
 The engine bus and the HUD read the mode every frame, so they take Paused's 0.5 s fade. The
@@ -2370,9 +2373,7 @@ tick-driven sources (tyres, collisions, ambience, crowd) are frozen while paused
 §29's hush [I: the hush is faster than the 0.5 s attack].
 
 **Not driven [I].**
-- Transition: the port has no darken between the results and a replay or restart, so the mode
-  would last no time at all.
-- PausedReplay: the port has no knockout tree.
+- PausedReplay in the results: the port has no knockout tree. A replay does drive it (REPLAY.md §2.7).
 
 **Before the race (row 215) [O, flow.bin].** In all four flows (`c_`, `f_`, `t_`, `m_`),
 `race_intro` (the grid intro of a race or Le Mans) runs inside `*_pre_set_audio_intro`
@@ -2824,6 +2825,7 @@ included]. `DIR/drig-audio-geometry.tsv` holds one line per note, `frame kind va
 on the recording's clock:
 - `opponent right ahead distance`: an opponent car in the camera listener's space (m);
 - `impact right ahead strength`: a collision voice started (listener space).
+- `replay command`: a replay sound's command, except the per-frame levels (`replay_sound.rs`).
 
 `tools/audio_spatial_check.py DIR` correlates the left/right balance with the nearest opponent's
 side, checks front/back on layouts with rear speakers and the side of each impact, and prints the
@@ -3908,7 +3910,7 @@ seconds.
 A leave sound, `raceoutro_leaderboard_dis`, exists on two kinds of screen the port does not have:
 - the online results (`ScreenNetRaceResults` vtable 0xCCE700, `ScreenNetEventResults` 0xCCE798; enter
   0x506310, leave 0x506340);
-- the pause menu's Race Positions table (`ScreenPauseRacePositions` vtable 0xCCF018; enter 0x507790,
+- the pause menu's Race Positions table, to which no pause menu has a button (unused; `ScreenPauseRacePositions` vtable 0xCCF018; enter 0x507790,
   leave 0x5077C0, both unconditional).
 
 **Animation `sfx` keys.** An event of a front-end animation names a sample and a time. The survey of
@@ -3927,7 +3929,12 @@ the shipped files, by panel:
 | `race_licence`, a new licence | the four `new_license_*` samples | played |
 | the podium's licence scene (GARAGE_WORLD.md "The podium") | `podium_climax`, `podium_rumble`, `fe_select`, `podium_open` | played |
 | `car_select` car change; `driver_offers`, event details tabs; `career_podium` | `car_select_left`/`_right`; `tab_slide_down`/`_up`; `podium_lower`/`_raise` | played |
-| `options_*`, tabs inside a panel, `car_region_select`, `comp_tree_name`, event slates | tab, zoom and slate moves | open, row 615 |
+| `driver_offers` panes; `car_select` `exitback` | `minitab_up`/`_down`; `carselect_zoom_out` | played ([F2100](../log/F2100.md)) |
+| `c_event_details` panes | `minitab_up`/`_down` | the port's details have one pane, row 615 |
+| `options_commentary`, `options_controls_pad`/`_wheel`/`_custom` | `largetab_up`/`_down` | the port's pages have no tabs, row 615 |
+| `car_region_select` enter, exit | `carselect_appear`/`_disappear` | no such page, row 615 |
+| `comp_tree_name` `arrow_sfx` | `drift_rating_x3`, 0.4 s later `raceout_arrow_hit` | no such page, row 615 |
+| the lobby's `playerdetails`, `player`; `multi_region_votebox` | `net_playerdetails_flip_up`/`_dow`; `podium_hover_movement`, `podium_raise` | the port's lobby has its own look |
 | `list_items`, `new_sponsors` | fly-ins, sponsor offers | no code names these events [I: never played] |
 | `Osd` `drift_countdown_1` | eight ticks of the combo dial | the dial is not shown |
 
@@ -3965,10 +3972,14 @@ bursts, `new_license_notification` comes with the licence's name, `postrace_slow
 (FRONT_END_FLOW.md "Race Licence, the second part").
 
 **Open.** The race intro's samples (backlog row 214): they join the intro camera after its rework in
-rows 380-381. The other panels marked open, the pause menu's Race
-Positions table (row 615), the side-toggle and dolly-restart shots of 0x5977B0 (row 224), and
-the list hover sounds `leaderboard_ud_hover`
-(0x5003C0, 0x507CB0, 0x474AF4) and `v_scroll` (0x474920): the port's results have no list cursor.
+rows 380-381. The panels marked row 615, the side-toggle and dolly-restart shots of 0x5977B0 (row 224), and
+the lists' sounds below, where the port has no such list.
+
+**Lists that scroll [D static].** A step up 0x4749B0 or down 0x4749D0 moves the list by a row and calls the
+widget's +0x48; at either end it calls +0x4C, which plays `dead_end` (0x474950). +0x48 is `v_scroll`
+(0x474920) in fourteen widgets. `IBLeaderboardList` and `IBTeamLeaderboardList` (0x5003C0) and the results' list
+(0x507CB0) play `leaderboard_ud_hover` instead. The port's rankings do so too ([F2100](../log/F2100.md)); its
+results have no list cursor.
 
 ## 56. Garage ambience (2026-12-22, row 218)
 

@@ -443,7 +443,8 @@ pub(crate) fn project(
                 .reflective
                 .as_deref()
                 .and_then(|r| r.0.get(&reflection_source))
-                .cloned();
+                .cloned()
+                .and_then(crate::car_reflection_overlay::Response::on_a_lamp);
             let image = atlas.0.get(&receiver.bank);
             let mut fresh = Families::default();
             // ALWAYS adopt before readiness. An unowned cracked material can inherit

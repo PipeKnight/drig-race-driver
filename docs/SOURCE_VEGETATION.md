@@ -171,9 +171,8 @@ All routes' distances: `local/r52/tree_attributes.tsv` (d0 10-30 m, d1 90-200 m 
   atlas showed at close range; `GRID_TREE_SWITCH=d0` keeps that for review. The buffer caps are not
   ported (all trees are drawn). Each switch, and each appearance at `lod_distance_02`, fades over 0.4 s with the
   ornament dither (F703, F713). Shadows follow the ornament rule (one level casts inside D,
-  through the fading proxy at D), but a tree casts through its full tree, not its card
-  (`Type::impostor`): a card turned to the eye throws the wrong shape from the sun and darkened
-  the road under it [AUTHORED; see [race shadow cards](#race-shadow-cards) for the original pass].
+  through the fading proxy at D). The full tree casts; the original's card turned to the sun is a
+  switch for review ([race shadow cards](#race-shadow-cards)).
   `GRID_ORNAMENT_LOD=0` keeps the full trees everywhere.
 - Cards are expanded on the CPU about world up like the tree sheets and blend two atlas views as
   the original does (`tree_lowlod.cg.vp` [V static]: view `ceil(x) + 1` at U offset
@@ -243,8 +242,17 @@ All routes' distances: `local/r52/tree_attributes.tsv` (d0 10-30 m, d1 90-200 m 
   +5.7% on the enhanced preset). The original's coverage is unsharpened [difference]: written raw
   (`GRID_CARD_ALPHA=raw`), it left Haruna's mid-distance crowns see-through with a dither pattern
   under 4x MSAA (L40, row 282). `GRID_CARD_ALPHA=mask50` or `mask35` draws a plain mask for review.
-  Cards cast no shadow (the full tree casts), so the 0.1 shadow threshold has no user here.
-  The full trees' leaves are still a 0.5 mask in the port [difference] (backlog row 310).
+  The cards' shadows are cut at 0.1, as in the original (`tree_cards::SHADOW_CUTOFF`).
+  **Correction (31 December 2026) [V]:** the coverage is twice the alpha. `dp2add_sat oC0.w, r1.w,
+  v2.y, 0` with replicated operands adds the product twice, and the programs without a fade write
+  `add_sat oC0.w, a, a`. So a texel covers half of the samples at alpha 0.25 and all of them from
+  0.5 on, and the depth pass, which kills `saturate(2 x alpha x fade)` below 0.35, cuts at alpha
+  0.175. `raw` was see-through because it lacks the factor. Since row 310 the cards cut and sharpen
+  at 0.25 and the full trees' leaves are a mask at 0.25 (`source_trees::leaf_cut`,
+  `GRID_LEAF_CUT` for review). Their shadow keeps the cut at 0.5 it had before
+  (`tree_fog::CASTER_CUT`), and the prepared mips serve both. The broadleaf trees' quads (`tree_facing*.cg.fp`)
+  read colour and normal map one mip sharper, as the cards do; `tree_fogged.wgsl` does so in the
+  colour, depth and motion passes. [difference] Leaves have hard edges under MSAA too.
 - **Fog on trees** (rows 813, 693). [O] Every colour program of a tree ends in the fog of the other
   surfaces, on display values: `mix(lit, fogColour * brightness, saturate((distance - 30) /
   fogDistance) * fogDensityCap)`. `tree_foliage`, `tree_facing` and `tree_trunk` also exist without
@@ -276,6 +284,55 @@ All routes' distances: `local/r52/tree_attributes.tsv` (d0 10-30 m, d1 90-200 m 
 - Bounds (F724): facing, sheet and card entities carry their Aabb grown by the largest quad
   offset and `NoAutoAabb`; without it Bevy recomputes the box from the collapsed centres on
   every `Mesh3d` change and culls trees whose centres leave the view while leaves are on screen.
+
+### Light on trees (row 954)
+
+[V, from the disassembled `_x1` programs, `tree_sheet` and `tree_lowlod`] All of them compute, on
+display values,
+
+`colour = texture x vertex shade x (sun x saturate(saturate(c) + density) x shadow + back x (1 - c) / 2 + ambient)`
+
+and then the fog. `c` is the cosine between the mapped normal and the sun, with the normal bent
+towards the sun by `LightWrap`; `density` is `InvFoliageDensity`, which a trunk's program does not
+have. `sun`, `back` and `ambient` are `backlightSunColour`, `backlightColour` and
+`backlightAmbientColour`. A facing leaf turns its normal map about the direction to the eye instead
+of the normal. The crowns of `foliage.fx` take normals pointing away from a point above the root
+(`NormalShiftUpBase`, `NormalShiftUpFactor`).
+
+**A trunk has no normal.** [V] `tree_trunk*.cg.vp` reads its normal from `TEXCOORD1`, and that is
+the mesh's second texture coordinate, not the saved normal: the leaf quads' program reads the
+corner offsets from the same input, and those are the second coordinate. On about half of the
+trunks and branches (every silver birch, Douglas fir, cork oak and palm) it is zero at every
+vertex. `N + LightWrap x sun` then points at the sun, so the bark is lit from every side as if the
+sun shone straight on it; with `LightWrap` 0 as well (Washington's `cork_md01`) no sun reaches it.
+The others hold left-over coordinates between -5 and 5, used as they are. So the white birches at
+Haruna shine on the side away from the sun too.
+
+**By day a leaf reads no shadow map.** [V] The renderer keeps two colour programs per part
+(`tree_store_render_node` 0x979AC0: record +0x70 plain, +0x78 `_shadowed`) and starts with the plain
+one. `trees_select_day_night_shader` (0x953BC0) binds the other only when the lamps come on, and
+back when they go out. The plain programs of `foliage.fx`, `facing_foliage.fx`, the sheets and the
+cards have no shadow sampler. Leaves and cards take the shadow from one value of the tree
+(`v7.w` of the instance): `shadow = 1 + strength x (lit - 1)`, for cards with the strength squared;
+sheets have none. Trunks always bind `tree_trunk_shadowed` and so do read the map. [AUTHORED] Here
+the whole crown casts, not a flat card, so a trunk keeps half of the sun in that shade
+(`tree_fog::trunk_sun`, `GRID_TRUNK_SUN` for review), times the stored shade of its tree.
+
+[V] `lit` is computed once, when a tree is placed (0x971A20): the share of five points, the four
+corners of the tree's world box and its origin, where the box is taller than the value `route.clm`
+stores there (0x8F2300). So the grid holds the height in metres that the static shadow reaches
+[I: the unit follows from the comparison; the cells hold 0 to 127]. With registry +0x8D58 = 1 (the
+24 hours of Le Mans) every tree counts as lit. Trees with at least one shaded point, route 0:
+Shibuya 81 %, San Francisco 51 %, Milan 25 %, Detroit 16 %, Yokohama 12 %, Haruna 10 %,
+Washington 5 %, all others below 2 %.
+
+Port: `tree_fog::Light` (follows the clock), `day_lit` in `tree_fog.wgsl`, used by
+`tree_fogged.wgsl` and `tree_cards.wgsl`; `tree_fog::shaded_points` and `Shade` for the five points,
+handed to the shaders as the mesh tag. At Le Mans leaves change over to the shadow map as soon as
+the night has a share in the picture; phones keep the engine's lighting there, because that shader
+has not run on one (`GRID_TREE_LIGHT=source` tries it). A forced night keeps the engine's lighting, which
+`night_lights.wgsl` replaces. `GRID_TREE_LIGHT=engine` draws trees with the engine's lighting, for
+review.
 
 ### Sheets cast no shadow (F781)
 
@@ -1077,5 +1134,16 @@ in **42/42** cases (63 card submissions including repeated passes). Each
 placement's four packed vertices are byte-identical across its samples. The
 program takes the pass eye, projection and shadow depth, no rustle or bend.
 This tests the caster input, not a fixed shadow-map pixel as cascades move.
-Keep leaf deformation out of caster geometry. The port's full-tree caster
-difference remains tracked in backlog row 252.
+Keep leaf deformation out of caster geometry.
+
+The program (`tree_lowlod.cg.vpShadow` [V static]) places a corner at
+`centre + cross(axis, d) * offset.x + axis * offset.y`, with `d` the unit vector from the
+centre to the pass eye. The product is not normalised, so a high sun draws a narrower card. It
+passes UV0 on unchanged: every shadow shows the atlas's first view, unblended. A tree type
+without a card casts nothing, because 0x970BE0 takes the full tree for code 0x400 only [D].
+
+Port [difference, on purpose]: the full tree casts. The owner compared both on 31 December 2026 and
+finds the full tree's shadow more realistic. `GRID_TREE_SHADOWS=card` (developer builds) shows the
+original's way: `source_trees::card_shadows` makes the card the shadow level, `shadow_card` is the
+program above with one direction to the sun for every tree [AUTHORED: the original's `d` comes from
+the place of the cascade camera], and full trees do not cast.

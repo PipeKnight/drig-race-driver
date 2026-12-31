@@ -28,8 +28,8 @@ Findings about the original:
   (0x4CF680) over the grid intro (0x59E302) and the staged intro (0x5A23F9) in place of the general line;
   45 of 76 offers have one [V, D]. The port read only the general lines. This belongs to the normal game and is
   done there: `[game] speech_offer_intro`, `race_audio.rs`. The staged intro also has `DriverOfferTopSpeed` and
-  `DriverOfferFastLap` for the two test objectives (0x4CF740 gives 5 and 6) [V]; the port's test drives have no
-  intro to speak over.
+  `DriverOfferFastLap` for the two test objectives (0x4CF740 gives 5 and 6) [V], which the port's test offers
+  speak too.
 - `End_Event_Retired_Easy` has a message, but no speech state posts it, so the original's guide is silent after
   every retirement [D].
 

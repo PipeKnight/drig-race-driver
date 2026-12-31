@@ -715,7 +715,7 @@ pub(crate) mod colour {
 
 /// A white triangle pointing right, smooth at its edges; the arrows beside a
 /// value.
-fn triangle() -> Image {
+pub(crate) fn triangle() -> Image {
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
     const N: u32 = 32;
     let mut data = Vec::with_capacity((N * N * 4) as usize);

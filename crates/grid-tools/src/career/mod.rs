@@ -7,7 +7,9 @@ pub mod ebay;
 pub mod field;
 pub mod guide;
 pub mod intro;
+pub mod knockout;
 pub mod leaderboard;
+pub mod music;
 pub mod podium;
 pub mod reputation;
 pub mod rules;
@@ -20,7 +22,7 @@ pub use rules::{Classified, Entrant, Flashbacks, RaceResult, RaceSettings};
 pub use state::{
     RaceOptions,
     Career, GarageScene, LeaderboardHire, Payout, SeasonEntry, SeasonState, SeasonTotals, SponsorPay, TeamLivery, apply_driver_offer,
-    apply_event, apply_event_in_classes, apply_retired_event,
+    apply_event, apply_event_in_classes, apply_knockout, apply_retired_event,
 };
 
 #[cfg(test)]
@@ -39,6 +41,37 @@ mod tests {
             driver: n,
             team: 100 + n,
         }
+    }
+
+    /// The last four of 16 have no points: they share a place, the player
+    /// first [V: event 46, 31 December 2026].
+    #[test]
+    fn places_without_points_are_one_place() {
+        let mut order: Vec<_> = (1..16).map(|d| Entrant::Ai { driver: d, team: d }).collect();
+        order.push(Entrant::Player);
+        let table = rules::placed(&[20, 18, 16, 14, 12, 10, 8, 6, 5, 4, 3, 2], &order);
+        assert_eq!((table[12].entrant, table[12].points), (Entrant::Player, 0));
+        assert_eq!(table.iter().map(|s| s.rank).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 12, 12, 12]);
+    }
+
+    /// A knockout pays the place in the tree, whatever its races say.
+    #[test]
+    fn a_knockout_pays_the_place_in_its_tree() {
+        let cat = tiny();
+        let ai = |d: i32| Entrant::Ai { driver: d, team: d };
+        let race = RaceResult {
+            order: [Entrant::Player, ai(1)].map(|entrant| Classified { entrant, finished: true, undamaged: true }).to_vec(),
+            flashbacks: None,
+        };
+        let pay = |place: usize| {
+            let mut order: Vec<_> = (1..8).map(ai).collect();
+            order.insert(place, Entrant::Player);
+            let mut career = Career::new();
+            let payout = apply_knockout(&cat, &mut career, 7, std::slice::from_ref(&race), &plain(), &order).unwrap();
+            assert_eq!(career.event_results.get(&7), Some(&place));
+            (payout.position, payout.prize)
+        };
+        assert_eq!([0, 1, 3, 7].map(pay), [(Some(0), 30_000), (Some(1), 25_500), (Some(3), 19_500), (Some(7), 12_000)]);
     }
 
     fn race(id: i32) -> EventRace {
@@ -199,6 +232,7 @@ mod tests {
                             surname: String::new(),
                             team_id: if i <= 2 { 5 } else { 100 + (i + 1) / 2 },
                             skill: i as f32 / 12.0,
+                            virtual_performance: 0.5,
                         },
                     )
                 })
@@ -726,6 +760,7 @@ mod tests {
                     surname: String::new(),
                     team_id: 1,
                     skill,
+                    virtual_performance: 0.5,
                 },
             );
         }

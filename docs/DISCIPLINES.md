@@ -852,7 +852,7 @@ pre-results scene, or on the grid) was not traced.
   routes, screen shots every 0.2 s show:
   - the front row filmed from the opening (about 2 s) to the fade about 6 s later, with the player
     tenth and fourth on the grid;
-  - **no driver panels**, although 0x599650 places their magnets: the clip lights only
+  - **no driver panels**: 0x59D050 leaves them out for discipline 2 [D], and the clip lights only
     `drift_gp_info`. The port shows none either;
   - the title `SINGLE RACE` / `DETROIT` / `DEMOLITION DERBY` (`drift_gp_info.round`, `track_name`,
     `track_type`) rising from the lower edge during the opening and gone when the approach starts.
@@ -893,10 +893,19 @@ pre-results scene, or on the grid) was not traced.
     `drift_results_intro_haruna` under the same Haruna condition, otherwise
     `drift_results_intro`. All clips are in `fePersistentDatabase.pssg`.
   - Cues [D 0x59D4F0]. `reveal_end` starts `drift_intro` (or `driver_offer_intro`) before the
-    race and `drift_results_loop_1` after it; `1st_driver` / `2nd_driver` show the two drivers'
-    info glyphs (0x599650 before, 0x599820 after); `end` arms the pre-fade hold before the race
+    race and `drift_results_loop_1` after it; `1st_driver` / `2nd_driver` send the look-magnet
+    message, not the panels, as was noted here first: before the race to the rival's and the player's car (0x599650,
+    with no strength in the shipped states),
+    after it to the middle between the two cars at half the panels' height (0x599820); `end` arms the pre-fade hold before the race
     and starts `drift_results_loop_0` after it; `loop_end` flips +0x180 and starts the other
     loop, so the two results loops alternate until the scene leaves.
+  - The look at the pair [D 0x599820, 0x471A00, 0x47DCC0; V recorded 27 December 2026]. The point is the
+    middle between the two bodies, half of `info_glyph_height` above it, moved onto the sphere through the
+    clip's target around the eye. The target goes `target_magnet_max_fraction` (0.6) of the magnet's cubic
+    towards it, which is 56 percent of the way, and is there after 3 s of `target_magnet_speed` (5 s). Every cue starts the look
+    anew at rest, and what the last one had moved goes back in a straight line over
+    `target_magnet_revert_time` (5 s). The shipped clips fire at 0, 4 and 12 s, then every 8 s. Port:
+    `Reveal::look_at_pair`, for all three results states.
   - Head-to-head [D 0x599A30, V recorded 27 December 2026]: `head_to_head_results_sequence` with the
     same clips on the pair's grid, the two cars that raced and their names and teams. Nothing counts
     up: after 1 s both race times stand there, `--:--.--` for a driver without one; 3 s later
@@ -965,9 +974,8 @@ pre-results scene, or on the grid) was not traced.
     panels: `prerace_info_left_root` (#AnimSet!156, magnet `pre_race_info_1.left`, the player) and
     `prerace_info_right_root` (#AnimSet!155, magnet `pre_race_info_2.right`, the rival). Each has
     the texts `name`, `team`, `car`, `grid`, `win_lose` (the winner text) and `win_lose_1` (the
-    loser text) and a particle effect. 0x599650 / 0x599820 place each magnet over its car: the
-    car's transform scaled by 100, raised by half the car's height (+0x160 × 0.5 × 100), through
-    `apply_placement_matrix` 0x489FD0. So the panels are world-space and follow the staged cars,
+    loser text) and a particle effect. 0x5991C0 places each panel beside its car
+    (`info_glyph_height` +0x160 above the ground, `info_glyph_sideways_offset` +0x164). So the panels are world-space and follow the staged cars,
     not fixed screen positions.
   - Counters [D 0x5A1BD0, 0x49E220, 0x49E2F0, 0x49E510, 0x4A0F50]. Enter creates two 0x18C-byte
     counters (ctor 0x49E220) bound to the texts `C.pre_race_info_1.left.name` (+0x50, the player)

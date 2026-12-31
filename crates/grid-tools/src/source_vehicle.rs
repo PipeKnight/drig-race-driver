@@ -7,7 +7,7 @@ use crate::{
     track::Track,
 };
 use grid_formats::{
-    binxml, car_collision, grid, handling_damage, jpk, pssg, tuning, vehicle, vehicle_properties,
+    binxml, car_collision, grid, handling_damage, jpk, tuning, vehicle, vehicle_properties,
 };
 use grid_world::{
     Error, grouped_physical_frame, impact_frame, rectangle_cull, spawn, suspension_prepare,
@@ -422,7 +422,7 @@ pub(crate) fn apply_placement(
 
 /// A car re-placed at rest: its car words, physical body and query cache.
 pub(crate) struct Placement {
-    vehicle: Vec<u32>,
+    vehicle: grid_world::vehicle_record::Record,
     physical: grid_world::contact_groups::Body,
     cache: rectangle_cull::Cache,
 }
@@ -772,9 +772,7 @@ impl Runtime {
             }
         };
         let surfaces = Surfaces::read(&read(root, "surface_materials.xml", 16 * 1024 * 1024)?)?;
-        let grid_bytes = read(root, &route.file("grids.pssg"), 256 * 1024 * 1024)?;
-        let markers = pssg::read_tree(&grid_bytes)?;
-        let marker = grid::read_slot(&markers, slot.as_bytes(), route.subroute())?;
+        let marker = crate::start_grid::StartGrid::read(root, route)?.slot(slot)?;
         let front_extent = shape.bounds.max[2] + f32::from_bits(owner[0x1638 / 4]);
         let mut cache = rectangle_cull::Cache::default();
         let lateral = formation.lateral(&marker, shape.bounds.max[0])?;
@@ -840,17 +838,17 @@ impl Runtime {
         };
         let state = vehicle_world::from_registered(
             vehicle_manager::State {
-                frame: vehicle_force::Frame {
+                frame: Box::new(vehicle_force::Frame {
                     body: owner[..vehicle_force::BODY_WORDS].try_into().unwrap(),
                     view: [0; vehicle_force::VIEW_WORDS],
                     solver: [0; 884],
                     driven: car.driven,
                     material_multipliers: [None; 4],
                     diagnostics: [0.; 8],
-                },
+                }),
                 owner: vehicle_publication::State {
                     damage_random_state: Some(car.random_state),
-                    vehicle: owner,
+                    vehicle: owner.into(),
                     physical,
                 },
             },
@@ -1055,7 +1053,7 @@ impl Runtime {
         }
         let mut next = self.state.clone();
         next.car.owner.vehicle =
-            field.initialize(root, self.car.stem(), &next.car.owner.vehicle)?;
+            field.initialize(root, self.car.stem(), &next.car.owner.vehicle)?.into();
         let mut staged_geometry = geometry.clone();
         next.car.owner = staged_geometry.publish_deformation(&next.car.owner, 0.)?;
         next.car
@@ -1147,15 +1145,20 @@ impl Runtime {
     /// Validated controls written to a staged copy of the car state.
     fn staged_controls(&self, controls: Controls) -> Result<vehicle_world::State, Error> {
         Ok(vehicle_world::State {
-            car: self.staged_car(controls)?,
+            car: self.staged_car(controls, None)?,
             world: self.state.world.clone(),
             shapes: self.state.shapes.clone(),
         })
     }
 
     /// [`Self::staged_controls`] for the car alone (the shared world owns
-    /// the bodies in [`multi::MultiRuntime`]).
-    fn staged_car(&self, controls: Controls) -> Result<vehicle_manager::State, Error> {
+    /// the bodies in [`multi::MultiRuntime`]), in the memory of `spare` if
+    /// there is one.
+    fn staged_car(
+        &self,
+        controls: Controls,
+        spare: Option<vehicle_manager::State>,
+    ) -> Result<vehicle_manager::State, Error> {
         if [controls.throttle, controls.brake]
             .iter()
             .any(|v| !v.is_finite() || !(0. ..=1.).contains(v))
@@ -1164,7 +1167,13 @@ impl Runtime {
         {
             return Err(Error("invalid driving controls"));
         }
-        let mut car = self.state.car.clone();
+        let mut car = match spare {
+            Some(mut spare) => {
+                spare.refill(&self.state.car);
+                spare
+            }
+            None => self.state.car.clone(),
+        };
         let steering = self.stage_driver(&mut car, controls.steering);
         if !(steering.is_finite() && (-1. ..=1.).contains(&steering)) {
             return Err(Error("invalid shaped steering command"));
@@ -1176,10 +1185,10 @@ impl Runtime {
             (0xe40, controls.brake),
             (0xe30, steering),
         ] {
-            car.owner.vehicle[o / 4] = v.to_bits();
+            car.owner.vehicle.front_mut()[o / 4] = v.to_bits();
             car.frame.body[o / 4] = v.to_bits();
         }
-        byte(&mut car.owner.vehicle, 0xe38, u8::from(controls.handbrake));
+        byte(car.owner.vehicle.front_mut(), 0xe38, u8::from(controls.handbrake));
         byte(&mut car.frame.body, 0xe38, u8::from(controls.handbrake));
         Ok(car)
     }
@@ -1901,7 +1910,7 @@ impl Runtime {
     /// and both velocities zero; the query cache is filled in by the caller.
     fn posed(
         physical: &grid_world::contact_groups::Body,
-        vehicle: Vec<u32>,
+        vehicle: grid_world::vehicle_record::Record,
         pose: [f32; 16],
     ) -> Result<Placement, Error> {
         // Linear +15C0 and angular +15D0: every lane zero (0xA69840/0xA69860).
@@ -1911,7 +1920,7 @@ impl Runtime {
     /// [`Self::posed`] with the given linear and angular velocity lanes.
     fn posed_moving(
         physical: &grid_world::contact_groups::Body,
-        mut vehicle: Vec<u32>,
+        mut vehicle: grid_world::vehicle_record::Record,
         pose: [f32; 16],
         linear: [f32; 4],
         angular: [f32; 4],
@@ -2325,14 +2334,14 @@ impl Runtime {
     /// clamped as 0x98F2D0 does) and each wheel's grip scale at wheel +0x80
     /// (0x408710), rear L/R, front L/R. Written for AI cars only.
     pub fn set_ai_pacing(&mut self, torque: f32, grip: [f32; 4]) {
-        self.state.car.owner.vehicle[0x1888 / 4] = torque.to_bits();
+        self.state.car.owner.vehicle.front_mut()[0x1888 / 4] = torque.to_bits();
         self.set_ai_grip(grip);
     }
 
     /// Only the wheel grip scales of [`Self::set_ai_pacing`] (headless runs
     /// without a race manager apply the AI request grips this way).
     pub fn set_ai_grip(&mut self, grip: [f32; 4]) {
-        let b = &mut self.state.car.owner.vehicle;
+        let b = self.state.car.owner.vehicle.front_mut();
         for (i, g) in grip.iter().enumerate() {
             b[(0x1990 + i * 0x150 + 0x80) / 4] = g.to_bits();
         }
@@ -2341,7 +2350,7 @@ impl Runtime {
     /// Inertia factor of the suspension step (vehicle +21C0, 0x98DC60).
     /// Written for AI cars only; every other car keeps the constructor's 1.
     pub fn set_ai_inertia(&mut self, factor: f32) {
-        self.state.car.owner.vehicle[0x21c0 / 4] = factor.to_bits();
+        self.state.car.owner.vehicle.front_mut()[0x21c0 / 4] = factor.to_bits();
     }
 
     /// Engine damage level (vehicle +CDFC, level 3 of 0x99A4D0).
@@ -2652,7 +2661,7 @@ mod tests {
         ] {
             let route = Route::new(path).unwrap();
             let bytes = read(root, &route.file("grids.pssg"), 256 << 20).unwrap();
-            let tree = pssg::read_tree(&bytes).unwrap();
+            let tree = grid_formats::pssg::read_tree(&bytes).unwrap();
             let half_width = half(stem);
             let mut formation = Formation::default();
             for slot in 0..8 {
@@ -3233,7 +3242,7 @@ mod tests {
         let geometry = runtime.prepare_body_geometry(root, &table).unwrap();
         runtime.body_events = Some(parameters);
         let trace = |r: &Runtime| {
-            let mut w = r.state.car.owner.vehicle.clone();
+            let mut w = r.state.car.owner.vehicle.to_vec();
             w.extend(r.state.car.owner.physical);
             w.extend(r.state.car.frame.body);
             w.extend(r.state.car.frame.view);
@@ -4020,7 +4029,7 @@ mod tests {
         // Bitwise trajectory projection: complete car/physical/frame buffers,
         // contact pools, solver rows/workspace, both RNGs and runtime metadata.
         let trace = |runtime: &Runtime| {
-            let mut words = runtime.state.car.owner.vehicle.clone();
+            let mut words = runtime.state.car.owner.vehicle.to_vec();
             words.extend(runtime.state.car.owner.physical);
             words.extend(runtime.state.car.frame.body);
             words.extend(runtime.state.car.frame.view);

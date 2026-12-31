@@ -969,6 +969,15 @@ fn pressable(id: &str) -> bool {
     matches!(id, "g_main" | CAREER | TEAM | OPTIONS | DRIVING | DRIVING_FEEDBACK)
 }
 
+/// The plates of Race Day's first page, from the top. They are one gadget in
+/// six places, so any row can stand on any of them.
+pub(crate) const RACE_DAY_PLATES: [&str; 6] = ["discipline", "car", "track_select", "track_type", "laps", "team"];
+
+/// The mark that a page has more rows than plates, beside the first plate
+/// (rows above) or the last one (true, rows below).
+#[derive(Component)]
+pub(crate) struct MoreRows(pub(crate) bool);
+
 /// Invisible Bevy UI button placed over the animated garage row.
 #[derive(Component)]
 pub(crate) struct GarageHit(pub(crate) usize);
@@ -989,6 +998,8 @@ pub(crate) struct Menu {
     info_texts: Vec<PlateText>,
     info_width: f32,
     info_line: Option<[String; 2]>,
+    /// The shown page has rows above and below its plates.
+    more_rows: [bool; 2],
     screens: Vec<Screen>,
     active: Option<&'static str>,
     entered: f32,
@@ -1017,6 +1028,10 @@ impl Menu {
         if let Some(screen) = self.screens.iter_mut().find(|screen| screen.id == page) {
             screen.race_rows = rows;
         }
+    }
+
+    pub(crate) fn bind_more_rows(&mut self, above: bool, below: bool) {
+        self.more_rows = [above, below];
     }
 
     pub(crate) fn has_race_day_row(&self, page: &str, item: &str) -> bool {
@@ -1224,6 +1239,7 @@ pub(crate) fn install(
         info_texts,
         info_width,
         info_line: None,
+        more_rows: [false; 2],
         screens,
         active: None,
         entered: 0.,
@@ -1303,6 +1319,7 @@ fn draw(
         &MeshMaterial3d<fe3d::Fe3dMaterial>,
     )>,
     mut hits: Query<(&GarageHit, &mut Node)>,
+    mut marks: Query<(&MoreRows, &mut Node), Without<GarageHit>>,
     viewer: Option<SceneCamera<'_, '_>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<fe3d::Fe3dMaterial>>,
@@ -1508,6 +1525,22 @@ fn draw(
             material.constants.letters.z = 1. / crate::garage_world::TRACK_SCALE;
         }
     }
+    // In the free room left of the first and the last plate. Neither is the
+    // chosen one, which stands out further, while there are rows beyond it.
+    let by_height = |a: &&Rect, b: &&Rect| a.min.y.total_cmp(&b.min.y);
+    for (&MoreRows(below), mut node) in &mut marks {
+        let plate = if below { hit_areas.values().max_by(by_height) } else { hit_areas.values().min_by(by_height) };
+        let Some(plate) = plate.filter(|_| menu.more_rows[usize::from(below)]) else {
+            if node.display != Display::None {
+                node.display = Display::None;
+            }
+            continue;
+        };
+        node.display = Display::Flex;
+        node.left = percent(plate.min.x * 100.);
+        node.top = percent(plate.center().y * 100.);
+        node.height = percent(plate.height() * 40.);
+    }
     for (hit, mut node) in &mut hits {
         let Some(area) = hit_areas.get(&hit.0) else {
             node.display = Display::None;
@@ -1552,7 +1585,7 @@ mod tests {
                 assert_eq!(target, expected);
                 assert_ne!(screen.exit.at(1., 0.5).0, screen.exit_back.at(1., 0.5).0);
                 let items: &[&str] = match id {
-                    RACE_DAY_SELECT => &["discipline", "car", "track_select", "track_type", "laps", "team"],
+                    RACE_DAY_SELECT => &RACE_DAY_PLATES,
                     RACE_DAY_OPTIONS => &["difficulty", "gridpos", "driveraids", "race"],
                     _ => &["traction", "gearbox", "brake", "steering"],
                 };
@@ -1827,6 +1860,7 @@ mod tests {
                 info_texts: Vec::new(),
                 info_width: 0.,
                 info_line: None,
+        more_rows: [false; 2],
                 screens: prepared.screens, focus: prepared.focus,
                 motions: prepared.motions, fonts: prepared.fonts,
                 preview: None,

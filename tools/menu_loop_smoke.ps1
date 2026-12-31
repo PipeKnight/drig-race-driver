@@ -42,7 +42,7 @@ if (-not $OutDir) { $OutDir = Join-Path 'local\menu-loop' (Get-Date -Format 'yyy
 $data = Join-Path $OutDir 'data'
 New-Item -ItemType Directory -Force $data | Out-Null
 $utf8 = New-Object System.Text.UTF8Encoding($false)
-[IO.File]::WriteAllText((Join-Path $data 'settings.ini'), "[event]`ntype = race`nlaps = 1`nopponents = 3`n[sound]`neffects = 0`nspeech = 0`nmusic = 0`n", $utf8)
+[IO.File]::WriteAllText((Join-Path $data 'settings.ini'), "[event]`ntype = custom_race`nrivals = same`nlaps = 1`nopponents = 3`n[sound]`neffects = 0`nspeech = 0`nmusic = 0`n", $utf8)
 $raceIni = Join-Path $OutDir 'race.ini'
 [IO.File]::WriteAllText($raceIni, "[drive]`nenabled = on`nlaps = 1`nopponents = 3`ngrid_position = back`n[private]`nbody_contacts = derive`nbody_events = derive`ndeformation = derive`n", $utf8)
 $log = Join-Path $OutDir 'menu-loop.log'

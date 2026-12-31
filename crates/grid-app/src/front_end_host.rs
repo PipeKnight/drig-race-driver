@@ -1019,14 +1019,19 @@ mod host {
                 #[cfg(not(target_os = "android"))]
                 (Screen::Career, crate::career_screen::CAREER_GO) => self.start_career_race(false),
                 #[cfg(not(target_os = "android"))]
-                (Screen::Race, crate::career_screen::CAREER_NEXT_ROUND) if self.race_return == Screen::Career => {
+                (Screen::Race, crate::career_screen::CAREER_NEXT_ROUND | event_menu::BACK_TO_MENU)
+                    if self.race_return == Screen::Career
+                        && (code == crate::career_screen::CAREER_NEXT_ROUND || crate::career_screen::next_match(&self.dir)) =>
+                {
                     if let Err(error) = crate::career_screen::prepare_next_round(&self.dir, &self.flags) {
                         eprintln!("grid-app: Career next round: {error}");
                         return Some(1);
                     }
                     self.shown = None;
                     super::reclaim_devices();
-                    self.start_career_race(true);
+                    // A knockout has no standings between its matches: the
+                    // facts page, as from the garage [V].
+                    self.start_career_race(code == crate::career_screen::CAREER_NEXT_ROUND);
                 }
                 #[cfg(not(target_os = "android"))]
                 (Screen::Career, crate::career_screen::CAREER_RACE_DAY) => {

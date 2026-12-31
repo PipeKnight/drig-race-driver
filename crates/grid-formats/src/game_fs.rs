@@ -40,10 +40,11 @@
 //! original stays and the mod's livery becomes one more choice.
 use std::{
     borrow::Cow,
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Component, Path, PathBuf},
-    sync::{Mutex, OnceLock, atomic::{AtomicBool, Ordering}},
+    sync::{OnceLock, atomic::{AtomicUsize, Ordering}},
 };
 
 /// One mods folder applied over one installation root.
@@ -514,29 +515,32 @@ pub fn overlay() -> Option<&'static Overlay> {
     OVERLAY.get()
 }
 
-static RECORDING: AtomicBool = AtomicBool::new(false);
-static ASKED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// How many threads record, so that a run without a recorder only reads this.
+static RECORDERS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static ASKED: RefCell<Option<Vec<PathBuf>>> = const { RefCell::new(None) };
+}
 
-/// Every path that `work` asked [`resolve`] for, on any thread: for tests that
-/// compare the player's files with a list. One at a time per process.
+/// Every path that `work` asked [`resolve`] for on this thread: for tests that
+/// compare the player's files with a list. Tests beside it in the same process
+/// read files too, so other threads do not count, not even those `work` starts.
 pub fn recorded<T>(work: impl FnOnce() -> T) -> (T, Vec<PathBuf>) {
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let take = || std::mem::take(&mut *ASKED.lock().unwrap_or_else(|e| e.into_inner()));
-    take();
-    RECORDING.store(true, Ordering::Relaxed);
+    let outer = ASKED.replace(Some(Vec::new()));
+    RECORDERS.fetch_add(1, Ordering::Relaxed);
     let out = work();
-    RECORDING.store(false, Ordering::Relaxed);
-    (out, take())
+    RECORDERS.fetch_sub(1, Ordering::Relaxed);
+    (out, ASKED.replace(outer).unwrap_or_default())
 }
 
 /// The file to read for `path`: the mod file that shadows it, else `path`,
 /// else (on a case-sensitive filesystem) its spelling on disk.
 pub fn resolve(path: &Path) -> Cow<'_, Path> {
-    if RECORDING.load(Ordering::Relaxed)
-        && let Ok(mut asked) = ASKED.lock()
-    {
-        asked.push(path.to_path_buf());
+    if RECORDERS.load(Ordering::Relaxed) > 0 {
+        ASKED.with_borrow_mut(|asked| {
+            if let Some(asked) = asked {
+                asked.push(path.to_path_buf());
+            }
+        });
     }
     if let Some(found) = OVERLAY.get().and_then(|o| o.lookup(path)) {
         return Cow::Owned(found.to_path_buf());
@@ -640,6 +644,32 @@ pub fn read_dir(path: impl AsRef<Path>) -> io::Result<fs::ReadDir> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rows 974 and 977: another test's reads at the same moment are not on the list.
+    #[test]
+    fn a_recording_holds_only_the_reads_of_its_own_thread() {
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let own: Vec<PathBuf> = (0..200).map(|i| PathBuf::from(format!("own/{i}"))).collect();
+        std::thread::scope(|scope| {
+            let (started, running) = std::sync::mpsc::channel();
+            let (stop, own) = (&stop, &own);
+            scope.spawn(move || {
+                resolve(Path::new("other"));
+                started.send(()).unwrap();
+                while !stop.load(Ordering::Relaxed) {
+                    resolve(Path::new("other"));
+                }
+            });
+            running.recv().unwrap();
+            let (inner, asked) = recorded(|| {
+                own.iter().for_each(|path| drop(resolve(path)));
+                recorded(|| drop(resolve(Path::new("inner")))).1
+            });
+            stop.store(true, Ordering::Relaxed);
+            assert_eq!((asked, inner), (own.clone(), vec![PathBuf::from("inner")]));
+        });
+        assert!(recorded(|| ()).1.is_empty());
+    }
 
     /// A fresh temporary folder; removed by the caller.
     fn temp(name: &str) -> PathBuf {

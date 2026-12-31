@@ -107,13 +107,14 @@ pub(crate) fn drive_present(
             Local<bool>,
             Option<ResMut<post_race::StatsCamera>>,
             Option<Res<post_race::drift_scene::DriftScene>>,
+            Option<Res<career_tree::Backdrop>>,
             Option<Res<cine::Cine>>,
         ),
     ),
 ) {
     let _lap = frame_split::Lap::new(frame_split::lap::DRIVE_PRESENT);
     let (fixed, graphics, menu, race_hud, drift, mut headlight_context, mut source_projector_context, real, mut drawn, grid_presentation, mobile,
-        (post_race, results_camera, mut results_shown, mut stats_camera, drift_scene, cine)) = render_clock;
+        (post_race, results_camera, mut results_shown, mut stats_camera, drift_scene, backdrop, cine)) = render_clock;
     headlight_pilot::begin(&mut headlight_context);
     source_projector_request::begin(&mut source_projector_context);
     // Pause menu Screen Setup (lap timer, race position, speed unit).
@@ -436,6 +437,9 @@ pub(crate) fn drive_present(
     // Change View (C, pad LB) cycles the car's views; Look Back (End, pad Y)
     // holds the view's reverse camera; diagnostics look_back forces it.
     let results_camera = results_camera.as_deref().filter(|_| post_race.as_ref().is_some_and(|post| post.shows_results()));
+    // Behind the tree of a career knockout.
+    let backdrop = backdrop.as_deref().filter(|_| post_race.as_ref().is_some_and(|post| post.stage == post_race::Stage::Tree));
+    let results_camera = backdrop.map(|backdrop| &backdrop.0).or(results_camera);
     let drift_scene = drift_scene.as_deref().zip(post_race.as_deref()).and_then(|(scene, post)| scene.shot(post));
     let grid_presentation = grid_presentation.as_deref();
     let mut fallback = None;

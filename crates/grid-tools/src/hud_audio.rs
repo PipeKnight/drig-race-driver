@@ -310,6 +310,9 @@ pub enum Cue {
     /// move (0x4910DF), an itemflow value step (0x474100) or a step at its
     /// end (0x474130), activate (0x491151) and the screen's back (0x479930).
     UdlrMove,
+    /// A row up or down in a leaderboard (0x4749B0 and 0x4749D0 call 0x5003C0;
+    /// at either end the list plays `dead_end`).
+    LeaderboardMove,
     ItemDiscrete,
     DeadEnd,
     Select,
@@ -359,6 +362,7 @@ impl Cue {
             Cue::FlashbackShot2 => "flashback_shot_2".into(),
             Cue::FlashbackZoomUp => "flashback_zoomup".into(),
             Cue::UdlrMove => "UDLR_move".into(),
+            Cue::LeaderboardMove => "leaderboard_ud_hover".into(),
             Cue::ItemDiscrete => "item_discrete".into(),
             Cue::DeadEnd => "dead_end".into(),
             Cue::Select => "select".into(),
@@ -912,6 +916,10 @@ mod tests {
             "tab_slide_up",
             "car_select_left",
             "car_select_right",
+            "carselect_zoom_out",
+            "minitab_up",
+            "minitab_down",
+            "leaderboard_ud_hover",
             "postrace_bank_whooshes",
             "postrace_driveroffer_whack",
         ] {

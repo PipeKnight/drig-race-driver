@@ -348,8 +348,9 @@ pub(crate) fn setup(
                     } else {
                         0.0
                     },
-                    alpha_mode: if name.starts_with("objects/")
-                        || name.starts_with("trees/")
+                    alpha_mode: if name.starts_with("trees/") {
+                        AlphaMode::Mask(source_trees::leaf_cut())
+                    } else if name.starts_with("objects/")
                         || name.starts_with("interior/alpha/")
                     {
                         AlphaMode::Mask(0.5)
@@ -360,6 +361,9 @@ pub(crate) fn setup(
                         AlphaMode::Mask((25.0_f32 / 255.0).next_up())
                     } else if glass {
                         AlphaMode::Blend
+                    } else if car_reflection_overlay::lamp_pod(name) && part_model(&part.material).is_some() {
+                        // Badges and letters are plates cut out by their alpha.
+                        AlphaMode::Mask(car_reflection_overlay::lamp_linear_trial::CUTOFF)
                     } else {
                         AlphaMode::Opaque
                     },
@@ -592,6 +596,21 @@ pub(crate) fn setup(
                 meshes.add(own)
             } else {
                 mesh
+            };
+            // A shear a `Transform` cannot hold goes into the mesh. Trees and
+            // what moves by itself keep their shared shape.
+            let still = track && model.is_none() && stage_parent.is_none() && facing.is_none() && ripple.is_none()
+                && tether.is_none() && !deformable && dynamic_props::piece_draw(&part.name).is_none()
+                && !part.name.starts_with("trees/")
+                && !part.material.starts_with(route_cloth_cache::MATERIAL_PREFIX);
+            let sheared = if still { sheared_placement::split(matrix) } else { None };
+            let (mesh, matrix, initial_bounds) = match sheared {
+                Some((placed, shape)) => {
+                    let shaped = sheared_placement::shaped(meshes.get(&mesh).expect("source scenery mesh"), shape);
+                    let bounds = shaped.compute_aabb().expect("validated source mesh bounds");
+                    (meshes.add(shaped), placed, bounds)
+                }
+                None => (mesh, matrix, initial_bounds),
             };
             let moving = driving.is_some() && model.is_some() && stage_parent.is_none();
             let transform = if moving {
@@ -858,7 +877,7 @@ pub(crate) fn setup(
                 let dent_bind = original.as_ref().filter(|_| player_deforms)
                     .map(|_| model_offset(&driving.as_ref().unwrap().runtime).inverse() * matrix);
                 if !interior && part.wheel.is_none()
-                    && materials.get(&material).is_some_and(|base| base.alpha_mode == AlphaMode::Opaque)
+                    && materials.get(&material).is_some_and(|base| matches!(base.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_)))
                 {
                     entity.insert(cockpit::ownership::ExteriorCaster);
                     if let Some(panels) = &lining {

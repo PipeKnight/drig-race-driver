@@ -330,6 +330,8 @@ struct Course {
     fov: f32,
     vibrations: HashMap<String, crate::garage_world::Vibration>,
     shake: Option<Shake>,
+    /// What the guide says now.
+    line: Option<&'static str>,
 }
 
 impl Course {
@@ -533,6 +535,7 @@ impl Course {
             }
             self.rig.send(0, "new_licence_text_on");
             self.shake("licence_box_explode");
+            self.line = Some(licence.line());
             (self.stage, self.burst) = (Stage::Burst(self.rig.now), 0.);
         } else if self.count.done() {
             sounds.extend([stop(), Self::sample(FINISH)]);
@@ -713,6 +716,7 @@ fn prepare(root: &Path, assets: &WorldAssets<'_>, database: &pssg::Tree<'_>, lab
         fov,
         vibrations: vibrations(&render),
         shake: None,
+        line: None,
         rig,
     };
     course.rig.pose(all);
@@ -882,6 +886,7 @@ fn draw(
     mut progress: ResMut<Progress>,
     mut page: ResMut<ReputationPage>,
     sink: Option<Res<HudSink>>,
+    mut voice: Option<ResMut<crate::guide_voice::GuideVoice>>,
     mut cameras: Query<(&mut WorldCamera, &mut SavedLens), Without<Drawn>>,
     mut pieces: Query<(&Drawn, &mut Transform, &mut Visibility, &mut Mesh3d, &MeshMaterial3d<fe3d::Fe3dMaterial>)>,
     mut materials: ResMut<Assets<fe3d::Fe3dMaterial>>,
@@ -909,6 +914,11 @@ fn draw(
         for sound in sounds {
             sink.send(sound);
         }
+    }
+    if let Some(line) = page.course.line.take()
+        && let Some(voice) = &mut voice
+    {
+        voice.say(line);
     }
     let [mut eye, mut target] = page.course.view(delta);
     if let Ok((mut camera, mut lens)) = cameras.get_mut(page.camera) {
@@ -1012,13 +1022,14 @@ mod tests {
         for piece in &art.pieces {
             assert!(piece.picture.as_ref().is_none_or(|name| images.contains_key(name)), "{:?}", piece.picture);
         }
-        let mut heard = Vec::new();
+        let (mut heard, mut lines) = (Vec::new(), Vec::new());
         let (mut t, mut stages) = (0f32, vec![(0., Stage::Pause)]);
         let bar = course.bars[1 + BARS.iter().position(|&r| r == Region::Europe).unwrap()].1;
         let mut shifts = Vec::new();
         while course.stage != Stage::Counted && t < 60. {
             course.step(1. / 60., true, false, &mut heard);
             t += 1. / 60.;
+            lines.extend(course.line.take().map(|line| (line, course.stage)));
             assert!(course.rig.worlds.iter().all(Mat4::is_finite));
             if stages.last().is_none_or(|s| std::mem::discriminant(&s.1) != std::mem::discriminant(&course.stage)) {
                 stages.push((t, course.stage));
@@ -1042,6 +1053,7 @@ mod tests {
         println!("tremble {:?} rest {:?}", swing(true), swing(false));
         assert!(swing(true).0 < -0.1 && swing(true).1 > 0.1);
         assert!(swing(false).0 > -0.12 && swing(false).1 < 0. && swing(false).1 - swing(false).0 < 0.01);
+        assert!(matches!(lines[..], [("New_licence_euro_b", Stage::Burst(_))]), "{lines:?}");
         // Pause 0.5, lines 0.6, count to the limit, 6.6 s of burst, the rest.
         assert_eq!(stages.len(), 6, "{stages:?}");
         assert!((times[2] - 1.1).abs() < 0.06 && (times[4] - times[3] - 6.6).abs() < 0.1 && (times[5] - times[4] - 4.4).abs() < 0.1, "{times:?}");
@@ -1156,6 +1168,7 @@ mod tests {
         for _ in 0..40 {
             course.step(1. / 60., false, true, &mut heard);
         }
+        assert!(course.line.is_none());
         assert!(course.stage == Stage::Leaving && course.rig.worlds[course.bars[1].1] != home);
     }
 }

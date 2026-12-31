@@ -112,6 +112,12 @@ impl GuideVoice {
         before != career.guide || boards != (career.leaderboards.best_driver, career.leaderboards.best_team)
     }
 
+    /// A line that a page speaks by its name (0x47B0F0).
+    pub(crate) fn say(&mut self, message: &str) {
+        let queued = self.manager.post(message);
+        log_line!("guide_voice version=1 event=say line={message} queued={queued}");
+    }
+
     /// An extra line after an event, only where the original's pages said nothing.
     pub(crate) fn extra_after_event(&mut self, career: &Career, moment: &Moment) {
         if !self.manager.busy()
@@ -191,7 +197,7 @@ impl GuideVoice {
 
 fn play(mut voice: ResMut<GuideVoice>, time: Res<Time>, fade: Option<Res<crate::transition::Fade>>) {
     // The screen ends: so does its voice [I].
-    if fade.is_some_and(|f| f.leaving()) {
+    if fade.is_some_and(|f| f.closes()) {
         if voice.playing > 0. || voice.manager.busy() {
             voice.silence();
         }
@@ -205,6 +211,32 @@ mod tests {
     use super::*;
     use bevy::audio::Decodable;
     use std::time::Duration;
+
+    /// Every licence has a line of its own, which begins at once.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn every_licence_is_announced() {
+        use grid_tools::career::{data::Region, reputation::Licence};
+        let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT"));
+        let regional = [Region::Europe, Region::UnitedStates, Region::Japan].map(|r| [(r, 1), (r, 2)]);
+        let mut said = std::collections::BTreeSet::new();
+        for (region, rank) in regional.into_iter().flatten().chain([(Region::International, 3)]) {
+            // Without the player's name, which is a recording of its own before the line.
+            let who = Voice { language: Default::default(), name: None };
+            let (mut voice, _source) = voice(&root, 0., &who, &Career::new(), 1).unwrap();
+            let line = Licence { region, rank, limit: 0 }.line();
+            voice.say(line);
+            let mut waited = 0;
+            while !voice.began() {
+                voice.frame(1. / 30.);
+                waited += 1;
+                assert!(waited < 10, "{line} is late");
+            }
+            assert!((3. ..10.).contains(&voice.playing), "{line}: {} s", voice.playing);
+            said.insert(line);
+        }
+        assert_eq!(said.len(), 7);
+    }
 
     /// The whole path the player gets: the page, the system, the messages
     /// and the decoder.

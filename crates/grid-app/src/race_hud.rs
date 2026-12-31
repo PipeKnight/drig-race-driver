@@ -925,10 +925,10 @@ fn frame(
     let run = pro_touge.map(|event| event.run);
     let finished = trial.as_ref().is_some_and(|t| t.finished());
     let go = view.label("osd_GO");
-    // The message box counts down only the solo time trial (AUTHORED, no
-    // start lights). Races start on the lights alone: the original's box
+    // The message box counts down only a solo time trial without start lights
+    // (AUTHORED). Every start with the lights has them alone: the original's box
     // runs only for the online session's timer (docs/AUDIO_RESEARCH.md §28).
-    let countdown = trial.as_ref().filter(|t| !t.race).and_then(|t| match t.state.phase() {
+    let countdown = trial.as_ref().filter(|t| !t.race && grid_presentation.is_none()).and_then(|t| match t.state.phase() {
         grid_tools::time_trial::Phase::Countdown(_) => t.state.countdown_label().map(|n| n.to_string()),
         grid_tools::time_trial::Phase::Running if t.state.elapsed() < 1. => Some(go),
         _ => None,
@@ -975,7 +975,7 @@ fn frame(
         brake: controls.brake,
         damage: indicators(&driving.runtime.state.car.owner.vehicle).map_or([0.; 8], |i| i.grades),
         odometer: state.odometer,
-        countdown: if grid_presentation.is_some_and(|p| !p.lights()) { None } else { countdown },
+        countdown,
         wrong_way: state.wrong_way.shown && !finished,
         yellow_flag: race.is_some_and(|o| o.yellow_flag),
         penalty: touge.and_then(|t| t.pill),

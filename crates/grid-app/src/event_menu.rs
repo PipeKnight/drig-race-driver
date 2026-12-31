@@ -85,13 +85,69 @@ fn bench_split(lines: Vec<String>) -> (Vec<String>, Vec<(String, String)>) {
 /// Laps a lapped event offers (AUTHORED range; the original's free-race
 /// lap choices are not decoded).
 pub const MAX_LAPS: u32 = 10;
-/// The Viper race's route and car (`race_viper`, F615).
-pub const VIPER_RACE: (&str, &str) = ("tracks/usa/washington/route_0", "vip");
+/// The key of the Custom Race: any car on any track. The launchers' race
+/// and the Viper race were entries of their own ([`OLD_RACES`]).
+pub const CUSTOM_RACE: &str = "custom_race";
+/// `[event] type` of the two entries the Custom Race replaced. Settings
+/// files that name them open it, with the opponents in the player's car.
+const OLD_RACES: [&str; 2] = ["race", "race_viper"];
+
+/// What a layout's own files allow (`course`); never decided by a name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Course {
+    /// A closed lap.
+    #[default]
+    Circuit,
+    /// A road from a start to a finish, `both` ways if the files hold both.
+    Road { both: bool },
+    /// No lap and no racing line: a drift area.
+    DriftArea,
+}
+
+/// The opponents' cars of a Custom Race.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rivals {
+    #[default]
+    Class,
+    Same,
+    Mixed,
+}
+
+impl Rivals {
+    const MENU: [Self; 3] = [Self::Class, Self::Same, Self::Mixed];
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Class => "class",
+            Self::Same => "same",
+            Self::Mixed => "mixed",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Class => "Same class",
+            Self::Same => "Same car",
+            Self::Mixed => "Mixed",
+        }
+    }
+}
+
+/// A Custom Race as it starts: the layout's course, its field size and the
+/// opponents' cars (none: the player's car).
+struct CustomRun {
+    course: Course,
+    opponents: usize,
+    cars: Vec<String>,
+    /// `driver.id` of each opponent; empty without the database.
+    drivers: Vec<i32>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// The launchers' race: the original's 12 touring cars (AUTHORED entry).
-    Race,
+    /// Any car on any track (AUTHORED entry, docs/EVENT_MENU.md "Custom
+    /// Race"): a race, a duel on a road, or a run in a drift area.
+    Custom,
     /// Solo laps with personal bests (AUTHORED entry; the original's Time
     /// Trial is a separate main-menu mode).
     TimeTrial,
@@ -121,6 +177,9 @@ pub struct Layout {
     pub name: String,
     /// Authored Race Day layout-art key, from `track_model.minimap_file_string`.
     minimap: Option<String>,
+    /// The Custom Race's rule for the layout, and its grid places.
+    pub course: Course,
+    pub slots: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -223,6 +282,8 @@ pub struct Choice {
     /// Race Options Grid Position (default Random, `default_index=3` [D]).
     pub grid: GridOption,
     pub livery: Livery,
+    /// The opponents' cars of a Custom Race.
+    pub rivals: Rivals,
 }
 
 impl Default for Choice {
@@ -238,6 +299,7 @@ impl Default for Choice {
             difficulty: NORMAL,
             grid: GridOption::default(),
             livery: Livery::Number(0),
+            rivals: Rivals::Class,
         }
     }
 }
@@ -260,6 +322,11 @@ pub struct Catalog {
     pub extra_liveries: BTreeMap<String, Vec<(usize, String)>>,
     stock_liveries: BTreeMap<String, BTreeMap<String, Vec<LiveryRow>>>,
     car_labels: BTreeMap<String, String>,
+    /// Car stem -> `vehicle_class_id`.
+    classes: BTreeMap<String, i32>,
+    /// The original's free-race drivers and, for larger fields than those
+    /// (AUTHORED), the career's drivers for hire.
+    drivers: [Vec<i32>; 2],
     team_design: Option<crate::team_livery::Design>,
     /// The world records of the layouts: route -> car stem -> seconds.
     records: BTreeMap<String, BTreeMap<String, f64>>,
@@ -317,6 +384,8 @@ struct Names {
 }
 
 struct RouteNames {
+    /// The row's place in `track_model`.
+    order: usize,
     track_type: Option<i32>,
     venue: String,
     layout: String,
@@ -334,8 +403,24 @@ impl Names {
             Kind::Touge | Kind::ProTouge => track_type == Some(2),
             Kind::Freestyle => track_type == Some(4),
             Kind::Demolition => track_type == Some(5),
-            Kind::Race | Kind::TimeTrial => supported(kind, route),
+            Kind::Custom | Kind::TimeTrial => supported(kind, route),
         }
+    }
+
+    /// Every layout of the database, the venues in the order of their first
+    /// row; without a database the surveyed circuits.
+    fn all(&self) -> Vec<String> {
+        if self.routes.is_empty() {
+            return route::CIRCUITS.iter().map(|r| r.to_string()).collect();
+        }
+        let mut first: BTreeMap<&str, usize> = BTreeMap::new();
+        for names in self.routes.values() {
+            let at = first.entry(&names.venue).or_insert(names.order);
+            *at = (*at).min(names.order);
+        }
+        let mut all: Vec<_> = self.routes.iter().collect();
+        all.sort_by_key(|(_, names)| (first[names.venue.as_str()], names.order));
+        all.into_iter().map(|(route, _)| route.clone()).collect()
     }
 
     fn layout(&self, labels: &Labels, route: &str) -> Layout {
@@ -348,12 +433,16 @@ impl Names {
                 venue: label(labels, &format!("db_{}", names.venue), &names.venue),
                 name: label(labels, &format!("db_{}", names.layout), &names.layout),
                 minimap: names.minimap.clone(),
+                course: Course::Circuit,
+                slots: 0,
             },
             None => Layout {
                 route: route.into(),
                 venue: track.replace('_', " "),
                 name: leg.replace('_', " "),
                 minimap: None,
+                course: Course::Circuit,
+                slots: 0,
             },
         }
     }
@@ -365,7 +454,7 @@ fn names(db: Option<&grid_formats::database::Database>) -> Names {
     let (Some(models), Some(tracks)) = (db.table("track_model"), db.table("track")) else {
         return names;
     };
-    for m in models.rows() {
+    for (order, m) in models.rows().enumerate() {
         let (Some(folder), Some(file), Some(leg), Some(name)) = (
             m.text("folder_string"),
             m.text("file_string"),
@@ -382,6 +471,7 @@ fn names(db: Option<&grid_formats::database::Database>) -> Names {
         names.routes.insert(
             format!("tracks/{folder}/{file}/{}", leg.to_ascii_lowercase()),
             RouteNames {
+                order,
                 track_type: m.int("track_type_id"),
                 venue: venue.into(),
                 layout: name.into(),
@@ -430,7 +520,7 @@ pub(crate) fn runs_car(kind: Kind, stem: &str) -> bool {
 /// Race Day disciplines have their own route pools and grid requirements.
 pub(crate) fn supported(kind: Kind, route: &str) -> bool {
     match kind {
-        Kind::Race | Kind::TimeTrial => route::CIRCUITS.contains(&route),
+        Kind::Custom | Kind::TimeTrial => route::CIRCUITS.contains(&route),
         Kind::Series | Kind::DriftBattle | Kind::DriftGp => {
             grid_tools::series::route_supported(route)
         }
@@ -473,6 +563,59 @@ fn grid_capacity(root: &Path, path: &str, paired: bool) -> usize {
     }).count()
 }
 
+/// How a Custom Race runs on a layout and how many cars its grid holds, from
+/// the layout's own files; `None` when it cannot be driven at all.
+///
+/// A direction can be raced when its progress file gives a lap or a run from
+/// start to finish and its AI file a line along it. A layout with a start
+/// place but no such direction is a drift area (Yokohama's four arenas,
+/// whose progress files are placeholders).
+fn course(root: &Path, path: &str) -> Option<(Course, usize)> {
+    use grid_formats::{game_fs, progress::TrackKind};
+    use grid_tools::{ai_driver::Line, lap_progress, start_grid::StartGrid};
+    let route = route::Route::new(path).ok()?;
+    if !game_fs::is_file(root.join(route.file("track.jpk"))) {
+        return None;
+    }
+    let kind = lap_progress::read_route(root, &route).ok()?.kind;
+    let slots = |subroute: u8| -> Option<usize> {
+        let route = route.clone().with_subroute(subroute).ok()?;
+        lap_progress::load_route(root, &route).ok()?;
+        Line::load_route(root, &route).ok()?;
+        let places = StartGrid::read(root, &route).ok()?.len();
+        // An opponent also needs the per-class lines (AiData::load_named).
+        let field = game_fs::is_file(root.join(route.file("ai_vehicle_track.xml")));
+        (places > 0).then_some(if field { places } else { 1 })
+    };
+    match (kind, slots(0)) {
+        (TrackKind::Circuit, Some(places)) => Some((Course::Circuit, places)),
+        (TrackKind::PointToPoint, Some(places)) => {
+            let back = slots(1);
+            Some((Course::Road { both: back.is_some() }, places.min(back.unwrap_or(places))))
+        }
+        (_, None) => {
+            StartGrid::read(root, &route).ok()?.slot("slot_00").ok()?;
+            Some((Course::DriftArea, 1))
+        }
+    }
+}
+
+/// [`course`], read once per run of the game: the menu opens again after
+/// every race.
+fn known_course(root: &Path, path: &str) -> Option<(Course, usize)> {
+    type Known = BTreeMap<(PathBuf, String), Option<(Course, usize)>>;
+    static KNOWN: std::sync::Mutex<Known> = std::sync::Mutex::new(BTreeMap::new());
+    let key = (root.to_owned(), path.to_owned());
+    if let Some(known) = KNOWN.lock().ok().and_then(|known| known.get(&key).copied()) {
+        return known;
+    }
+    let found = course(root, path);
+    if let Ok(mut known) = KNOWN.lock() {
+        known.insert(key, found);
+    }
+    found
+}
+
 impl Catalog {
     /// The events the user's installation can run: database and language
     /// from `root`, a route or car whose folder is missing is left out (the
@@ -484,7 +627,7 @@ impl Catalog {
         let mut catalog = Self::build(db.as_ref(), labels, &present, |path, paired| {
             *capacities.entry((path.to_owned(), paired))
                 .or_insert_with(|| grid_capacity(root, path, paired))
-        });
+        }, |path| known_course(root, path));
         if let Some(db) = &db {
             catalog.read_stock_liveries(root, labels, db);
             catalog.read_records(db);
@@ -509,6 +652,7 @@ impl Catalog {
         labels: &Labels,
         present: &dyn Fn(&str) -> bool,
         mut capacity: impl FnMut(&str, bool) -> usize,
+        mut course: impl FnMut(&str) -> Option<(Course, usize)>,
     ) -> Self {
         let names = names(db);
         let cars = |stems: &[&str]| -> Vec<String> {
@@ -527,22 +671,31 @@ impl Catalog {
             }
             out
         };
-        let touring = cars(&[grid_tools::car::LACETTI, grid_tools::car::BMW]);
         let packs = grid_tools::extra_content::pack_cars();
-        let mut raceable = cars(&grid_tools::series::RACEABLE);
-        raceable.extend(cars(&packs.iter().map(String::as_str).collect::<Vec<_>>()));
+        // Every car that can race, the launchers' Lacetti first, then the
+        // packs' cars and the derby's stock car.
+        let mut every = cars(&grid_tools::series::RACEABLE);
+        every.extend(cars(&packs.iter().map(String::as_str).collect::<Vec<_>>()));
+        every.extend(cars(&[DEMOLITION_CAR]));
+        let any: Vec<Layout> = names
+            .all()
+            .into_iter()
+            .filter(|route| present(route))
+            .filter_map(|route| {
+                let (course, slots) = course(&route)?;
+                Some(Layout { course, slots, ..names.layout(labels, &route) })
+            })
+            .collect();
+        let circuits = any.iter().filter(|l| l.course == Course::Circuit).cloned().collect();
         let mut types = vec![
             EventType {
-                kind: Kind::Race,
-                key: "race".into(),
-                label: "Race".into(),
-                layouts: layouts(
-                    Kind::Race,
-                    &mut route::CIRCUITS.iter().map(|r| r.to_string()),
-                ),
-                cars: touring.clone(),
+                kind: Kind::Custom,
+                key: CUSTOM_RACE.into(),
+                label: "Custom Race".into(),
+                layouts: any,
+                cars: every.clone(),
                 default_laps: Some(3),
-                opponents: Some((11, 11)),
+                opponents: Some((MOST_OPPONENTS, 11)),
                 times: Vec::new(),
                 directions: false,
                 experimental: false,
@@ -551,11 +704,8 @@ impl Catalog {
                 kind: Kind::TimeTrial,
                 key: "time_trial".into(),
                 label: label(labels, "main_menu_time_trial_button_title", "Time Trial"),
-                layouts: layouts(
-                    Kind::TimeTrial,
-                    &mut route::CIRCUITS.iter().map(|r| r.to_string()),
-                ),
-                cars: raceable.clone(),
+                layouts: circuits,
+                cars: every,
                 default_laps: Some(3),
                 opponents: None,
                 times: Vec::new(),
@@ -563,25 +713,6 @@ impl Catalog {
                 experimental: false,
             },
         ];
-        // A race at Washington route 0 with the Viper, the field in Vipers
-        // (the race's default field is the player's car): the career's
-        // head-to-head layout, where the Lacetti wrecks (series.rs
-        // SURVEYED_ROUTES), so its own entry with only the Viper (F615).
-        let (route, car) = VIPER_RACE;
-        if present(route) && present(&format!("cars/{car}")) {
-            types.push(EventType {
-                kind: Kind::Race,
-                key: "race_viper".into(),
-                label: "Race - Dodge Viper".into(),
-                layouts: vec![names.layout(labels, route)],
-                cars: vec![car.into()],
-                default_laps: Some(3),
-                opponents: Some((11, 11)),
-                times: Vec::new(),
-                directions: false,
-                experimental: false,
-            });
-        }
         if let Some(db) = db {
             let mut disciplines: Vec<(i32, i32, String)> = db
                 .table("free_race_discipline")
@@ -756,12 +887,19 @@ impl Catalog {
                 });
             }
         }
+        // The drift areas' times are the original's Freestyle ones and, for
+        // practice, a run without a limit (AUTHORED).
+        let mut times = types.iter().find(|t| t.kind == Kind::Freestyle)
+            .map_or_else(|| vec![(2, "2 min".to_owned())], |t| t.times.clone());
+        times.push((0, "No time limit".into()));
+        types[0].times = times;
         types.retain(|t| {
             !t.layouts.is_empty()
                 && !t.cars.is_empty()
                 && (!matches!(t.kind, Kind::Freestyle | Kind::LeMans) || !t.times.is_empty())
         });
         let mut car_labels = BTreeMap::new();
+        let mut classes = BTreeMap::new();
         if let Some(db) = db
             && let Some(vehicles) = db.table("vehicle")
         {
@@ -771,13 +909,73 @@ impl Catalog {
                 {
                     car_labels.entry(stem.to_owned()).or_insert(name);
                 }
+                if let (Some(stem), Some(class)) = (vehicle.text("file_string"), vehicle.int("vehicle_class_id")) {
+                    classes.entry(stem.to_owned()).or_insert(class);
+                }
             }
         }
-        Self { types, car_labels, ..Default::default() }
+        let ids = |table: &str, id: &str, hired: bool| -> Vec<i32> {
+            db.and_then(|db| db.table(table)).into_iter().flat_map(|t| t.rows())
+                .filter(|row| !hired || row.int("can_be_hired") == Some(1))
+                .filter_map(|row| row.int(id)).collect()
+        };
+        let drivers = [ids("free_race_drivers", "driver_id", false), ids("driver", "id", true)];
+        Self { types, car_labels, classes, drivers, ..Default::default() }
+    }
+
+    /// The Custom Race of `choice` as it starts; `seed` draws the opponents.
+    fn custom_run(&self, choice: &Choice, seed: u32) -> CustomRun {
+        let kind = self.find(CUSTOM_RACE);
+        let layout = kind.and_then(|t| t.layouts.iter().find(|l| l.route == choice.route));
+        let every = kind.map_or(&[][..], |t| t.cars.as_slice());
+        let mut cars: Vec<String> = match choice.rivals {
+            Rivals::Same => Vec::new(),
+            Rivals::Class => {
+                let class = self.classes.get(&choice.car);
+                every.iter().filter(|c| class.is_some() && self.classes.get(*c) == class).cloned().collect()
+            }
+            Rivals::Mixed => every.to_vec(),
+        };
+        // Shuffled decks, dealt round by round.
+        fn shuffle<T>(deck: &mut [T], random: &mut grid_tools::series::Mt) {
+            for i in (1..deck.len()).rev() {
+                deck.swap(i, random.next_u32() as usize % (i + 1));
+            }
+        }
+        let mut random = grid_tools::series::Mt::new(seed);
+        shuffle(&mut cars, &mut random);
+        let mut drivers = Vec::new();
+        for deck in &self.drivers {
+            let mut deck: Vec<i32> = deck.iter().copied().filter(|id| !drivers.contains(id)).collect();
+            shuffle(&mut deck, &mut random);
+            drivers.extend(deck);
+        }
+        if cars.iter().all(|c| *c == choice.car) {
+            cars.clear();
+        }
+        let opponents = layout.map_or(choice.opponents, |l| choice.opponents.min(l.most_opponents()));
+        cars.truncate(opponents);
+        drivers.truncate(opponents);
+        CustomRun { course: layout.map_or(Course::Circuit, |l| l.course), opponents, cars, drivers }
     }
 
     pub fn find(&self, key: &str) -> Option<&EventType> {
         self.types.iter().find(|t| t.key.eq_ignore_ascii_case(key))
+    }
+}
+
+/// The routes' grids hold 20 cars.
+const MOST_OPPONENTS: usize = 19;
+
+impl Layout {
+    /// The Custom Race's largest field here, the player not counted. A road
+    /// is a duel.
+    fn most_opponents(&self) -> usize {
+        match self.course {
+            Course::Circuit => self.slots.saturating_sub(1).min(MOST_OPPONENTS),
+            Course::Road { .. } => 1,
+            Course::DriftArea => 0,
+        }
     }
 }
 
@@ -829,7 +1027,7 @@ impl EventType {
             laps,
             opponents,
             minutes,
-            direction: if !self.directions {
+            direction: if !self.directions && self.kind != Kind::Custom {
                 Direction::Downhill
             } else if same {
                 old.direction
@@ -841,6 +1039,7 @@ impl EventType {
             difficulty: old.difficulty.min(DIFFICULTIES.len() - 1),
             grid: old.grid,
             livery,
+            rivals: old.rivals,
         }
     }
 }
@@ -848,12 +1047,23 @@ impl EventType {
 const AI: &str = "catchup = on\nchoreographer = on\nmistakes = on\n";
 /// Touge formats use the `_touge` catch-up configs (0x5D5530, F439).
 const AI_TOUGE: &str = "catchup = touge\nchoreographer = on\nmistakes = on\n";
+/// A Custom Race's AI: a car of a class the track does not list brakes like
+/// the nearest listed class.
+const AI_CUSTOM: &str = "catchup = on\nchoreographer = on\nmistakes = on\nnearest_class = on\n";
+const AI_CUSTOM_ROAD: &str = "catchup = touge\nchoreographer = on\nmistakes = on\nnearest_class = on\n";
 const PRIVATE: &str =
     "[private]\nbody_contacts = derive\nbody_events = derive\ndeformation = derive\n";
 
 /// The settings profile of a choice: the same keys as the launchers'
 /// `settings/*.ini` for that event.
+#[cfg(test)]
 fn race_profile(kind: Kind, c: &Choice, subroute: u8) -> String {
+    let run = CustomRun { course: Course::Circuit, opponents: c.opponents, cars: Vec::new(), drivers: Vec::new() };
+    race_profile_of(kind, c, subroute, &run)
+}
+
+/// [`race_profile`]; `run` is read for a Custom Race only.
+fn race_profile_of(kind: Kind, c: &Choice, subroute: u8, run: &CustomRun) -> String {
     let mut game = format!("[game]\nroute = {}\ncar = {}\n", c.route, c.car);
     let mut drive = String::from("[drive]\nenabled = on\n");
     let characteristics = "ai_characteristics = ai-driver-characteristics.tsv\n";
@@ -861,9 +1071,36 @@ fn race_profile(kind: Kind, c: &Choice, subroute: u8) -> String {
     // Touge offers it [O]; each car keeps its slot number in both runs.
     let field = format!("grid_position = {}\n{characteristics}", c.grid.key());
     let ai = match kind {
-        Kind::Race => {
-            drive += &format!("laps = {}\nopponents = {}\n{field}", c.laps, c.opponents);
-            AI
+        Kind::Custom => {
+            if !run.cars.is_empty() && run.course != Course::DriftArea {
+                game += &format!("opponent_cars = {}\n", run.cars.join(","));
+            }
+            if !run.drivers.is_empty() && run.course != Course::DriftArea {
+                let ids: Vec<String> = run.drivers.iter().map(i32::to_string).collect();
+                game += &format!("opponent_drivers = {}\n", ids.join(","));
+            }
+            match run.course {
+                Course::Circuit => {
+                    // A grid of one place is a drive alone.
+                    drive += &format!("laps = {}\n", c.laps);
+                    if run.opponents > 0 {
+                        drive += &format!("opponents = {}\n{field}", run.opponents);
+                    }
+                    AI_CUSTOM
+                }
+                // The original's one-run duel down or up a road.
+                Course::Road { .. } => {
+                    game += &format!("subroute = {subroute}\n");
+                    drive += &format!("discipline = midnight_touge\nlaps = 1\nopponents = 1\ngrid_position = front\n{characteristics}");
+                    AI_CUSTOM_ROAD
+                }
+                // The Freestyle run, alone.
+                Course::DriftArea => {
+                    let limit = if c.minutes == 0 { "none".to_owned() } else { (c.minutes * 60).to_string() };
+                    drive += &format!("discipline = drift_freestyle\ntime_limit = {limit}\ndrift_rivals = 0\nreset = start\n");
+                    ""
+                }
+            }
         }
         Kind::TimeTrial => {
             drive += &format!("laps = {}\n", c.laps);
@@ -928,7 +1165,7 @@ fn race_profile(kind: Kind, c: &Choice, subroute: u8) -> String {
             AI
         }
     };
-    if matches!(kind, Kind::Race | Kind::Series) {
+    if kind == Kind::Series || (kind == Kind::Custom && run.course == Course::Circuit && run.opponents > 0) {
         game += "race_day_circuit_results = on\n";
     }
     if matches!(c.livery, Livery::Number(index) if index != 0) || c.livery == Livery::Hero {
@@ -952,7 +1189,7 @@ fn race_profile(kind: Kind, c: &Choice, subroute: u8) -> String {
 fn has_grid(kind: Kind) -> bool {
     matches!(
         kind,
-        Kind::Race | Kind::Series | Kind::DriftBattle | Kind::ProTouge | Kind::LeMans | Kind::Demolition
+        Kind::Custom | Kind::Series | Kind::DriftBattle | Kind::ProTouge | Kind::LeMans | Kind::Demolition
     )
 }
 
@@ -976,6 +1213,7 @@ pub fn keys(c: &Choice) -> Vec<(&'static str, Option<String>)> {
         ),
         ("grid", Some(c.grid.key().into())),
         ("livery", (c.livery != Livery::Number(0)).then(|| c.livery.key())),
+        ("rivals", (c.rivals != Rivals::Class).then(|| c.rivals.key().into())),
     ]
 }
 
@@ -1002,8 +1240,13 @@ pub fn saved(event: &[(String, String)]) -> Choice {
             }
             "grid" => c.grid = GridOption::parse(value).unwrap_or_default(),
             "livery" => c.livery = Livery::read(value),
+            "rivals" => c.rivals = Rivals::MENU.into_iter().find(|r| r.key() == value).unwrap_or_default(),
             _ => {}
         }
+    }
+    if OLD_RACES.iter().any(|old| c.key.eq_ignore_ascii_case(old)) {
+        c.key = CUSTOM_RACE.into();
+        c.rivals = Rivals::Same;
     }
     c
 }
@@ -1012,13 +1255,15 @@ pub fn saved(event: &[(String, String)]) -> Choice {
 pub enum Row {
     Discipline,
     Car,
-    /// Offered immediately after Car when it has more than one eligible paint.
+    /// Offered when the car has more than one eligible paint.
     Livery,
     Location,
     Route,
     Laps,
     Time,
     Opponents,
+    /// The opponents' cars of a Custom Race.
+    Rivals,
     Direction,
     Difficulty,
     Grid,
@@ -1030,14 +1275,10 @@ pub enum Row {
 }
 
 impl Row {
+    /// The plate of a Race Options row; the first page's rows take its plates
+    /// in order ([`crate::garage_menu::RACE_DAY_PLATES`]).
     fn garage_item(self) -> Option<&'static str> {
         Some(match self {
-            Self::Discipline => "discipline",
-            Self::Car => "car",
-            Self::Location => "track_select",
-            Self::Route => "track_type",
-            Self::Laps | Self::Time => "laps",
-            Self::Livery => "team",
             Self::Difficulty => "difficulty",
             Self::Grid => "gridpos",
             Self::DriverAids => "driveraids",
@@ -1099,6 +1340,8 @@ pub struct Menu {
     exit_prompt: Option<usize>,
     /// The rows on the shared panel, line by line ([`Self::sheet`]).
     on_panel: Vec<usize>,
+    /// The first page's row on its top plate.
+    top_row: usize,
     /// The open prompt is the update question, not the exit prompt
     /// (docs/UPDATES.md).
     update_prompt: bool,
@@ -1131,10 +1374,15 @@ impl Menu {
         // Keep the database disciplines together in sort_order. Extra
         // launcher modes remain selectable, including from old saves.
         // Route audits and quick-start resolve against the unmodified catalog.
-        catalog.types.sort_by_key(|t| matches!(t.kind, Kind::Race | Kind::TimeTrial));
+        catalog.types.sort_by_key(|t| match t.kind {
+            Kind::TimeTrial => 1,
+            Kind::Custom => 2,
+            _ => 0,
+        });
         let difficulties = difficulties.clamp(1, DIFFICULTIES.len());
         let kind = catalog
             .find(&saved.key)
+            .or_else(|| catalog.types.iter().find(|t| t.kind != Kind::TimeTrial))
             .or(catalog.types.first())
             .expect("a catalog with an event");
         let mut choice = kind.choice(saved);
@@ -1154,6 +1402,7 @@ impl Menu {
             sounds: Vec::new(),
             exit_prompt: None,
             on_panel: Vec::new(),
+            top_row: 0,
             update_prompt: false,
             difficulties,
             top: !UNDER_MAIN_MENU.load(std::sync::atomic::Ordering::Relaxed),
@@ -1175,7 +1424,8 @@ impl Menu {
             if t.kind != Kind::TimeTrial {
                 rows.push(Row::Difficulty);
             }
-            if has_grid(t.kind) {
+            // A Custom Race has a grid to choose from only in a lap race.
+            if has_grid(t.kind) && (t.kind != Kind::Custom || self.most_opponents() > 1) {
                 rows.push(Row::Grid);
             }
             rows.push(Row::DriverAids);
@@ -1189,24 +1439,50 @@ impl Menu {
         if self.update_row.is_some() {
             rows.push(Row::Update);
         }
-        rows.extend([Row::Discipline, Row::Car]);
+        rows.extend([Row::Discipline, Row::Car, Row::Location, Row::Route]);
+        let custom = (t.kind == Kind::Custom).then(|| self.layout().course);
+        if t.default_laps.is_some() && custom.is_none_or(|course| course == Course::Circuit) {
+            rows.push(Row::Laps);
+        }
+        if !t.times.is_empty() && custom.is_none_or(|course| course == Course::DriftArea) {
+            rows.push(Row::Time);
+        }
+        // The original's last row; the rows it does not have follow.
         if self.catalog.liveries(&self.choice).len() > 1 {
             rows.push(Row::Livery);
         }
-        rows.extend([Row::Location, Row::Route]);
-        if t.default_laps.is_some() {
-            rows.push(Row::Laps);
-        }
-        if !t.times.is_empty() {
-            rows.push(Row::Time);
-        }
-        if t.opponents.is_some() {
+        if t.opponents.is_some() && self.most_opponents() > 0 {
             rows.push(Row::Opponents);
+            if custom.is_some() {
+                rows.push(Row::Rivals);
+            }
         }
-        if t.directions {
+        if t.directions || custom == Some(Course::Road { both: true }) {
             rows.push(Row::Direction);
         }
         rows
+    }
+
+    /// The plate of each row of the shown page; the first page's list slides
+    /// when it is longer than its plates.
+    fn plates(&mut self) -> Vec<Option<&'static str>> {
+        let rows = self.rows();
+        if self.page != Page::Selection {
+            return rows.into_iter().map(Row::garage_item).collect();
+        }
+        self.top_row = slide(self.top_row, self.cursor, rows.len());
+        (0..rows.len())
+            .map(|i| i.checked_sub(self.top_row).and_then(|i| crate::garage_menu::RACE_DAY_PLATES.get(i).copied()))
+            .collect()
+    }
+
+    /// The most opponents of the chosen type on the chosen layout.
+    fn most_opponents(&self) -> usize {
+        let t = self.kind();
+        match t.kind {
+            Kind::Custom => self.layout().most_opponents(),
+            _ => t.opponents.map_or(0, |o| o.0),
+        }
     }
 
     fn venues(&self) -> Vec<String> {
@@ -1233,6 +1509,7 @@ impl Menu {
         let venue = self.layout().venue.clone();
         let venues = self.venues();
         let difficulties = self.difficulties;
+        let most = self.most_opponents().max(1);
         let c = &mut self.choice;
         match row {
             Row::Discipline => {
@@ -1275,10 +1552,10 @@ impl Menu {
                 c.minutes = step_in(&times, &c.minutes, right);
             }
             Row::Opponents => {
-                let most = t.opponents.map_or(1, |o| o.0);
                 let list: Vec<usize> = (1..=most).collect();
-                c.opponents = step_in(&list, &c.opponents, right);
+                c.opponents = step_in(&list, &c.opponents.min(most), right);
             }
+            Row::Rivals => c.rivals = step_in(&Rivals::MENU, &c.rivals, right),
             Row::Direction => c.direction = step_in(
                 &[Direction::Random, Direction::Downhill, Direction::Uphill], &c.direction, right,
             ),
@@ -1590,7 +1867,8 @@ impl Menu {
                             .find(|x| x.0 == c.minutes)
                             .map_or(String::new(), |x| x.1.clone()),
                     ),
-                    Row::Opponents => ("Opponents".into(), c.opponents.to_string()),
+                    Row::Opponents => ("Opponents".into(), c.opponents.min(self.most_opponents()).to_string()),
+                    Row::Rivals => ("Opponents' Cars".into(), c.rivals.label().into()),
                     Row::Direction => (
                         "Direction".into(),
                         match c.direction {
@@ -1966,7 +2244,7 @@ pub fn list_routes(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             let subroute = choice.direction.subroute().expect("route audits use explicit directions");
             let up = if subroute == 1 { "-up" } else { "" };
             let path = dir.join(format!("{slug}{up}.ini"));
-            std::fs::write(&path, race_profile(kind, &choice, subroute))?;
+            std::fs::write(&path, race_profile_of(kind, &choice, subroute, &catalog.custom_run(&choice, 0)))?;
             println!(
                 "menu_route_profile route={route} type={} car={} subroute={} path={}",
                 choice.key,
@@ -2100,15 +2378,22 @@ impl Catalog {
     /// The default choice of the first event type offering `route`, and
     /// for a type with directions also the other direction.
     pub fn route_choices(&self, route: &str) -> Vec<(Kind, Choice)> {
-        let Some(t) = self.types.iter().find(|t| t.layouts.iter().any(|l| l.route == route)) else {
+        let offering = || self.types.iter().filter(|t| t.layouts.iter().any(|l| l.route == route));
+        // The original's own events first; the surveyed circuits keep the
+        // launchers' race.
+        let own = |t: &&EventType| matches!(t.kind, Kind::Custom | Kind::TimeTrial);
+        let first = if route::CIRCUITS.contains(&route) { None } else { offering().find(|t| !own(t)) };
+        let Some(t) = first.or_else(|| offering().next()) else {
             return Vec::new();
         };
         let old = Choice {
-            key: t.key.clone(), route: route.to_owned(), direction: Direction::Downhill, ..Choice::default()
+            key: t.key.clone(), route: route.to_owned(), direction: Direction::Downhill,
+            rivals: Rivals::Same, ..Choice::default()
         };
         let first = t.choice(&old);
         let mut out = vec![(t.kind, first.clone())];
-        if t.directions {
+        let road = |l: &Layout| l.route == route && l.course == Course::Road { both: true };
+        if t.directions || (t.kind == Kind::Custom && t.layouts.iter().any(road)) {
             out.push((t.kind, t.choice(&Choice { direction: Direction::Uphill, ..old })));
         }
         out
@@ -2205,6 +2490,8 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     crate::transition::borders(&mut app);
     let effects = profile.sound_effects.unwrap_or(crate::pause_menu::Options::default().effects);
     crate::hud_sound::install_front_end(&mut app, &root, effects);
+    let music = profile.sound_music.unwrap_or(crate::pause_menu::Options::default().music);
+    crate::music_sound::install_menu(&mut app, &root, music);
     crate::frame_pacing::install_window_shots(&mut app);
     crate::input::install(&mut app, actions);
     #[cfg(target_os = "android")]
@@ -2409,13 +2696,29 @@ fn quick_start(catalog: &Catalog, saved: Choice) -> (Choice, bool) {
 #[derive(Resource)]
 struct QuickGo(bool);
 
+const PLATES: usize = crate::garage_menu::RACE_DAY_PLATES.len();
+
+/// The first row to show of `count`: the chosen one keeps a neighbour in view
+/// on either side, so a click on the last plate goes on.
+fn slide(first: usize, cursor: usize, count: usize) -> usize {
+    first
+        .min(cursor.saturating_sub(1))
+        .max((cursor + 2).saturating_sub(PLATES))
+        .min(count.saturating_sub(PLATES))
+}
+
 #[derive(Component)]
 struct RowText(usize);
 /// Room for every selection row, including the Update row and mod livery.
 const ROWS: usize = 12;
 
 /// The click areas of the garage's 3D rows.
-fn spawn(mut commands: Commands, camera: Single<Entity, With<crate::ViewerCamera>>) {
+fn spawn(
+    mut commands: Commands,
+    camera: Single<Entity, With<crate::ViewerCamera>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let arrow = images.add(crate::menu_panel::triangle());
     commands
         .spawn((
             Node { width: percent(100.), height: percent(100.), ..default() },
@@ -2429,6 +2732,24 @@ fn spawn(mut commands: Commands, camera: Single<Entity, With<crate::ViewerCamera
                     crate::garage_menu::GarageHit(i),
                     Button,
                     Node { display: Display::None, position_type: PositionType::Absolute, ..default() },
+                ));
+            }
+            for below in [false, true] {
+                screen.spawn((
+                    crate::garage_menu::MoreRows(below),
+                    ImageNode {
+                        image: arrow.clone(),
+                        // The plates' own arrows.
+                        color: Color::srgb(0.83, 0.79, 0.71),
+                        ..default()
+                    },
+                    UiTransform {
+                        // Centred on the plate's height, half its own width away.
+                        translation: Val2::percent(-150., -50.),
+                        rotation: Rot2::degrees(if below { 90. } else { -90. }),
+                        ..default()
+                    },
+                    Node { display: Display::None, position_type: PositionType::Absolute, aspect_ratio: Some(1.), ..default() },
                 ));
             }
         });
@@ -2531,7 +2852,7 @@ fn update(
         Some(Command::Go { choice, live_options }) => {
             *done = true;
             let kind = menu.kind().kind;
-            match go(&saving, kind, &choice, menu.aids.values, live_options, menu.catalog.team_design.as_ref()) {
+            match go(&saving, kind, &choice, menu.aids.values, live_options, &menu.catalog) {
                 Ok(subroute) => {
                     log_line!(
                         "drive_event_menu version=1 event=go type={} route={} car={} laps={} opponents={} time={} subroute={}",
@@ -2613,7 +2934,7 @@ fn go(
     choice: &Choice,
     aids: grid_tools::source_vehicle::assists::Assists,
     live_options: bool,
-    team_design: Option<&crate::team_livery::Design>,
+    catalog: &Catalog,
 ) -> Result<u8, String> {
     let old = match grid_formats::game_fs::read_to_string(&saving.settings) {
         Ok(text) => text.trim_start_matches('\u{feff}').to_owned(),
@@ -2630,12 +2951,13 @@ fn go(
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     crate::settings::write_replacing(&saving.settings, new)
         .map_err(|e| format!("{}: {e}", saving.settings.display()))?;
-    let subroute = if kind == Kind::Touge {
-        choice.direction.resolve(crate::car_load::series_seed(None))
-    } else {
-        0
+    let seed = crate::car_load::series_seed(None);
+    let run = catalog.custom_run(choice, seed);
+    let subroute = match (kind, run.course) {
+        (Kind::Touge, _) | (Kind::Custom, Course::Road { both: true }) => choice.direction.resolve(seed),
+        _ => 0,
     };
-    let mut race = crate::settings::with_driver_aids(&race_profile(kind, choice, subroute), &aids);
+    let mut race = crate::settings::with_driver_aids(&race_profile_of(kind, choice, subroute, &run), &aids);
     if matches!(kind, Kind::Touge | Kind::ProTouge) {
         match touge_opponent(&saving.game_root, choice) {
             Ok(opponent) => {
@@ -2653,7 +2975,7 @@ fn go(
         }
     }
     if choice.livery == Livery::Team
-        && let Some(design) = team_design
+        && let Some(design) = &catalog.team_design
     {
         race = crate::settings::with_keys(&race, "game", &[("team_livery", Some(design.write()))]);
     }
@@ -2750,10 +3072,7 @@ fn present(
         let items = if menu.page == Page::DriverAids {
             ["traction", "gearbox", "brake", "steering"].into_iter().map(Some).collect()
         } else {
-            let timed = !menu.kind().times.is_empty();
-            menu.rows().into_iter()
-                .map(|row| if timed && row == Row::Laps { None } else { row.garage_item() })
-                .collect::<Vec<_>>()
+            menu.plates()
         };
         let rows = items.into_iter().zip(&view.rows).enumerate()
             .filter_map(|(index, (item, (header, value, _, selected)))| {
@@ -2765,6 +3084,13 @@ fn present(
                 })
             }).collect();
         art.bind_race_day_rows(page, rows);
+        let end = menu.top_row + PLATES;
+        let long = menu.page == Page::Selection && view.rows.len() > PLATES;
+        art.bind_more_rows(long && menu.top_row > 0, long && end < view.rows.len());
+        if long {
+            // Slid past the plates, not without a place.
+            bound.extend((0..menu.top_row).chain(end..view.rows.len()));
+        }
     }
     menu.on_panel = (0..view.rows.len()).filter(|i| !bound.contains(i)).collect();
     let page = menu.sheet(&view, &menu.on_panel, authored, &labels);
@@ -2912,6 +3238,7 @@ env PATH=/x
         let mut app = App::new();
         app.insert_resource(Menu::new(catalog(), &Choice::default()))
             .insert_resource(Labels::default())
+            .init_resource::<Assets<Image>>()
             .add_systems(Startup, spawn)
             .add_systems(Update, present);
         crate::menu_panel::install(&mut app, Owner::Page);
@@ -2958,7 +3285,12 @@ env PATH=/x
     }
 
     fn catalog() -> Catalog {
-        Catalog::build(None, &Labels::default(), &|_| true, |_, _| 20)
+        Catalog::build(None, &Labels::default(), &|_| true, |_, _| 20, circuit)
+    }
+
+    /// Every layout a circuit with a full grid.
+    fn circuit(_: &str) -> Option<(Course, usize)> {
+        Some((Course::Circuit, 20))
     }
 
     fn press(f: impl Fn(&mut Nav)) -> Nav {
@@ -3027,7 +3359,7 @@ env PATH=/x
     fn routes_merge_the_event_types_of_each_layout() {
         let routes = catalog().routes();
         let donington = routes.iter().find(|(r, ..)| r == route::DONINGTON).unwrap();
-        assert!(donington.2.iter().any(|e| e.starts_with("race:")));
+        assert!(donington.2.iter().any(|e| e.starts_with("custom_race:")));
         assert!(donington.2.iter().any(|e| e.starts_with("time_trial:")));
         let mut seen: Vec<&String> = routes.iter().map(|(r, ..)| r).collect();
         seen.sort();
@@ -3037,24 +3369,22 @@ env PATH=/x
         let choices = catalog().route_choices(route::DONINGTON);
         assert_eq!(choices.len(), 1);
         let (kind, choice) = &choices[0];
-        assert_eq!((*kind, choice.key.as_str(), choice.route.as_str()), (Kind::Race, "race", route::DONINGTON));
+        assert_eq!((*kind, choice.key.as_str(), choice.route.as_str()), (Kind::Custom, CUSTOM_RACE, route::DONINGTON));
         assert!(profile(*kind, choice).contains("body_contacts = derive"));
         assert!(catalog().route_choices("tracks/nowhere/route_0").is_empty());
     }
 
     #[test]
-    fn without_a_database_race_and_time_trial_remain() {
+    fn without_a_database_custom_race_and_time_trial_remain() {
         let c = catalog();
         let keys: Vec<&str> = c.types.iter().map(|t| t.key.as_str()).collect();
-        // Everything present: the Viper race too (F615).
-        assert_eq!(keys, ["race", "time_trial", "race_viper"]);
-        assert_eq!(c.types[2].layouts[0].route, VIPER_RACE.0);
-        assert_eq!(c.types[2].cars, [VIPER_RACE.1]);
+        assert_eq!(keys, [CUSTOM_RACE, "time_trial"]);
+        assert_eq!(c.types[0].cars.len(), grid_tools::series::RACEABLE.len() + 1);
         assert_eq!(c.types[0].layouts.len(), route::CIRCUITS.len());
         // The phone's subset: only Donington and the Lacetti.
         let phone = Catalog::build(None, &Labels::default(), &|p| {
             p.starts_with("tracks/europe/donington") || p == "cars/lac"
-        }, |_, _| 20);
+        }, |_, _| 20, circuit);
         assert_eq!(phone.types[0].layouts.len(), 1);
         assert_eq!(phone.types[0].cars, ["lac"]);
     }
@@ -3072,14 +3402,14 @@ env PATH=/x
                 p.starts_with("tracks/europe/donington")
                     || p.starts_with("tracks/europe/nurburgring")
                     || cars.iter().any(|c| p == format!("cars/{c}"))
-            }, |_, _| 20)
+            }, |_, _| 20, circuit)
             .types
             .into_iter()
             .map(|t| t.key)
             .collect()
         };
         let donington = keys(&["lac"]);
-        assert!(donington.contains(&"race".to_string()), "{donington:?}");
+        assert!(donington.contains(&CUSTOM_RACE.to_string()), "{donington:?}");
         assert!(!donington.contains(&"touring".to_string()), "{donington:?}");
         assert!(keys(&["lac", "bmw"]).contains(&"touring".to_string()));
     }
@@ -3095,7 +3425,8 @@ env PATH=/x
                 Row::Location,
                 Row::Route,
                 Row::Laps,
-                Row::Opponents
+                Row::Opponents,
+                Row::Rivals
             ]
         );
         let view = m.view(&Labels::default());
@@ -3177,7 +3508,7 @@ env PATH=/x
             let mut saved_settings = crate::settings::Settings::new();
             saved_settings.apply(&settings, Path::new("d")).unwrap();
             assert_eq!(saved(&saved_settings.event).livery, expected);
-            let race = parsed(&profile(Kind::Race, &choice));
+            let race = parsed(&profile(Kind::Custom, &choice));
             assert_eq!(race.livery_hero, expected == Livery::Hero);
             if let Livery::Number(index) = expected {
                 assert_eq!(race.livery, Some(index));
@@ -3192,13 +3523,13 @@ env PATH=/x
         catalog.extra_liveries.insert(car.clone(), vec![(10, "my-livery".into())]);
         let mut m = Menu::new(catalog, &Choice::default());
         assert_eq!(m.choice.car, car);
-        assert_eq!(&m.rows()[..4], [Row::Discipline, Row::Car, Row::Livery, Row::Location]);
+        assert_eq!(&m.rows()[..6], [Row::Discipline, Row::Car, Row::Location, Row::Route, Row::Laps, Row::Livery]);
         assert_eq!(m.choice.livery, Livery::Number(0), "the original livery is the default");
         m.change(Row::Livery, true);
         assert_eq!(m.choice.livery, Livery::Number(10));
-        let livery_row = m.view(&Labels::default()).rows[2].clone();
+        let livery_row = m.view(&Labels::default()).rows[5].clone();
         assert_eq!((livery_row.0.as_str(), livery_row.1.as_str()), ("Livery", "my-livery"));
-        assert_eq!(parsed(&profile(Kind::Race, &m.choice)).livery, Some(10));
+        assert_eq!(parsed(&profile(Kind::Custom, &m.choice)).livery, Some(10));
         let event: Vec<(String, String)> = keys(&m.choice)
             .into_iter()
             .filter_map(|(k, v)| v.map(|v| (k.to_owned(), v)))
@@ -3209,7 +3540,7 @@ env PATH=/x
         m.change(Row::Livery, true);
         m.change(Row::Car, true);
         assert_eq!(m.choice.livery, Livery::Number(0), "a new car starts on its original livery");
-        assert!(parsed(&profile(Kind::Race, &m.choice)).livery.is_none());
+        assert!(parsed(&profile(Kind::Custom, &m.choice)).livery.is_none());
     }
 
     #[test]
@@ -3224,7 +3555,7 @@ env PATH=/x
         // the AI at ratio 1 and carries over to another type.
         let mut m = Menu::with_difficulties(catalog(), &ninja, DIFFICULTIES.len());
         assert_eq!(m.choice.difficulty, 5);
-        assert!(profile(Kind::Race, &m.choice).contains("difficulty = 1
+        assert!(profile(Kind::Custom, &m.choice).contains("difficulty = 1
 "));
         m.change(Row::Discipline, true);
         assert_eq!(m.choice.difficulty, 5);
@@ -3265,12 +3596,12 @@ env PATH=/x
         let mut m = Menu::new(catalog(), &Choice::default());
         // Normal and Random [D]; the labels come from the language file.
         assert_eq!((m.choice.difficulty, m.choice.grid), (NORMAL, GridOption::Random));
-        let s = parsed(&profile(Kind::Race, &m.choice));
+        let s = parsed(&profile(Kind::Custom, &m.choice));
         assert_eq!(s.grid_option, Some(GridOption::Random));
         m.change(Row::Difficulty, true);
         m.change(Row::Grid, true);
         assert_eq!((m.choice.difficulty, m.choice.grid), (2, GridOption::Front));
-        let text = profile(Kind::Race, &m.choice);
+        let text = profile(Kind::Custom, &m.choice);
         assert!(text.contains("difficulty = 0.706\n"), "{text}");
         assert!(text.contains("grid_position = front\n"), "{text}");
         // The screen's order wraps: Front, Middle, Back, Random.
@@ -3334,10 +3665,15 @@ env PATH=/x
         assert_eq!(m.choice.route, start);
         // The launchers start from the back.
         m.choice.grid = GridOption::Back;
-        let mut menu = parsed(&profile(Kind::Race, &m.choice));
+        let text = profile(Kind::Custom, &m.choice);
+        assert!(text.contains(CUSTOM_LINE));
+        let mut menu = parsed(&text.replace(CUSTOM_LINE, ""));
         assert!(std::mem::take(&mut menu.race_day_circuit_results));
         assert_eq!(menu, launcher("race").0);
     }
+
+    /// What a Custom Race sets beyond the launchers' race.
+    const CUSTOM_LINE: &str = "nearest_class = on\n";
 
     /// A settings text as the race reads it; the defaults of route, car and
     /// subroute made explicit, comment-only text before the first section
@@ -3367,7 +3703,7 @@ env PATH=/x
     fn first_visit_and_saved_events_have_distinct_defaults() {
         let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
         let db = grid_tools::read_database(&root).unwrap();
-        let catalog = || Catalog::build(Some(&db), &Labels::default(), &|_| true, |_, _| 20);
+        let catalog = || Catalog::build(Some(&db), &Labels::default(), &|_| true, |_, _| 20, circuit);
         let mut menu = Menu::new(catalog(), &Choice::default());
         let c = &menu.choice;
         assert_eq!((c.key.as_str(), c.route.as_str(), c.car.as_str()),
@@ -3375,7 +3711,7 @@ env PATH=/x
         menu.change(Row::Discipline, true);
         assert_eq!(menu.choice.key, "pro_muscle");
         let saved = Choice {
-            key: "race".into(), car: "lac".into(), route: route::DONINGTON.into(),
+            key: CUSTOM_RACE.into(), car: "lac".into(), route: route::DONINGTON.into(),
             laps: 7, opponents: 5, direction: Direction::Downhill, ..Choice::default()
         };
         let menu = Menu::new(catalog(), &saved);
@@ -3423,7 +3759,8 @@ env PATH=/x
         assert_eq!(grid_capacity(&root, route::DONINGTON, true), 0);
         assert!(grid_capacity(&root, route::HARUNA, true) >= 2);
         let menu = Menu::new(catalog.clone(), &Choice::default());
-        assert_eq!(&menu.rows()[..4], [Row::Discipline, Row::Car, Row::Livery, Row::Location]);
+        assert_eq!(&menu.rows()[..4], [Row::Discipline, Row::Car, Row::Location, Row::Route]);
+        assert!(menu.rows().contains(&Row::Livery));
         let mut pairs = 0;
         for row in db.table("free_race_discipline").unwrap().rows() {
             let key = row.text("name_string_id").unwrap();
@@ -3436,7 +3773,7 @@ env PATH=/x
         }
         assert_eq!(pairs, 754);
         let small = Catalog::build(Some(&db), &Labels::default(), &|_| true,
-            |_, paired| if paired { 1 } else { 8 });
+            |_, paired| if paired { 1 } else { 8 }, circuit);
         assert!(small.find("legal_touge").is_none());
         assert!(small.find("illegal_touge").is_none());
         let tuned = small.find("pro_tuned").unwrap();
@@ -3481,7 +3818,7 @@ env PATH=/x
                 (None, Some("pro_touge"), _) => "legal_touge".into(),
                 (None, Some("midnight_touge"), _) => "illegal_touge".into(),
                 (None, Some("demolition_derby"), _) => "Demolition_D".into(),
-                (None, _, Some(_)) => "race".into(),
+                (None, _, Some(_)) => CUSTOM_RACE.into(),
                 (None, _, None) => "time_trial".into(),
             };
             let t = catalog
@@ -3500,16 +3837,17 @@ env PATH=/x
                 difficulty: NORMAL,
                 grid: ini.grid_option.unwrap_or(GridOption::Back),
                 livery: Livery::Number(ini.livery.unwrap_or(0)),
+                rivals: Rivals::Same,
             };
             assert!(
                 t.layouts.iter().any(|l| l.route == choice.route),
                 "{name}: route"
             );
             assert!(t.cars.contains(&choice.car), "{name}: car");
-            let mut menu = parsed(&profile(t.kind, &choice));
+            let mut menu = parsed(&profile(t.kind, &choice).replace(CUSTOM_LINE, ""));
             assert_eq!(
                 std::mem::take(&mut menu.race_day_circuit_results),
-                matches!(t.kind, Kind::Race | Kind::Series),
+                matches!(t.kind, Kind::Custom | Kind::Series),
                 "{name}: Results presentation context"
             );
             let mut want = ini.clone();
@@ -3559,6 +3897,177 @@ env PATH=/x
         assert!(!ahead(8), "the capped count is the defect this avoids");
     }
 
+    /// The two entries the Custom Race replaced open it with their car and
+    /// track, and race the same field.
+    #[test]
+    fn old_race_entries_open_the_custom_race() {
+        for (key, route, car) in [("race", route::JARAMA, "bmw"), ("race_viper", "tracks/usa/long_beach/route_0", "vip")] {
+            let event: Vec<(String, String)> = [("type", key), ("route", route), ("car", car), ("laps", "4"), ("opponents", "7")]
+                .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                .into();
+            let m = Menu::new(catalog(), &saved(&event));
+            let c = &m.choice;
+            assert_eq!((c.key.as_str(), c.route.as_str(), c.car.as_str()), (CUSTOM_RACE, route, car));
+            assert_eq!((c.laps, c.opponents, c.rivals), (4, 7, Rivals::Same));
+            let run = m.catalog.custom_run(c, 5);
+            let race = parsed(&race_profile_of(Kind::Custom, c, 0, &run));
+            assert_eq!((race.opponents, race.opponent_cars, race.discipline), (Some(7), None, None));
+        }
+    }
+
+    /// Every row stands on one of the original's plates; a longer list slides
+    /// and never leaves the chosen row or its neighbours out.
+    #[test]
+    fn a_long_list_slides_over_the_plates() {
+        let mut catalog = catalog();
+        let car = catalog.types[0].cars[0].clone();
+        catalog.extra_liveries.insert(car, vec![(10, "my-livery".into())]);
+        let mut m = Menu::new(catalog, &Choice::default());
+        let n = m.rows().len();
+        assert_eq!(n, 8, "{:?}", m.rows());
+        let shown = |m: &mut Menu| {
+            let plates = m.plates();
+            assert_eq!(plates.iter().flatten().copied().collect::<Vec<_>>(), crate::garage_menu::RACE_DAY_PLATES);
+            plates.iter().position(Option::is_some).unwrap()
+        };
+        let down = Nav { down: true, ..Default::default() };
+        let up = Nav { up: true, ..Default::default() };
+        let mut tops = vec![shown(&mut m)];
+        for _ in 1..n {
+            m.step(down);
+            tops.push(shown(&mut m));
+        }
+        assert_eq!(tops, [0, 0, 0, 0, 0, 1, 2, 2]);
+        for _ in 1..n {
+            m.step(up);
+            tops.push(shown(&mut m));
+        }
+        assert_eq!(tops[n..], [2, 2, 2, 2, 1, 0, 0]);
+        m.step(up);
+        assert_eq!((m.cursor, shown(&mut m)), (n - 1, 2), "Up from the first row goes to the last");
+        // As many rows as plates: none moves.
+        assert_eq!((slide(0, 5, 6), slide(3, 0, 6), slide(0, 3, 4)), (0, 0, 0));
+    }
+
+    /// The rows and the race of each course: a lap race, a duel on a road,
+    /// a drift run alone.
+    #[test]
+    fn a_custom_race_follows_the_layouts_course() {
+        let of = |path: &str| match path {
+            route::DONINGTON => Some((Course::Circuit, 20)),
+            route::JARAMA => Some((Course::Road { both: true }, 2)),
+            route::SPA => Some((Course::DriftArea, 1)),
+            route::MILAN => Some((Course::Circuit, 6)),
+            _ => None,
+        };
+        let catalog = Catalog::build(None, &Labels::default(), &|_| true, |_, _| 20, of);
+        assert_eq!(catalog.types[0].layouts.len(), 4);
+        // Time Trial needs a lap.
+        assert_eq!(catalog.find("time_trial").unwrap().layouts.len(), 2);
+        let mut m = Menu::new(catalog, &Choice { key: CUSTOM_RACE.into(), opponents: 15, ..Choice::default() });
+        let race = |m: &Menu| {
+            let run = m.catalog.custom_run(&m.choice, 3);
+            parsed(&race_profile_of(Kind::Custom, &m.choice, 1, &run))
+        };
+        let tail = |m: &Menu| m.rows().into_iter().skip_while(|r| *r != Row::Route).skip(1).collect::<Vec<_>>();
+        m.choice.route = route::DONINGTON.into();
+        m.choice.opponents = 15;
+        assert_eq!(tail(&m), [Row::Laps, Row::Opponents, Row::Rivals]);
+        assert_eq!((race(&m).opponents, race(&m).laps), (Some(15), Some(3)));
+        // Six places: five opponents; the wish stays for the next track.
+        m.choice.route = route::MILAN.into();
+        assert_eq!((race(&m).opponents, m.choice.opponents), (Some(5), 15));
+        m.choice.route = route::JARAMA.into();
+        assert_eq!(tail(&m), [Row::Opponents, Row::Rivals, Row::Direction]);
+        let duel = race(&m);
+        assert_eq!((duel.discipline.as_deref(), duel.opponents, duel.subroute), (Some("midnight_touge"), Some(1), Some(1)));
+        m.choice.route = route::SPA.into();
+        assert_eq!(tail(&m), [Row::Time]);
+        m.choice.minutes = 2;
+        let drift = race(&m);
+        assert_eq!(drift.discipline.as_deref(), Some("drift_freestyle"));
+        assert_eq!((drift.time_limit, drift.no_time_limit, drift.reset_to_start), (Some(120.), false, true));
+        assert_eq!((drift.opponents, drift.drift_rivals, drift.opponent_cars.is_none()), (None, Some(0), true));
+        m.choice.minutes = 0;
+        assert_eq!((race(&m).time_limit, race(&m).no_time_limit), (None, true));
+        assert_eq!(m.view(&Labels::default()).rows.last().unwrap().1, "No time limit");
+        // Options: a grid position only in a lap race.
+        m.step(press(|n| n.select = true));
+        assert!(!m.rows().contains(&Row::Grid));
+    }
+
+    /// Same class, same car and mixed fields, from the installed database.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn custom_fields_come_from_the_cars_class() {
+        let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let db = grid_tools::read_database(&root).unwrap();
+        let catalog = Catalog::build(Some(&db), &Labels::default(), &|_| true, |_, _| 20, circuit);
+        let choice = |car: &str, rivals| Choice {
+            key: CUSTOM_RACE.into(), route: route::DONINGTON.into(), car: car.into(), opponents: 19, rivals, ..Choice::default()
+        };
+        let class = |car: &str| catalog.classes[car];
+        for car in ["911", "vip", "lac", "ccx"] {
+            let run = catalog.custom_run(&choice(car, Rivals::Class), 7);
+            assert!(!run.cars.is_empty(), "{car}");
+            assert!(run.cars.iter().all(|c| class(c) == class(car)), "{car}: {:?}", run.cars);
+            assert!(catalog.custom_run(&choice(car, Rivals::Same), 7).cars.is_empty());
+        }
+        let mixed = catalog.custom_run(&choice("lac", Rivals::Mixed), 7);
+        assert_eq!(mixed.cars.len(), 19);
+        // Every opponent is a driver of the game: the 16 of its free races
+        // first, nobody twice, and each with a name.
+        let drivers = &mixed.drivers;
+        assert_eq!((drivers.len(), drivers.iter().collect::<BTreeSet<_>>().len()), (19, 19));
+        assert_eq!((catalog.drivers[0].len(), drivers[..16].iter().all(|d| catalog.drivers[0].contains(d))), (16, true));
+        let race = parsed(&race_profile_of(Kind::Custom, &choice("lac", Rivals::Mixed), 0, &mixed));
+        assert_eq!(race.opponent_drivers.as_ref(), Some(drivers));
+        let mut labels = Labels::load(&root);
+        let names = |labels: &Labels| {
+            let opponents: Vec<_> = drivers.iter().map(|&d| Some(d)).collect();
+            let roster = crate::post_race::DriverRoster::load(&root, &race, labels, crate::post_race::ResultEntrants {
+                drivers: &opponents, liveries: &[], race_day_player_team: false,
+            });
+            (1..=19).filter_map(|car| roster.name(car).map(str::to_owned)).collect::<BTreeSet<_>>()
+        };
+        assert_eq!(names(&labels).len(), 19);
+        labels.0 = None;
+        assert_eq!(names(&labels).len(), 19);
+        assert!(mixed.cars.iter().map(|c| class(c)).collect::<BTreeSet<_>>().len() > 4, "{:?}", mixed.cars);
+        assert_ne!(mixed.cars, catalog.custom_run(&choice("lac", Rivals::Mixed), 8).cars);
+    }
+
+    /// The installed layouts: the rule read from the files finds the
+    /// database's own drift areas and roads, and every direction of Haruna.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn courses_come_from_the_layouts_files() {
+        let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let db = grid_tools::read_database(&root).unwrap();
+        let started = std::time::Instant::now();
+        let mut found = [0; 3];
+        for (path, names) in names(Some(&db)).routes {
+            if !grid_formats::game_fs::is_dir(root.join(&path)) {
+                continue;
+            }
+            // The database lists the garages as layouts too; nobody races there.
+            if path.starts_with("tracks/frontend/") {
+                assert_eq!(course(&root, &path), None, "{path}");
+                continue;
+            }
+            let (course, slots) = course(&root, &path).unwrap_or_else(|| panic!("{path}: no course"));
+            let (at, kind) = match course {
+                Course::Circuit => (0, matches!(names.track_type, Some(1 | 5))),
+                Course::Road { both } => (1, both && slots == 2 && names.track_type == Some(2)),
+                Course::DriftArea => (2, names.track_type == Some(4)),
+            };
+            assert!(kind, "{path}: {course:?} {slots} against database type {:?}", names.track_type);
+            found[at] += 1;
+        }
+        println!("circuits, roads, drift areas: {found:?} in {:.2} s", started.elapsed().as_secs_f32());
+        assert_eq!(found, [78, 10, 4]);
+    }
+
     #[test]
     fn the_saved_choice_round_trips_through_settings_keys() {
         let c = Choice {
@@ -3572,6 +4081,7 @@ env PATH=/x
             difficulty: 3,
             grid: GridOption::Middle,
             livery: Livery::Number(12),
+            rivals: Rivals::Mixed,
         };
         let text = crate::settings::with_keys("# mine\n[osd]\nfps = on\n", "event", &keys(&c));
         let mut s = crate::settings::Settings::new();

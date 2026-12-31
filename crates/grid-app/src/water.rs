@@ -233,7 +233,8 @@ fn read_source(root: &Path, route: &Route) -> Result<Source, Box<dyn std::error:
 
 pub fn install(app: &mut App, root: &Path, route: &Route) -> Result<(), Box<dyn std::error::Error>> {
     let mut source = read_source(root, route)?;
-    if source.draws.is_empty() {
+    // GRID_WATER=0 leaves the water out, to see where it lies in a picture.
+    if source.draws.is_empty() || crate::dev::var("GRID_WATER").as_deref() == Ok("0") {
         return Ok(());
     }
     source.environment = Some(sky_cube(root, route)?);

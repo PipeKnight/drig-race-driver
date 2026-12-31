@@ -38,6 +38,8 @@ pub struct State {
     /// A time-limited event (Freestyle drift): finished when the event
     /// clock reaches it, with the laps completed so far.
     time_limit: Option<f64>,
+    /// The player ends the run ([`Self::open_ended`]).
+    open: bool,
 }
 impl State {
     pub fn new(target: u32, delta: f64, countdown_seconds: f64) -> Result<Self, Error> {
@@ -64,6 +66,7 @@ impl State {
             attempts: 0,
             laps: Vec::new(),
             time_limit: None,
+            open: false,
         })
     }
     /// The same event with another hold before GO, before it has started.
@@ -80,6 +83,27 @@ impl State {
         }
         self.time_limit = Some(seconds);
         Ok(self)
+    }
+    /// A run without laps or a time limit (practice in a drift area): it
+    /// goes on until [`Self::end_run`].
+    pub fn open_ended(mut self) -> Self {
+        self.time_limit = None;
+        self.open = true;
+        self
+    }
+    /// Whether the run waits for the player to end it.
+    pub fn is_open_ended(&self) -> bool {
+        self.open
+    }
+    /// End an open-ended run: it finishes on the next running tick like one
+    /// whose time limit is now. A run that has not started, or has a limit or
+    /// laps of its own, is left alone.
+    pub fn end_run(&mut self) -> bool {
+        let running = self.open && matches!(self.phase, Phase::Running);
+        if running {
+            self.time_limit = Some(self.elapsed().max(self.delta));
+        }
+        running
     }
     pub fn time_limit(&self) -> Option<f64> {
         self.time_limit
@@ -130,6 +154,9 @@ impl State {
         }
     }
     pub fn reset(&mut self) {
+        if self.open {
+            self.time_limit = None;
+        }
         self.phase = if self.countdown == 0 {
             Phase::Running
         } else {
@@ -263,6 +290,30 @@ mod time_limit_tests {
             t.finish_tick(tick, &[]).unwrap();
         }
         assert_eq!(t.phase(), &Phase::Running);
+    }
+
+    #[test]
+    fn an_open_ended_run_goes_on_until_the_player_ends_it() {
+        let mut s = State::new(1, 0.1, 0.2).unwrap().open_ended();
+        // Not in the countdown.
+        assert!(s.is_open_ended() && !s.end_run());
+        s.countdown_tick();
+        s.countdown_tick();
+        for tick in 1..=50 {
+            s.finish_tick(tick, &[]).unwrap();
+            assert_eq!((s.phase(), s.time_limit()), (&Phase::Running, None));
+        }
+        assert!(s.end_run());
+        s.finish_tick(51, &[]).unwrap();
+        let Phase::Finished(r) = s.phase() else { panic!("{:?}", s.phase()) };
+        assert!((r.seconds - 5.1).abs() < 1e-9);
+        assert!(!s.end_run(), "it ends once");
+        // The next run is open again.
+        s.reset();
+        assert_eq!(s.time_limit(), None);
+        // A run with a limit or laps is not the player's to end this way.
+        assert!(!State::new(1, 0.1, 0.).unwrap().end_run());
+        assert!(!State::new(1, 0.1, 0.).unwrap().with_time_limit(9.).unwrap().end_run());
     }
 }
 

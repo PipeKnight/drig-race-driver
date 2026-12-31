@@ -132,9 +132,7 @@ pub(crate) fn diffuse(material: &str, model: &CarModel) -> Option<String> {
 }
 
 pub(crate) fn grid_slot(root: &Path, route: &Route, name: &str) -> Result<Mat4, Box<dyn std::error::Error>> {
-    let bytes = read(&root.join(route.file("grids.pssg")))?;
-    let tree = pssg::read_tree(&bytes)?;
-    let marker = grid_formats::grid::read_slot(&tree, name.as_bytes(), route.subroute())?;
+    let marker = grid_tools::start_grid::StartGrid::read(root, route)?.slot(name)?;
     let transform = marker.horizontal_preview()?;
     println!(
         "grid marker {name} raw_matrix={:?} corners={:?} forward={:?}; horizontal preview only, final contact height/offset pending",

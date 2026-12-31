@@ -26,7 +26,7 @@ const PHYSICAL: usize = 0x424 / 4;
 pub(crate) struct Owner {
     /// Local body index in the group.
     pub local: usize,
-    pub owner: Vec<u32>,
+    pub owner: crate::vehicle_record::Record,
     pub physical: [u32; PHYSICAL],
     pub settings: Vec<u32>,
     pub limit: limit::Parameters,
@@ -132,7 +132,7 @@ impl impact_frame::Callbacks for Context {
             let parameters = self.owners[k].limit;
             // Taken, not copied: an error drops the whole context.
             let mut owner = std::mem::take(&mut self.owners[k].owner);
-            let descriptor = &mut owner[0x2300 / 4..0xc800 / 4];
+            let descriptor = &mut owner.tick_mut()[0x2300 / 4..0xc800 / 4];
             let mut grid = None;
             for (i, second) in self.selection(local) {
                 let rigid = self.owners[k].rigid;
@@ -307,7 +307,7 @@ impl impact_frame::Callbacks for Context {
                 selected: &selected,
                 pending: if rigid { &[] } else { &pending },
             })?;
-            o.owner = result.owner;
+            o.owner.replace(result.owner);
             if rigid {
                 o.physical = kept;
                 if result.handled {

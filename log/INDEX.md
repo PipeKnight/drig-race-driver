@@ -8,6 +8,25 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2115](F2115.md) | 2026-12-31 | Trees lit as in the original, leaves cut at a quarter, sheared scenery upright |
+| [F2114](F2114.md) | 2026-12-31 | A race can stand still at its start on Linux: two cases, no cause yet |
+| [F2113](F2113.md) | 2026-12-31 | A car on another class's brake lines lifts at full lock |
+| [F2112](F2112.md) | 2026-12-28 | The player's nationality decides the career's money, flag and units |
+| [F2111](F2111.md) | 2026-12-31 | Career Drift GP and touge events are knockouts |
+| [F2110](F2110.md) | 2026-12-30 | Custom Race: any car on any track in Race Day |
+| [F2109](F2109.md) | 2026-12-31 | A tick copies only what a tick changes in a car |
+| [F2108](F2108.md) | 2026-12-29 | A new licence is announced on the reputation page |
+| [F2107](F2107.md) | 2026-12-30 | The staged results have the original's own picture effect |
+| [F2106](F2106.md) | 2026-12-30 | The results camera turns to the two cars, and the bars stay on |
+| [F2105](F2105.md) | 2026-12-30 | The original's music in menus, races and replays |
+| [F2104](F2104.md) | 2026-12-30 | The import list test counts only its own reads |
+| [F2103](F2103.md) | 2026-12-30 | The head-to-head and touge results against recordings |
+| [F2102](F2102.md) | 2026-12-28 | Replay buttons have the original's sounds |
+| [F2101](F2101.md) | 2026-12-30 | Leaving the results darkens the screen in the Transition mix |
+| [F2100](F2100.md) | 2026-12-30 | Driver offers, Select Car and the rankings have their own sounds |
+| [F2099](F2099.md) | 2026-12-29 | An Instant Replay opens with its rewind on the black screen |
+| [F2098](F2098.md) | 2026-12-29 | A test offer opens on its car, with the target and the line for it |
+| [F2097](F2097.md) | 2026-12-30 | Side lamps, badges and letters on car bodies take the original's lamp program |
 | [F2096](F2096.md) | 2026-12-29 | A barrier post left standing after a break stops cars and stays in the picture (row 520) |
 | [F2095](F2095.md) | 2026-12-31 | Rivals crash and recover as in the original |
 | [F2094](F2094.md) | 2026-12-31 | Row 751: CPU-written buffers in host memory, measured and rejected for boards with Resizable BAR |

@@ -27,6 +27,13 @@ type Replayed = (Option<Controls>, Option<(f32, [f32; 4])>);
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // GRID_MODS=DIR with GRID_GAME_ROOT: the packs of this mods folder can race.
+    if let (Some(mods), Some(root)) = (std::env::var_os("GRID_MODS"), std::env::var_os("GRID_GAME_ROOT")) {
+        let overlay = grid_formats::game_fs::Overlay::scan(Path::new(&root), Path::new(&mods))?;
+        println!("{}", overlay.report().line());
+        grid_formats::game_fs::install(overlay);
+        println!("{}", grid_tools::extra_content::install(Path::new(&root), grid_tools::extra_content::Content::All));
+    }
     let route = match args.iter().position(|a| a == "--route") {
         Some(i) if i + 1 < args.len() => {
             let route = Route::new(&args[i + 1])?;
@@ -178,6 +185,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 model.stem(),
                 format,
             )?,
+            // GRID_AI_NEAREST=1: the Custom Race's rule for unlisted classes.
+            None if std::env::var_os("GRID_AI_NEAREST").is_some() => {
+                AiData::load_route_nearest(root, &route, model, format)?
+            }
             None => AiData::load_route(root, &route, model, format)?,
         };
         by_model.insert(model.clone(), data);

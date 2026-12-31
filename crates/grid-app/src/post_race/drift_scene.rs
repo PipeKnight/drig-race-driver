@@ -389,7 +389,26 @@ pub(crate) struct DriftScene {
 impl DriftScene {
     /// The scene's camera while the post-race flow holds it.
     pub(crate) fn shot(&self, post: &PostRace) -> Option<crate::camera::Shot> {
-        (post.stage == Stage::DriftScene && self.playing).then(|| self.reveal.results_shot(self.clock.elapsed))
+        self.shows(post).then(|| self.reveal.results_shot(self.clock.elapsed))
+    }
+
+    /// The scene has the staged intros' picture effect: `flow.bin` sets it up the
+    /// same way before all three (`drift_intro_copy_game_pps`, `drift_intro_enable_blur`).
+    pub(crate) fn picture(&self, post: &PostRace) -> Option<race_start::Picture> {
+        self.shows(post).then_some(race_start::Picture::Staged)
+    }
+
+    fn shows(&self, post: &PostRace) -> bool {
+        post.stage == Stage::DriftScene && self.playing
+    }
+
+    #[cfg(test)]
+    pub(crate) fn playing(source: Source) -> Self {
+        Self {
+            kind: Kind::DriftGp, reveal: source.reveal, player_pose: Mat4::IDENTITY, rival_pose: None, timing: source.timing,
+            clock: Clock::new(source.timing), stingers: source.stingers, score: None, winner_reveal_seconds: 0.,
+            captured: [false; 2], playing: true, fading: false,
+        }
     }
 
     fn restore(&mut self, driving: &mut crate::Driving, borders: Option<&mut Borders>, sink: Option<&HudSink>) {
@@ -433,13 +452,14 @@ pub(crate) fn install(
         route, track: driving.runtime.track(), cars: 2, player_slot: 0, introduces: None,
         intro: race_start::Intro::DriftGp(markers),
     };
-    let Source { reveal, mut timing, stingers, panels } = race_start::drift_results(root, grid, kind.state_id())?;
+    let Source { mut reveal, mut timing, stingers, panels } = race_start::drift_results(root, grid, kind.state_id())?;
     if kind == Kind::HeadToHead {
         // Nothing counts: 0x599A30 takes both counters as done.
         timing.countup = 0.;
     }
     let winner_reveal_seconds = panels.as_ref().map_or(0., panels::Design::winner_reveal_seconds);
     let bodies = [player_pose, staged_rival];
+    reveal.look_at_pair(bodies.map(|body| body.w_axis.truncate()));
     let panel_corners = markers.each_ref().map(|marker| marker.corners);
     let install_panels = || -> Result<(), Box<dyn Error>> {
         let zone = reveal.lighting().ok_or("paired scene has no lighting cue")?;
@@ -593,7 +613,7 @@ fn advance(
             if !scene.fading {
                 scene.fading = true;
                 let speed = if scene.clock.left { Speed::Quick } else { Speed::Normal };
-                if post.has_next_career_race() && result_path.as_ref().is_some_and(|path| path.has_next_round()) {
+                if post.has_next_career_race() && result_path.as_ref().is_some_and(|path| path.leads_on()) {
                     leave.career_next_round();
                 } else {
                     leave.event_at(speed, "touge_combined_exit");

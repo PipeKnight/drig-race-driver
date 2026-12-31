@@ -171,14 +171,13 @@ pub struct SponsorRow {
 }
 
 /// The values the pause options change. The 900 degree mode has no
-/// counterpart in the prototype; speech and music are saved but the port
-/// plays neither yet.
+/// counterpart in the prototype.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Options {
     /// `volume_soundfx`, percent: engine and tyre sound.
     pub effects: u8,
     /// Speech and Music Volume, percent (trims of the speech and music
-    /// groups, 4124A0/411DE0 [O]; the port has no speech or music yet).
+    /// groups, 4124A0/411DE0 [O]).
     pub speech: u8,
     pub music: u8,
     /// `wheelLinearity`, percent of the option's range: the wheel response
@@ -191,6 +190,8 @@ pub struct Options {
     pub position: bool,
     /// `imperialunits`: mph instead of km/h.
     pub mph: bool,
+    /// `[game] nationality` (nationality.rs), in PC Settings only.
+    pub nationality: Option<&'static str>,
     /// `osd_minimap`: the HUD's minimap.
     pub minimap: bool,
     /// `osd_dials`: the HUD's dial (speed, gear, revs).
@@ -213,6 +214,9 @@ pub struct Options {
     /// `[sound] extra_damage`: the port's own damage sounds (`grid_tools::extra_damage_audio`),
     /// on by default. Off, the race sounds as the original. It takes effect at once.
     pub extra_damage: bool,
+    /// `[sound] race_music`: the original's switch, which its Sound Setup hides
+    /// (`grid_tools::music::Mode`).
+    pub race_music: grid_tools::music::Mode,
     /// `[game] extra_content`: the player's packs, and what the original holds without
     /// offering it (`grid_tools::extra_content`). One value for a whole run.
     pub extra_content: Content,
@@ -234,6 +238,7 @@ impl Default for Options {
             lap_timer: true,
             position: true,
             mph: false,
+            nationality: None,
             minimap: true,
             dials: true,
             hud: HudLayout::default(),
@@ -242,6 +247,7 @@ impl Default for Options {
             hrtf: false,
             speakers: crate::voice_out::Speakers::Auto,
             extra_damage: true,
+            race_music: grid_tools::music::Mode::default(),
             extra_content: Content::default(),
             voices: None,
             audio_name: None,
@@ -326,9 +332,11 @@ pub(crate) enum Field {
     Speakers,
     Hrtf,
     ExtraDamage,
+    RaceMusic,
     ExtraContent,
     Voices,
     AudioName,
+    Nationality,
 }
 
 pub(crate) const SOUND: [(&str, Field); 3] = [
@@ -357,6 +365,8 @@ pub(crate) const CONTENT: [(&str, Field); 1] = [("Extra content", Field::ExtraCo
 /// voices and asks for the audio name on its profile page.
 pub(crate) const VOICES: [(&str, Field); 2] =
     [("Voices", Field::Voices), ("edit_profile_commentary_button_title", Field::AudioName)];
+/// PC Settings > System: the original asks for it with the profile.
+pub(crate) const PLAYER: [(&str, Field); 1] = [("Nationality", Field::Nationality)];
 const ADVANCED: [(&str, Field); 8] = [
     ("controllerSetup_steerDeadzone", Field::Tune(0, 0)),
     ("controllerSetup_steerSaturation", Field::Tune(0, 1)),
@@ -375,17 +385,29 @@ const ADVANCED: [(&str, Field); 8] = [
 const SPEAKERS_LABEL: &str = "Speakers";
 const HRTF_LABEL: &str = "3D headphones (HRTF)";
 const EXTRA_DAMAGE_LABEL: &str = "Extra damage sounds";
-const SOUND_ROWS: [(&str, Field); 6] = [
+/// The original's own switch: its Sound Setup has the item `music_toggle` and the texts, and
+/// hides it (docs/MUSIC_RESEARCH.md §4).
+pub(crate) const RACE_MUSIC: (&str, Field) = ("sound_setup_race_music_toggle_title", Field::RaceMusic);
+const SOUND_ROWS: [(&str, Field); 7] = [
     SOUND[0],
     SOUND[1],
     SOUND[2],
+    RACE_MUSIC,
     (SPEAKERS_LABEL, Field::Speakers),
     (HRTF_LABEL, Field::Hrtf),
     (EXTRA_DAMAGE_LABEL, Field::ExtraDamage),
 ];
 
 fn fields(setup: Setup) -> &'static [(&'static str, Field)] {
+    fields_with(setup, crate::music_sound::installed().race)
+}
+
+/// An installation without the race's music has no Race Music row.
+fn fields_with(setup: Setup, race_music: bool) -> &'static [(&'static str, Field)] {
+    const SILENT_ROWS: [(&str, Field); 6] =
+        [SOUND_ROWS[0], SOUND_ROWS[1], SOUND_ROWS[2], SOUND_ROWS[4], SOUND_ROWS[5], SOUND_ROWS[6]];
     match setup {
+        Setup::Sound if !race_music => &SILENT_ROWS,
         Setup::Sound => &SOUND_ROWS,
         Setup::Screen => &SCREEN,
         Setup::Advanced => &ADVANCED,
@@ -820,16 +842,18 @@ pub(crate) fn copy(to: &mut Options, field: Field, from: &Options) {
         Field::Speakers => to.speakers = from.speakers,
         Field::Hrtf => to.hrtf = from.hrtf,
         Field::ExtraDamage => to.extra_damage = from.extra_damage,
+        Field::RaceMusic => to.race_music = from.race_music,
         Field::ExtraContent => to.extra_content = from.extra_content,
         Field::Voices => to.voices = from.voices,
         Field::AudioName => to.audio_name = from.audio_name,
+        Field::Nationality => to.nationality = from.nationality,
         Field::MultiTurn => {}
     }
 }
 
 /// `field`'s language id, or the port's own label.
 pub(crate) fn label(field: Field) -> &'static str {
-    let rows = SOUND_ROWS.iter().chain(&SCREEN).chain(&HUD).chain(&CONTENT).chain(&VOICES).chain(&ADVANCED);
+    let rows = SOUND_ROWS.iter().chain(&SCREEN).chain(&HUD).chain(&CONTENT).chain(&VOICES).chain(&PLAYER).chain(&ADVANCED);
     rows.into_iter().find(|r| r.1 == field).map_or("", |r| r.0)
 }
 
@@ -848,7 +872,8 @@ pub(crate) fn help(field: Field) -> &'static str {
     match field {
         Field::Effects => "Engines, tyres, collisions and menu sounds.",
         Field::Speech => "Race engineer, team mate and announcer.",
-        Field::Music => "Menu and replay music.",
+        Field::Music => "Music in the menus, races and replays.",
+        Field::RaceMusic => "Which races have music. Key events: the career's head-to-heads and the races that can earn a licence or your own team.",
         Field::Speakers => "The speaker layout the race is mixed for. Auto: what the system reports.",
         Field::Hrtf => "Places sounds around you on headphones. Needs a stereo output.",
         Field::ExtraDamage => "Scraping parts, flat tyres and a duller tyre burst. Off: as in the original.",
@@ -857,6 +882,9 @@ pub(crate) fn help(field: Field) -> &'static str {
         }
         Field::Voices => "The language of the race engineer, the announcer and the career's guide. Auto: the language of your game.",
         Field::AudioName => "What the engineer and the guide call you. Auto: your own name if they can say it, else Jack in English.",
+        Field::Nationality => {
+            "Your flag, and the career's money in pounds, dollars or euros. A new choice also sets the speed unit."
+        }
         Field::LapTimer => "The lap and its times.",
         Field::Position => "Your place in the race.",
         Field::MiniMap => "The small map of the track.",
@@ -891,6 +919,15 @@ pub(crate) fn value(values: &Options, field: Field, labels: &Labels) -> String {
         Field::Speakers => values.speakers.label().into(),
         Field::Hrtf => on(values.hrtf),
         Field::ExtraDamage => on(values.extra_damage),
+        Field::RaceMusic => {
+            use grid_tools::music::Mode;
+            let id = match values.race_music {
+                Mode::Off => "soundsetup_race_music_off",
+                Mode::KeyEvents => "soundsetup_race_music_key_races",
+                Mode::On => "soundsetup_race_music_on",
+            };
+            labels.get(id).to_owned()
+        }
         Field::ExtraContent => match values.extra_content {
             Content::Off => "Original game".into(),
             Content::Packs => "Packs only".into(),
@@ -898,6 +935,14 @@ pub(crate) fn value(values: &Options, field: Field, labels: &Labels) -> String {
         },
         Field::Voices => crate::voice_choice::voices_label(values.voices),
         Field::AudioName => crate::voice_choice::name_label(values.voices, values.audio_name, labels.get("on_off_off")),
+        Field::Nationality => values.nationality.map_or_else(
+            || "Not chosen".into(),
+            |name| {
+                let key = format!("db_{name}");
+                let text = labels.get(&key);
+                if text == key { name.to_owned() } else { text.trim().to_owned() }
+            },
+        ),
         Field::MultiTurn => "--".into(),
     }
 }
@@ -1015,12 +1060,25 @@ pub(crate) fn change(values: &mut Options, field: Field, up: bool) {
         Field::Linearity => values.linearity = step_percent(values.linearity, TUNE_STEP, up, 0, 100),
         Field::Hrtf => values.hrtf = !values.hrtf,
         Field::ExtraDamage => values.extra_damage = !values.extra_damage,
+        Field::RaceMusic => {
+            let modes = grid_tools::music::Mode::ALL;
+            let at = modes.iter().position(|m| *m == values.race_music).unwrap_or(0);
+            values.race_music = modes[(at + if up { 1 } else { modes.len() - 1 }) % modes.len()];
+        }
         Field::ExtraContent => {
             let at = Content::ALL.iter().position(|c| *c == values.extra_content).unwrap_or(0);
             values.extra_content = Content::ALL[(at + if up { 1 } else { Content::ALL.len() - 1 }) % Content::ALL.len()];
         }
         Field::Voices => values.voices = crate::voice_choice::step_voices(values.voices, up),
         Field::AudioName => values.audio_name = crate::voice_choice::step_name(values.voices, values.audio_name, up),
+        Field::Nationality => {
+            let nation = crate::nationality::step(values.nationality, up);
+            values.nationality = nation.map(|n| n.key.as_str());
+            // As the original's setter (0x4C7C60) [D].
+            if let Some(nation) = nation {
+                values.mph = nation.imperial;
+            }
+        }
         Field::Speakers => values.speakers = values.speakers.step(up),
         Field::MultiTurn => {}
     }
@@ -1360,9 +1418,11 @@ pub fn initial_options(settings: &crate::settings::Settings, actions: Option<&Ac
         drift_meter_all: settings.osd_drift_meter_all.unwrap_or(base.drift_meter_all),
         hrtf: settings.sound_hrtf.unwrap_or(base.hrtf),
         extra_damage: settings.sound_extra_damage.unwrap_or(base.extra_damage),
+        race_music: settings.sound_race_music.unwrap_or(base.race_music),
         extra_content: settings.extra_content.unwrap_or(base.extra_content),
         voices: settings.speech_language,
         audio_name: settings.audio_name,
+        nationality: settings.nationality.as_deref().map(crate::nationality::name),
         speakers: settings
             .sound_speakers
             .as_deref()
@@ -1620,7 +1680,7 @@ pub fn update(
             if let Some(post) = post.as_mut() {
                 post.on_race_retirement(&mut driving, touge.as_deref_mut(), drift.as_deref_mut());
             }
-            if !post.as_ref().is_some_and(|post| post.race_day_drift_gp)
+            if !post.as_ref().is_some_and(|post| post.drift_gp)
                 && let Some(fade) = leave.overlay()
             {
                 fade.fade_to_clear(crate::transition::Speed::Normal, "retire_race_results");
@@ -1706,8 +1766,14 @@ pub fn update(
             driving.paused = false;
             reset_car(&mut driving);
         }
+        // A run without a limit has no other end: leaving it is its finish,
+        // with the score and the results of a run whose time is up.
+        Command::RetireRace if trial.as_deref_mut().is_some_and(|trial| trial.state.end_run()) => {
+            log("end-run");
+            driving.paused = false;
+        }
         Command::RetireRace => {
-            if post.as_ref().is_some_and(|post| post.uses_generic_offline_results() || post.race_day_drift_gp)
+            if post.as_ref().is_some_and(|post| post.uses_generic_offline_results() || post.drift_gp)
                 && let Some(fade) = leave.overlay()
             {
                 // Yes hides the question; keep the pause scene and race held under the darken.
@@ -1783,26 +1849,52 @@ pub fn update(
 /// seconds of real time the menu opens, moves to Restart and opens its
 /// confirmation; 0.5 s later it presses Yes. Pressed through
 /// [`PauseMenu::step`], so it takes the player's path.
+/// `GRID_PAUSE_RETIRE_AT=S` does the same with Retire from Race, and
+/// `GRID_PAUSE_RESET_AT=S` opens the menu, presses Reset Vehicle and confirms; it can
+/// be set together with one of the others.
 #[derive(Default)]
 pub struct RestartScript {
-    at: Option<Option<f32>>,
+    at: Option<Option<(f32, Link, Confirm)>>,
     stage: u8,
+    reset: Option<Option<f32>>,
 }
 
 impl RestartScript {
     fn drive(&mut self, menu: &mut PauseMenu, nav: &mut Nav, now: f32) {
-        let at = *self.at.get_or_insert_with(|| {
-            crate::dev::var("GRID_PAUSE_RESTART_AT").ok().and_then(|v| v.parse().ok())
+        let reset = self.reset.get_or_insert_with(|| {
+            crate::dev::var("GRID_PAUSE_RESET_AT").ok()?.parse().ok()
         });
-        let Some(at) = at.filter(|&at| now >= at) else {
+        if reset.is_some_and(|at| now >= at) {
+            match menu.screen {
+                _ if !menu.open => nav.pause = true,
+                Screen::Main => nav.button3 = true,
+                Screen::Confirm(Confirm::ResetCar) => {
+                    nav.select = true;
+                    *reset = None;
+                }
+                _ => {}
+            }
+            return;
+        }
+        let at = *self.at.get_or_insert_with(|| {
+            [
+                ("GRID_PAUSE_RESTART_AT", Link::Restart, Confirm::Restart),
+                ("GRID_PAUSE_RETIRE_AT", Link::RetireRace, Confirm::RetireRace),
+            ]
+            .into_iter()
+            .find_map(|(name, link, confirm)| {
+                Some((crate::dev::var(name).ok()?.parse().ok()?, link, confirm))
+            })
+        });
+        let Some((at, link, confirm)) = at.filter(|a| now >= a.0) else {
             return;
         };
-        let restart = menu.buttons().iter().position(|b| b.link == Link::Restart);
-        match (self.stage, restart) {
+        let button = menu.buttons().iter().position(|b| b.link == link);
+        match (self.stage, button) {
             (0, _) if !menu.open => nav.pause = true,
             (0, Some(row)) if menu.screen == Screen::Main && menu.main != row => nav.down = true,
             (0, Some(_)) if menu.screen == Screen::Main => nav.select = true,
-            (0, _) if menu.screen == Screen::Confirm(Confirm::Restart) => {
+            (0, _) if menu.screen == Screen::Confirm(confirm) => {
                 self.stage = 1;
                 log_line!("drive_menu version=1 action=script_confirm t={now:.2}");
             }
@@ -2650,14 +2742,19 @@ pub(crate) mod tests {
             ("t_pause_st_osd_optionsscreen", Setup::Screen),
             ("t_pause_st_adv_optionsscreen", Setup::Advanced),
         ] {
-            // The port's own rows (Speakers, HRTF, Extra damage sounds) are not in the original layout.
+            // The port's own rows (Speakers, HRTF, Extra damage sounds) are not in the original
+            // layout; its Race Music switch is hidden there.
             let ours: Vec<String> = fields(setup)
                 .iter()
-                .filter(|(s, _)| ![SPEAKERS_LABEL, HRTF_LABEL, EXTRA_DAMAGE_LABEL].contains(s))
+                .filter(|(s, _)| ![SPEAKERS_LABEL, HRTF_LABEL, EXTRA_DAMAGE_LABEL, RACE_MUSIC.0].contains(s))
                 .map(|(s, _)| (*s).to_owned())
                 .collect();
             assert_eq!(headers(id), ours, "{id}");
         }
+        // Without the music files the row is gone, the others stay in their order.
+        let silent = fields_with(Setup::Sound, false).iter().map(|row| row.1);
+        let rows = SOUND_ROWS.iter().map(|row| row.1).filter(|field| *field != Field::RaceMusic);
+        assert!(silent.eq(rows));
         // Confirmations: No then Yes, Yes active by default.
         for confirm in [
             Confirm::Restart,

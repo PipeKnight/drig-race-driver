@@ -758,7 +758,7 @@ fn start_vehicle() -> Vec<u32> {
         .car
         .owner
         .vehicle
-        .clone()
+        .to_vec()
 }
 
 fn post(app: &App) -> &crate::post_race::PostRace {

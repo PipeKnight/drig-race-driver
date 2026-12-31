@@ -24,6 +24,7 @@ use grid_tools::flashback::{self as rules, Manager};
 use grid_tools::source_vehicle::player_reset::PlayerReset;
 use grid_tools::source_vehicle::{Controls, DELTA, Runtime, assists::Shift};
 use grid_formats::graphics_grade::Balance;
+use grid_world::vehicle_record::Record;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -203,7 +204,7 @@ fn cars_mut(driving: &mut crate::Driving) -> impl Iterator<Item = &mut Runtime> 
 }
 
 /// A car's vehicle words, deformation owner and solver rows.
-type Words = (Vec<u32>, Option<Vec<u32>>, Vec<grid_world::contact_rows::Row>);
+type Words = (Record, Option<Record>, Vec<grid_world::contact_rows::Row>);
 
 fn take_words(r: &mut Runtime) -> Words {
     (
@@ -348,10 +349,10 @@ impl Checkpoint {
             .chain(driving.opponents.iter_mut().flat_map(|o| o.multi.cars.iter_mut()));
         for (r, [vehicle, owner, rows]) in cars.zip(&self.packed) {
             if let Some(p) = vehicle {
-                r.state.car.owner.vehicle = p.unpack();
+                r.state.car.owner.vehicle = p.unpack().into();
             }
             if let (Some(d), Some(p)) = (r.deformation_registration.as_mut(), owner) {
-                d.owner = p.unpack();
+                d.owner = p.unpack().into();
             }
             if let Some(p) = rows {
                 let words = p.unpack();
@@ -824,6 +825,9 @@ fn target(world: &World) -> Result<u64, &'static str> {
     let session = replay.session.as_ref().ok_or("no replay")?;
     if session.kind != Kind::Instant {
         return Err("not an instant replay");
+    }
+    if session.opening.is_some() {
+        return Err("rewinding");
     }
     if !flashback.manager.available() {
         return Err("no flashbacks left");

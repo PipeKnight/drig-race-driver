@@ -2540,6 +2540,109 @@ mod tests {
             .unwrap();
     }
 
+    /// The drift areas (Yokohama route_3 to route_6) as the Custom Race and
+    /// Freestyle use them (backlog row 56): drift cars and others start there,
+    /// a slide at speed scores (`drift.xml` counts one from 50 mph and 15
+    /// degrees), and the Custom Race's reset puts the car back on its start
+    /// place, at rest and on its wheels.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
+    fn drift_areas_score_and_put_the_car_back() {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(|| {
+                let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+                let root = Path::new(&root);
+                let private = env_private();
+                // As the app sets a Freestyle run up (grid-app drift_event.rs).
+                let settings = crate::drift::Settings {
+                    ignore_progress: true,
+                    ..crate::drift::Settings::load(root).unwrap()
+                };
+                // Routes 5 and 6 have a wall to the left of the start place, and
+                // route 6 one ahead: a slide ends there before it scores much.
+                for (route, car, side, points) in
+                    [(3, "ccx", -1., 100), (4, "s15", -1., 100), (5, "cor", 1., 100), (6, "s15", 1., 0)]
+                {
+                    let mut scenario = Scenario::generate(1, Profile::Quick, private.available(), 1);
+                    scenario.route = format!("tracks/japan/yokohama_docks/route_{route}");
+                    scenario.cars = 1;
+                    scenario.grid_position = 1;
+                    scenario.freestyle = true;
+                    scenario.laps = None;
+                    scenario.car = Car::new(car).unwrap();
+                    scenario.assists = Assists::default();
+                    scenario.opponent_cars.clear();
+                    let speed = |s: &Session| {
+                        let v = s.runtime.velocity();
+                        (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+                    };
+                    // At rest until the car has settled on its springs (else
+                    // millimetres decide how it launches), straight on up to 52
+                    // mph, a pull of the handbrake for `pull` ticks, then on the
+                    // throttle to that side.
+                    let drive = |pull: i32| {
+                        let mut session = Session::new(root, &scenario, &private).unwrap();
+                        let start = session.runtime.pose();
+                        let mut entry = crate::drift::Entry::new(false, None, true);
+                        let mut sliding = 0;
+                        for _ in 0..40 {
+                            session.step(Controls::default(), None).unwrap();
+                        }
+                        for _ in 0..800 {
+                            if sliding > 0 || speed(&session) > 23.5 {
+                                sliding += 1;
+                            }
+                            let controls = if sliding == 0 {
+                                Controls { throttle: 1., ..Default::default() }
+                            } else if sliding <= pull {
+                                Controls { throttle: 0.3, steering: side, handbrake: true, ..Default::default() }
+                            } else {
+                                Controls { throttle: 1., steering: side * 0.3, ..Default::default() }
+                            };
+                            session.step(controls, None).unwrap();
+                            let sample = crate::drift::Sample::of(&session.runtime, 0., 0, 1, 0.);
+                            entry.update(&settings, &[], &sample, DELTA);
+                        }
+                        println!("route_{route} {car}: score {} with a pull of {pull} ticks", entry.score());
+                        (session, start, entry.score())
+                    };
+                    // Several pulls, because chance decides whether one exact pull
+                    // becomes a slide: of nine pulls (21 to 29 ticks) five to nine
+                    // scored over the area's limit.
+                    // The test fails when none of the three pulls scores over the
+                    // area's limit: 100 points, on route 6 any point at all.
+                    let (mut session, start, _) = [25, 27, 29]
+                        .into_iter()
+                        .map(drive)
+                        .find(|(.., score)| *score > points)
+                        .unwrap_or_else(|| panic!("route_{route} {car}: no slide at speed scores over {points}"));
+
+                    session.reset_line = ResetLine::start_place(root, &Route::new(&scenario.route).unwrap()).unwrap();
+                    let before = session.auto_resets;
+                    let placed = session.auto_reset.placements;
+                    session.place();
+                    for _ in 0..600 {
+                        session.step(Controls::default(), None).unwrap();
+                    }
+                    assert_eq!(
+                        (session.auto_resets, session.auto_reset.placements),
+                        (before + 1, placed + 1),
+                        "route_{route} {car}: one reset"
+                    );
+                    let p = session.runtime.pose();
+                    let at = start;
+                    let off = ((p[12] - at[12]).powi(2) + (p[14] - at[14]).powi(2)).sqrt();
+                    println!("  back {off:.2} m from the start, up {:.3}, speed {:.2}", p[5], speed(&session));
+                    assert!(off < 4. && p[5] > 0.95 && speed(&session) < 1., "route_{route} {car}: not put back");
+                    assert!(p[8] * at[8] + p[10] * at[10] > 0.95, "route_{route} {car}: facing the wrong way");
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
     /// Owner report 2026-11-30 (F1017): AI Silvias retired on the grid of a
     /// Yokohama race ("suspension/grip wrapper exceeds finite range"). The
     /// countdown hold revs the AI at full throttle in first gear from tick 1,

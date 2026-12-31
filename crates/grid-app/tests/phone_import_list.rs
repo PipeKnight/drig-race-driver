@@ -48,6 +48,9 @@ const FOLDERS: [&str; 26] = [
 const PACK_CHECK: &str =
     "names for the completeness check of an extra-content pack's cars; the import brings no pack";
 
+const MUSIC: &str =
+    "the music, 333 MB: the import does not bring it, and the game looks whether it is there first";
+
 /// Paths no phone opens, each with the reason. An entry that the sources no
 /// longer spell out, or that is on the list by now, fails the test as well.
 const NOT_ON_A_PHONE: &[(&str, &str)] = &[
@@ -102,6 +105,10 @@ const NOT_ON_A_PHONE: &[(&str, &str)] = &[
         "frontend/persistentdataupdate.xml",
         "the default team livery, see `cars/user_liveries/liveries`; asked for before it is read",
     ),
+    ("audio/*.wio", MUSIC),
+    ("audio/music/music0*.wim", MUSIC),
+    ("audio/music/raceend.wim", MUSIC),
+    ("audio/music/replay*.wim", MUSIC),
     ("gameconfig/ebay.xml", "the career"),
     ("gameconfig/rewards.xml", "the career"),
     ("gameconfig/season_leaderboards_setup.xml", "the career"),

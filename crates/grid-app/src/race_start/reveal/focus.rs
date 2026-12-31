@@ -15,10 +15,44 @@ pub(in crate::race_start) struct Source {
     target_channel: osd::Channel,
     instance: Mat4,
     hold: f32,
-    look_duration: f32,
-    strength: f32,
+    magnet: Magnet,
     /// Look time of the enter event's `start_look_at` cue.
     look_cue: f32,
+}
+
+/// The look magnet's way from the clip's target to a point (0x47DCC0).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Magnet {
+    /// `target_magnet_speed`: seconds.
+    seconds: f32,
+    /// `target_magnet_max_fraction`.
+    strength: f32,
+}
+
+impl Magnet {
+    pub(super) fn load(state: &binxml::Element<'_>) -> Result<Self, Box<dyn Error>> {
+        let magnet = Self {
+            seconds: scalar(state, "target_magnet_speed")?,
+            strength: scalar(state, "target_magnet_max_fraction")?,
+        };
+        if magnet.seconds > 0. && (0. ..=1.).contains(&magnet.strength) {
+            Ok(magnet)
+        } else {
+            Err("invalid look magnet".into())
+        }
+    }
+
+    /// The share of the way done after `elapsed` seconds: the same cubic as
+    /// the FE event easing, with tangents 0/max fraction.
+    pub(super) fn share(self, elapsed: f32) -> f32 {
+        let t = (elapsed / self.seconds).clamp(0., self.strength);
+        ((self.strength - 2.) * t * t * t + (3. - self.strength) * t * t).clamp(0., 1.)
+    }
+
+    /// `point` as far from the eye as the clip's target.
+    pub(super) fn project(pose: Pose, point: Vec3) -> Option<Vec3> {
+        Some(pose.eye + (point - pose.eye).try_normalize()? * pose.eye.distance(pose.target))
+    }
 }
 
 struct DistanceClock {
@@ -110,8 +144,7 @@ impl Source {
             recover: scalar(intro, "full_speed_revert_time")?,
         };
         let hold = scalar(intro, "minimum_look_duration")?;
-        let strength = scalar(intro, "target_magnet_max_fraction")?;
-        let look_duration = scalar(intro, "target_magnet_speed")?;
+        let magnet = Magnet::load(intro)?;
         let default_key = animation.default_frame;
         let enter_time = enter.seconds(default_key);
         if !(clock.start > clock.trigger
@@ -122,8 +155,6 @@ impl Source {
             && (1..=64).contains(&clock.steps)
             && clock.recover > 0.
             && hold > enter_time
-            && look_duration > 0.
-            && (0. ..=1.).contains(&strength)
             && enter
                 .at(default_key, enter_time)
                 .1
@@ -144,8 +175,7 @@ impl Source {
             target_channel: channel(target, osd::Semantic::Translation)?,
             instance,
             hold,
-            look_duration,
-            strength,
+            magnet,
             look_cue: super::cue_time(enter, default_key, "start_look_at")?,
         })
     }
@@ -173,12 +203,7 @@ impl Source {
         let Some(point) = look.projected else {
             return Vec3::ZERO;
         };
-        let t = ((look.elapsed - self.enter.seconds(self.default_key)) / self.look_duration)
-            .clamp(0., self.strength);
-        // 0x47DCC0: same cubic as the FE event easing, with tangents 0/max fraction.
-        let weight =
-            ((self.strength - 2.) * t * t * t + (3. - self.strength) * t * t).clamp(0., 1.);
-        (point - target) * weight
+        (point - target) * self.magnet.share(look.elapsed - self.enter.seconds(self.default_key))
     }
 
     pub(super) fn aim(&self, playback: &mut Playback, pose: Pose, body: Option<Vec3>) -> Vec3 {
@@ -187,9 +212,9 @@ impl Source {
         };
         if look.elapsed >= self.enter.seconds(self.default_key)
             && look.projected.is_none()
-            && let Some(direction) = body.and_then(|point| (point - pose.eye).try_normalize())
+            && let Some(point) = body.and_then(|body| Magnet::project(pose, body))
         {
-            look.projected = Some(pose.eye + direction * pose.eye.distance(pose.target));
+            look.projected = Some(point);
         }
         pose.target + self.offset(look, pose.target)
     }

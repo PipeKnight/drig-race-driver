@@ -54,6 +54,7 @@ $items = @(
     # The track props' sounds: a trace run with GRID_AUDIO=off never opens them,
     # and v0.1.4 on a phone lost all collision sounds without the bank.
     'audio\env_trackprops.WIP',
+    'audio\env_swooshzing.WIP',
     'audio\audioProps.bin',
     # The crowd's hand flags (row 645). The garage behind the menus is desktop only.
     'anims\props_flag_large.clo',
@@ -73,7 +74,7 @@ $items = @(
     # body geometry is prepared; without it every race stopped there (F539).
     'database\schema.bin',
     'database\database.bin',
-    # The Viper race at Washington route 0 (event menu `race_viper`, F615): the
+    # The Viper race at Washington route 0 (Custom Race, F615): the
     # car, its engine banks, the track's own files and route 0 (not routes 1-9).
     'cars\vip',
     'audio\eng_vip.WIP',

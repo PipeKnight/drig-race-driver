@@ -369,7 +369,7 @@ pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Bo
     let text = labels.get("loading").to_owned();
     let exit = career.as_ref().is_some_and(|c| c.exit);
     let (boards, gain) = career.as_ref().and_then(|c| c.standings.as_ref())
-        .map_or_else(Default::default, |snapshot| match crate::career_screen::catalogue(&root, &labels) {
+        .map_or_else(Default::default, |snapshot| match crate::career_screen::catalogue(&root, &labels, profile.nationality.as_deref()) {
             Ok(catalogue) => (
                 snapshot.pages(&catalogue, &labels, profile.player_label(), &crate::career_screen::car_names(&root, &labels), &crate::career_screen::flags(&root)),
                 snapshot.reputation(&catalogue),
@@ -400,6 +400,13 @@ pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Bo
         crate::front_end_host::Gpu::Ui,
     ));
     crate::hud_sound::install_loading_screen(&mut app, &root, crate::pause_menu::initial_options(&profile, None).effects);
+    // A licence won is announced over its burst.
+    if gain.as_ref().is_some_and(|g| g.won.is_some())
+        && let Some(standings) = career.as_ref().and_then(|c| c.standings.as_ref())
+    {
+        let level = crate::pause_menu::initial_options(&profile, None).speech;
+        crate::guide_voice::install(&mut app, &root, level, crate::speech_sound::Voice::of(&profile, &root), standings.career());
+    }
     crate::ui_font::install(&mut app);
     if boards.is_empty() && gain.is_none() {
         crate::front_font::install_plain(&mut app, &root);

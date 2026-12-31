@@ -45,7 +45,8 @@ const SHADER: Handle<Shader> = uuid_handle!("e58fa70d-5b13-422a-9c55-7134a9eb2be
 const SHARED_LIGHT: Handle<Image> = uuid_handle!("3f6c2b8e-9d41-4a7f-b2e5-0c8d7a16e953");
 /// Texels of [`SHARED_LIGHT`]: four light rows, the fog colour row and the fog range row.
 const SHARED_LIGHT_TEXELS: u32 = 24;
-const CUTOFF: f32 = (127.0_f32 / 255.0).next_up();
+/// The lamp program's alpha test: GREATER 0.5.
+pub(crate) const CUTOFF: f32 = (127.0_f32 / 255.0).next_up();
 pub(crate) const SAVED_NORMAL: MeshVertexAttribute =
     MeshVertexAttribute::new("LampSavedNormal", 0x4c50_4e4d, VertexFormat::Float32x3);
 const LAMP_BASIS: &str = "GRID_LAMP_SAVED_BASIS";

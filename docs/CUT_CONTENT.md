@@ -19,7 +19,7 @@ Speech is paraphrased; no original text, sound or picture is stored in this repo
 | 3 | Saving a replay, with a Replay Theatre (6.1) | usable with work: button, icon, key and texts, no function | texts perhaps | our own replay file and a list | save a race and watch it later | row 830 |
 | 4 | A prize for each of the ten head-to-heads: the rival's car, or money (4.1) | complete as data | no | reading the table; an extras option, since it changes the career's balance | win the champion's car | row 831 |
 | 5 | Two garage lines about the player's earlier off-road racing, and a sponsor that comes with it (5.2) | speech complete; the rule is missing | link to a DiRT save | an own condition and a sponsor offer | an extra sponsor at the start of a career | row 832 |
-| 6 | Race music "Key Events Only" (6.2) | usable with work: texts and all three modes in the exe; the menu entry and the signal for a key event are missing | perhaps | race music itself, which the owner put last (queue Q15); then a setting and a list of key events | music only in finals and head-to-heads | row 833 |
+| 6 | **Restored with the port of the music.** The switch for race music (6.2) | complete: all three modes and the signal for a key event work in the exe; only the menu entry was hidden | no | – | music in every race, or none | row 833 |
 | 7 | **Playable with the Prestige Pack (F1955).** Ferrari F430 GT2 and Ferrari 550 GT1 (3.2) | sounds, set-up, statistics and livery rows complete; no models | no | a model, an interior and tuning by somebody else | two GT cars with their own original sound | row 834 |
 | 8 | Slow-motion replay of the final crash (6.3) | usable with work: two states, no way to reach them | no | a link from the wreck menu | the crash in slow motion with its own picture effect | row 835 |
 | 9 | Regional points systems (4.2) | complete as data | no | an extras option | Rookie to class A events score differently, as real series do | row 836 |
@@ -69,7 +69,7 @@ Limits:
 | Unused speech about Ferrari | **Not decidable yet** | No garage line mentions it. The candidates are 17 unused lines about a "key team driver" with radio sound, which only a listener can judge (5.1). The two cut Ferraris make it plausible [I]. The speech tables of the March 2008 preview name no Ferrari line either (section 9) |
 | Unused speech about a "Scooteria" team | **Not decidable yet** | Same lines. The database has two such teams: `Scuderia_Ecosse`, shown as "Scuderia Lombardo", and `Scuderia_Nardo`, shown as "Scuderia Aguirre" |
 | Damage is a pre-race choice with a reputation bonus | **Partly confirmed** | The option's help text promises extra reputation. The value is loaded and never read, so nothing is paid (6.6) |
-| Separate switches for race and menu music | **Partly confirmed** | Texts "Race Music": Off, On, Key Events Only, and a registered code class; no screen uses them (6.2). For the menu there is only a volume slider; no text for a separate switch exists |
+| Separate switches for race and menu music | **Partly confirmed** | Texts "Race Music": Off, On, Key Events Only, and a registered code class; every Sound Setup has the entry, hidden (6.2). For the menu there is only a volume slider; no text for a separate switch exists |
 | Car set-up save and load | **Confirmed as a fragment** | Texts and a save type `carsetup` in the exe; no front end state uses it (6.7) |
 | Rally surface grips | **Confirmed as a leftover** | `tyreGrip.csv` has wet, gravel, mud and dirt columns, all 100; the sound banks hold gravel, grass and cobble samples |
 | A file with repair timings; a cut repair mechanic | **Confirmed** | `frontend/persistentdataupdate.xml`, `damage_repair` (4.4) |
@@ -188,10 +188,10 @@ Eleven tables have names that the exe does not hold: `career_license`, `driver_p
 
 ### 5.3 Samples
 
-- [O] `env_swooshzing`: 36 of 78 samples have no user, mostly sounds of the replay buttons (rewind, fast forward, pause, slow). The swoosh system itself never runs in the original ([AUDIO_RESEARCH.md](AUDIO_RESEARCH.md)).
+- [O] `env_swooshzing`: 36 of 78 samples are named by no table. The code takes 14 of them by number for its replay buttons (rewind, fast forward, pause, slow), so those are not cut ([REPLAY.md](REPLAY.md) §2.7); unused are among others `rep_fast_ff`, `rep_fast_rew`, `rep_slow_ff`, `rep_slow_rew`, `rep_rwd_clk` and `rissit`. The swoosh system itself never runs in the original ([AUDIO_RESEARCH.md](AUDIO_RESEARCH.md)).
 - [O] `env_trackprops`: 59 of 300 without a user: benches, bushes, small trees, brick walls, a fence, tape, a helicopter engine.
 - [O] Also: airbrake and a reversing signal, cobble, gravel and grass surfaces, a `debug` bank with a cannon, a tone and a test tune, and a European siren in Milan.
-- [O] Every music file is named by the code. How the race music option works is in 6.2.
+- [O] Every race and replay song is named by the code. One menu song is not: `femusic3.WIO` (294 s) is missing from `CMSamples.dic` (row 1004). How the race music option works is in 6.2.
 
 ## 6. Menus and texts
 
@@ -205,9 +205,9 @@ Of 4,872 texts, 1,022 have no user; 67 of 833 front end states are never reached
 ### 6.2 Race music
 
 - [O] "Race Music" with Off, On and Key Events Only. The exe registers `DataRaceMusicToggle` (0xCBF0B0) and reads the option in 0x4A9E80, but no screen contains the switch.
-- [O] The exe has three modes for it: 0 is off (0x420DF0), 1 plays only while the byte +0x13C is set (0x420E40), 2 picks one of eight race tracks (0x412980). A function that sets the byte and starts a chosen track exists (0x412930), but no call and no reference to it does.
-- [I] Mode 1 is "Key Events Only", and the missing caller is the event that should have announced itself as a key event.
-- To restore: DRIG has no race music yet ([MUSIC_RESEARCH.md](MUSIC_RESEARCH.md), queue Q15). After that it is one setting. What a key event is has to be decided; finals and head-to-heads are the obvious choice.
+- [O] The exe has three modes for it: 0 is off (0x420DF0), 1 plays only in a race that names its song (0x420E40), 2 picks one of eight songs for every race (0x412980). The page's item `music_toggle` exists in every flow's Sound Setup, written as not visible.
+- [O] The finished game runs in mode 1, and the signal for a key event does work (corrected on 30 December 2026: only the setter 0x412930 is without a caller). The career names a song for the race that founds the own team, for every race of a head-to-head and for a race that can earn a licence. All other races have no music. Rules and songs: [MUSIC_RESEARCH.md](MUSIC_RESEARCH.md) section 4.
+- So only the switch was cut. DRIG has it as `[sound] race_music`, in the Sound Setup and in PC Settings.
 
 ### 6.3 Slow-motion crash replay
 
@@ -274,5 +274,4 @@ Every line of this section comes from the Xbox 360 preview disc that the owner s
 ## 10. Open questions
 
 - What the 17 "key team driver" lines say: a listener has to judge the Ferrari and "Scooteria" claims.
-- Which race-music mode the finished game runs in. The stored default is 1, which would be silent (MUSIC_RESEARCH.md), but recordings of the original have music in the race ([F1737](../log/F1737.md)).
 - Whether the `drift_cam_rear`, `chase_top_down_far`, `boot`, `back_seat` and `lookat_driver` cameras in the camera files can be chosen by any key or replay. Their readers were not traced.
