@@ -384,6 +384,7 @@ pub(crate) fn start_driving(
                 flags,
                 yellow_flag: false,
                 traffic,
+                online: None,
             })
         })
         .transpose()?;

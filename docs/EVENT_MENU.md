@@ -42,6 +42,7 @@ promise that every AI entrant finishes.
 |---|---|---|---|---|
 | Custom Race | AUTHORED (`custom_race`) | every layout that can be driven, by the rule below | every raceable car, the packs' cars and the stock car `stk` | by the layout, see "Custom Race" |
 | Time Trial | AUTHORED (`main_menu_time_trial_button_title`) | every layout with a lap | the cars of Custom Race | Laps (3) |
+| Host a Race for Two, Join a Race for Two | AUTHORED (row 871, [ONLINE_RACE_PLAN.md](ONLINE_RACE_PLAN.md) section 9); not on phones | the circuits of Time Trial whose grid has two places | the cars of Custom Race; the joining player gets the host's car, track and laps | Laps 1–10 (3); joining: Host's Address, below Discipline |
 | Pro Tuned, Touring Cars, GT1, GT2; since F457 also Prototype, Pro Muscle, Open Wheel, Club GT and Prestige | `free_race_discipline` | 76 per series | `Series::raceable_cars` | Laps (3); the field is the original's grid fill |
 | Le Mans Series | `le_mans_series` (F409) | 5 | the series' raceable cars | Laps (3); the original's 15–17-car field; no longer experimental since F463 (`series::is_experimental` is false for every series, docs/SERIES.md) |
 | 24 Hours of Le Mans | `Le_Mans` (F429, F430) | Circuit de la Sarthe (`route::LE_MANS`) | the discipline's raceable cars | Time (`free_race_times`), no Laps row: the original's free race sets the minutes and unlimited laps (0x646B70, F1369); race type 3, time-limited (docs/LE_MANS.md) |

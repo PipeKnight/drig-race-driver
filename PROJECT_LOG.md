@@ -205,6 +205,15 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2150](log/F2150.md) | 2026-12-30 | A race for two in Race Day: host it or join it by address |
+| [F2149](log/F2149.md) | 2026-12-28 | Two programs drive one race over a network connection |
+| [F2148](log/F2148.md) | 2026-12-28 | Two game windows race each other from the lights to the results |
+| [F2147](log/F2147.md) | 2026-12-28 | Remote car in one process: driving alone and contacts measured |
+| [F2146](log/F2146.md) | 2026-12-31 | Online race: the rival's front wheels twitched between messages |
+| [F2145](log/F2145.md) | 2026-12-29 | Online race: the other car's damage, gears and name come from its owner |
+| [F2144](log/F2144.md) | 2026-12-29 | Online race: the other car in its owner's paint and number, and why it retired |
+| [F2143](log/F2143.md) | 2026-12-30 | Online race: bad lines and how even the other car moves |
+| [F2142](log/F2142.md) | 2026-12-31 | Online race: a touch that only one game saw |
 | [F2141](log/F2141.md) | 2027-01-01 | On a phone the results' SAVE REPLAY no longer lies over CONTINUE |
 | [F2140](log/F2140.md) | 2026-12-31 | Why a recorded Midnight Touge may show no civilian car |
 | [F2139](log/F2139.md) | 2027-01-01 | The original's civilian cars, recorded |
@@ -256,15 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2093](log/F2093.md) | 2026-12-29 | No career race can be driven again from its results |
 | [F2092](log/F2092.md) | 2026-12-30 | A present that stalls 12 s loses the graphics device on Linux: what is known |
 | [F2091](log/F2091.md) | 2026-12-30 | A drift driver who is out scores nothing, and an event given up shows no pages |
-| [F2090](log/F2090.md) | 2026-12-29 | On equal points the player leads the event standings |
-| [F2089](log/F2089.md) | 2026-12-29 | One list of all achievements for the coming page |
-| [F2088](log/F2088.md) | 2026-12-30 | Twenty-two more achievements: career, laps, venues and difficulty |
-| [F2087](log/F2087.md) | 2026-12-31 | README's 1440p FPS table measured again with v0.1.5 |
-| [F2086](log/F2086.md) | 2026-12-30 | Career car pages and eBay in the original's look |
-| [F2085](log/F2085.md) | 2026-12-31 | Race Options and Driver Assists with the original's glyphs |
-| [F2084](log/F2084.md) | 2026-12-30 | Help, pale arrows and View Car on the career's car pages |
-| [F2083](log/F2083.md) | 2026-12-31 | Touge drivers see a civilian car that came back to the road |
-| [F2082](log/F2082.md) | 2026-12-31 | An oncoming car takes the place of the car ahead in a touge driver's overtake |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

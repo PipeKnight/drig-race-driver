@@ -49,6 +49,9 @@ pub struct MultiRuntime {
     pub last_car_contacts: usize,
     /// Active contact slots of the last tick (wheel, body and car records).
     last_active: usize,
+    /// Contacts of the last tick that another world solved
+    /// ([`Self::show_touch`]): the cars and the first one's side of it.
+    shown: Vec<([usize; 2], crate::body_impacts::Impact)>,
     /// Contact pool use since the start or the last reset.
     pub pool: PoolUse,
     /// Per car: the last tick's obstruction sum (see [`Self::obstruction`]).
@@ -604,6 +607,7 @@ impl MultiRuntime {
             last_body_contacts: 0,
             last_car_contacts: 0,
             last_active: 0,
+            shown: Vec::new(),
             pool: PoolUse::default(),
             obstructions: vec![[0.; 3]; n],
             body_counts: vec![0; n],
@@ -679,7 +683,12 @@ impl MultiRuntime {
         self.place_at_rest(i, point, heading)?;
         self.hidden[i] = false;
         self.cars[i].pair_directions = Default::default();
-        // Held still for long, its body may have fallen asleep.
+        self.wake(i);
+        Ok(())
+    }
+
+    /// Held still for long, a car's body may have fallen asleep.
+    fn wake(&mut self, i: usize) {
         if grouped_physical_frame::asleep(&self.world, i) {
             grouped_physical_frame::wake(&mut self.world, i);
             self.cars[i].state.car.owner.physical = self.world.groups.bodies[i];
@@ -687,7 +696,6 @@ impl MultiRuntime {
                 car.state.car.owner.physical[0x300 / 4] = self.world.groups.bodies[j][0x300 / 4];
             }
         }
-        Ok(())
     }
 
     /// Whether car `i` takes part in the step.
@@ -879,6 +887,76 @@ impl MultiRuntime {
         )
     }
 
+    /// What the last tick's contacts between cars `i` and `other` did to car
+    /// `i`: the solved impulses of their records, without the friction between
+    /// them, and where they touched it, on its own axes. `None` when they did
+    /// not touch.
+    pub fn contact_push(&self, i: usize, other: usize) -> Option<(crate::contact_share::Push, [f32; 3])> {
+        let body = self.world.groups.bodies.get(i)?;
+        let f = |o: usize| f32::from_bits(body[o / 4]);
+        let contacts = &self.world.groups.contacts;
+        let tokens = [self.token(i), self.token(other)];
+        let (mut linear, mut torque, mut touched) = ([0f32; 3], [0f32; 3], false);
+        let (mut at, mut weight) = ([0f32; 3], 0f32);
+        for c in &contacts[..self.last_active.min(contacts.len())] {
+            if !tokens.contains(&c[0x28 / 4]) || !tokens.contains(&c[0x2c / 4]) {
+                continue;
+            }
+            let Some(hit) = crate::body_impacts::collect(std::slice::from_ref(c), tokens[0]).pop() else {
+                continue;
+            };
+            touched = true;
+            let push = hit.normal.map(|n| n * hit.impact);
+            let lever: [f32; 3] = std::array::from_fn(|k| hit.point[k] - f(0x1c0 + 4 * k));
+            // Also without an impulse there is a point.
+            let share = hit.impact.abs() + 1e-3;
+            weight += share;
+            for k in 0..3 {
+                at[k] += hit.point[k] * share;
+                let (m, n) = ((k + 1) % 3, (k + 2) % 3);
+                linear[k] += push[k] * f(0x3f4);
+                torque[k] += lever[m] * push[n] - lever[n] * push[m];
+            }
+        }
+        let angular =
+            std::array::from_fn(|r| (0..3).map(|k| torque[k] * f(0x110 + 16 * r + 4 * k)).sum::<f32>());
+        let pose = self.cars.get(i)?.pose();
+        let point = std::array::from_fn(|r| {
+            (0..3).map(|k| (at[k] / weight - pose[12 + k]) * pose[4 * r + k]).sum::<f32>()
+        });
+        touched.then_some((crate::contact_share::Push { linear, angular }, point))
+    }
+
+    /// Until the next tick, car `i` counts as touched by `other` at `point`
+    /// (on its own axes, m) for everything that shows or sounds a contact
+    /// ([`Self::contact_impacts`], [`Self::touches`]): `change` is what the
+    /// contact, solved in another world, did to its velocity. The physics
+    /// does not read it.
+    pub fn show_touch(&mut self, i: usize, other: usize, point: [f32; 3], change: [f32; 3]) {
+        let size = change.iter().map(|v| v * v).sum::<f32>().sqrt();
+        let (Some(car), Some(body)) = (self.cars.get(i), self.world.groups.bodies.get(i)) else { return };
+        let (pose, mass) = (car.pose(), f32::from_bits(body[0x3f0 / 4]));
+        // Less makes no sound.
+        if size < 0.01 || !(size * mass).is_finite() || other >= self.cars.len() || other == i {
+            return;
+        }
+        let impact = crate::body_impacts::Impact {
+            point: std::array::from_fn(|k| pose[12 + k] + (0..3).map(|r| point[r] * pose[4 * r + k]).sum::<f32>()),
+            normal: change.map(|v| v / size),
+            impact: size * mass,
+        };
+        self.shown.push(([i, other], impact));
+    }
+
+    /// [`Self::show_touch`] as car `i` has it: the impact and the other car.
+    fn shown_of(&self, i: usize) -> impl Iterator<Item = (crate::body_impacts::Impact, usize)> + '_ {
+        self.shown.iter().filter_map(move |&([a, b], impact)| match i {
+            _ if i == a => Some((impact, b)),
+            _ if i == b => Some((crate::body_impacts::Impact { normal: impact.normal.map(|n| -n), ..impact }, a)),
+            _ => None,
+        })
+    }
+
     /// [`Self::impacts`] with what each record touched: a route prop box,
     /// another car or other static geometry.
     pub fn contact_impacts(&self, i: usize) -> Vec<(crate::body_impacts::Impact, Contacted)> {
@@ -905,6 +983,7 @@ impl MultiRuntime {
                 };
                 Some((impact, contacted))
             })
+            .chain(self.shown_of(i).map(|(impact, other)| (impact, Contacted::Car(other))))
             .collect()
     }
 
@@ -949,6 +1028,7 @@ impl MultiRuntime {
         }
         self.ticks = 0;
         self.last_active = 0;
+        self.shown.clear();
         self.pool = PoolUse::default();
         self.last_body_contacts = 0;
         self.last_car_contacts = 0;
@@ -1075,6 +1155,30 @@ impl MultiRuntime {
             self.cars[i].moving_placement(&self.world.groups.bodies[i], pose, linear, angular)?;
         self.place(i, &placement.physical)?;
         self.cars[i].commit_placement(placement);
+        Ok(())
+    }
+
+    /// Give car `i` new linear and angular velocities and leave everything
+    /// else alone: 0xA69840 and 0xA69860 write only these lanes, and the
+    /// correction of a remote car (`crate::remote_car`) does so every tick. A
+    /// body asleep wakes up; a retired car is refused, it stays held.
+    pub fn set_velocities(&mut self, i: usize, linear: [f32; 3], angular: [f32; 3]) -> Result<(), Error> {
+        if i >= self.cars.len() || self.retired[i].is_some() {
+            return Err(Error("no racing car to steer"));
+        }
+        if linear.iter().chain(&angular).any(|v| !v.is_finite()) {
+            return Err(Error("invalid velocities"));
+        }
+        self.wake(i);
+        let car = &mut self.cars[i].state.car;
+        for k in 0..3 {
+            for (physical, vehicle, value) in [(0x220, 0x15c0, linear[k]), (0x210, 0x15d0, angular[k])] {
+                self.world.groups.bodies[i][physical / 4 + k] = value.to_bits();
+                car.owner.physical[physical / 4 + k] = value.to_bits();
+                car.owner.vehicle[vehicle / 4 + k] = value.to_bits();
+                car.frame.body[vehicle / 4 + k] = value.to_bits();
+            }
+        }
         Ok(())
     }
 
@@ -1945,6 +2049,7 @@ impl MultiRuntime {
         self.last_body_contacts = body_contacts;
         self.last_car_contacts = car_contacts;
         self.last_active = active;
+        self.shown.clear();
         let former = self.props.as_ref().map_or(0, |p| {
             crate::dynamic_props::SLOTS_PER_PIECE * (p.pieces.len() + p.wheels.len())
         });

@@ -764,6 +764,12 @@ pub struct Settings {
     /// A saved race to play instead of driving (`--saved-replay FILE`,
     /// replay/file.rs); the race above is the one it holds.
     pub saved_replay: Option<PathBuf>,
+    /// `[game] online_host` or `online_join = ADDRESS:PORT`: a race with
+    /// another program (`crate::online`); true for the host. Race Day writes
+    /// it for one race.
+    pub online: Option<(bool, String)>,
+    /// `[game] online_guest = ADDRESS`: only this computer may join.
+    pub online_guest: Option<std::net::IpAddr>,
     pub drive: bool,
     pub laps: Option<u32>,
     /// `[drive] time_limit`: seconds of a Freestyle drift event (90 in the
@@ -1013,6 +1019,8 @@ impl Settings {
             grid_position,
             grid_option,
             discipline,
+            online,
+            online_guest,
             ..
         } = Self::default();
         *self = Self {
@@ -1056,6 +1064,8 @@ impl Settings {
             grid_position,
             grid_option,
             discipline,
+            online,
+            online_guest,
             ..std::mem::take(self)
         };
     }
@@ -1167,6 +1177,12 @@ impl Settings {
                     }
                 }
                 ("game", "opponent_cars") => self.opponent_cars = Some(value.into()),
+                ("game", "online_host" | "online_join") => {
+                    self.online = Some((key == "online_host", value.into()));
+                }
+                ("game", "online_guest") => {
+                    self.online_guest = Some(value.parse().map_err(|_| "[game] online_guest must be an address")?);
+                }
                 ("game", "opponent_liveries") => {
                     self.opponent_liveries = Some(
                         value
@@ -1575,7 +1591,7 @@ impl Settings {
                 (
                     "event",
                     "type" | "route" | "car" | "laps" | "opponents" | "time" | "direction" | "difficulty"
-                    | "grid" | "livery" | "rivals",
+                    | "grid" | "livery" | "rivals" | "address",
                 ) => {
                     self.event.retain(|(k, _)| *k != key);
                     self.event.push((key.to_string(), value.to_string()));

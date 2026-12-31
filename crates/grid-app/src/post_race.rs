@@ -441,6 +441,8 @@ pub(crate) enum ResultsMode {
     CareerField { has_next_race: bool, pro_mode: bool },
     /// The same for a drift event, whose scoreboard comes first.
     CareerDrift { has_next_race: bool, pro_mode: bool },
+    /// Against another player: one side alone cannot restart (AUTHORED).
+    Online,
 }
 
 impl ResultsMode {
@@ -456,7 +458,8 @@ impl ResultsMode {
             (
                 Self::Career { has_next_race: true, pro_mode: false }
                 | Self::CareerField { has_next_race: true, pro_mode: false }
-                | Self::CareerDrift { has_next_race: true, pro_mode: false },
+                | Self::CareerDrift { has_next_race: true, pro_mode: false }
+                | Self::Online,
                 replay,
             ) => if replay { &[CONTINUE, VIEW_REPLAY, EXIT] } else { &[CONTINUE, EXIT] },
             // Round 2 of a Pro Touge links no way out of the event (flow.xml).
@@ -814,7 +817,7 @@ impl PostRace {
     pub fn wreck_pills(&self) -> &'static [(Pill, &'static str)] {
         let pills: &[_] = match self.variant {
             Variant::FreeRace if self.wreck_rules.1 => &FIRST_RACE_WRECK_PILLS,
-            Variant::FreeRace if self.wreck_rules.0 => &PRO_MODE_WRECK_PILLS,
+            Variant::FreeRace if self.wreck_rules.0 || self.results_mode == ResultsMode::Online => &PRO_MODE_WRECK_PILLS,
             Variant::FreeRace => &WRECK_PILLS,
             Variant::TestDrive => &TEST_DRIVE_WRECK_PILLS,
         };
@@ -1654,6 +1657,10 @@ pub(crate) fn finalize_standings(
         // but after the guard: this may be the last car still racing.
         if let Some(reason) = player_out {
             opponents.standings.retire(0, reason);
+        }
+        // The other player's result comes from its owner, never as an estimate.
+        if opponents.online.is_some() {
+            return;
         }
         let speeds = opponents.speeds(&driving.runtime);
         let time = trial.and_then(|t| t.race_time(driving.runtime.ticks)).unwrap_or(0.);
@@ -2776,6 +2783,7 @@ mod tests {
             (ResultsMode::RaceDayDrift, Some(Restart)),
             (ResultsMode::Career { has_next_race: true, pro_mode: false }, Some(Exit)),
             (ResultsMode::Career { has_next_race: false, pro_mode: false }, None),
+            (ResultsMode::Online, Some(Exit)),
             (ResultsMode::Career { has_next_race: true, pro_mode: true }, None),
             (ResultsMode::CareerField { has_next_race: true, pro_mode: false }, Some(Exit)),
             (ResultsMode::CareerField { has_next_race: false, pro_mode: false }, None),
@@ -2788,6 +2796,10 @@ mod tests {
                     let mut post = PostRace::new(Variant::FreeRace);
                     post.results_mode = mode;
                     post.reset(1);
+                    if mode == ResultsMode::Online {
+                        // Retire and the replay; what an extra adds comes after them.
+                        assert_eq!(post.wreck_pills()[..2], PRO_MODE_WRECK_PILLS[..2]);
+                    }
                     post.set_results_replay(replay);
                     if retired {
                         post.on_retire();

@@ -27,7 +27,9 @@
 //! appends it, box-averaged by [`FRAME_SCALE`], to
 //! `<data dir>/window-frames.rgb` for tools/blink_detect.py (row 115): per
 //! frame a 16-byte header (u32 frame, f32 real seconds, u16 width, u16
-//! height, u32 full width) and the RGB bytes. Each capture also prints
+//! height, u32 full width) and the RGB bytes.
+//! `GRID_WINDOW_FRAME_TICKS=FROM,TO[,SCALE]` does it for these ticks of a
+//! race, whole (SCALE 1) by default. Each capture also prints
 //! `window_frame frame=N t_s=S` with Bevy's `FrameCount`, the number the
 //! other per-frame traces (`shadow_dropout`, shadow_cull.rs) use.
 use bevy::prelude::*;
@@ -133,7 +135,7 @@ pub(crate) fn install(app: &mut App) {
     if !tick_shot_list().is_empty() {
         app.add_systems(Last, tick_shots);
     }
-    if !crate::settings::diagnostics().window_frames.is_empty() {
+    if !crate::settings::diagnostics().window_frames.is_empty() || frame_ticks().is_some() {
         app.add_systems(Last, window_frames.before(bevy::diagnostic::update_frame_count));
     }
     if let Some((ms, every)) = crate::settings::diagnostics().frame_stall {
@@ -307,30 +309,56 @@ fn tick_shots(
 /// The box size `window_frames` averages each captured frame over.
 pub(crate) const FRAME_SCALE: u32 = 8;
 
-fn window_frames(mut commands: Commands, time: Res<Time<Real>>, frame: Res<bevy::diagnostic::FrameCount>) {
+/// `GRID_WINDOW_FRAME_TICKS=FROM,TO[,SCALE]`: `window_frames` for a stretch of
+/// the race, for films of it; the time written is that of the race.
+fn frame_ticks() -> Option<(u64, u64, u32)> {
+    static RANGE: OnceLock<Option<(u64, u64, u32)>> = OnceLock::new();
+    *RANGE.get_or_init(|| {
+        let text = crate::dev::var("GRID_WINDOW_FRAME_TICKS").ok()?;
+        let mut parts = text.split(',').map(|v| v.trim().parse::<u64>().ok());
+        let (from, to) = (parts.next()??, parts.next()??);
+        Some((from, to, parts.next().flatten().map_or(1, |s| s.clamp(1, 8) as u32)))
+    })
+}
+
+fn window_frames(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    frame: Res<bevy::diagnostic::FrameCount>,
+    driving: Option<Res<crate::driving_state::Driving>>,
+) {
     use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
-    let &[start, seconds] = &crate::settings::diagnostics().window_frames[..] else {
-        return;
+    let n = frame.0;
+    let (t, scale) = if let Some((from, to, scale)) = frame_ticks() {
+        let Some(ticks) = driving.map(|d| d.runtime.ticks).filter(|t| (from..=to).contains(t)) else {
+            return;
+        };
+        (ticks as f32 * grid_tools::source_vehicle::DELTA, scale)
+    } else {
+        let &[start, seconds] = &crate::settings::diagnostics().window_frames[..] else {
+            return;
+        };
+        let t = time.elapsed_secs();
+        if t < start || t > start + seconds {
+            return;
+        }
+        (t, FRAME_SCALE)
     };
-    let (n, t) = (frame.0, time.elapsed_secs());
-    if t < start || t > start + seconds {
-        return;
-    }
     println!("window_frame frame={n} t_s={t:.4}");
     commands
         .spawn(Screenshot::primary_window())
-        .observe(move |shot: On<ScreenshotCaptured>| append_frame(n, t, &shot.image));
+        .observe(move |shot: On<ScreenshotCaptured>| append_frame(n, t, scale, &shot.image));
 }
 
 /// One frame of `window-frames.rgb` (the file is replaced by the first).
-fn append_frame(frame: u32, t: f32, image: &Image) {
+fn append_frame(frame: u32, t: f32, scale: u32, image: &Image) {
     use std::io::Write;
     use std::sync::Mutex;
     static FILE: Mutex<Option<std::fs::File>> = Mutex::new(None);
     let Ok(rgb) = image.clone().try_into_dynamic().map(|i| i.to_rgb8()) else {
         return;
     };
-    let block = reduce_frame(frame, t, rgb.width(), rgb.height(), rgb.as_raw());
+    let block = reduce_frame(frame, t, rgb.width(), rgb.height(), rgb.as_raw(), scale);
     let mut file = FILE.lock().unwrap_or_else(|e| e.into_inner());
     if file.is_none() {
         *file = std::fs::File::create(crate::settings::data_dir().join("window-frames.rgb")).ok();
@@ -340,9 +368,9 @@ fn append_frame(frame: u32, t: f32, image: &Image) {
     }
 }
 
-/// The header and the frame box-averaged by [`FRAME_SCALE`].
-fn reduce_frame(frame: u32, t: f32, width: u32, height: u32, rgb: &[u8]) -> Vec<u8> {
-    let (w, h) = (width / FRAME_SCALE, height / FRAME_SCALE);
+/// The header and the frame averaged over boxes of `scale`.
+fn reduce_frame(frame: u32, t: f32, width: u32, height: u32, rgb: &[u8], scale: u32) -> Vec<u8> {
+    let (w, h) = (width / scale, height / scale);
     let mut out = Vec::with_capacity(16 + (w * h * 3) as usize);
     out.extend_from_slice(&frame.to_le_bytes());
     out.extend_from_slice(&t.to_le_bytes());
@@ -352,15 +380,15 @@ fn reduce_frame(frame: u32, t: f32, width: u32, height: u32, rgb: &[u8]) -> Vec<
     for y in 0..h {
         for x in 0..w {
             let mut sum = [0u32; 3];
-            for dy in 0..FRAME_SCALE {
-                let row = ((y * FRAME_SCALE + dy) * width + x * FRAME_SCALE) as usize * 3;
-                for px in rgb[row..row + FRAME_SCALE as usize * 3].as_chunks::<3>().0 {
+            for dy in 0..scale {
+                let row = ((y * scale + dy) * width + x * scale) as usize * 3;
+                for px in rgb[row..row + scale as usize * 3].as_chunks::<3>().0 {
                     for (s, &v) in sum.iter_mut().zip(px) {
                         *s += u32::from(v);
                     }
                 }
             }
-            out.extend(sum.map(|s| (s / (FRAME_SCALE * FRAME_SCALE)) as u8));
+            out.extend(sum.map(|s| (s / (scale * scale)) as u8));
         }
     }
     out
@@ -419,7 +447,7 @@ mod tests {
                 if x < FRAME_SCALE { [10, 20, 30] } else { [200, 100, 0] }
             })
             .collect();
-        let block = reduce_frame(7, 1.5, width, height, &rgb);
+        let block = reduce_frame(7, 1.5, width, height, &rgb, FRAME_SCALE);
         assert_eq!(&block[..4], &7u32.to_le_bytes());
         assert_eq!(&block[4..8], &1.5f32.to_le_bytes());
         assert_eq!(&block[8..12], &[2, 0, 1, 0]);

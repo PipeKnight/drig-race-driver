@@ -100,6 +100,8 @@ pub(crate) struct SceneArgs {
     pub(crate) ai_characteristics: Option<PathBuf>,
     pub(crate) scripted: grid_tools::source_vehicle::Controls,
     pub(crate) handbrake_from: Option<u64>,
+    /// A race with another program (`crate::online`).
+    pub(crate) online: Option<grid_tools::net_session::Side>,
 }
 
 /// The settings file's scene options with the command line `args` over them;
@@ -242,6 +244,10 @@ pub(crate) fn parse(
     let mut ai_characteristics = profile.ai_characteristics.clone().filter(|p| p.is_file());
     let mut scripted = grid_tools::source_vehicle::Controls::default();
     let mut handbrake_from = None;
+    let mut online = match &profile.online {
+        Some((host, address)) => Some(grid_tools::net_session::Side::parse(*host, address)?),
+        None => None,
+    };
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         native_smoke_script_flags.note_arg(&arg);
@@ -383,6 +389,10 @@ pub(crate) fn parse(
                     args.next()
                         .ok_or("--ai-characteristics needs a private TSV path")?,
                 ))
+            }
+            "--online-host" | "--online-join" => {
+                let address = args.next().ok_or("--online-host and --online-join need ADDRESS:PORT")?;
+                online = Some(grid_tools::net_session::Side::parse(arg == "--online-host", &address)?);
             }
             "--grid-position" => {
                 grid_position = Some(
@@ -1175,6 +1185,7 @@ pub(crate) fn parse(
         ai_characteristics,
         scripted,
         handbrake_from,
+        online,
     }))
 }
 

@@ -896,6 +896,13 @@ mod host {
                         eprintln!("grid-app: the saved replay cannot be played: {error}");
                         self.start(self.race_return);
                     }
+                    // The other player did not come, or has other files: the
+                    // page they met on says so.
+                    #[cfg(not(target_os = "android"))]
+                    Err(error) if screen == Screen::Race && crate::online::in_trouble() => {
+                        eprintln!("grid-app: {error}");
+                        self.building.push((Screen::Menu, build(Screen::Menu, self.flags.clone(), None)));
+                    }
                     Err(error) => return Err(format!("the {screen:?} build failed: {error}")),
                 }
             }

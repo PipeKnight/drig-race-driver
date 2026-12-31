@@ -148,7 +148,9 @@ pub(crate) fn install_player_screens(
         .career_results_more_races
         .filter(|_| career_result.is_some() && touge == Some(touge_event::Format::Pro));
     let touge_legs = race_day_touge || career_touge.is_some();
-    let results_mode = if race_day_touge {
+    let results_mode = if driving.opponents.as_ref().is_some_and(|o| o.online.is_some()) {
+        post_race::ResultsMode::Online
+    } else if race_day_touge {
         post_race::ResultsMode::RaceDayTouge
     } else if let Some(has_next_race) = career_touge {
         post_race::ResultsMode::CareerTouge { has_next_race }

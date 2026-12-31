@@ -208,13 +208,15 @@ mod tests {
     #[test]
     fn an_open_run_and_a_key_races_song_stay_and_the_viewers_go() {
         let dir = Path::new(".");
-        let set = "[game]\nrace_song = 5\ncareer_test_offer = speed 100\n[drive]\ntime_limit = none\nreset = start\n";
+        let set = "[game]\nrace_song = 5\ncareer_test_offer = speed 100\nonline_join = 127.0.0.1:1\nonline_guest = 127.0.0.1\n[drive]\ntime_limit = none\nreset = start\n";
         let mut viewer = Settings::new();
         viewer.apply(set, dir).unwrap();
         let open = scene(&viewer);
         scene(&Settings::new()).apply(&mut viewer, dir).unwrap();
         assert_eq!((viewer.race_song, viewer.no_time_limit, viewer.reset_to_start), (None, false, false));
         assert!(viewer.career_test_offer.is_none());
+        // A saved race for two waits for nobody.
+        assert!(viewer.online.is_none() && viewer.online_guest.is_none());
         open.apply(&mut viewer, dir).unwrap();
         assert_eq!((viewer.race_song, viewer.no_time_limit, viewer.time_limit), (Some(5), true, None));
     }

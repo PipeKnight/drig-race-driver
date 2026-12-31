@@ -238,12 +238,16 @@ pub(crate) struct RaceDayRow {
     pub(crate) index: usize,
     /// Whether nothing is left on the left and on the right.
     pub(crate) ends: [bool; 2],
+    /// Left and right do not change it: its arrows have no sign.
+    pub(crate) fixed: bool,
 }
 
 #[derive(Clone)]
 struct RowPiece {
     item: String,
     backplate: bool,
+    /// The sign on an arrow, not the plate under it.
+    arrow_sign: bool,
     motion: usize,
     translation: usize,
     parent: Mat4,
@@ -461,6 +465,10 @@ fn row_piece(
         // The kit parts use a solid pill; the separate arrow and label
         // nodes are overlays, not part of its front/back shell.
         backplate: node.name() == "null=pill",
+        arrow_sign: ancestors()
+            .filter_map(|i| osd_glyph::instance_glyph(scenes[placed[i].scene].nodes[placed[i].node].name()))
+            .find(|glyph| ["options_arrow", "pill_option_arrow"].iter().any(|own| glyph == own))
+            == Some("options_arrow"),
         motion,
         translation,
         parent,
@@ -1391,7 +1399,7 @@ fn draw(
         let row = label.race_row.as_ref().and_then(|piece| {
             Some((piece, screen.race_rows.iter().find(|row| row.item == piece.item)?))
         });
-        if label.race_row.is_some() && row.is_none() {
+        if label.race_row.is_some() && row.is_none_or(|(piece, row)| piece.arrow_sign && row.fixed) {
             *shown = Visibility::Hidden;
             label.focus = None;
             label.material_focus = None;
@@ -1605,6 +1613,12 @@ mod tests {
                     assert!(screen.race_items.iter().any(|name| name == item), "{id}: {item}");
                     assert!(screen.texts.iter().any(|text| text.race_row.as_ref()
                         .is_some_and(|piece| piece.item == *item && piece.backplate)), "{id}: {item}");
+                    // Both signs of a row with a value, and never its plates or words.
+                    let signs: Vec<_> = screen.texts.iter().filter_map(|text| text.race_row.as_ref())
+                        .filter(|piece| piece.item == *item && piece.arrow_sign).collect();
+                    let steps = !["driveraids", "race"].contains(item);
+                    assert_eq!(signs.len() >= 2, steps, "{id}: {item} has {} arrow signs", signs.len());
+                    assert!(signs.iter().all(|piece| !piece.backplate && piece.text.is_none()), "{id}: {item}");
                 }
                 let info = || screen.texts.iter().filter_map(|text| text.info.as_ref());
                 let [words, plates] = [info().filter(|i| i.text.is_some()).count(), info().filter(|i| i.text.is_none()).count()];

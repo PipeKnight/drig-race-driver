@@ -42,9 +42,8 @@ fn projection(b: &[u32]) -> f32 {
         + (f(b, 0x15cc) * f(b, 0x160c) + f(b, 0x15c8) * f(b, 0x1608))
 }
 
-fn steering(s: &mut Frame, pair: [usize; 2], delta: f32) -> Result<(), Error> {
-    let b = &s.body;
-    let input = steering_coefficients::Input {
+fn coefficients_input(b: &[u32], pair: [usize; 2], delta: f32) -> steering_coefficients::Input {
+    steering_coefficients::Input {
         command: steering_input::Input {
             command: f(b, 0xe30),
             perturbation: f(b, 0x2294),
@@ -71,7 +70,20 @@ fn steering(s: &mut Frame, pair: [usize; 2], delta: f32) -> Result<(), Error> {
             limit_f0: f(b, w(i) + 0xf0),
             rotation_144: f(b, w(i) + 0x144),
         }),
-    };
+    }
+}
+
+/// Cosine and sine of the four wheels' steering for another `command`, without
+/// the steering aid: for drawing, changes nothing.
+pub fn wheels_steered(b: &[u32], pair: [usize; 2], command: f32) -> Result<[[f32; 2]; 4], Error> {
+    let mut input = coefficients_input(b, pair, 0.);
+    input.command.command = command;
+    Ok(steering_coefficients::unassisted(input)?.map(|w| [w.blend_20, w.blend_24]))
+}
+
+fn steering(s: &mut Frame, pair: [usize; 2], delta: f32) -> Result<(), Error> {
+    let b = &s.body;
+    let input = coefficients_input(b, pair, delta);
     let states = if byte(b, 0xe6c) == 0 {
         steering_coefficients::unassisted(input)?
     } else {

@@ -633,6 +633,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [LAUNCH_AND_GRID_START.md](LAUNCH_AND_GRID_START.md) Standing start, idle engine and grid hold — F280 — Owner report: original GRID readily produces a burnout at the race start, the prototype did not.
 - [LE_MANS.md](LE_MANS.md) Le Mans 24 Hours: Circuit de la Sarthe, time-limited race, classes, time of day — md §5 item 7).
 - [MULTI_CAR_INTEGRATION.md](MULTI_CAR_INTEGRATION.md) Shared-world car integration: next implementation boundary — F277 continuation,15October2026.
+- [ONLINE_RACE_PLAN.md](ONLINE_RACE_PLAN.md) A race of two over a direct connection: plan — Backlog row 871, written 28 December 2026.
 - [PAUSE_MENU.md](PAUSE_MENU.md) In-race pause menu — The original's in-race menu in the playable app (`crates/grid-app/src/pause_menu.rs`).
 - [PRACTICE_LAP_TIMING.md](PRACTICE_LAP_TIMING.md) Practice lap and sector timing — F271 adds an independent practice timer to the source Lacetti/Donington driving prototype.
 - [RACE_HUD.md](RACE_HUD.md) In-race HUD and post-race results — The original's race HUD layout and its post-race screens in the playable app.
@@ -1024,6 +1025,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [NATIVE_DLAA.md](NATIVE_DLAA.md) Optional native-resolution DLAA — For the current Windows package see [player setup](PLAYER_README.md).
 - [NET_CAR_STATE.md](NET_CAR_STATE.md) How the original sends and follows a remote car — Backlog row 873, 28 December 2026.
 - [NIGHT_LIGHTS.md](NIGHT_LIGHTS.md) Night lights: street lights and car headlight beams — The original's NightLights pass lights every night route (forced-night routes such as Haruna 1/3/6/8/9, and Le Mans …
+- [ONLINE_RACE.md](ONLINE_RACE.md) A race for two over the network — How two players race each other in DRIG.
 - [ONLINE_REVIVAL_RESEARCH.md](ONLINE_REVIVAL_RESEARCH.md) Online play for the GRID games: revival projects and what DRIG could do — Which projects bring back online play for Race Driver: GRID (2008) and the other Codemasters games, how the original's …
 - [OPTIONS_MENUS.md](OPTIONS_MENUS.md) The original's Options menus, for the PC Settings hub — How the original builds its Options menus (screens, item types, entry points, where it saves), so the port's "PC …
 - [ORIGINAL_POSTPROCESS.md](ORIGINAL_POSTPROCESS.md) Original GRID final-colour merge contracts — Static resource and instruction evidence for the original postprocessing chain; not a completed renderer port or proof …

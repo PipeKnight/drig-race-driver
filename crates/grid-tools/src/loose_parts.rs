@@ -873,6 +873,19 @@ impl Parts {
         }
     }
 
+    /// A hanging part is attached again and its body and joint go.
+    pub(crate) fn close(&mut self, part: &'static str) -> bool {
+        let Some(state) = self.states.get_mut(part).filter(|s| **s == State::Loose) else {
+            return false;
+        };
+        *state = State::Attached;
+        self.loose_time.remove(part);
+        self.pending_loose.retain(|p| *p != part);
+        self.pending_shut.push(part);
+        self.changes.push(Change { part, state: State::Attached, zone: 0., threshold: 0. });
+        true
+    }
+
     /// 9EC9B0's body-part rules for one tick's zones: add them to the totals,
     /// decide, and apply the changes (a detached part never changes again).
     /// Newly detached parts are queued in `pending`.

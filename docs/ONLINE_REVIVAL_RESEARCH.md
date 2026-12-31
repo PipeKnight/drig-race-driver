@@ -10,7 +10,7 @@ Nobody was contacted, no account was made, no third-party program was run and no
 
 - **Online for GRID 2008 is alive.** Three services run replacement servers for the PC version: RaceNet Reloaded, Warehouse and NOBK Online. GameRanger and PS3 Reborn are two further routes. The servers of all five are closed.
 - **The original used DemonWare**, with races between the players' own machines (peer to peer). Several open-source DemonWare servers exist; none lists GRID.
-- **The original did not run the race in lockstep.** Each machine sends its own car's state, and the others steer and pull their copy of that car towards it. This model does not need equal results on every machine, so our Linux/Windows difference does not block it.
+- **The original did not run the race in lockstep.** Each machine sends its own car's state, and the others steer and pull their copy of that car towards it. This model does not need equal results on every machine, so it never depended on the difference between our Linux and Windows builds, which is gone since row 885.
 - **DRIG already has the two entry points this needs**: one set of controls per car, and a call that places a moving car.
 - **Recommendation:** our own race protocol built on the original's correction rule, and an existing community for finding players. Worth contacting: RaceNet Reloaded, AngelWare, Warehouse. The first step needs nobody's permission: a remote car fed with delayed states inside one DRIG process.
 
@@ -104,7 +104,7 @@ Present [S]:
 
 Missing: a transport and message format; a common race clock and a start all agree on; cars without an AI driver that follow received states; damage and lost parts over the network; rules for a player who leaves; lobby screens; protection against bad input from the network. Pausing, flashbacks and restarts need an online rule. The interactive app also slows down when the machine cannot keep up (at most 4 ticks per frame, F544); online it has to catch up with the clock instead.
 
-Different hashes on Linux and Windows (F1382, libm) rule out lockstep across platforms. **They do not matter for state exchange**: each machine is right about its own car and is corrected for the others.
+Different hashes on Linux and Windows (F1382, libm) ruled out lockstep across platforms until row 885 made them equal. **They did not matter for state exchange**: each machine is right about its own car and is corrected for the others.
 
 ## 6. The three ways
 

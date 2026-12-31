@@ -118,6 +118,7 @@ pub(crate) fn race_app_on(route: grid_tools::route::Route, models: &[&str], laps
         grid_tools::race_flags::RaceFlags::load(root, false, &ai.line, positions.len()).unwrap();
     let opponents = Opponents {
         traffic: None,
+        online: None,
         multi,
         drivers,
         ai_seed: crate::ai_seed::RaceSeed::pinned(),

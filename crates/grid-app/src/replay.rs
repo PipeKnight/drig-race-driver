@@ -1152,7 +1152,7 @@ fn car(runtime: &Runtime, lost: impl Fn(usize) -> Option<Mat4>, parts: Vec<frame
         velocity: Vec3::new(v[0], v[1], v[2]),
         wheels: std::array::from_fn(|k| Wheel {
             displacement: wheels[k].displacement,
-            steering: wheels[k].steering,
+            steering: runtime.drawn_steering(k),
             phase: wheels[k].phase,
             spin: crate::wheel_presentation::angular_speed(runtime, k),
             road: road[k],

@@ -8,6 +8,15 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2150](F2150.md) | 2026-12-30 | A race for two in Race Day: host it or join it by address |
+| [F2149](F2149.md) | 2026-12-28 | Two programs drive one race over a network connection |
+| [F2148](F2148.md) | 2026-12-28 | Two game windows race each other from the lights to the results |
+| [F2147](F2147.md) | 2026-12-28 | Remote car in one process: driving alone and contacts measured |
+| [F2146](F2146.md) | 2026-12-31 | Online race: the rival's front wheels twitched between messages |
+| [F2145](F2145.md) | 2026-12-29 | Online race: the other car's damage, gears and name come from its owner |
+| [F2144](F2144.md) | 2026-12-29 | Online race: the other car in its owner's paint and number, and why it retired |
+| [F2143](F2143.md) | 2026-12-30 | Online race: bad lines and how even the other car moves |
+| [F2142](F2142.md) | 2026-12-31 | Online race: a touch that only one game saw |
 | [F2141](F2141.md) | 2027-01-01 | On a phone the results' SAVE REPLAY no longer lies over CONTINUE |
 | [F2140](F2140.md) | 2026-12-31 | Why a recorded Midnight Touge may show no civilian car |
 | [F2139](F2139.md) | 2027-01-01 | The original's civilian cars, recorded |

@@ -16,6 +16,7 @@ use grid_world::{
 use std::path::Path;
 
 pub mod assists;
+pub mod condition;
 pub mod multi;
 pub mod player_reset;
 #[cfg(test)]
@@ -69,6 +70,9 @@ pub struct Runtime {
     pub body_events: Option<grid_world::body_impact::Parameters>,
     /// Explicit selected source deformation ownership, never inferred from raw flags.
     pub deformation_enabled: bool,
+    /// The wheels' steering (cosine, sine) to draw instead of the simulated one:
+    /// another player's car (`crate::remote_car::Remote::show_steering`).
+    pub(crate) steering_shown: Option<[[f32; 2]; 4]>,
     pub deformation_registration: Option<grid_world::deformation_world::Registration>,
     initial_deformation_registration: Option<std::sync::Arc<grid_world::deformation_world::Registration>>,
     rigid_dents: RigidDents,
@@ -107,6 +111,8 @@ pub struct Runtime {
     panel_nodes: Option<std::sync::Arc<crate::loose_panel::PanelNodes>>,
     /// The car's parts object: zone totals and part states (9EC9B0).
     parts: crate::loose_parts::Parts,
+    /// Driven by another program, which says what is broken (`condition`).
+    foreign: bool,
     /// Time each detached panel's body has been turned over (loose_panel::settle).
     panel_tipping: std::collections::BTreeMap<usize, crate::loose_panel::Tipping>,
 }
@@ -597,8 +603,23 @@ impl Runtime {
         for (i, wheel) in wheels.iter_mut().enumerate() {
             (wheel.displacement, wheel.shift, wheel.camber) =
                 self.wheel_look(i).place(wheel.anchor[0], travel[i]);
+            wheel.steering = self.drawn_steering(i);
         }
         wheels
+    }
+
+    /// Wheel `i`'s cosine and sine of its steering as drawn.
+    pub fn drawn_steering(&self, i: usize) -> [f32; 2] {
+        let w = (0x1990 + i * 0x150 + 0x20) / 4;
+        let own = &self.state.car.owner.vehicle[w..w + 2];
+        self.steering_shown.map_or_else(|| [f32::from_bits(own[0]), f32::from_bits(own[1])], |shown| shown[i])
+    }
+
+    /// Draw the wheels as this steering command turns them without the steering
+    /// aid; `None`: as simulated. The physics does not read it.
+    pub(crate) fn show_steering(&mut self, command: Option<f32>) {
+        self.steering_shown =
+            command.and_then(|c| grid_world::vehicle_controls::wheels_steered(&self.state.car.owner.vehicle, self.pair, c).ok());
     }
 
     /// Load purchased source files directly. The selected assisted automatic
@@ -872,6 +893,7 @@ impl Runtime {
             last_active_contacts: 0,
             body_events: None,
             deformation_enabled: false,
+            steering_shown: None,
             deformation_registration: None,
             initial_deformation_registration: None,
             rigid_dents: RigidDents::default(),
@@ -882,6 +904,7 @@ impl Runtime {
             route: route.clone(),
             car: model.clone(),
             assists: assists::Assists::default(),
+            foreign: false,
             shift: None,
             ai_packet: None,
             props: None,
@@ -1727,6 +1750,12 @@ impl Runtime {
         broken: &[&'static str],
         shut: &[&'static str],
     ) -> [bool; 4] {
+        if self.foreign {
+            // Only a joint that broke in this world still takes its part.
+            self.parts.changes.clear();
+            self.parts.step_loose(&self.loose_parts, 0., 0., false, broken, &[]);
+            return [false; 4];
+        }
         let lost = self.decide_parts(impacts);
         let speed = f32::from_bits(self.state.car.owner.vehicle[0x1648 / 4]);
         let lid = self.panel_nodes.as_ref().is_some_and(|n| crate::loose_hinge::faces_wind("bonnet", n));

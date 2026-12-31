@@ -66,11 +66,16 @@ impl Correction {
     pub(crate) const DEADBAND: f32 = 0.01;
     /// A larger move is a reset or a placement: drawn at once.
     pub(crate) const LIMIT: f32 = 3.;
+    /// The same for another player's car: its copy is put at its place when it
+    /// is more than 3.5 m away (`grid_tools::remote_car`), after a hit during a
+    /// gap in the line, and that is no reset. AUTHORED.
+    pub(crate) const REMOTE_LIMIT: f32 = 8.;
 
     /// Take in one tick: `moved` the car's translation over the tick,
-    /// `expected` its velocity after the tick times the step. Returns the
-    /// smoothed correction's length, if any.
-    pub(crate) fn tick(&mut self, moved: Vec3, expected: Vec3, smooth: bool) -> Option<f32> {
+    /// `expected` its velocity after the tick times the step, `limit` the
+    /// largest correction to smooth (0: none). Returns the smoothed
+    /// correction's length, if any.
+    pub(crate) fn tick(&mut self, moved: Vec3, expected: Vec3, limit: f32) -> Option<f32> {
         self.previous = self.now;
         if moved == Vec3::ZERO {
             // The tick did not run (pause, hold, a retired car): hold still.
@@ -84,7 +89,7 @@ impl Correction {
         self.rate = (self.rate - w * lead * dt) * decay;
         let residual = moved - expected;
         let length = residual.length();
-        if !smooth || !length.is_finite() || length > Self::LIMIT || !self.now.is_finite() {
+        if !length.is_finite() || length > limit || !self.now.is_finite() {
             *self = Self::default();
             return None;
         }
@@ -276,6 +281,8 @@ pub(crate) struct Opponents {
     /// The civilian cars of a Midnight Touge: the last cars of `multi`,
     /// behind the race cars ([`Self::race_cars`]).
     pub(crate) traffic: Option<grid_tools::touge_traffic::Fleet>,
+    /// Car 1 is another player's (`crate::online`).
+    pub(crate) online: Option<Box<online::Online>>,
 }
 
 impl Opponents {
@@ -391,8 +398,13 @@ impl Driving {
             let previous = self.shown.previous[car];
             let moved = Vec3::new(now[12] - previous[12], now[13] - previous[13], now[14] - previous[14]);
             let expected = Vec3::new(velocity[0], velocity[1], velocity[2]) * grid_tools::source_vehicle::DELTA;
-            let smooth = self.shown.smooth;
-            if let Some(length) = self.shown.corrections[car].tick(moved, expected, smooth) {
+            let remote = car == 1 && self.opponents.as_ref().is_some_and(|o| o.online.is_some());
+            let limit = match (self.shown.smooth, remote) {
+                (false, _) => 0.,
+                (true, false) => Correction::LIMIT,
+                (true, true) => Correction::REMOTE_LIMIT,
+            };
+            if let Some(length) = self.shown.corrections[car].tick(moved, expected, limit) {
                 self.shown.smoothed += 1;
                 self.shown.largest = self.shown.largest.max(length);
                 if length > 0.25 {
@@ -860,7 +872,7 @@ mod correction_tests {
             let jump = if tick == 3 { residual } else { Vec3::ZERO };
             let moved = velocity * DT + jump;
             sim += moved;
-            let smoothed = c.tick(moved, velocity * DT, true);
+            let smoothed = c.tick(moved, velocity * DT, Correction::LIMIT);
             assert_eq!(smoothed.is_some(), tick == 3);
             drawn.push(sim + c.now);
         }
@@ -870,23 +882,42 @@ mod correction_tests {
         assert!(c.now.length() < 0.02 * 1.159, "left {}", c.now.length());
     }
 
+    /// Another player's car put 6 m aside: drawn as a slide, over within a
+    /// second. An opponent of one's own world is drawn there at once.
+    #[test]
+    fn another_players_car_slides_to_its_place() {
+        let v = Vec3::new(0., 0., 50.) * DT;
+        let mut c = Correction::default();
+        assert_eq!(c.tick(v + Vec3::X * 6., v, Correction::LIMIT), None);
+        assert_eq!(c.now, Vec3::ZERO);
+        assert!(c.tick(v + Vec3::X * 6., v, Correction::REMOTE_LIMIT).is_some());
+        assert!((c.now.x + 6.).abs() < 1e-3);
+        let mut before = c.now.x;
+        for _ in 0..62 {
+            c.tick(v, v, Correction::REMOTE_LIMIT);
+            assert!(c.now.x >= before && c.now.x <= 0. && c.now.x - before < 0.45, "{before} {}", c.now.x);
+            before = c.now.x;
+        }
+        assert!(c.now.length() < 0.01, "left {}", c.now.length());
+    }
+
     #[test]
     fn small_residuals_resets_and_stills_are_drawn_as_they_are() {
         let v = Vec3::new(0., 0., 50.) * DT;
         let mut c = Correction::default();
-        assert_eq!(c.tick(v + Vec3::splat(0.003), v, true), None);
+        assert_eq!(c.tick(v + Vec3::splat(0.003), v, Correction::LIMIT), None);
         assert_eq!(c, Correction::default());
         // A reset (larger than LIMIT) clears any offset at once.
-        assert!(c.tick(v + Vec3::X, v, true).is_some());
-        assert_eq!(c.tick(v + Vec3::X * 10., v, true), None);
+        assert!(c.tick(v + Vec3::X, v, Correction::LIMIT).is_some());
+        assert_eq!(c.tick(v + Vec3::X * 10., v, Correction::LIMIT), None);
         assert_eq!(c, Correction::default());
         // Smoothing off: nothing is kept.
-        assert_eq!(c.tick(v + Vec3::X, v, false), None);
+        assert_eq!(c.tick(v + Vec3::X, v, 0.), None);
         assert_eq!(c.now, Vec3::ZERO);
         // A tick that did not run holds the offset still.
-        c.tick(v + Vec3::X, v, true);
+        c.tick(v + Vec3::X, v, Correction::LIMIT);
         let held = c.now;
-        c.tick(Vec3::ZERO, v, true);
+        c.tick(Vec3::ZERO, v, Correction::LIMIT);
         assert_eq!((c.previous, c.now), (held, held));
     }
 }

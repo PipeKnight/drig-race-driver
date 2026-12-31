@@ -408,7 +408,16 @@ pub(crate) fn load_livery(
     m: usize,
     index: usize,
 ) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn std::error::Error>> {
-    let bytes = read(&root.join(model.livery(index)))?;
+    load_livery_package(root, &model.livery(index), m)
+}
+
+/// The livery package at `path` of field model `m`.
+pub(crate) fn load_livery_package(
+    root: &Path,
+    path: &str,
+    m: usize,
+) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn std::error::Error>> {
+    let bytes = read(&root.join(path))?;
     let tree = pssg::read_tree(&bytes)?;
     let mut out = BTreeMap::new();
     for texture in texture::read_textures(&tree)? {

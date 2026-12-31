@@ -92,7 +92,7 @@ pub fn between(from: &[[f32; 4]; 4], to: &[[f32; 4]; 4], t: f32) -> [[f32; 4]; 4
 }
 
 /// The unit quaternion (x, y, z, w) of a rotation with its axes as rows.
-fn quaternion(m: &[[f32; 4]; 4]) -> [f32; 4] {
+pub fn quaternion(m: &[[f32; 4]; 4]) -> [f32; 4] {
     let trace = m[0][0] + m[1][1] + m[2][2];
     if trace > 0. {
         let s = (trace + 1.).sqrt() * 2.;

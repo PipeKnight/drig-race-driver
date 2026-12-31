@@ -601,7 +601,12 @@ pub(crate) fn drive_present(
     if driving.runtime.deformation_enabled {
         geometry.push_str(" | DAMAGE");
     }
-    let terminal = terminal_damage_message(&driving.runtime);
+    // One side alone cannot restart an online race.
+    let online = driving.opponents.as_ref().is_some_and(|o| o.online.is_some());
+    let mut terminal = terminal_damage_message(&driving.runtime);
+    if let Some(message) = terminal.as_mut().filter(|_| online) {
+        message.truncate(message.trim_end_matches("; R resets").len());
+    }
 
     let lap = driving
         .runtime
@@ -667,7 +672,7 @@ pub(crate) fn drive_present(
     // On a touch screen no key helps: the box then shows only what happened
     // (owner request), and `driving_overlay_visibility` hides it when empty.
     let touch = mobile.is_some_and(|m| !m.pad);
-    let restart = !menu.as_ref().is_some_and(|menu| menu.pro_mode);
+    let restart = !online && !menu.as_ref().is_some_and(|menu| menu.pro_mode);
     let keys = if touch {
         String::new()
     } else {

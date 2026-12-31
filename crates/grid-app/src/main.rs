@@ -397,11 +397,13 @@ mod frame_capture;
 mod ornament_phase_witness;
 use frame_capture::*;
 mod orbit_camera;
+mod online;
 use orbit_camera::*;
 mod scene_setup;
 mod sheared_placement;
 use scene_setup::*;
 mod drive_tick;
+mod pair_pilot;
 use drive_tick::*;
 mod drive_present;
 use drive_present::*;
@@ -786,8 +788,8 @@ fn scene_app(
     }
     let Some(SceneArgs {
         root, mut route, mut player_car, mut opponent_cars, series, car_chosen, wanted_livery,
-        wanted_hero_livery, mut series_liveries, opponent_names, mut opponent_drivers, race_points,
-        mut car_classes, driver_aids, input_settings, ai_settings, output, garage_phase, lod, mut track,
+        wanted_hero_livery, mut series_liveries, mut opponent_names, mut opponent_drivers, race_points,
+        mut car_classes, mut driver_aids, input_settings, ai_settings, output, garage_phase, lod, mut track,
         include_batches, from_menu, career_result, mut reference, mut collision, mut start_view, eye,
         target, drive, audio_check, mut graphics, automatic_aa, graphics_choice, grade_choice, source_haze, sun_authored,
         reflection_calibration, geometry_pixel, render_fixed_step, headless, render_fps, capture_orbit_rate,
@@ -800,8 +802,8 @@ fn scene_app(
         oit_capacity_target, window_transition_script, motion_sequence, temporal_audit_tick,
         temporal_colour_tick, temporal_centre, texture_override_path, surface_rgb_override,
         surface_specular_explicit, paint_response_explicit, mut trial_laps, drive_ticks, float_audit_out,
-        mut graphics_audit_cfg, graphics_audit_points, body_contacts, body_events, deformation, discipline,
-        mut opponents, mut grid_position, ai_characteristics, scripted, handbrake_from,
+        mut graphics_audit_cfg, graphics_audit_points, body_contacts, body_events, mut deformation, discipline,
+        mut opponents, mut grid_position, ai_characteristics, scripted, handbrake_from, online,
     }) = scene_args::parse(args, &profile)? else {
         return Ok(None);
     };
@@ -1471,6 +1473,24 @@ fn scene_app(
     if deformation.is_some() && (!drive || body_contacts.is_none()) {
         return Err("--deformation requires --drive and --body-contacts".into());
     }
+    if let Some(side) = online {
+        if !drive || trial_laps.is_none() || body_contacts.is_none() || series.is_some() || race_limit.is_some()
+            || headless || output.is_some() || career_result.is_some() || discipline.as_deref().is_some_and(|d| d != "race")
+        {
+            return Err("an online race needs --drive, --time-trial-laps and --body-contacts, in a window, and no series or discipline".into());
+        }
+        // Two players in the same car; damage needs every table of it.
+        opponents = Some(1);
+        opponent_cars = Some(vec![player_car.clone()]);
+        opponent_names = Some(vec!["Other player".into()]);
+        // A driver of the database would put its name over the player's.
+        opponent_drivers.clear();
+        grid_position = Some(online::Setup::grid_position(side));
+        use grid_tools::source_vehicle::assists::mechanical_damage::Damage;
+        let damage = deformation.is_some() && body_events.is_some() && driver_aids.damage != Damage::Off;
+        deformation = deformation.filter(|_| damage);
+        driver_aids.damage = if damage { Damage::Realistic } else { Damage::Off };
+    }
     if opponents.is_some_and(|n| !(1..=19).contains(&n))
         || (opponents.is_some() && (!drive || body_contacts.is_none()))
     {
@@ -1589,7 +1609,29 @@ fn scene_app(
         &opponent_drivers,
         profile.teammate,
     )?;
-    let driving = if drive {
+    let online = online
+        .map(|side| {
+            let events = body_events.as_ref().map(|source| source.bytes(&root, "BP01")).transpose()?;
+            let tables = [contacts.as_deref().unwrap_or_default(), events.as_deref().unwrap_or_default()];
+            online::note(online::Setup::new(side, &root, &route, &player_car, trial_laps.unwrap_or(1), &driver_aids, &tables), from_menu)
+                .map(|setup| setup.named(profile.player_name.as_deref()))
+        })
+        .transpose()?;
+    let mut online = online
+        .map(|setup| {
+            // The other side has a mod's livery only by chance: it sees the plain car.
+            let shipped = use_hero || player_livery < livery_count(&root, &player_car);
+            let team = profile.team_livery.clone().filter(|_| shipped && !use_hero && team_livery::available(&root, &player_car));
+            let livery = if shipped { player_livery } else { 0 };
+            let look = online::Look { livery, hero: use_hero, team, number: graphics.player_race_number };
+            online::note(online::Online::open(setup.dressed(&look).agreed(from_menu, profile.online_guest)), from_menu)
+        })
+        .transpose()?;
+    // Before anything is loaded: the other car's paint is part of the scene.
+    let other_look = online.as_mut().map(|online| online::note(online.meet(), from_menu)).transpose()?;
+    // The team-mate of a career has no place in an online race.
+    let teammate = profile.teammate.filter(|_| other_look.is_none());
+    let mut driving = if drive {
         let _memory_tag = mem_report::enter(mem_report::Tag::Physics);
         track = true;
         reference = true;
@@ -1607,7 +1649,7 @@ fn scene_app(
             &ai_settings,
             &ai_characteristics,
             &opponent_drivers,
-            profile.teammate,
+            teammate,
             ai_race,
             &ai_specials,
             ai_format,
@@ -1632,6 +1674,13 @@ fn scene_app(
     } else {
         None
     };
+    let online_race = online.is_some();
+    if let Some((online, driving)) = online.zip(driving.as_mut()) {
+        online::soften_hits(driving);
+        if let Some(field) = &mut driving.opponents {
+            field.online = Some(online);
+        }
+    }
     if lod != "LOD0_" && lod != "LOD1_" {
         return Err("unsupported LOD selection".into());
     }
@@ -1820,8 +1869,13 @@ fn scene_app(
         .map_or(0, |o| o.multi.cars.len().saturating_sub(1));
     let opponent_livery_indices: Vec<_> = (1..=opponent_count).map(|k| {
         let model = &field.models[field.car_model[k]];
+        if let Some(look) = &other_look {
+            return if look.livery < livery_count(&root, model) { look.livery } else { 0 };
+        }
         opponent_livery(&root, model, &series_liveries, k, (&player_car, player_livery))
     }).collect();
+    let other_hero = other_look.as_ref().filter(|look| look.hero).map(|_| car_load::hero_livery(&player_car))
+        .filter(|package| grid_formats::game_fs::is_file(root.join(package)));
     let race_cars = driving.as_ref().and_then(|d| d.opponents.as_ref()).map_or(1, |o| o.race_cars());
     let player_livery_key = if use_hero {
         format!("{}_hero", player_car.stem())
@@ -1833,6 +1887,7 @@ fn scene_app(
             let model = &field.models[field.car_model[i + 1]];
             // Civilian traffic wears the `_user` rows of `civilian_traffic`: the art of 00, a suit of its own.
             if i + 1 >= race_cars { return format!("{}_user", model.stem()); }
+            if other_hero.is_some() { return format!("{}_hero", model.stem()); }
             format!("{}_{index:02}", model.stem())
         })).collect();
     if reference || garage_car {
@@ -1917,6 +1972,11 @@ fn scene_app(
             for (i, &index) in opponent_livery_indices.iter().enumerate() {
                 let m = field.car_model[i + 1];
                 let model = &field.models[m];
+                if let Some(package) = &other_hero {
+                    car.liveries.push(car_load::load_livery_package(&root, package, m)?);
+                    livery_origins.push(None);
+                    continue;
+                }
                 let high = load_livery(&root, model, m, index)?;
                 livery_origins.push(car_load::LiveryOrigin::installed(&root, model, Some(m), index, &high));
                 car.liveries.push(high);
@@ -1989,7 +2049,7 @@ fn scene_app(
     if let Some(design) = &profile.team_livery {
         // A mod livery the player chose for the car (docs/MODS.md section 5) stays on the player.
         let paint_player = !use_hero && player_livery < livery_count(&root, &player_car);
-        match team_livery::apply(&root, &field.models, &field.car_model, &mut car, profile.teammate, paint_player, design) {
+        match team_livery::apply(&root, &field.models, &field.car_model, &mut car, teammate, paint_player, design) {
             Ok(painted) => {
                 user_livery = paint_player && team_livery::available(&root, &field.models[0]);
                 if user_livery {
@@ -1999,6 +2059,16 @@ fn scene_app(
                 team_painted = painted;
             }
             Err(error) => eprintln!("team livery skipped: {error}"),
+        }
+    }
+    if let Some(design) = other_look.as_ref().and_then(|look| look.team.as_ref()) {
+        match team_livery::apply(&root, &field.models, &field.car_model, &mut car, Some(1), false, design) {
+            Ok(painted) if !painted.is_empty() => {
+                result_liveries[1] = format!("{}_user", player_car.stem());
+                livery_origins[1] = None;
+            }
+            Ok(_) => {}
+            Err(error) => eprintln!("the other player's team livery skipped: {error}"),
         }
     }
     if let Some(team) = &garage_team {
@@ -2074,7 +2144,11 @@ fn scene_app(
             source: graphics.source_race_numbers,
             team: profile.team_livery.as_ref().and_then(|design| design.number),
             painted: team_painted,
-            mate: profile.teammate.filter(|mate| *mate > 0),
+            mate: teammate.filter(|mate| *mate > 0),
+            other: other_look.as_ref().map(|look| car_numbers::Other {
+                manual: look.number,
+                team: look.team.as_ref().and_then(|design| design.number),
+            }),
             staged: drift_stage.as_ref().map(|stage| (stage.rival_livery.as_str(), stage.rival_model)),
         };
         match car_numbers::apply(&root, &field, &mut car, &race, &mut livery_origins) {
@@ -2321,7 +2395,8 @@ fn scene_app(
             damage: driver_aids.damage,
             profile: &profile,
         });
-        let offline_grid = windowed && !cfg!(target_os = "android") && (career_result.is_some() || from_menu)
+        // A race for two has no scenes before it: both start by one clock.
+        let offline_grid = windowed && !cfg!(target_os = "android") && (career_result.is_some() || from_menu) && !online_race
             && trial_laps.is_some() && driving.opponents.is_some();
         let standard_grid = offline_grid && drift_format.is_none() && touge.is_none() && !demolition;
         // Race Day Battle and Derby bypass the reveal and rejoin the ordinary
@@ -2571,7 +2646,11 @@ fn scene_app(
                 || grid_tools::flashback::Manager::new(ai_settings.star_level(), 2, false),
                 |rules| rules.flashbacks(),
             );
-            flashback::install(&mut app, manager, &root, graphics.postprocess);
+            if online_race {
+                online::install(&mut app);
+            } else {
+                flashback::install(&mut app, manager, &root, graphics.postprocess);
+            }
             // Touge King of Race Day; the career decides it with the payout.
             if touge.is_some() && career_result.is_none() {
                 app.insert_resource(achievements::race::TougeLevel(ai_settings.star_level()));

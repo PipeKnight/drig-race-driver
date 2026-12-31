@@ -48,12 +48,22 @@ pub(crate) fn drive_tick(
     // One queued gear edge per fixed tick, dropped when the tick does not run.
     let before_lights = grid_presentation.as_ref().is_some_and(|p| !p.lights());
     let shift = shifts.pop().filter(|_| !before_lights);
-    if driving.paused || driving.failure.is_some() || script_ended(&driving) {
+    // An online race goes on behind the menu (`crate::online`).
+    let online = driving.opponents.as_ref().is_some_and(|o| o.online.is_some());
+    let menu = driving.paused;
+    if (menu && !online) || driving.failure.is_some() || script_ended(&driving) {
         return;
     }
     if start_hold
         .as_mut()
         .is_some_and(|h| h.hold(driving.runtime.ticks == 0, warmup.as_ref().is_none_or(|w| w.ready())))
+    {
+        return;
+    }
+    if online
+        && driving.runtime.ticks == 0
+        && let Some(Opponents { online: Some(online), multi, .. }) = &mut driving.opponents
+        && online.waits(multi)
     {
         return;
     }
@@ -138,7 +148,8 @@ pub(crate) fn drive_tick(
             grid_tools::source_vehicle::DELTA,
         );
         driving.runtime.set_ai_packet(pilot.reverse_request());
-        Some(controls)
+        let other = opponents.multi.cars.get(1);
+        Some(other.map_or(controls, |other| pair_pilot::staged(controls, &driving.runtime, other)))
     } else if !held
         && driving.opponents.is_none()
         && let Some(solo) = solo.as_mut()
@@ -152,8 +163,9 @@ pub(crate) fn drive_tick(
         None
     };
     let mut applied = None;
+    let by_ai = autopilot.is_some();
     let mut controls = if let Some(controls) = autopilot {
-        controls
+        forced_controls(controls, driving.runtime.ticks + 1)
     } else if let Some(controls) = cine.as_ref().and_then(|c| c.controls(driving.runtime.ticks + 1)) {
         controls
     } else if driving.scripted_ticks.is_some()
@@ -202,6 +214,10 @@ pub(crate) fn drive_tick(
             ..Default::default()
         };
     }
+    if menu {
+        // Only online: nobody steers while the menu is open.
+        controls = Default::default();
+    }
     // A reset job ignores the car's input from the fade start until the
     // placement (0x606990), whoever drives it.
     controls = driving.auto_reset.controls(controls);
@@ -235,7 +251,7 @@ pub(crate) fn drive_tick(
             .collect();
         let ai_timer = grid_tools::perf::Timer::start(grid_tools::perf::Stage::AiDrivers);
         // Race manager (catch-up, choreographer) before the AI update.
-        if !held {
+        if !held && !online {
             use grid_tools::race::Status;
             let racing: Vec<bool> = (0..opponents.standings.len())
                 .map(|i| {
@@ -325,10 +341,19 @@ pub(crate) fn drive_tick(
         all.extend(civilian);
         drop(ai_timer);
         std::mem::swap(&mut driving.runtime, &mut opponents.multi.cars[0]);
+        if let Some(other) = &mut opponents.online {
+            let ticks = opponents.multi.cars[0].ticks;
+            all[1] = other.drive(&mut opponents.multi, ticks, all[1]);
+        }
         let multi_lap = frame_split::Lap::new(frame_split::lap::MULTI);
         let staged = cine.as_ref().map_or(Ok(()), |c| c.stage(&mut opponents.multi, &mut all));
         let mut result = staged.and_then(|()| opponents.multi.tick(&all));
         drop(multi_lap);
+        if let Some(other) = opponents.online.as_mut().filter(|_| result.is_ok()) {
+            let pilot = opponents.autopilot.as_ref().or(opponents.after_finish.as_ref());
+            let packet = pilot.filter(|_| by_ai).map(|p| p.reverse_request());
+            other.ticked(&mut opponents.multi, controls, packet);
+        }
         if result.is_ok()
             && let Some(wheel) = forced_wheel_loss(opponents.multi.cars[0].ticks)
         {
@@ -384,14 +409,15 @@ pub(crate) fn drive_tick(
                     retirement.tick,
                     retirement.error.0
                 );
-                if i >= opponents.race_cars() {
+                // The other player's result comes from its owner.
+                if i >= opponents.race_cars() || (online && i > 0) {
                     continue;
                 }
                 opponents
                     .standings
                     .retire(i, grid_tools::race::Out::Retired);
                 driving.notices.push(if i == 0 {
-                    format!("Your car retired: {}. R restarts", retirement.error)
+                    format!("Your car retired: {}{}", retirement.error, if online { "" } else { ". R restarts" })
                 } else {
                     format!("{name} retired: {}", retirement.error)
                 });
@@ -541,6 +567,7 @@ pub(crate) fn drive_tick(
                     use grid_world::lap_timing::Event;
                     if let Event::Finished(completed) = event
                         && k > 0
+                        && !online
                     {
                         opponents.standings.line_crossing(k, completed.number, time);
                     }
@@ -561,8 +588,10 @@ pub(crate) fn drive_tick(
                 && opponents.standings.status(0) == Status::Racing
             {
                 opponents.standings.retire(0, Out::Wrecked);
-                let speeds = opponents.speeds(&driving.runtime);
-                opponents.standings.finalize(&speeds, time, &[0]);
+                if !online {
+                    let speeds = opponents.speeds(&driving.runtime);
+                    opponents.standings.finalize(&speeds, time, &[0]);
+                }
             }
             // The autopilot's retire drive stopped the player's car (stuck or
             // failure, removal request req+0x38): its race ends as on
@@ -572,8 +601,10 @@ pub(crate) fn drive_tick(
                 && opponents.standings.status(0) == Status::Racing
             {
                 opponents.standings.retire(0, Out::Wrecked);
-                let speeds = opponents.speeds(&driving.runtime);
-                opponents.standings.finalize(&speeds, time, &[0]);
+                if !online {
+                    let speeds = opponents.speeds(&driving.runtime);
+                    opponents.standings.finalize(&speeds, time, &[0]);
+                }
                 log_line!(
                     "drive_ai_event version=1 segment={} tick={} car=0 retired=removal",
                     driving.segment,
@@ -584,7 +615,8 @@ pub(crate) fn drive_tick(
                 // Stopped by the AI's retire drive: terminal damage, stuck,
                 // failure or damage. The native choreographer consumes
                 // the same request and marks the vehicle out (0x4047E0).
-                if opponents.drivers[i - 1].removal_requested()
+                if !online
+                    && opponents.drivers[i - 1].removal_requested()
                     && opponents.standings.status(i) == Status::Racing
                 {
                     // A disqualified car (a final boundary, 0x5EBC90) stops
@@ -817,6 +849,13 @@ pub(crate) fn log_reset(segment: u64, tick: u64, event: &grid_tools::source_vehi
 /// every car, the shared world with its props, damage, the AI field and
 /// race manager, timing and the countdown.
 pub(crate) fn restart(driving: &mut Driving, trial: Option<&mut time_trial::Trial>) {
+    if driving.opponents.as_ref().is_some_and(|o| o.online.is_some()) {
+        log_line!("online version=1 event=refused what=restart");
+        // The menu closes, as after a restart.
+        driving.paused = false;
+        driving.notices.push("An online race cannot be restarted".into());
+        return;
+    }
     driving.report("reset", driving.last_controls.unwrap_or_default());
     driving.runtime.reset();
     driving.auto_reset.reset();
@@ -877,6 +916,51 @@ pub(crate) fn restart(driving: &mut Driving, trial: Option<&mut time_trial::Tria
 
 #[derive(Resource)]
 pub(crate) struct DerbyEndpointReceipt;
+
+/// `GRID_AUTOPILOT_HOLD=FROM,TO,STEERING,THROTTLE,BRAKE[/...]`: for these ticks
+/// the autopilot's own controls give way to the written ones (`-` keeps the
+/// driver's), so that a test can make two cars touch.
+fn forced_controls(
+    mut controls: grid_tools::source_vehicle::Controls,
+    tick: u64,
+) -> grid_tools::source_vehicle::Controls {
+    static HOLD: std::sync::OnceLock<Vec<Hold>> = std::sync::OnceLock::new();
+    let holds = HOLD.get_or_init(|| {
+        let text = crate::dev::var("GRID_AUTOPILOT_HOLD").unwrap_or_default();
+        parse_holds(&text).unwrap_or_else(|| {
+            println!("drive_autopilot hold={text:?} error=not FROM,TO,STEERING,THROTTLE,BRAKE");
+            Vec::new()
+        })
+    });
+    for (from, to, values) in holds {
+        if (*from..=*to).contains(&tick) {
+            let [steering, throttle, brake] = values;
+            controls.steering = steering.unwrap_or(controls.steering);
+            controls.throttle = throttle.unwrap_or(controls.throttle);
+            controls.brake = brake.unwrap_or(controls.brake);
+        }
+    }
+    controls
+}
+
+/// First and last tick; steering, throttle and brake, or the driver's own.
+type Hold = (u64, u64, [Option<f32>; 3]);
+
+fn parse_holds(text: &str) -> Option<Vec<Hold>> {
+    let one = |part: &str| {
+        let mut v = part.split(',').map(str::trim);
+        let (from, to) = (v.next()?.parse().ok()?, v.next()?.parse().ok()?);
+        let mut values = [None; 3];
+        for value in &mut values {
+            let text = v.next()?;
+            if text != "-" {
+                *value = Some(text.parse().ok().filter(|v: &f32| (-1. ..=1.).contains(v))?);
+            }
+        }
+        v.next().is_none().then_some((from, to, values))
+    };
+    text.split('/').filter(|part| !part.trim().is_empty()).map(one).collect()
+}
 
 /// The diagnostics autopilot of a solo scripted run (a time trial, a drift
 /// event, a Drift GP: no opponent field to carry it): the ported AI drives the
@@ -1123,5 +1207,20 @@ mod frozen_tests {
         assert!(!super::frozen(false, Some(false)));
         assert!(super::frozen(true, None));
         assert!(!super::frozen(false, None));
+    }
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::parse_holds;
+
+    #[test]
+    fn held_controls_are_read_as_written_or_not_at_all() {
+        assert_eq!(parse_holds(""), Some(vec![]));
+        let two = parse_holds("600,660,-0.2,-,-/700,760,-,0,1").unwrap();
+        assert_eq!(two, [(600, 660, [Some(-0.2), None, None]), (700, 760, [None, Some(0.), Some(1.)])]);
+        for wrong in ["600", "600,660,0,0", "600,660,0,0,0,0", "600,660,2,-,-", "a,660,-,-,-"] {
+            assert_eq!(parse_holds(wrong), None, "{wrong}");
+        }
     }
 }

@@ -33,6 +33,10 @@ use grid_tools::route;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+#[path = "race_for_two.rs"]
+#[cfg_attr(target_os = "android", allow(dead_code))]
+mod two;
+
 /// Exit code of the menu process: the event profile is written, start it.
 pub const MENU_GO: i32 = 20;
 /// Exit code of a race started from the menu: back to the menu.
@@ -166,6 +170,8 @@ pub enum Kind {
     /// The 24 Hours of Le Mans (free race `Le_Mans`): a time-limited race of
     /// `free_race_times` minutes on Circuit de la Sarthe (docs/LE_MANS.md).
     LeMans,
+    /// A race of two games, hosted or joined (`race_for_two.rs`).
+    Two,
 }
 
 /// One layout a discipline offers.
@@ -403,7 +409,7 @@ impl Names {
             Kind::Touge | Kind::ProTouge => track_type == Some(2),
             Kind::Freestyle => track_type == Some(4),
             Kind::Demolition => track_type == Some(5),
-            Kind::Custom | Kind::TimeTrial => supported(kind, route),
+            Kind::Custom | Kind::TimeTrial | Kind::Two => supported(kind, route),
         }
     }
 
@@ -520,7 +526,7 @@ pub(crate) fn runs_car(kind: Kind, stem: &str) -> bool {
 /// Race Day disciplines have their own route pools and grid requirements.
 pub(crate) fn supported(kind: Kind, route: &str) -> bool {
     match kind {
-        Kind::Custom | Kind::TimeTrial => route::CIRCUITS.contains(&route),
+        Kind::Custom | Kind::TimeTrial | Kind::Two => route::CIRCUITS.contains(&route),
         Kind::Series | Kind::DriftBattle | Kind::DriftGp => {
             grid_tools::series::route_supported(route)
         }
@@ -1102,7 +1108,8 @@ fn race_profile_of(kind: Kind, c: &Choice, subroute: u8, run: &CustomRun) -> Str
                 }
             }
         }
-        Kind::TimeTrial => {
+        // The other car and the grid follow from `online_host`/`online_join`.
+        Kind::TimeTrial | Kind::Two => {
             drive += &format!("laps = {}\n", c.laps);
             ""
         }
@@ -1172,7 +1179,7 @@ fn race_profile_of(kind: Kind, c: &Choice, subroute: u8, run: &CustomRun) -> Str
         game += &format!("livery = {}\n", c.livery.key());
     }
     let ai = match kind {
-        Kind::TimeTrial => String::new(),
+        Kind::TimeTrial | Kind::Two => String::new(),
         _ => format!(
             "[ai]\ndifficulty = {}\n{ai}",
             grid_tools::flashback::AI_RATIOS[c.difficulty.min(DIFFICULTIES.len() - 1)]
@@ -1270,6 +1277,10 @@ pub enum Row {
     DriverAids,
     Advanced,
     GoToRace,
+    /// Race for two: where the host waits.
+    Address,
+    /// Race for two: who is there.
+    OtherPlayer,
     /// The first row while a new DRIG version is known (update.rs).
     Update,
     /// The saved races (replay/theatre.rs), with the extra content.
@@ -1281,8 +1292,8 @@ impl Row {
     /// in order ([`crate::garage_menu::RACE_DAY_PLATES`]).
     fn garage_item(self) -> Option<&'static str> {
         Some(match self {
-            Self::Difficulty => "difficulty",
-            Self::Grid => "gridpos",
+            Self::Difficulty | Self::Address => "difficulty",
+            Self::Grid | Self::OtherPlayer => "gridpos",
             Self::DriverAids => "driveraids",
             Self::GoToRace => "race",
             _ => return None,
@@ -1362,6 +1373,10 @@ pub struct Menu {
     replays: bool,
     /// Their page is open over this one.
     theatre: Option<crate::replay::theatre::Theatre>,
+    /// A race for two (`race_for_two.rs`).
+    two: two::Two,
+    /// The page that the garage shows.
+    drawn: Page,
 }
 
 fn step_in<T: Clone + PartialEq>(list: &[T], current: &T, right: bool) -> T {
@@ -1385,6 +1400,7 @@ impl Menu {
         catalog.types.sort_by_key(|t| match t.kind {
             Kind::TimeTrial => 1,
             Kind::Custom => 2,
+            Kind::Two => 3,
             _ => 0,
         });
         let difficulties = difficulties.clamp(1, DIFFICULTIES.len());
@@ -1417,6 +1433,8 @@ impl Menu {
             update_row: None,
             replays: false,
             theatre: None,
+            two: two::Two::default(),
+            drawn: Page::Selection,
         }
     }
 
@@ -1446,6 +1464,9 @@ impl Menu {
     /// Rows of the selection or options page; Driver Assists has its own view.
     pub fn rows(&self) -> Vec<Row> {
         let t = self.kind();
+        if self.page == Page::Options && t.kind == Kind::Two {
+            return vec![Row::Address, Row::OtherPlayer, Row::DriverAids, Row::GoToRace];
+        }
         if self.page == Page::Options {
             let mut rows = Vec::new();
             if t.kind != Kind::TimeTrial {
@@ -1466,7 +1487,12 @@ impl Menu {
         if self.update_row.is_some() {
             rows.push(Row::Update);
         }
-        rows.extend([Row::Discipline, Row::Car, Row::Location, Row::Route]);
+        rows.push(Row::Discipline);
+        if self.joins() {
+            // In sight without sliding the page.
+            rows.push(Row::Address);
+        }
+        rows.extend([Row::Car, Row::Location, Row::Route]);
         let custom = (t.kind == Kind::Custom).then(|| self.layout().course);
         if t.default_laps.is_some() && custom.is_none_or(|course| course == Course::Circuit) {
             rows.push(Row::Laps);
@@ -1475,7 +1501,7 @@ impl Menu {
             rows.push(Row::Time);
         }
         // The original's last row; the rows it does not have follow.
-        if self.catalog.liveries(&self.choice).len() > 1 {
+        if self.catalog.liveries(&self.choice).len() > 1 && !self.not_known_yet(Row::Car) {
             rows.push(Row::Livery);
         }
         if t.opponents.is_some() && self.most_opponents() > 0 {
@@ -1535,6 +1561,9 @@ impl Menu {
 
     /// Left (`right = false`) or right on a row.
     fn change(&mut self, row: Row, right: bool) {
+        if !self.usable(row) {
+            return;
+        }
         let t = self.kind().clone();
         let venue = self.layout().venue.clone();
         let venues = self.venues();
@@ -1548,6 +1577,7 @@ impl Menu {
                 let next = self.catalog.find(&key).expect("listed type");
                 *c = next.choice(c);
                 self.catalog.validate_livery(c);
+                self.two.hang_up();
             }
             Row::Car => {
                 c.car = step_in(&t.cars, &c.car, right);
@@ -1597,7 +1627,7 @@ impl Menu {
                 };
             }
             Row::Grid => c.grid = step_in(&GridOption::MENU, &c.grid, right),
-            Row::DriverAids | Row::Advanced | Row::GoToRace | Row::Update | Row::Replays => {}
+            Row::DriverAids | Row::Advanced | Row::GoToRace | Row::Address | Row::OtherPlayer | Row::Update | Row::Replays => {}
         }
     }
 
@@ -1637,9 +1667,9 @@ impl Menu {
     fn sheet(&self, view: &View, shown: &[usize], foot: bool, labels: &Labels) -> crate::menu_panel::Page {
         use crate::menu_panel::{Key, Kind as Item, Line, Prompt};
         let aids = self.page == Page::DriverAids;
-        let lines = shown.iter().filter_map(|&i| view.rows.get(i)).map(|(label, value, enabled, selected)| Line {
+        let lines = shown.iter().filter_map(|&i| Some((i, view.rows.get(i)?))).map(|(i, (label, value, enabled, selected))| Line {
             value: value.clone(),
-            kind: if value.is_empty() { Item::Button } else { Item::Choice },
+            kind: if value.is_empty() || self.fixed(i) { Item::Button } else { Item::Choice },
             enabled: *enabled,
             ..Line::button(label.clone(), *selected)
         });
@@ -1672,7 +1702,8 @@ impl Menu {
 
     /// The pointer stands on line `line` of the shared panel.
     fn point(&mut self, line: usize) {
-        let row = self.on_panel.get(line).copied();
+        let row = self.on_panel.get(line).copied()
+            .filter(|&row| self.page == Page::DriverAids || self.rows().get(row).is_none_or(|row| self.usable(*row)));
         if let Some(theatre) = &mut self.theatre {
             return theatre.point(line);
         }
@@ -1723,7 +1754,7 @@ impl Menu {
         let command = self.navigate(nav);
         let side = self.exit_prompt.is_none()
             && (self.page == Page::DriverAids
-                || !matches!(self.rows().get(self.cursor), Some(Row::GoToRace | Row::Update | Row::Replays)));
+                || !matches!(self.rows().get(self.cursor), Some(Row::GoToRace | Row::Address | Row::Update | Row::Replays)));
         let place = command.is_some() || page != self.page || prompt.is_some() != self.exit_prompt.is_some();
         let moved = self.cursor != cursor
             || self.aids.focused() != aid_row
@@ -1763,6 +1794,10 @@ impl Menu {
             }
             return None;
         }
+        if nav.back && self.page == Page::Options && std::mem::take(&mut self.two.ready) {
+            // First the word given to the other player.
+            return None;
+        }
         if nav.back && self.page == Page::Options {
             self.page = Page::Selection;
             self.cursor = self.selection_cursor.min(self.rows().len() - 1);
@@ -1771,11 +1806,11 @@ impl Menu {
         let rows = self.rows();
         let n = rows.len();
         self.cursor = self.cursor.min(n - 1);
-        if nav.up {
-            self.cursor = (self.cursor + n - 1) % n;
-        }
-        if nav.down {
-            self.cursor = (self.cursor + 1) % n;
+        for (pressed, step) in [(nav.up, n - 1), (nav.down, 1)] {
+            if pressed {
+                self.cursor = (1..=n).map(|i| (self.cursor + i * step) % n)
+                    .find(|&i| self.usable(rows[i])).unwrap_or(self.cursor);
+            }
         }
         let row = rows[self.cursor];
         if nav.left || nav.right {
@@ -1785,6 +1820,9 @@ impl Menu {
         }
         if nav.select {
             if self.page == Page::Selection && !matches!(row, Row::Update | Row::Replays) {
+                if !self.may_continue() {
+                    return None;
+                }
                 self.selection_cursor = self.cursor;
                 self.page = Page::Options;
                 self.cursor = self.rows().len() - 1;
@@ -1809,6 +1847,8 @@ impl Menu {
                 self.aids = crate::front_end::DriverAids::new(self.aids.values);
                 self.page = Page::DriverAids;
             }
+            // The other player has to be there and ready as well (`two::talk`).
+            Row::GoToRace if self.for_two() => self.two.ready = self.two.somebody(),
             Row::GoToRace | Row::Advanced => {
                 return Some(Command::Go { choice: self.choice.clone(), live_options: row == Row::Advanced });
             }
@@ -1845,7 +1885,7 @@ impl Menu {
             return None;
         }
         let rows = self.rows();
-        let row = *rows.get(index)?;
+        let row = *rows.get(index).filter(|row| self.usable(**row))?;
         if self.cursor != index {
             self.cursor = index;
             return None;
@@ -1859,7 +1899,7 @@ impl Menu {
 
     /// The line under Race Options, its words and its number.
     fn flashbacks(&self, labels: &Labels) -> Option<[String; 2]> {
-        (self.page == Page::Options && self.kind().kind != Kind::TimeTrial).then(|| {
+        (self.page == Page::Options && !matches!(self.kind().kind, Kind::TimeTrial | Kind::Two)).then(|| {
             let available = grid_tools::flashback::AVAILABLE[self.choice.difficulty];
             [label(labels, "flashbacks_available", "Flashbacks available:"), available.to_string()]
         })
@@ -1877,7 +1917,7 @@ impl Menu {
             .into_iter()
             .enumerate()
             .map(|(i, row)| {
-                let (name, value) = match row {
+                let (name, mut value) = match row {
                     Row::Discipline => (
                         l("free_race_button_discipline", "Discipline"),
                         t.label.clone(),
@@ -1942,15 +1982,23 @@ impl Menu {
                         l("event_options_exit_to_race_button_title", "Go To Race"),
                         String::new(),
                     ),
+                    Row::Address => self.address_row(),
+                    Row::OtherPlayer => self.other_row(),
                     Row::Update => ("Update".into(), self.update_row.clone().unwrap_or_default()),
                     Row::Replays => (l(crate::replay::theatre::TITLE, "Replay Theatre"), String::new()),
                 };
-                (name, value, true, i == self.cursor)
+                if self.not_known_yet(row) {
+                    value = "The host chooses".into();
+                }
+                (name, value, self.usable(row) || self.page == Page::Options, i == self.cursor)
             })
             .collect();
         let mut help = String::new();
         if let Some([title, available]) = self.flashbacks(labels) {
             help = format!("{title} {available}");
+        }
+        if self.for_two() {
+            help = self.help_for_two();
         }
         if t.experimental {
             let note = "Experimental: some cars of this series cannot race yet.";
@@ -1962,7 +2010,11 @@ impl Menu {
             } else {
                 l("free_race_menu_screen_title", "Race Day")
             },
-            subtitle: format!("{} - {}", t.label, self.layout().venue),
+            subtitle: if self.not_known_yet(Row::Location) {
+                t.label.clone()
+            } else {
+                format!("{} - {}", t.label, self.layout().venue)
+            },
             rows,
             help,
             ..View::default()
@@ -2460,6 +2512,7 @@ pub fn screen(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
 /// front end (front_end_host.rs), without a winit plugin of its own.
 pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::error::Error>> {
     let profile = crate::settings::load(args)?;
+    let trouble = crate::online::take_trouble();
     let root = match crate::game_root(profile.root.clone()) {
         #[cfg(not(target_os = "android"))]
         Err(error) if error.is::<crate::GameInstallNotFound>() => {
@@ -2470,7 +2523,8 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     };
     println!("game_root path={}", root.display());
     let labels = Labels::load(&root);
-    let catalog = Catalog::load(&root, &labels);
+    #[cfg_attr(target_os = "android", allow(unused_mut))]
+    let mut catalog = Catalog::load(&root, &labels);
     if catalog.types.is_empty() {
         return Err(format!(
             "no event can run with the game data in {} (docs/EVENT_MENU.md)",
@@ -2481,6 +2535,9 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     let start = starting_event(&profile.event, crate::settings::data_dir());
     let (first, quick) = quick_start(&catalog, saved(&start));
     let difficulties = unlocked_difficulties(&root, crate::settings::data_dir());
+    // Not on phones yet: nothing there types an address.
+    #[cfg(not(target_os = "android"))]
+    catalog.add_race_for_two();
     let mut menu = Menu::with_difficulties(catalog, &first, difficulties);
     log_line!(
         "drive_event_menu version=1 event=open types={}",
@@ -2502,6 +2559,11 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     if let Some(played) = crate::replay::save::take_played().filter(|_| menu.replays) {
         menu.open_theatre(Some(&played));
     }
+    let address = start.iter().rev().find(|(key, _)| key == "address").map(|(_, value)| value.clone());
+    if let Some(why) = &trouble {
+        log_line!("race_for_two version=1 event=back why={why:?}");
+    }
+    menu.two = two::Two::new(address.unwrap_or_default(), trouble);
     let input_settings = profile.input()?;
     #[cfg(target_os = "android")]
     let touch_screen = crate::android::touch_screen();
@@ -2574,6 +2636,9 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
         })
         .add_systems(PostStartup, spawn)
         .add_systems(Update, (update, present).chain().before(crate::garage_world::GarageCameraUpdate));
+    #[cfg(not(target_os = "android"))]
+    app.insert_resource(two::Room::new(profile.player_name.as_deref()))
+        .add_systems(Update, two::talk.before(update));
     Ok(app)
 }
 
@@ -2849,6 +2914,10 @@ fn update(
     menu.repeat = repeat;
     // Escape is both Pause and Menu Back.
     nav.back |= nav.pause;
+    if std::mem::take(&mut menu.two.typed) {
+        // The digits of the number pad are menu keys elsewhere.
+        nav = Nav::default();
+    }
     // The mouse or a finger on the shared panel.
     nav = pointed.merge(nav, &mut actions);
     if let Some(line) = pointed.line {
@@ -2878,21 +2947,27 @@ fn update(
         }
     }
     let prompt = menu.exit_prompt.is_some();
-    let page = menu.page;
+    let page = menu.drawn;
     let theatre = menu.theatre.is_some();
     let hit = clicks.iter().find_map(|(interaction, row)| {
         // The garage's rows stay behind a question, which has its own answers.
         (!prompt && !theatre && *interaction == Interaction::Pressed).then_some(row.0)
     });
     let command = if auto_quit { Some(Command::Quit) } else { menu.input(nav, hit) };
+    let command = if menu.two.go.is_some() {
+        Some(Command::Go { choice: menu.choice.clone(), live_options: false })
+    } else {
+        command
+    };
     if menu.exit_prompt.is_some() != prompt {
         log_line!("drive_event_menu version=1 event=exit_prompt open={}", u8::from(!prompt));
     }
     if menu.page != page {
+        menu.drawn = menu.page;
         log_line!("drive_event_menu version=1 event=page page={:?}", menu.page);
         if let Some(art) = art.as_deref_mut() {
             let backwards = matches!((page, menu.page),
-                (Page::Options, Page::Selection) | (Page::DriverAids, Page::Options));
+                (Page::Options | Page::DriverAids, Page::Selection) | (Page::DriverAids, Page::Options));
             art.race_day_page(menu.page.garage_screen(), backwards);
         }
     }
@@ -2910,7 +2985,7 @@ fn update(
         Some(Command::Go { choice, live_options }) => {
             *done = true;
             let kind = menu.kind().kind;
-            match go(&saving, kind, &choice, menu.aids.values, live_options, &menu.catalog) {
+            match go(&saving, kind, &choice, menu.aids.values, live_options, &menu.catalog, &menu.two) {
                 Ok(subroute) => {
                     log_line!(
                         "drive_event_menu version=1 event=go type={} route={} car={} laps={} opponents={} time={} subroute={}",
@@ -2932,6 +3007,7 @@ fn update(
                 }
                 Err(error) => {
                     *done = false;
+                    menu.two.failed("The race could not be prepared");
                     warn!("event not started: {error}");
                     log_line!("drive_event_menu version=1 event=go_failed error={error:?}");
                 }
@@ -3002,13 +3078,18 @@ fn go(
     aids: grid_tools::source_vehicle::assists::Assists,
     live_options: bool,
     catalog: &Catalog,
+    two: &two::Two,
 ) -> Result<u8, String> {
     let old = match grid_formats::game_fs::read_to_string(&saving.settings) {
         Ok(text) => text.trim_start_matches('\u{feff}').to_owned(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{}: {e}", saving.settings.display())),
     };
-    let new = crate::settings::with_keys(&old, "event", &keys(choice));
+    let mut keys = keys(choice);
+    if kind == Kind::Two && !two.address.is_empty() {
+        keys.push(("address", Some(two.address.clone())));
+    }
+    let new = crate::settings::with_keys(&old, "event", &keys);
     let mut check = crate::settings::Settings::new();
     let dir = saving.settings.parent().unwrap_or(Path::new("."));
     check.apply(&new, dir)?;
@@ -3045,6 +3126,16 @@ fn go(
         && let Some(design) = &catalog.team_design
     {
         race = crate::settings::with_keys(&race, "game", &[("team_livery", Some(design.write()))]);
+    }
+    if let Some(go) = &two.go {
+        race = crate::settings::with_keys(&race, "game", &[
+            (go.side, Some(go.address.to_string())),
+            ("online_guest", go.guest.map(|ip| ip.to_string())),
+        ]);
+        if let Some(damage) = two.damage() {
+            let line = format!("damage={}", if damage { "realistic" } else { "off" });
+            race = crate::settings::with_items(&race, "assists", &["damage", "realistic_damage"], line);
+        }
     }
     if !live_options {
         race.push_str("\n[front_end]\nshow = off\n");
@@ -3091,6 +3182,12 @@ fn present(
     // whole page.
     let authored = art.is_some() && warmup.is_none_or(|warmup| warmup.ready());
     let preview = (authored && menu.page == Page::Selection).then(|| {
+        if menu.not_known_yet(Row::Car) {
+            return crate::garage_menu::RaceDayPreview {
+                // A blank, since the garage keeps its own words for an empty text.
+                picture: String::new(), personal_best: " ".into(), world_record: " ".into(), route: None,
+            };
+        }
         let car = &menu.choice.car;
         let liveried = match menu.choice.livery {
             Livery::Number(index) => format!("{car}_{index:02}"),
@@ -3151,7 +3248,7 @@ fn present(
                 let item = item.filter(|item| art.has_race_day_row(page, item))?;
                 bound.push(index);
                 Some(crate::garage_menu::RaceDayRow {
-                    item, header: header.clone(), value: value.clone(), selected: *selected, index,
+                    item, header: header.clone(), value: value.clone(), selected: *selected, index, fixed: menu.fixed(index),
                     ends: if difficulty == Some(index) { [level == 0, level + 1 >= menu.difficulties] } else { [false; 2] },
                 })
             }).collect();
