@@ -205,6 +205,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2122](log/F2122.md) | 2026-12-29 | Extra content: five more routes, regional points and a reward for Realistic Damage |
+| [F2121](log/F2121.md) | 2026-12-28 | A won head-to-head gives the car the original never handed over |
 | [F2120](log/F2120.md) | 2026-12-31 | The scene behind the results is cut as in the original and sways slowly |
 | [F2119](log/F2119.md) | 2026-12-31 | The letters of the loading screen cast shadows, and its lamp stands where the original's does |
 | [F2118](log/F2118.md) | 2026-12-31 | The boards after a race mirror the track, as in the original |
@@ -263,8 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2065](log/F2065.md) | 2026-12-30 | Tyre smoke is one draw in the original's constant order |
 | [F2064](log/F2064.md) | 2026-12-30 | Quiet mode leaves the playable build at full speed |
 | [F2063](log/F2063.md) | 2026-12-30 | Quiet mode: builds yield to everything else on the efficiency cores |
-| [F2062](log/F2062.md) | 2026-12-29 | Road and terrain cast no sun shadow |
-| [F2061](log/F2061.md) | 2026-12-30 | Open Wheel and Prototype races start on Shibuya's short sprint |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

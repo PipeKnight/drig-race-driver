@@ -581,6 +581,10 @@ pub struct Catalogue {
     pub team_win_rewards: BTreeMap<i32, i64>,
     /// `head_to_head_rewards`: event id -> (vehicle id, alternative money).
     pub head_to_head_rewards: BTreeMap<i32, (i32, i64)>,
+    /// Whether extra content is on: a won head-to-head gives the car of
+    /// `head_to_head_rewards` ([`Prize`](super::state::Prize)) and has a readable
+    /// name.
+    pub extras: bool,
     /// `career_global_settings`.
     pub initial_vehicle_id: i32,
     pub start_money: i64,
@@ -1228,6 +1232,7 @@ impl Catalogue {
             points,
             team_win_rewards,
             head_to_head_rewards,
+            extras: crate::extra_content::cut_content(),
             initial_vehicle_id: int(&global, "initial_vehicle_id")?,
             start_money: int(&global, "start_race_team")? as i64,
             assist_rewards: AssistRewards::default(),

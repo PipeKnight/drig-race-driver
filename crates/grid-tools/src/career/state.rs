@@ -105,11 +105,14 @@ pub struct RaceOptions {
     pub pro_mode: bool,
     /// Locked to the head camera.
     pub head_camera: bool,
+    /// The profile's `realistic_damage`, on in a new one [D 0x5F1100]. The page
+    /// hides its row, and only extra content shows and reads it.
+    pub realistic_damage: bool,
 }
 
 impl Default for RaceOptions {
     fn default() -> Self {
-        Self { star_level: 1, pro_mode: false, head_camera: false }
+        Self { star_level: 1, pro_mode: false, head_camera: false, realistic_damage: true }
     }
 }
 
@@ -145,6 +148,9 @@ pub struct Career {
     /// Cars of the team that the game does not offer now: extra content is off
     /// ([`Self::park_cars`]).
     pub parked_cars: Vec<OwnedCar>,
+    /// The car won in a head-to-head that the garage has not shown yet (the
+    /// payout record's vehicle, +0x84) [V].
+    pub car_won: Option<i32>,
     pub team_mate: Option<HiredTeamMate>,
     /// Signing fees paid in total (+0xA10) [V].
     pub team_mate_spending: i64,
@@ -244,6 +250,8 @@ pub enum GarageScene {
     /// The first Pro licence.
     SecondGarage,
     ThirdGarage,
+    /// The car of a won head-to-head ([`Career::car_won`]), after each.
+    CarWon,
     /// The first sponsor offers.
     FirstSponsor,
     /// The podium's International box comes into sight, with the fourth licence.
@@ -259,11 +267,12 @@ pub enum GarageScene {
 }
 
 impl GarageScene {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::FirstGarage,
         Self::NewCar,
         Self::SecondGarage,
         Self::ThirdGarage,
+        Self::CarWon,
         Self::FirstSponsor,
         Self::InternationalShown,
         Self::EuropePro,
@@ -282,6 +291,7 @@ impl GarageScene {
             Self::NewCar => "new_car",
             Self::SecondGarage => "second_garage",
             Self::ThirdGarage => "third_garage",
+            Self::CarWon => "car_won",
             Self::FirstSponsor => "first_sponsor",
             Self::InternationalShown => "international_shown",
             Self::EuropePro => "europe_pro",
@@ -313,7 +323,7 @@ impl GarageScene {
     pub fn animation(self) -> &'static str {
         match self {
             Self::FirstGarage | Self::SecondGarage | Self::ThirdGarage => "introduction",
-            Self::NewCar => "car_unlock",
+            Self::NewCar | Self::CarWon => "car_unlock",
             Self::FirstSponsor => "first_sponsor",
             Self::InternationalShown => "pan_02",
             _ => "pan_01",
@@ -362,6 +372,7 @@ impl Career {
             guests_raced: [false; 4],
             mod_liveries: BTreeMap::new(),
             head_to_heads: BTreeSet::new(),
+            car_won: None,
             game_completed: false,
             races_won: 0,
             races_lost: 0,
@@ -852,15 +863,11 @@ impl Career {
         (self.cars, self.parked_cars) = (cars, parked);
     }
 
-    /// Buys a car: `purchase_price` from the bank (0x65F652) [V]. The car
-    /// must be `purchasable`.
     /// 0x65AD90 [V]: every `purchasable` vehicle the team does not own joins
     /// the garage at no cost, with a fresh record (history zero). Returns the
     /// vehicles added, in table order. AUTHORED: livery 0 (the original
     /// touches no livery). Not ported: the bonus unlocks it also runs
     /// (0x65ABE0, `bonus_vehicle_unlock`), whose ids are filled at run time.
-    /// The `head_to_head_rewards` table is never read by the original (its
-    /// name is not in the executable) [V by absence].
     pub fn unlock_all_cars(&mut self, catalogue: &Catalogue) -> Vec<i32> {
         let mut added = Vec::new();
         for v in catalogue.vehicles.values() {
@@ -881,6 +888,32 @@ impl Career {
         added
     }
 
+    /// Hands over the prize of a head-to-head ([`Prize`]); the money comes with
+    /// the payout. The table's sums are far above the prizes, so it is an extra.
+    fn win_prize(&mut self, catalogue: &Catalogue, event_id: i32) -> Option<Prize> {
+        let &(vehicle_id, amount) = catalogue.head_to_head_rewards.get(&event_id)?;
+        // The model counts: the database has some cars twice.
+        let stem = |id| catalogue.vehicles.get(id).map(|v| &v.stem);
+        let model = stem(&vehicle_id)?;
+        if self.cars.iter().chain(&self.parked_cars).any(|c| stem(&c.vehicle_id) == Some(model)) {
+            return Some(Prize::Money { vehicle_id, amount });
+        }
+        self.cars.push(OwnedCar {
+            vehicle_id,
+            livery: 0,
+            race_wins: 0,
+            event_wins: 0,
+            major_crashes: 0,
+            odometer_m: 0.0,
+            paid: 0,
+            carry: Default::default(),
+        });
+        self.car_won = Some(vehicle_id);
+        Some(Prize::Car(vehicle_id))
+    }
+
+    /// Buys a car: `purchase_price` from the bank (0x65F652) [V]. The car
+    /// must be `purchasable`.
     pub fn buy_car(&mut self, catalogue: &Catalogue, vehicle_id: i32) -> Result<(), String> {
         let v = catalogue
             .vehicles
@@ -1067,6 +1100,7 @@ impl Career {
                 _ if !named => false,
                 GarageScene::SecondGarage => self.garages(catalogue) >= 2,
                 GarageScene::ThirdGarage => self.garages(catalogue) >= 3,
+                GarageScene::CarWon => self.car_won.is_some(),
                 GarageScene::FirstSponsor => !self.sponsor_offers.is_empty(),
                 GarageScene::InternationalShown => self.garages(catalogue) >= 3,
                 GarageScene::International => self.overall_rank(catalogue) == 3,
@@ -1079,6 +1113,11 @@ impl Career {
     }
 
     pub fn scene_shown(&mut self, scene: GarageScene) {
+        // The one scene that can come again: the record is emptied (0x4CAE40) [V].
+        if scene == GarageScene::CarWon {
+            self.car_won = None;
+            return;
+        }
         self.presented.get_or_insert_default().insert(scene);
         self.licence_scenes |= scene.licence().is_some();
     }
@@ -1374,6 +1413,18 @@ pub struct Payout {
     /// Vehicles the win of an International head-to-head put in the garage
     /// ([`Career::unlock_all_cars`]).
     pub unlocked_cars: Vec<i32>,
+    /// What the first win of a head-to-head brings besides, with extra content.
+    pub rival_prize: Option<Prize>,
+}
+
+/// The prize of a head-to-head (`head_to_head_rewards`). The original holds the
+/// table, the scene of a car won and its spoken line, but never reads the table
+/// [V by absence]. AUTHORED, with extra content only: the first win gives the
+/// car, or the alternative sum to a team that has the car.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prize {
+    Car(i32),
+    Money { vehicle_id: i32, amount: i64 },
 }
 
 impl Payout {
@@ -1385,6 +1436,10 @@ impl Payout {
             + self.sponsor_money
             + self.driver_offer_wages
             + self.driver_offer_bonus
+            + match self.rival_prize {
+                Some(Prize::Money { amount, .. }) => amount,
+                _ => 0,
+            }
     }
 
     pub fn reputation(&self) -> i64 {
@@ -1523,7 +1578,10 @@ fn apply_event_outcome(
         if won {
             payout.prize = event.prize_money_for_first;
             payout.position = Some(0);
-            career.event_results.insert(event.id, 0);
+            let first_win = career.event_results.insert(event.id, 0) != Some(0);
+            if first_win && catalogue.extras {
+                payout.rival_prize = career.win_prize(catalogue, event.id);
+            }
             // The International head-to-head completes the game (+0x89) [V].
             if tier.rank_id == 4 {
                 career.game_completed = true;

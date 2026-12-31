@@ -5,7 +5,7 @@ use super::*;
 use crate::guide_voice::GuideVoice;
 use grid_tools::career::data::OfferObjective;
 use grid_tools::career::guide::{Moment, Reward as Earned};
-use grid_tools::career::{GarageScene, Payout};
+use grid_tools::career::{GarageScene, Payout, Prize};
 
 /// What Help says on eBay's buying page (`speech_id` of `buy_vehicle_ebay_3`).
 const EBAY_HELP: &str = "Ebay_Buy_Help";
@@ -50,6 +50,8 @@ pub(super) fn states(from: Option<&Place>, to: &Place, s: &Screen) -> Vec<&'stat
                 GarageScene::NewCar => vec!["trigger_entered_team_name", "trigger_describe_livery"],
                 GarageScene::SecondGarage => vec!["speech_garage_two_unlock"],
                 GarageScene::ThirdGarage => vec!["speech_garage_three_unlock"],
+                // `present_f_main_vehicle_speech` [D].
+                GarageScene::CarWon => vec!["speech_vehicle_unlock"],
                 GarageScene::FirstSponsor => vec!["first_sponsor_speech"],
                 // The licences' lines are spoken over the reputation.
                 _ => Vec::new(),
@@ -75,8 +77,12 @@ pub(super) fn states(from: Option<&Place>, to: &Place, s: &Screen) -> Vec<&'stat
                 _ => {}
             }
             // `present_f_main_vehicle_speech`: the car a won head-to-head brings.
-            // The race leads here at once, or over the team's news.
-            if from.is_none_or(|p| matches!(p, Page::Rewards(..))) && s.rewarded.as_ref().is_some_and(|r| r.payout.head_to_head && r.first) {
+            // The race leads here at once, or over the team's news. The scene
+            // of a car won has the line to itself.
+            let shown = |p: &Payout| s.scenes && matches!(p.rival_prize, Some(Prize::Car(_)));
+            if from.is_none_or(|p| matches!(p, Page::Rewards(..)))
+                && s.rewarded.as_ref().is_some_and(|r| r.payout.head_to_head && r.first && !shown(&r.payout))
+            {
                 all.push("speech_vehicle_unlock");
             }
             if !s.scenes && !c.sponsor_offers.is_empty() {
@@ -293,6 +299,13 @@ mod tests {
         for from in [Some(at(2)), None] {
             assert_eq!(walk(&s, from, Page::Home), ["speech_vehicle_unlock", "first_sponsor_speech", "speech_career_menu"]);
         }
+        // A car won has its scene and its line there, once.
+        s.scenes = true;
+        s.rewarded.as_mut().unwrap().payout.rival_prize = Some(Prize::Car(43));
+        assert_eq!(states(None, &Place::Scene(GarageScene::CarWon), &s), ["speech_vehicle_unlock"]);
+        assert!(!walk(&s, None, Page::Home).contains(&"speech_vehicle_unlock"));
+        s.scenes = false;
+        assert!(walk(&s, None, Page::Home).contains(&"speech_vehicle_unlock"), "no garage to show it");
         assert!(walk(&s, Some(Page::Team), Page::Home).is_empty());
     }
 }

@@ -58,7 +58,8 @@ pub fn write(c: &Career) -> Result<String, Error> {
         }
     }
     let o = c.race_options;
-    put(format!("race_options {} {} {}", o.star_level, o.pro_mode as u8, o.head_camera as u8));
+    let damage = if o.realistic_damage { "" } else { " 0" };
+    put(format!("race_options {} {} {}{damage}", o.star_level, o.pro_mode as u8, o.head_camera as u8));
     put(format!("money {}", c.money));
     put(format!(
         "reputation {}",
@@ -152,6 +153,9 @@ pub fn write(c: &Career) -> Result<String, Error> {
     }
     for e in &c.head_to_heads {
         put(format!("head_to_head {e}"));
+    }
+    if let Some(car) = c.car_won {
+        put(format!("car_won {car}"));
     }
     put(format!("game_completed {}", c.game_completed as u8));
     for (layout, n) in &c.layout_races {
@@ -270,6 +274,8 @@ pub fn read(text: &str) -> Result<Career, Error> {
                     star_level: num(f.next(), key)?,
                     pro_mode: flag(f.next(), key)?,
                     head_camera: flag(f.next(), key)?,
+                    // Written only when it is off.
+                    realistic_damage: f.next().map_or(Ok(true), |v| flag(Some(v), key))?,
                 };
                 if c.race_options.star_level > 5 {
                     return Err(Error(format!("{key}: difficulty outside 0 to 5")));
@@ -386,6 +392,7 @@ pub fn read(text: &str) -> Result<Career, Error> {
             "head_to_head" => {
                 c.head_to_heads.insert(num(f.next(), key)?);
             }
+            "car_won" => c.car_won = Some(num(f.next(), key)?),
             "game_completed" => c.game_completed = flag(f.next(), key)?,
             "layout_races" => {
                 let layout = num(f.next(), key)?;
@@ -532,7 +539,10 @@ mod tests {
         c.money = 100;
         assert!(old(&c).first_race_done);
         // Written now, the flag is what it is, and the options come back.
-        c.race_options = super::super::state::RaceOptions { star_level: 5, pro_mode: true, head_camera: true };
+        c.race_options = super::super::state::RaceOptions { star_level: 5, pro_mode: true, head_camera: true, ..Default::default() };
+        assert!(write(&c).unwrap().contains("\nrace_options 5 1 1\n"));
+        assert_eq!(read(&write(&c).unwrap()).unwrap(), c);
+        c.race_options.realistic_damage = false;
         assert_eq!(read(&write(&c).unwrap()).unwrap(), c);
     }
 

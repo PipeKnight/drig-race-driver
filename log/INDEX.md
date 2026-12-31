@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2122](F2122.md) | 2026-12-29 | Extra content: five more routes, regional points and a reward for Realistic Damage |
+| [F2121](F2121.md) | 2026-12-28 | A won head-to-head gives the car the original never handed over |
 | [F2120](F2120.md) | 2026-12-31 | The scene behind the results is cut as in the original and sways slowly |
 | [F2119](F2119.md) | 2026-12-31 | The letters of the loading screen cast shadows, and its lamp stands where the original's does |
 | [F2118](F2118.md) | 2026-12-31 | The boards after a race mirror the track, as in the original |

@@ -179,7 +179,7 @@ The career's touge and drift layouts (F1370; Skyline and Viper, CD01/BP01/DF01 a
 | 6 | 1:21.696, +1.808 | 1:22.272, +4.496 |
 | 7 | 0:58.672, +2.032 | 0:55.488, +2.608 |
 
-Routes 5, 6 and 7 join `route::HARUNA_RACED` (the touge layouts), and all four join `series::SURVEYED_ROUTES` (the drift layouts; route 0 runs forwards only).
+Routes 5, 6 and 7 join `route::HARUNA_RACED` (the touge layouts; since F2122 also Race Day's 2, 3 and 8, for the career events with extra content), and all four join `series::SURVEYED_ROUTES` (the drift layouts; route 0 runs forwards only).
 
 Before F406, route 1 forwards ended with car 1 stopped after its first sector at (875.9, −803.4) and classified DNF at the tick limit. Both cars' runs had started (`Started` 0.16 s).
 

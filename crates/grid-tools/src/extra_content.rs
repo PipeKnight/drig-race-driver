@@ -14,7 +14,10 @@
 //! - every extra car (a pack's car and, with [`Content::All`], a car of the base
 //!   game that counts as a model, is not for sale and has its folder: the Porsche
 //!   911 GT3) gets a price, a place in the career events of its class and, where
-//!   it has none, a Race Day discipline.
+//!   it has none, a Race Day discipline;
+//! - with [`Content::All`], a layout that no career event uses joins the events
+//!   of its closest sibling (row 841), and the events of Europe, America and
+//!   Japan score with their region's points tables (row 836).
 //!
 //! No car is named here: the rules read the database only. Prices and places
 //! are AUTHORED, because the original holds none for these cars. A pack may also
@@ -595,6 +598,11 @@ impl State {
     }
 
     fn apply(&self, db: &mut Database) {
+        // The base game's own rows only: the packs' tracks have their own events.
+        if self.cut {
+            race_unused_layouts(db);
+            score_by_region(db);
+        }
         for added in &self.rows {
             let Some(table) = db.tables.iter_mut().find(|t| t.name == added.name) else { continue };
             let Some(key) = column(table, "id").filter(|_| table.columns == added.columns) else { continue };
@@ -705,6 +713,124 @@ impl State {
                 id += 1;
             }
         }
+    }
+}
+
+/// The Race Day pools that hold each layout, which are the kinds of race it is
+/// made for, with its reference results there (`base_result_list`).
+fn layout_pools(db: &Database) -> BTreeMap<i32, BTreeMap<String, String>> {
+    let mut pools: BTreeMap<i32, BTreeMap<String, String>> = BTreeMap::new();
+    for r in db.table("free_race_track_pool").into_iter().flat_map(Table::rows) {
+        if let (Some(layout), Some(pool)) = (r.int("track_model_id"), r.text("name")) {
+            let base = r.text("base_result_list").unwrap_or_default();
+            pools.entry(layout).or_default().insert(pool.to_owned(), base.to_owned());
+        }
+    }
+    pools
+}
+
+/// AUTHORED: a layout of Race Day that no career event uses joins the track
+/// pools of the events that race its closest sibling: a layout of the same track
+/// for the same kinds of race, the nearest in length. It takes that row's laps
+/// and grid and the last place in the pool, so an event's first run is the
+/// original's; the reference result is the layout's own of Race Day. Duels keep
+/// their one layout.
+fn race_unused_layouts(db: &mut Database) {
+    let pools = layout_pools(db);
+    let int_rows = |name: &str| db.table(name).into_iter().flat_map(Table::rows);
+    let duels: BTreeSet<i32> =
+        int_rows("event").filter(|e| e.int("head_to_head") != Some(0)).filter_map(|e| e.int("id")).collect();
+    let used: BTreeSet<i32> = int_rows("event_track_pool").filter_map(|r| r.int("track_model_id")).collect();
+    let raced: BTreeSet<i32> = int_rows("event_track_pool")
+        .filter(|r| r.int("event_id").is_some_and(|e| !duels.contains(&e)))
+        .filter_map(|r| r.int("track_model_id"))
+        .collect();
+    // Layout, its track and its length.
+    let layouts: Vec<(i32, i32, f32)> = int_rows("track_model")
+        .filter_map(|m| Some((m.int("id")?, m.int("track_id")?, m.float("length")?)))
+        .collect();
+    let mut siblings: Vec<(i32, i32)> = layouts
+        .iter()
+        .filter(|(id, ..)| !used.contains(id))
+        .filter_map(|&(id, track, length)| {
+            let kinds = pools.get(&id)?;
+            let same = |other| pools.get(other).is_some_and(|p| p.keys().eq(kinds.keys()));
+            let near = layouts.iter().filter(|l| l.1 == track && raced.contains(&l.0) && same(&l.0));
+            let away = |l: &(i32, i32, f32)| (l.2 - length).abs();
+            Some((id, near.min_by(|a, b| away(a).total_cmp(&away(b)))?.0))
+        })
+        .collect();
+    siblings.sort_unstable();
+    let Some(table) = db.tables.iter_mut().find(|t| t.name == "event_track_pool") else { return };
+    for (layout, sibling) in siblings {
+        let events: BTreeSet<i32> = table
+            .rows()
+            .filter(|r| r.int("track_model_id") == Some(sibling))
+            .filter_map(|r| r.int("event_id"))
+            .filter(|e| !duels.contains(e))
+            .collect();
+        for event in events {
+            let of_event = || table.rows().enumerate().filter(|(_, r)| r.int("event_id") == Some(event));
+            let last = of_event().filter_map(|(_, r)| r.int("order_index")).max().unwrap_or(0);
+            let Some((at, _)) = of_event().find(|(_, r)| r.int("track_model_id") == Some(sibling)) else { continue };
+            let mut row = table.rows[at].clone();
+            if let Some(base) = column(table, "base_result_list")
+                && let Value::Text(raced) = &row[base]
+                && let Some((kind, _)) = pools[&sibling].iter().find(|(_, b)| *b == raced)
+            {
+                row[base] = Value::Text(pools[&layout][kind].clone());
+            }
+            copy_row(table, row, &[("track_model_id", layout), ("order_index", last + 1)]);
+        }
+    }
+}
+
+/// The points table (`points.description`) of a region's events, by
+/// `career_region_id` and `career_rank_id`. The original holds these tables and
+/// scores every event with `US_Rookie`. [I] from the names; AUTHORED: the
+/// Japanese rookies share the lower of the two GT tables, and the International
+/// and Le Mans events keep the original's.
+const REGION_POINTS: [(i32, i32, &str); 9] = [
+    (1, 1, "eur_rookie"),
+    (1, 2, "eur_class_B"),
+    (1, 3, "eur_class_A"),
+    (2, 1, "US_Rookie"),
+    (2, 2, "US_ARL_National"),
+    (2, 3, "US_ARL_Pro"),
+    (3, 1, "Japan_GT_J2"),
+    (3, 2, "Japan_GT_J2"),
+    (3, 3, "Japan_GT_J1"),
+];
+/// The Japanese drift events' table, whatever their rank.
+const JAPAN_DRIFT: (i32, &str) = (3, "Japan_Drift");
+
+/// Gives the career's events the points table of their region and rank.
+fn score_by_region(db: &mut Database) {
+    let rows = |name: &str| db.table(name).into_iter().flat_map(Table::rows);
+    let tables: BTreeMap<&str, i32> =
+        rows("points").filter_map(|r| Some((r.text("description")?, r.int("id")?))).collect();
+    let drifts: BTreeSet<i32> = rows("competition_format")
+        .filter(|f| f.text("format").is_some_and(|f| f.starts_with("drift")))
+        .filter_map(|f| f.int("id"))
+        .collect();
+    let tiers: BTreeMap<i32, (i32, i32)> = rows("tier")
+        .filter_map(|t| Some((t.int("id")?, (t.int("career_region_id")?, t.int("career_rank_id")?))))
+        .collect();
+    let changes: Vec<(i32, i32)> = rows("event")
+        .filter_map(|e| {
+            let &(region, rank) = tiers.get(&e.int("tier_id")?)?;
+            let drift = e.int("competition_format_id").is_some_and(|f| drifts.contains(&f));
+            let name = if drift && region == JAPAN_DRIFT.0 {
+                JAPAN_DRIFT.1
+            } else {
+                REGION_POINTS.iter().find(|p| (p.0, p.1) == (region, rank))?.2
+            };
+            Some((e.int("id")?, *tables.get(name)?))
+        })
+        .collect();
+    let Some(table) = db.tables.iter_mut().find(|t| t.name == "event") else { return };
+    for (event, points) in changes {
+        set(table, event, "points_id", points);
     }
 }
 
@@ -1474,10 +1600,17 @@ mod tests {
         // Its three series are open to every team, with full fields of both cars.
         let new: Vec<_> = own.events.values().filter(|e| !was.events.contains_key(&e.id)).collect();
         assert_eq!(new.iter().map(|e| e.num_competitions).collect::<Vec<_>>(), [1, 3, 5]);
-        // The original's events stay, but for the Porsche that joins two.
+        // The original's events stay, but for the Porsche that joins two, the new
+        // layouts at the end of their pools and the regions' points.
         assert!(was.events.iter().all(|(id, e)| {
             let now = &own.events[id];
-            now.vehicles.starts_with(&e.vehicles) && career::data::Event { vehicles: e.vehicles.clone(), ..now.clone() } == *e
+            let as_was = career::data::Event {
+                vehicles: e.vehicles.clone(),
+                races: e.races.clone(),
+                points_id: e.points_id,
+                ..now.clone()
+            };
+            now.vehicles.starts_with(&e.vehicles) && now.races.starts_with(&e.races) && as_was == *e
         }));
         // A driver whose name is a key without a text has the team's name.
         let mut named = own.clone();
@@ -1596,8 +1729,62 @@ mod tests {
         println!("{grown:?}");
         assert_eq!(
             grown.iter().map(|g| g.0).collect::<BTreeSet<_>>(),
-            ["event_vehicle", "free_race_restrictions", "vehicle_livery"].into()
+            ["event_track_pool", "event_vehicle", "free_race_restrictions", "vehicle_livery"].into()
         );
+        // The five layouts that no career event uses join their siblings' events,
+        // last in the pool and with the sibling's laps; the others stay.
+        let model = |id: i32| {
+            let m = db.table("track_model").unwrap().rows().find(|m| m.int("id") == Some(id)).unwrap();
+            format!("{} {}", m.text("file_string").unwrap(), m.text("route_string").unwrap())
+        };
+        let (pools, was) = (db.table("event_track_pool").unwrap(), base.table("event_track_pool").unwrap());
+        assert_eq!(pools.rows[..was.rows.len()], was.rows[..]);
+        let joined: Vec<(String, i32, i32, i32, String)> = (pools.rows().skip(was.rows.len()))
+            .map(|r| {
+                let int = |c| r.int(c).unwrap();
+                let base = r.text("base_result_list").unwrap().split(',').next().unwrap().to_owned();
+                (model(int("track_model_id")), int("event_id"), int("num_laps"), int("order_index"), base)
+            })
+            .collect();
+        let row = |m: &str, event, laps, order, base: &str| (m.to_owned(), event, laps, order, base.to_owned());
+        assert_eq!(
+            joined,
+            [
+                row("haruna Route_8", 10, 1, 1, "49"),
+                row("haruna Route_1", 10, 1, 2, "125"),
+                row("haruna Route_2", 40, 1, 1, "125"),
+                row("haruna Route_2", 45, 1, 1, "125"),
+                row("haruna Route_3", 10, 1, 3, "146"),
+                row("long_beach Route_5", 22, 8, 5, ""),
+            ]
+        );
+        // The career draws only from the layouts that the engine runs.
+        for (layout, ..) in &joined {
+            let path = layout.to_lowercase().replace(' ', "/");
+            let touge = crate::route::HARUNA_RACED.iter().any(|r| r.ends_with(&path));
+            assert!(touge || crate::series::route_supported(&format!("tracks/usa/{path}")), "{layout}");
+        }
+        // The first run of an event is the original's draw.
+        for event in [10, 22, 40, 45] {
+            let draw = |c: &crate::career::Catalogue, first: bool| {
+                let e = &c.events[&event];
+                let mut raced = BTreeMap::new();
+                if !first {
+                    raced = off.events[&event].races.iter().map(|r| (r.track_model_id, 1)).collect();
+                }
+                let races = crate::career::field::draw_races(c, &e.races, e.num_competitions as usize, first, &raced);
+                races.iter().map(|r| r.track_model_id).collect::<Vec<_>>()
+            };
+            assert_eq!(draw(&cat, true), draw(&off, true), "{event}");
+            assert_ne!(draw(&cat, false), draw(&off, false), "{event}: a new layout comes next");
+        }
+        // Points by region and rank; Le Mans and the International events keep theirs.
+        let scored = |id: i32| cat.points[&cat.events[&id].points_id][0];
+        assert_eq!(
+            [7, 8, 9, 1, 4, 68, 17, 42, 55, 37, 11, 12, 61, 13].map(scored),
+            [10, 12, 16, 20, 120, 160, 30, 30, 50, 9, 9, 9, 20, 20]
+        );
+        assert!(off.events.values().all(|e| off.points[&e.points_id][0] == 20));
         for series in ["Le_Mans", "le_mans_series"] {
             let field = |db| crate::series::build_lemans_field_for(db, &car, series == "Le_Mans").unwrap();
             assert_eq!(

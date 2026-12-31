@@ -39,14 +39,18 @@ pub const HARUNA: &str = "tracks/japan/haruna/route_1";
 /// the career head-to-heads' route 4 (`haruna_leg_top_mid`, 6.27 km) and
 /// route 9 (`haruna_ill_all`, 8.64 km) (docs/CAREER_LOCATIONS.md), and
 /// the career touges' routes 5, 6 and 7 (two cars both ways,
-/// F1370; docs/TOUGE.md §4).
-pub const HARUNA_RACED: [&str; 6] = [
+/// F1370; docs/TOUGE.md §4). Routes 2, 3 and 8 are Race Day's, and extra
+/// content adds them to career events (row 841).
+pub const HARUNA_RACED: [&str; 9] = [
     HARUNA,
     "tracks/japan/haruna/route_4",
     "tracks/japan/haruna/route_9",
     "tracks/japan/haruna/route_5",
     "tracks/japan/haruna/route_6",
     "tracks/japan/haruna/route_7",
+    "tracks/japan/haruna/route_2",
+    "tracks/japan/haruna/route_3",
+    "tracks/japan/haruna/route_8",
 ];
 /// The Demolition Derby stadium (`detroit_stad_L`, 2.6 km figure of eight)
 /// and its short variant (`detroit_stad_s`, route 9) (docs/DEMOLITION_DERBY.md).

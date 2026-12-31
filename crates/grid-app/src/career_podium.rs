@@ -557,7 +557,7 @@ mod tests {
         career.cars.clear();
         let content = Content::new(&career, &catalogue, &labels, career.team_name.clone());
         let name = |scene: GarageScene| scene.licence().and_then(|(region, rank)| box_name(region, rank)).unwrap();
-        let scenes: Vec<_> = GarageScene::ALL[5..].iter().map(|&s| (name(s), s.animation())).collect();
+        let scenes: Vec<_> = GarageScene::ALL[6..].iter().map(|&s| (name(s), s.animation())).collect();
         for room in ["garage_01", "garage_02", "garage_03"] {
             let Prepared { mut podium, pieces, pans, .. } = prepare(&root, room, &content, &scenes).unwrap();
             let words = |b: &str| {

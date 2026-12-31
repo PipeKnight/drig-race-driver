@@ -145,6 +145,10 @@ pub(super) fn with_rules(cat: &Catalogue, profile: &str, rules: Rules) -> String
         .map_or(grid_tools::flashback::AI_RATIOS[star.min(5)], |d| d.ai_ratio);
     let profile = set_key(profile, "ai", "difficulty", Some(&ratio.to_string()));
     let profile = set_key(&profile, "ai", "star", Some(&star.to_string()));
+    // The page offers Realistic Damage with extra content only; without it the
+    // player's `[assists] damage` stands.
+    let damage = if rules.options.realistic_damage { "realistic" } else { "normal" };
+    let profile = if cat.extras { set_key(&profile, "assists", "damage", Some(damage)) } else { profile };
     // The options were chosen here; the race opens on its grid.
     let profile = set_key(&profile, "front_end", "show", Some("off"));
     profile.replacen("[game]\n", &format!("[game]\n{}", rules.lines()), 1)
@@ -271,6 +275,8 @@ pub(super) enum Entry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Choice {
     Difficulty,
+    /// The page's hidden row, with extra content (row 844).
+    RealisticDamage,
     ProMode,
     HeadCamera,
     /// Driver Assists row `i` (`front_end::AIDS`).
@@ -389,6 +395,7 @@ fn option_item(action: &Action) -> Option<&'static str> {
     Some(match action {
         // The held difficulty leads back to its own page.
         Action::Step(Choice::Difficulty) | Action::Go(Page::Options(_)) => "difficulty",
+        Action::Step(Choice::RealisticDamage) => "realisticdam",
         Action::Step(Choice::ProMode) => "promode",
         Action::Step(Choice::HeadCamera) => "headcam",
         Action::Step(Choice::Aid(i)) => crate::garage_menu::pages::AID_ROWS.get(*i)?,
@@ -437,7 +444,11 @@ impl Screen {
             Some(star) => (format!("{title}: {}", self.difficulty_name(star)), Action::Go(Page::Options(entry.clone()))),
             None => (format!("{title}: {}", self.difficulty_name(o.star_level)), Action::Step(Choice::Difficulty)),
         };
-        vec![
+        let damage = self.cat.extras.then(|| {
+            let title = self.text("event_options_realistic_damage_title", "Realistic Damage");
+            (format!("{title}: {}", on(o.realistic_damage)), Action::Step(Choice::RealisticDamage))
+        });
+        let mut rows = vec![
             difficulty,
             (
                 format!("{}: {}", self.text("event_options_pro_mode_title", "Pro Mode"), on(o.pro_mode)),
@@ -452,7 +463,18 @@ impl Screen {
                 Action::Go(Page::Aids(entry.clone())),
             ),
             (self.text("event_options_exit_to_race_button_title", "Go To Race"), Action::Enter(entry.clone())),
-        ]
+        ];
+        rows.splice(1..1, damage);
+        rows
+    }
+
+    /// The race settings of the page's choices, which pay its reputation bonus.
+    pub(super) fn chosen_settings(&self, options: RaceOptions) -> RaceSettings {
+        let mut settings = race_settings(options, &self.aids.values());
+        if self.cat.extras {
+            settings.realistic_damage = options.realistic_damage;
+        }
+        settings
     }
 
     pub(super) fn aid_rows(&self) -> Vec<(String, Action)> {
@@ -503,7 +525,7 @@ impl Screen {
     /// (`event_options_lm`). A head-to-head pays no reputation.
     fn stakes(&self, entry: &Entry) -> (Option<i64>, Option<i64>) {
         use grid_tools::career::rules;
-        let settings = race_settings(self.career.race_options, &self.aids.values());
+        let settings = self.chosen_settings(self.career.race_options);
         match entry {
             Entry::TestDrive(_) => (None, None),
             Entry::Offer(i) => {
@@ -642,6 +664,7 @@ impl Screen {
     /// The help text of the chosen row.
     pub(super) fn option_help(&self) -> String {
         let id = match self.actions().get(self.cursor) {
+            Some((_, Action::Step(Choice::RealisticDamage))) => "help_info_event_options_realistic_damage_toggle",
             Some((_, Action::Step(Choice::ProMode))) => "help_info_event_options_pro_mode_toggle",
             Some((_, Action::Step(Choice::HeadCamera))) => "help_info_event_options_head_camera_only_toggle",
             Some((_, Action::Step(Choice::Aid(i)))) => crate::front_end::AIDS.get(*i).map_or("", |aid| aid.2),
@@ -669,6 +692,7 @@ impl Screen {
                 let o = &mut self.career.race_options;
                 o.star_level = if back { o.star_level.min(last).saturating_sub(1) } else { (o.star_level + 1).min(last) };
             }
+            Choice::RealisticDamage => o.realistic_damage = !o.realistic_damage,
             Choice::ProMode => o.pro_mode = !o.pro_mode,
             Choice::HeadCamera => o.head_camera = !o.head_camera,
             Choice::Aid(row) => {
@@ -844,7 +868,7 @@ mod tests {
 
     #[test]
     fn rules_round_trip_through_a_race_profile() {
-        let options = RaceOptions { star_level: 4, pro_mode: true, head_camera: true };
+        let options = RaceOptions { star_level: 4, pro_mode: true, head_camera: true, ..Default::default() };
         for mode in [Mode::Event, Mode::FirstRace, Mode::TestDrive] {
             let rules = Rules { mode, rank: 3, options, no_team: mode == Mode::Event };
             let mut set = crate::settings::Settings::new();
@@ -859,7 +883,7 @@ mod tests {
 
     #[test]
     fn pro_mode_and_the_head_camera_count_in_events_only() {
-        let options = RaceOptions { star_level: 1, pro_mode: true, head_camera: true };
+        let options = RaceOptions { star_level: 1, pro_mode: true, head_camera: true, ..Default::default() };
         let rules = |mode| Rules { mode, rank: 1, options, no_team: false };
         let event = rules(Mode::Event);
         assert!(event.pro_mode() && event.head_camera());
@@ -957,7 +981,7 @@ mod tests {
         assert!(!career.first_race_done);
         let mut s = Screen::new(cat, career, dir.clone(), Labels::default(), root);
         // A changed choice does not reach the first race.
-        s.career.race_options = RaceOptions { star_level: 3, pro_mode: true, head_camera: true };
+        s.career.race_options = RaceOptions { star_level: 3, pro_mode: true, head_camera: true, ..Default::default() };
         assert_eq!(s.actions()[0].1, Action::FirstRace);
         s.start_first_race(&routes).unwrap();
         let e = s.current.clone().unwrap();
@@ -1051,6 +1075,35 @@ mod tests {
         let bonus = |o| grid_tools::career::rules::bonus_factor(&s.cat, rules.rank as i32, &race_settings(o, &aids));
         let plain = RaceOptions { star_level: 4, ..Default::default() };
         assert!((bonus(rules.options) - bonus(plain) - 0.3).abs() < 1e-5);
+        // Realistic Damage has no row, and the race keeps the player's setting.
+        let row = |s: &Screen| s.actions().iter().any(|r| r.1 == Action::Step(Choice::RealisticDamage));
+        s.page = Page::Options(Entry::Offer(0));
+        assert!(!row(&s) && set.assists.trim().is_empty(), "{:?}", set.assists);
+        // With extra content it has, on the original page's own item: 5 % when
+        // on, and it sets the race's damage.
+        let hidden = |s: &Screen| s.options_view().unwrap().hidden.iter().any(|item| item == "realisticdam");
+        assert!(hidden(&s));
+        s.cat.extras = true;
+        assert!(row(&s) && !hidden(&s));
+        use grid_world::mechanical_damage::Damage;
+        for (on, damage) in [(true, Damage::Realistic), (false, Damage::Normal)] {
+            let options = RaceOptions { realistic_damage: on, ..plain };
+            let text = with_rules(&s.cat, "[game]\nroute = a\n[ai]\ndifficulty = 0.6\n", Rules { options, ..rules });
+            let mut set = crate::settings::Settings::new();
+            // The race reads the player's settings first.
+            set.apply("[assists]\ndamage = off, tcs = off\n", Path::new(".")).unwrap();
+            set.apply(&text, Path::new(".")).unwrap();
+            let assists = set.assists().unwrap();
+            assert_eq!((assists.damage, assists.traction_control.percent()), (damage, 0));
+            // The race reports what it ran with, the page what was chosen.
+            let told = race_settings(options, &assists);
+            assert_eq!((told.realistic_damage, s.chosen_settings(options).realistic_damage), (on, on));
+            let factor = |cat: &Catalogue| grid_tools::career::rules::bonus_factor(cat, rules.rank as i32, &told);
+            let was = Catalogue { extras: false, ..s.cat.clone() };
+            assert!((factor(&s.cat) - factor(&was) - if on { 0.05 } else { 0. }).abs() < 1e-5);
+        }
+        s.step_choice(Choice::RealisticDamage, false);
+        assert!(!s.career.race_options.realistic_damage);
         std::fs::remove_dir_all(&dir).ok();
     }
 

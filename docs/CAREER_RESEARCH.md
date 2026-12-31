@@ -96,7 +96,8 @@ Event fields:
   (bmw_si_tour: 2 races from 4 layouts) [D]. How the original draws them was not traced.
 - `event_vehicle` lists the cars allowed.
 - `event_sponsor_offer` has three offers per event (§5.1).
-- `points_id` is 6 for every event: 20, 18, 16, 14, 12, 10, 8, 6, 5, 4, 3, 2.
+- `points_id` is 6 for every event: 20, 18, 16, 14, 12, 10, 8, 6, 5, 4, 3, 2. (Extra content uses the
+  other tables: [CUT_CONTENT.md](CUT_CONTENT.md) section 4.2.)
 - `money_string_id` chooses the prize split (§3.1).
 - `reputation_pot` and `reputation_pot_min` (§3.2).
 - `head_to_head`; `use_lemans_selection` (Le Mans Series events).
@@ -279,7 +280,8 @@ F = 0.01 × ( 10 if locked to the head camera   (fixHeadCamera)
   `rep_bonus_factor` is −0.2, −0.1, 0, 0.1, 0.2, 0.3 by star level for every rank [D].
 - The point values come from `rewards.xml` [D], with the same defaults in the constructor (0x677718).
 - `realisticDamage` and `surfaceAssist` are loaded but **never read**. The menu says realistic damage
-  "will add an additional reputation reward", but the code does not pay one.
+  "will add an additional reputation reward", but the code does not pay one. (Extra content does:
+  [CUT_CONTENT.md](CUT_CONTENT.md) section 6.6.)
 - F is 0 in the non-career game modes 1, 3, 4, 5 and 6.
 
 The total reputation shown ("Reputation: [REP] pts") is the sum of the five regions (0x62C4A0). The
