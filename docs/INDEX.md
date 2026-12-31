@@ -1016,6 +1016,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [gamefaqs-achievements/icons/52.png](gamefaqs-achievements/icons/52.png) 52.png — data file
 - [gamefaqs-achievements/icons/53.png](gamefaqs-achievements/icons/53.png) 53.png — data file
 - [gamefaqs-achievements/icons/54.png](gamefaqs-achievements/icons/54.png) 54.png — data file
+- [HEAT_MODEL.md](HEAT_MODEL.md) Tyre temperature and brake fade: two extras — Model of 30 and 31 December 2026 for the owner's requests Q37 (brake fade) and Q38 (tyre temperature) in …
 - [LAMP_REFLECTOR_RESEARCH.md](LAMP_REFLECTOR_RESEARCH.md) Lamp reflector material research — Initial19 October2026 static purchased-resource observations.
 - [LEFTOVER_AUDIT_2026-12-02.md](LEFTOVER_AUDIT_2026-12-02.md) Leftover audit of 2 December 2026: unfinished work that no tracker held — On 2 December 2026 the owner asked for a scan of every active and archived session for unfinished work and emphasized …
 - [LIGHT_SHAFTS.md](LIGHT_SHAFTS.md) Light shafts: the god-ray cards (row 107) — Owner's report (2026-11-02, Washington, screenshots 29-32, 35): long black "drops" in the air.

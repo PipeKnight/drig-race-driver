@@ -793,6 +793,9 @@ pub struct Settings {
     /// `[drive] reset = start`: Reset Vehicle puts the car back on its start
     /// place (the Custom Race's drift areas).
     pub reset_to_start: bool,
+    /// `[drive] realistic_tyres` and `realistic_brakes`: tyre temperature and
+    /// brake fade, off by default (docs/HEAT_MODEL.md).
+    pub heat: grid_tools::heat::Options,
     /// `[drive] drift_rivals`: the virtual rivals of a Drift GP or a
     /// freestyle drift (the career field's cars, named by
     /// `[game] opponent_names`); without it a Drift GP takes the free-race
@@ -864,6 +867,8 @@ pub struct Settings {
     /// `[osd] drift_meter`: `all` shows the drift meter in every view, not
     /// only in the original's two.
     pub osd_drift_meter_all: Option<bool>,
+    /// `[osd] heat_display`: tyre and brake temperatures, off by default.
+    pub osd_heat_display: Option<bool>,
     /// `[osd] fps`: the frame-rate counter (default on Android only).
     pub osd_fps: Option<bool>,
     /// `[update] check`: `ask`, `on` or `off` (docs/UPDATES.md; None: the
@@ -1397,6 +1402,8 @@ impl Settings {
                         _ => return Err(at("reset must be start or track".into())),
                     }
                 }
+                ("drive", "realistic_tyres") => self.heat.tyres = on(&key, value).map_err(at)?,
+                ("drive", "realistic_brakes") => self.heat.brakes = on(&key, value).map_err(at)?,
                 ("drive", "drift_rivals") => {
                     let n = count(value).map_err(at)?;
                     self.drift_rivals = Some(n);
@@ -1594,6 +1601,7 @@ impl Settings {
                         _ => return Err(at("`drift_meter` needs original or all".into())),
                     })
                 }
+                ("osd", "heat_display") => self.osd_heat_display = Some(on(&key, value).map_err(at)?),
                 ("osd", "speed_units") => {
                     self.osd_mph = Some(match value.to_ascii_lowercase().as_str() {
                         "kph" | "km/h" => false,
@@ -2095,10 +2103,19 @@ pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) ->
             ("hud_margin_x", (o.hud.margin_x != original.margin_x).then(|| o.hud.margin_x.text())),
             ("hud_margin_y", (o.hud.margin_y != original.margin_y).then(|| o.hud.margin_y.text())),
             ("drift_meter", o.drift_meter_all.then(|| "all".to_owned())),
+            ("heat_display", o.heat_display.then(|| "on".to_owned())),
             ("speed_units", Some(if o.mph { "mph" } else { "kph" }.into())),
         ],
     );
     // A default needs no line; nor do voices without a choice.
+    new = with_keys(
+        &new,
+        "drive",
+        &[
+            ("realistic_tyres", o.heat.tyres.then(|| "on".to_owned())),
+            ("realistic_brakes", o.heat.brakes.then(|| "on".to_owned())),
+        ],
+    );
     new = with_keys(
         &new,
         "game",
@@ -2565,6 +2582,17 @@ display_mode_hz = 30
 "#;
 
     #[test]
+    fn heat_extras_are_off_until_asked_for() {
+        let mut s = Settings::default();
+        assert!(!s.heat.any(), "the original handling by default");
+        s.apply("[drive]\nrealistic_tyres = on\n", Path::new(".")).unwrap();
+        assert_eq!((s.heat.tyres, s.heat.brakes), (true, false));
+        s.apply("[drive]\nrealistic_tyres = off\nrealistic_brakes = on\n", Path::new(".")).unwrap();
+        assert_eq!((s.heat.tyres, s.heat.brakes), (false, true));
+        assert!(s.apply("[drive]\nrealistic_brakes = hot\n", Path::new(".")).is_err());
+    }
+
+    #[test]
     fn grid_options_follow_the_original() {
         use GridOption::*;
         // 0x5B60F0 on a 4-car grid.
@@ -2978,6 +3006,18 @@ display_mode_hz = 30
         let all = crate::pause_menu::Options { drift_meter_all: true, ..o };
         save_options(&file, &all, false).unwrap();
         let kept = grid_formats::game_fs::read_to_string(&file).unwrap();
+        // The heat extras and their display: lines only while they are on.
+        assert!(!text.contains("realistic_") && !text.contains("heat_display"), "{text}");
+        let heat = grid_tools::heat::Options { tyres: true, brakes: true };
+        let hot = crate::pause_menu::Options { heat, heat_display: true, ..o };
+        let hot_file = file.with_file_name("heat.ini");
+        std::fs::write(&hot_file, &text).unwrap();
+        save_options(&hot_file, &hot, false).unwrap();
+        let hot_text = grid_formats::game_fs::read_to_string(&hot_file).unwrap();
+        let hot_back = crate::pause_menu::initial_options(&read(&hot_text), None);
+        assert_eq!((hot_back.heat, hot_back.heat_display), (heat, true), "{hot_text}");
+        save_options(&hot_file, &o, false).unwrap();
+        assert!(!grid_formats::game_fs::read_to_string(&hot_file).unwrap().contains("realistic_"));
         assert!(kept.contains("drift_meter = all") && crate::pause_menu::initial_options(&read(&kept), None).drift_meter_all, "{kept}");
         std::fs::write(&file, &text).unwrap();
         // Advanced: the tunes replace the old items, the device stays.

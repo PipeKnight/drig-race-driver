@@ -232,6 +232,8 @@ pub fn entries(category: Category) -> Vec<Entry> {
         Category::Controls => {
             let mut page = vec![Header("Driver aids")];
             page.extend(crate::front_end::AIDS.iter().map(|a| Row(S::Aid(a.0))));
+            page.push(Header("Realism, beyond the original"));
+            page.extend(fields(&crate::pause_menu::REALISM));
             for (section, name) in [
                 ("device", "Input device"),
                 ("phone", "Touch and tilt"),
@@ -400,6 +402,9 @@ impl Setting {
             Setting::Picture(P::Tint) if grade_off => Some("Needs the track colour grade on."),
             Setting::Option(Field::Hrtf) if values.options.speakers == crate::voice_out::Speakers::Mono => {
                 Some("Not with mono speakers.")
+            }
+            Setting::Option(Field::HeatDisplay) if !values.options.heat.any() => {
+                Some("Needs realistic tyre temperature or brake fade on (Controls).")
             }
             Setting::Input(row) => row.off(&values.input),
             Setting::Option(field) => without_music(field, crate::music_sound::installed()),

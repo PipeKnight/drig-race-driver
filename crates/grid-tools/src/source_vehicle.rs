@@ -20,6 +20,8 @@ pub mod condition;
 pub mod multi;
 pub mod player_reset;
 #[cfg(test)]
+mod heat_tests;
+#[cfg(test)]
 mod loose_hinge_tests;
 #[cfg(test)]
 mod wheel_detach;
@@ -76,6 +78,8 @@ pub struct Runtime {
     pub deformation_registration: Option<grid_world::deformation_world::Registration>,
     initial_deformation_registration: Option<std::sync::Arc<grid_world::deformation_world::Registration>>,
     rigid_dents: RigidDents,
+    /// Tyre and brake heat, an extra that is off by default ([`crate::heat`]).
+    heat: Option<Box<crate::heat::Heat>>,
     lap_course: Option<std::sync::Arc<grid_world::lap_timing::Course>>,
     pub lap: Option<grid_world::lap_timing::State>,
     initial_lap: Option<grid_world::lap_timing::State>,
@@ -897,6 +901,7 @@ impl Runtime {
             deformation_registration: None,
             initial_deformation_registration: None,
             rigid_dents: RigidDents::default(),
+            heat: None,
             lap_course: None,
             lap: None,
             initial_lap: None,
@@ -1506,7 +1511,94 @@ impl Runtime {
             props.lift_lids(&mut self.state.world.groups.bodies, 0, DELTA);
         }
         self.accumulate_dirt();
+        self.step_heat();
         Ok(())
+    }
+
+    /// Switch the heat extras on for a car that has not raced yet
+    /// (docs/HEAT_MODEL.md).
+    pub fn set_heat(&mut self, options: crate::heat::Options, class: crate::heat::Class) {
+        if !options.any() {
+            return;
+        }
+        let b = &self.state.car.owner.vehicle;
+        let builds = std::array::from_fn(|i| {
+            let f = |o: usize| f32::from_bits(b[(0x1990 + i * 0x150 + o) / 4]);
+            crate::heat::Build { radius: f(0xe0), width: f(0xf8), grip: f(0xe4), torque: f(0x108) }
+        });
+        self.heat = Some(Box::new(crate::heat::Heat::new(options, class, builds)));
+        self.write_heat();
+    }
+
+    pub fn heat(&self) -> Option<&crate::heat::Heat> {
+        self.heat.as_deref()
+    }
+
+    /// Start with these tyre and disc temperatures (°C), for tests and probes.
+    pub fn set_temperatures(&mut self, tyre: f32, disc: f32) {
+        if let Some(heat) = &mut self.heat {
+            heat.set_temperatures(tyre, disc);
+        }
+        self.write_heat();
+    }
+
+    /// The wheels' grip (+0xE4) and brake torque (+0x108): the car's own
+    /// values times the heat's factors, in both copies of the vehicle. Nothing
+    /// else writes these words. They lie in the front of the record, so its
+    /// mark stays and the next tick copies no more than without the extras.
+    fn write_heat(&mut self) {
+        let Some(heat) = &self.heat else { return };
+        for (i, wheel) in heat.wheels.iter().enumerate() {
+            let w = 0x1990 + i * 0x150;
+            for (word, value) in [
+                (w + 0xe4, wheel.build.grip * heat.grip(i)),
+                (w + 0x108, wheel.build.torque * heat.brake(i)),
+            ] {
+                self.state.car.owner.vehicle.front_mut()[word / 4] = value.to_bits();
+                self.state.car.frame.body[word / 4] = value.to_bits();
+            }
+        }
+    }
+
+    /// What each wheel did in the last step.
+    pub fn wheel_work(&self) -> [crate::heat::Work; 4] {
+        let b = &self.state.car.owner.vehicle;
+        let (pose, velocity, turning) = (self.pose(), self.velocity(), self.angular_velocity());
+        let row = |k: usize| [pose[4 * k], pose[4 * k + 1], pose[4 * k + 2]];
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        // Both velocities in the car's own axes.
+        let local = |v: [f32; 4]| -> [f32; 3] { std::array::from_fn(|k| dot([v[0], v[1], v[2]], row(k))) };
+        let (v, turn) = (local(velocity), local(turning));
+        std::array::from_fn(|i| {
+            let f = |o: usize| f32::from_bits(b[(0x1990 + i * 0x150 + o) / 4]);
+            if b[(0x1990 + i * 0x150 + 0xc0) / 4] == 0 {
+                return crate::heat::Work { brake: f(0x118), spin: f(0x104), ..Default::default() };
+            }
+            // The contact point's velocity along the wheel's axes: across
+            // (w+20, 0, -w+24) and forward (w+24, 0, w+20).
+            let arm = [f(0), f(4) - f(0xe0), f(8)];
+            let x = v[0] + turn[1] * arm[2] - turn[2] * arm[1];
+            let z = v[2] + turn[0] * arm[1] - turn[1] * arm[0];
+            crate::heat::Work {
+                load: f(0x138),
+                force: [f(0xb0), f(0xb4)],
+                slip: [f(0x20) * x - f(0x24) * z, f(0x24) * x + f(0x20) * z - f(0x104) * f(0xe0)],
+                brake: f(0x118),
+                spin: f(0x104),
+            }
+        })
+    }
+
+    fn step_heat(&mut self) {
+        if self.heat.is_none() {
+            return;
+        }
+        let work = self.wheel_work();
+        let speed = f32::from_bits(self.state.car.owner.vehicle[0x1648 / 4]);
+        if let Some(heat) = &mut self.heat {
+            heat.step(&work, speed, DELTA);
+        }
+        self.write_heat();
     }
 
     /// Add the bodies of the wheels `lost` this tick and of the body parts
@@ -1832,6 +1924,9 @@ impl Runtime {
         self.state = (*self.initial).clone();
         self.deformation_registration = self.initial_deformation_registration.as_deref().cloned();
         self.rigid_dents = RigidDents::default();
+        if let Some(heat) = self.heat.take() {
+            self.set_heat(heat.options, heat.class);
+        }
         self.lap = self.initial_lap.clone();
         self.lap_events.clear();
         self.shift = None;
@@ -2255,8 +2350,13 @@ impl Runtime {
         }
         let weight = f64::from(f(0x15a0)) * 9.81;
         let downforce = f64::from(f(0x1f10));
-        (((weight + downforce) / (downforce / (f64::from(f(0x21c4)) + 0.01) + weight))
-            * f64::from(sum)) as f32
+        let grip = (((weight + downforce) / (downforce / (f64::from(f(0x21c4)) + 0.01) + weight))
+            * f64::from(sum)) as f32;
+        // With the heat extras he knows his cold tyres and faded brakes.
+        self.heat.as_ref().map_or(grip, |heat| {
+            let own = heat.wheels.iter().map(|w| w.build.grip).sum::<f32>() / 4.;
+            grip * heat.braking(own * weight as f32)
+        })
     }
     /// Each wheel's ground contact (0x990FC0: the contact material token
     /// wheel +0xC0 is not 0).

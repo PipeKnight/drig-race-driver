@@ -309,6 +309,7 @@ mod stereo;
 mod suit;
 mod foliage_mips;
 mod fps_counter;
+mod heat_hud;
 mod front_end;
 mod front_font;
 mod texture_cache;
@@ -1624,7 +1625,7 @@ fn scene_app(
             let events = body_events.as_ref().map(|source| source.bytes(&root, "BP01")).transpose()?;
             let tables = [contacts.as_deref().unwrap_or_default(), events.as_deref().unwrap_or_default()];
             online::note(online::Setup::new(side, &root, &route, &player_car, trial_laps.unwrap_or(1), &driver_aids, &tables), from_menu)
-                .map(|setup| setup.named(profile.player_name.as_deref()))
+                .map(|setup| setup.named(profile.player_name.as_deref()).heated(profile.heat))
         })
         .transpose()?;
     let mut online = online
@@ -1669,6 +1670,7 @@ fn scene_app(
             opponents,
             trial_laps,
             race_limit,
+            profile.heat,
             demolition,
             manager_rules,
             touge,
@@ -2665,6 +2667,7 @@ fn scene_app(
             source_projector_present::install(&mut app,prepared,image,mode,request.range,source_projector::Parameters {working_unit:request.units,global_colour:Vec3::from_array(request.colour)})?;
         }
         damage_hud::install(&mut app);
+        heat_hud::install(&mut app);
         reset_fade::install(&mut app);
         if app.world().contains_resource::<input::Actions>() {
             replay::install(&mut app, &root, &route, other_route.as_ref());

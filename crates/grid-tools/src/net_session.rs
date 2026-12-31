@@ -176,7 +176,7 @@ mod tests {
     /// not take the place of the player who comes next.
     #[test]
     fn a_stranger_gets_one_short_answer_and_no_place() {
-        let terms = Terms { program: "1".into(), route: "r".into(), car: "c".into(), laps: 1, files: 1, damage: false, share: true, aids: "a".into(), name: "x".repeat(90), look: String::new() };
+        let terms = Terms { program: "1".into(), route: "r".into(), car: "c".into(), laps: 1, files: 1, damage: false, share: true, heat: Default::default(), aids: "a".into(), name: "x".repeat(90), look: String::new() };
         let mut wire = Wire::open(Side::Host("127.0.0.1:0".parse().unwrap()), Line::plain()).unwrap();
         let mut link = Link::host(terms.clone());
         let at = wire.socket.local_addr().unwrap();
@@ -208,7 +208,7 @@ mod tests {
     /// Two real sockets on this machine, a stranger, and an event.
     #[test]
     fn two_programs_meet_over_real_sockets() {
-        let terms = Terms { program: "1".into(), route: "r".into(), car: "c".into(), laps: 1, files: 1, damage: false, share: true, aids: "a".into(), name: String::new(), look: String::new() };
+        let terms = Terms { program: "1".into(), route: "r".into(), car: "c".into(), laps: 1, files: 1, damage: false, share: true, heat: Default::default(), aids: "a".into(), name: String::new(), look: String::new() };
         let host = Side::Host("127.0.0.1:0".parse().unwrap());
         let mut a = (Wire::open(host, Line::plain()).unwrap(), Link::host(terms.clone()));
         let port = a.0.socket.local_addr().unwrap();

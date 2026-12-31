@@ -1344,6 +1344,8 @@ pub struct Menu {
     lap_bests: crate::achievements::race::LapBests,
     page: Page,
     aids: crate::front_end::DriverAids,
+    /// Tyre temperature and brake fade, which a race for two offers.
+    heat: grid_tools::heat::Options,
     live_options: bool,
     selection_cursor: usize,
     cursor: usize,
@@ -1418,6 +1420,7 @@ impl Menu {
             lap_bests: Default::default(),
             page: Page::Selection,
             aids: crate::front_end::DriverAids::new(Default::default()),
+            heat: Default::default(),
             live_options: true,
             selection_cursor: 0,
             // Discipline, as in the original; Select goes on from every row.
@@ -2553,6 +2556,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
         menu.choice.key, menu.choice.route, menu.choice.car, menu.choice.laps,
     );
     menu.aids = crate::front_end::DriverAids::new(profile.assists()?);
+    menu.heat = profile.heat;
     menu.live_options = profile.front_end != Some(false);
     // The one-window front end alone can start a saved race.
     menu.replays = hosted && grid_tools::extra_content::cut_content();
@@ -3132,10 +3136,7 @@ fn go(
             (go.side, Some(go.address.to_string())),
             ("online_guest", go.guest.map(|ip| ip.to_string())),
         ]);
-        if let Some(damage) = two.damage() {
-            let line = format!("damage={}", if damage { "realistic" } else { "off" });
-            race = crate::settings::with_items(&race, "assists", &["damage", "realistic_damage"], line);
-        }
+        race = two.with_rules(&race);
     }
     if !live_options {
         race.push_str("\n[front_end]\nshow = off\n");

@@ -324,10 +324,18 @@ pub struct Taken {
     boxes: Vec<Box4>,
     aspect: f32,
     keep: Vec2,
+    dial: Box4,
+    /// The dial's scale.
+    scale: f32,
+    /// Where the thumbs rest on a phone.
+    thumbs: Vec<Box4>,
 }
 
 impl Taken {
     fn new(places: &[Place; GROUPS], shown: Shown, aspect: f32, side: f32, buttons: Option<&[Button]>, keep: Vec2) -> Self {
+        let dial = on_screen(places[Group::Dial as usize], Group::Dial, DIAL, aspect, side);
+        let scale = places[Group::Dial as usize].scale;
+        let thumbs = if buttons.is_some() { THUMBS.iter().map(|b| on_layout(b, aspect)).collect() } else { Vec::new() };
         let mut all = boxes(shown);
         // Without touch buttons the damage list stands beside the dial.
         if buttons.is_some() {
@@ -335,7 +343,43 @@ impl Taken {
         }
         let groups = all.into_iter().map(|(g, b)| on_screen(places[g as usize], g, b, aspect, side));
         let buttons = buttons.unwrap_or_default().iter().map(|b| on_layout(b, aspect));
-        Self { boxes: groups.chain(buttons).collect(), aspect, keep }
+        Self { boxes: groups.chain(buttons).collect(), aspect, keep, dial, scale, thumbs }
+    }
+
+    /// The free place nearest to the dial's lower left corner for a box of
+    /// `size` (half screen heights at 100 %), beside the middle of the screen:
+    /// its scale, the dial's or the largest that fits, and its distances from
+    /// the right and the lower edge in shares of the screen.
+    pub fn near_dial(&self, size: Vec2) -> Option<(f32, Vec2)> {
+        if self.boxes.is_empty() {
+            return None;
+        }
+        let taken = || self.boxes.iter().chain(&self.thumbs);
+        let edge = Vec2::new(self.aspect - self.keep.x.max(GAP), 1. - self.keep.y.max(GAP));
+        let (right, low) = (self.dial[0] - GAP, self.dial[1]);
+        let rights: Vec<f32> = taken().map(|b| b[0] - GAP).chain([edge.x, -CENTRE]).collect();
+        let lows: Vec<f32> = taken().map(|b| b[3] + GAP).chain([low, -edge.y]).collect();
+        let mut scale = self.scale;
+        loop {
+            let size = size * scale;
+            let fits = |b: &Box4| {
+                let beside = b[0] >= CENTRE || b[2] <= -CENTRE;
+                let inside = b[0] >= -edge.x && b[1] >= -edge.y && b[2] <= edge.x && b[3] <= edge.y;
+                beside && inside && !taken().any(|c| meet(b, c))
+            };
+            let far = |b: &Box4| (b[2] - right).abs() + (b[1] - low).abs();
+            let found = (rights.iter())
+                .flat_map(|&x| lows.iter().map(move |&y| [x - size.x, y, x, y + size.y]))
+                .filter(fits)
+                .min_by(|b, c| far(b).total_cmp(&far(c)));
+            if let Some(b) = found {
+                return Some((scale, Vec2::new((1. - b[2] / self.aspect) / 2., (1. + b[1]) / 2.)));
+            }
+            if scale <= LEAST {
+                return None;
+            }
+            scale = (scale - 0.01).max(LEAST);
+        }
     }
 
     /// The free place for a box of `size` (half screen heights) that is
@@ -1157,6 +1201,55 @@ mod tests {
                 }
                 println!("{aspect:.2} mirrored={mirrored} manual={manual} least at 100 % {least:.2?} {steering:?}");
                 assert!(least[Group::Dial as usize] >= 0.5 && least[Group::Minimap as usize] >= 0.55, "{least:?}");
+            }
+        }
+    }
+
+    /// The heat display (docs/HEAT_MODEL.md) finds room at every size and
+    /// margin, on every screen, with and without touch buttons.
+    #[test]
+    fn the_heat_display_stands_on_nothing() {
+        use crate::touch_controls::{Mobile, Setup, Steering};
+        let tilt = crate::tilt::Settings { max_angle: 30., neutral: None, smoothing: 0.05 };
+        let phones: Vec<Mobile> = [Steering::Tilt(tilt), Steering::Drag, Steering::Buttons, Steering::Stick]
+            .into_iter()
+            .flat_map(|s| [(false, false), (false, true), (true, false), (true, true)].map(|h| (s, h)))
+            .map(|(steering, (mirrored, manual))| {
+                let mut mobile = Mobile::new(Setup { mirrored, ..steering.into() });
+                mobile.manual = manual;
+                mobile
+            })
+            .collect();
+        let size = crate::heat_hud::SIZE;
+        for middle in [Middle::Race, Middle::TimeTrial, Middle::Touge, Middle::Drift] {
+            let shown = Shown { middle, long_laps: true };
+            for aspect in ASPECTS {
+                let side = side_shift(aspect);
+                for (k, mobile) in [None].into_iter().chain(phones.iter().map(Some)).enumerate() {
+                    if mobile.is_some() && aspect < 1.3 {
+                        continue;
+                    }
+                    let buttons = mobile.map(|m| m.buttons(aspect));
+                    let (mut least, mut at_100) = (f32::MAX, 0.);
+                    let every = if k == 0 { 3 } else { 97 };
+                    for layout in all().step_by(every).chain([HudLayout::default()]) {
+                        let what = || format!("{middle:?} {layout:?} {aspect} phone {k}");
+                        let p = places(layout, shown, aspect, side, buttons.as_deref());
+                        let taken = Taken::new(&p, shown, aspect, side, buttons.as_deref(), Vec2::ZERO);
+                        let (scale, at) = taken.near_dial(size).unwrap_or_else(|| panic!("no room: {}", what()));
+                        let (right, low) = (aspect * (1. - 2. * at.x), 2. * at.y - 1.);
+                        let b = [right - size.x * scale, low, right, low + size.y * scale];
+                        assert!(b[0] >= -aspect && b[1] >= -1. && b[2] <= aspect && b[3] <= 1., "{b:?} {}", what());
+                        for c in taken.boxes.iter().chain(&taken.thumbs) {
+                            assert!(b[2] <= c[0] || c[2] <= b[0] || b[3] <= c[1] || c[3] <= b[1], "{b:?} on {c:?} {}", what());
+                        }
+                        (least, at_100) = (least.min(scale), scale);
+                    }
+                    if k < 2 {
+                        println!("{middle:?} {aspect:.2} phone {k}: scale at least {least:.2}, by default {at_100:.2}");
+                    }
+                    assert!(k > 0 || at_100 == places(HudLayout::default(), shown, aspect, side, None)[Group::Dial as usize].scale);
+                }
             }
         }
     }

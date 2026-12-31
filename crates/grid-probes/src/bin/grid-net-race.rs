@@ -201,6 +201,7 @@ fn run() -> Result<()> {
         files: checksum(root, &route, &model, &[&table, &parameters])?,
         damage: false,
         share: false,
+        heat: Default::default(),
         aids: String::new(),
         name: String::new(),
         look: String::new(),

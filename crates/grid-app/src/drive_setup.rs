@@ -29,6 +29,7 @@ pub(crate) fn start_driving(
     opponents: Option<usize>,
     trial_laps: Option<u32>,
     race_limit: Option<f64>,
+    heat: grid_tools::heat::Options,
     demolition: bool,
     rules: &str,
     touge: Option<touge_event::Format>,
@@ -91,6 +92,11 @@ pub(crate) fn start_driving(
     };
     runtime.set_assists(driver_aids)?;
     println!("drive_assists {driver_aids}");
+    if heat.any() {
+        let class = grid_tools::heat::Class::of_car(root, player_car)?;
+        runtime.set_heat(heat, class);
+        println!("drive_heat tyres={} brakes={} class={class:?}", heat.tyres, heat.brakes);
+    }
     runtime.enable_lap_timing(root)?;
     if route.ignores_progress() {
         println!("drive_lap_timing enabled=false reason=progress-ignored");
@@ -175,6 +181,11 @@ pub(crate) fn start_driving(
                 parameters,
             )?;
             multi.enable_dynamic_props(root)?;
+            if heat.any() {
+                for (car, model) in multi.cars.iter_mut().zip(&field) {
+                    car.set_heat(heat, grid_tools::heat::Class::of_car(root, model)?);
+                }
+            }
             // Only a career head to head uses the `_h2h` catch-up configs.
             let head_to_head = ai_settings.catch_up.as_deref().is_some_and(|c| c.ends_with("_h2h"));
             multi.rival_mass = grid_world::rival_mass::Rule::of_event(demolition, touge.is_some() || head_to_head);

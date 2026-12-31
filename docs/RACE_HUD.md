@@ -1619,6 +1619,11 @@ compute on the stored (sRGB) values, without decoding:
   at 16:9 and wider and 107 % at 5:4, where the original's groups already fill most of the width.
   A touge (the penalties) takes 145 % at 16:9 and 101 % at 5:4, a drift event (the combo and
   the hint) 134 % and 100 %. At 0 % there is more room: a race takes 140 % at 5:4.
+- `[osd] heat_display = on` shows the temperature of the four tyres and brakes by colour
+  (`heat_hud.rs`; off by default; only with one of the heat extras on, [HEAT_MODEL.md](HEAT_MODEL.md)).
+  Blue is cold, light is right, yellow and red are too hot. It takes the free place nearest to the dial's
+  lower left corner at the dial's size (`Taken::near_dial`), keeps the middle of the screen free, and
+  shrinks where touch buttons leave less room.
 - `[osd] drift_meter = all` (F2013, owner's wish) shows the drift meter in every view; the default,
   `original`, keeps the original's two. From the bumper and the bonnet it stands where the original has
   it. That place, the bottom middle, is the steering wheel in the cockpit and the car in the chase

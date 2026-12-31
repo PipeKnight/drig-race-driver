@@ -2020,6 +2020,7 @@ impl MultiRuntime {
             state.owner.vehicle.seal();
             self.spares.keep(i, std::mem::replace(&mut car.state.car, state));
             car.accumulate_dirt();
+            car.step_heat();
             car.cache = cache;
             if let Some(timed) = timed {
                 car.lap = Some(timed.state);

@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2175](log/F2175.md) | 2026-12-31 | Tyre temperature and brake fade as extras, off by default |
 | [F2174](log/F2174.md) | 2026-12-31 | AI drivers look ahead with the last offset |
 | [F2173](log/F2173.md) | 2027-01-01 | Wheel and pad libraries load at their first use |
 | [F2172](log/F2172.md) | 2027-01-01 | A test that hangs while closing runs once more |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2118](log/F2118.md) | 2026-12-31 | The boards after a race mirror the track, as in the original |
 | [F2117](log/F2117.md) | 2026-12-31 | The sponsor pages have their dust, shake, sounds and a running total |
 | [F2116](log/F2116.md) | 2026-12-31 | The present that loses the graphics device is counted for each device, not each swapchain |
-| [F2115](log/F2115.md) | 2026-12-31 | Trees lit as in the original, leaves cut at a quarter, sheared scenery upright |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -16,7 +16,7 @@ use crate::{
 const MARK: [u8; 4] = *b"DRIG";
 /// Programs of different versions do not race each other. Every version keeps
 /// the mark and its number in front, so that the other one can say so.
-const VERSION: u8 = 5;
+const VERSION: u8 = 6;
 /// No message is longer.
 pub const LONGEST: usize = 640;
 /// Most states of a car in one message.
@@ -50,6 +50,8 @@ pub struct Terms {
     pub damage: bool,
     /// A touch that only one game saw pushes both cars (`contact_share`).
     pub share: bool,
+    /// Tyre temperature and brake fade (docs/HEAT_MODEL.md), for both cars.
+    pub heat: crate::heat::Options,
     /// The driving aids of the sender's car, for its copy; may differ.
     pub aids: String,
     /// The sender's name, empty without one; may differ.
@@ -77,6 +79,10 @@ impl Terms {
             differ("the damage option", &on(self.damage), &on(other.damage))
         } else if self.share != other.share {
             differ("the rule for light touches", &on(self.share), &on(other.share))
+        } else if self.heat.tyres != other.heat.tyres {
+            differ("the tyre temperature option", &on(self.heat.tyres), &on(other.heat.tyres))
+        } else if self.heat.brakes != other.heat.brakes {
+            differ("the brake fade option", &on(self.heat.brakes), &on(other.heat.brakes))
         } else if self.files != other.files {
             Some("the game files of the car or the route differ".into())
         } else {
@@ -152,7 +158,7 @@ impl Writer {
         self.text(&terms.car);
         self.put([terms.laps]);
         self.put(terms.files.to_le_bytes());
-        self.put([u8::from(terms.damage), u8::from(terms.share)]);
+        self.put([terms.damage, terms.share, terms.heat.tyres, terms.heat.brakes].map(u8::from));
         self.text(&terms.aids);
         self.text(&terms.name);
         self.text(&terms.look);
@@ -230,6 +236,7 @@ impl Reader<'_> {
             files: self.take().map(u64::from_le_bytes)?,
             damage: self.yes()?,
             share: self.yes()?,
+            heat: crate::heat::Options { tyres: self.yes()?, brakes: self.yes()? },
             aids: self.text()?,
             name: self.text()?,
             look: self.text()?,
@@ -471,7 +478,7 @@ pub(crate) mod tests {
     use grid_math::SimMath;
 
     fn terms() -> Terms {
-        Terms { program: "0.2".into(), route: "tracks/a/b/c".into(), car: "bmw".into(), laps: 2, files: 7 << 40, damage: true, share: true, aids: "tcs=on".into(), name: "Женя".into(), look: "livery=03;number=7".into() }
+        Terms { program: "0.2".into(), route: "tracks/a/b/c".into(), car: "bmw".into(), laps: 2, files: 7 << 40, damage: true, share: true, heat: crate::heat::Options { tyres: true, brakes: false }, aids: "tcs=on".into(), name: "Женя".into(), look: "livery=03;number=7".into() }
     }
 
     fn state() -> State {
@@ -611,5 +618,8 @@ pub(crate) mod tests {
         assert_eq!(terms().difference(&other).unwrap(), "the car differs: here bmw, there audi");
         let other = Terms { share: false, ..terms() };
         assert_eq!(terms().difference(&other).unwrap(), "the rule for light touches differs: here on, there off");
+        let heat = |tyres, brakes| Terms { heat: crate::heat::Options { tyres, brakes }, ..terms() };
+        assert_eq!(terms().difference(&heat(false, false)).unwrap(), "the tyre temperature option differs: here on, there off");
+        assert_eq!(terms().difference(&heat(true, true)).unwrap(), "the brake fade option differs: here off, there on");
     }
 }

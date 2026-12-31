@@ -28,6 +28,7 @@ pub(super) struct Offer {
     car: String,
     laps: u32,
     damage: bool,
+    heat: grid_tools::heat::Options,
 }
 
 /// The race both agreed on, as `[game]` lines.
@@ -85,9 +86,17 @@ impl Two {
             .unwrap_or_else(|| "The other player".into())
     }
 
-    /// Damage of the race: the host's, for both.
-    pub(super) fn damage(&self) -> Option<bool> {
-        self.offer.as_ref().map(|offer| offer.damage)
+    /// The race's profile with the host's damage, tyre temperature and brake
+    /// fade, for both.
+    pub(super) fn with_rules(&self, race: &str) -> String {
+        let Some(offer) = &self.offer else { return race.into() };
+        let on = |option: bool| Some(if option { "on" } else { "off" }.to_string());
+        let race = crate::settings::with_keys(race, "drive", &[
+            ("realistic_tyres", on(offer.heat.tyres)),
+            ("realistic_brakes", on(offer.heat.brakes)),
+        ]);
+        let line = format!("damage={}", if offer.damage { "realistic" } else { "off" });
+        crate::settings::with_items(&race, "assists", &["damage", "realistic_damage"], line)
     }
 }
 
@@ -239,6 +248,7 @@ impl Menu {
             car: terms.car.clone(),
             laps: u32::from(terms.laps),
             damage: terms.damage,
+            heat: terms.heat,
         };
         if self.two.offer.as_ref() == Some(&offer) {
             return;
@@ -315,6 +325,7 @@ impl Room {
                 files: 0,
                 damage: offer.damage,
                 share: crate::online::shares_touches(),
+                heat: offer.heat,
                 aids: String::new(),
                 name: self.name.clone(),
                 look: String::new(),
@@ -334,7 +345,7 @@ fn wish(menu: &Menu) -> Option<Wish> {
     if menu.hosts() && menu.page != Page::Selection {
         let c = &menu.choice;
         let damage = menu.aids.values.damage != Damage::Off;
-        return Some(Wish::Host(Offer { route: c.route.clone(), car: c.car.clone(), laps: c.laps, damage }));
+        return Some(Wish::Host(Offer { route: c.route.clone(), car: c.car.clone(), laps: c.laps, damage, heat: menu.heat }));
     }
     (menu.joins() && menu.two.calling).then(|| net_lobby::address(&menu.two.address).map(Wish::Join)).flatten()
 }
@@ -472,6 +483,7 @@ mod tests {
             files: 0,
             damage: false,
             share: true,
+            heat: grid_tools::heat::Options { tyres: true, brakes: false },
             aids: String::new(),
             name: "Anna".into(),
             look: String::new(),
@@ -508,9 +520,10 @@ mod tests {
         let mut m = menu(HOST);
         assert_eq!(m.rows(), [Row::Discipline, Row::Car, Row::Location, Row::Route, Row::Laps]);
         assert!(wish(&m).is_none(), "nothing listens while choosing");
+        m.heat.brakes = true;
         m.step(press(|n| n.select = true));
         assert_eq!(m.rows(), [Row::Address, Row::OtherPlayer, Row::DriverAids, Row::GoToRace]);
-        assert!(matches!(wish(&m), Some(Wish::Host(_))));
+        assert!(matches!(wish(&m), Some(Wish::Host(offer)) if offer.heat == m.heat));
         // Nobody is there: Go To Race waits.
         assert_eq!(m.step(press(|n| n.select = true)), None);
         assert!(!m.two.ready);
@@ -546,7 +559,13 @@ mod tests {
         assert_eq!(m.page, Page::Selection, "the race is not known yet");
         let offered = terms(&m);
         m.take_offer(&offered);
-        assert_eq!((m.choice.laps, m.two.damage()), (5, Some(false)));
+        assert_eq!(m.choice.laps, 5);
+        // The host's rules replace this player's, either way.
+        let own = "[assists]\ndamage=realistic\n[drive]\nrealistic_brakes = on\n";
+        let mut race = crate::settings::Settings::new();
+        race.apply(&m.two.with_rules(own), Path::new(".")).unwrap();
+        assert_eq!((race.heat.tyres, race.heat.brakes), (true, false));
+        assert!(m.two.with_rules(own).contains("damage=off"));
         assert_ne!(m.view(&labels).rows[2].1, "The host chooses");
         assert!(m.view(&labels).subtitle.ends_with(&m.layout().venue));
         let fixed = |m: &Menu| (0..m.rows().len()).filter(|&i| m.fixed(i)).map(|i| m.rows()[i]).collect::<Vec<_>>();

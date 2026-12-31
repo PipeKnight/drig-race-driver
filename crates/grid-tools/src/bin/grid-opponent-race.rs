@@ -174,6 +174,50 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::var_os("GRID_DYNAMIC_PROPS").is_some() {
         multi.enable_dynamic_props(root)?;
     }
+    // GRID_HEAT=tyres,brakes: the heat extras for every car (docs/HEAT_MODEL.md);
+    // GRID_HEAT_START=TYRE,DISC: their first temperatures (°C);
+    // GRID_HEAT_TRACE=local/FILE.tsv: temperatures and factors every 25 ticks.
+    // GRID_HEAT_WORK=local/FILE.bin: every tick, per car 29 f32: the speed, then per
+    // wheel load, force and slip across and along, brake torque, spin.
+    if let Ok(text) = std::env::var("GRID_HEAT") {
+        let options = grid_tools::heat::Options::parse(&text).ok_or("GRID_HEAT needs tyres and/or brakes")?;
+        for (car, model) in multi.cars.iter_mut().zip(&field) {
+            car.set_heat(options, grid_tools::heat::Class::of_car(root, model)?);
+            if let Ok(start) = std::env::var("GRID_HEAT_START") {
+                let (tyre, disc) = start.split_once(',').ok_or("GRID_HEAT_START needs TYRE,DISC")?;
+                car.set_temperatures(tyre.parse()?, disc.parse()?);
+            }
+        }
+    }
+    let mut heat_trace = match std::env::var("GRID_HEAT_TRACE") {
+        Ok(path) if Path::new(&path).starts_with("local") => {
+            Some(std::io::BufWriter::new(std::fs::File::create(path)?))
+        }
+        Ok(_) => return Err("GRID_HEAT_TRACE must stay under local/".into()),
+        Err(_) => None,
+    };
+    let mut heat_work = match std::env::var("GRID_HEAT_WORK") {
+        Ok(path) if Path::new(&path).starts_with("local") => {
+            Some(std::io::BufWriter::new(std::fs::File::create(path)?))
+        }
+        Ok(_) => return Err("GRID_HEAT_WORK must stay under local/".into()),
+        Err(_) => None,
+    };
+    // GRID_STOPS=HIGH,LOW (m/s): every car speeds up to HIGH and brakes hard to
+    // LOW, over and over, steered by its AI driver (repeated stops).
+    let stops: Option<(f32, f32)> = std::env::var("GRID_STOPS").ok().and_then(|v| {
+        let (high, low) = v.split_once(',')?;
+        Some((high.parse().ok()?, low.parse().ok()?))
+    });
+    // GRID_FLICK=SPEED (m/s): every car speeds up to SPEED, then turns the wheel
+    // fully for one second, to the left and right in turn (grip at the limit).
+    let flick: Option<f32> = std::env::var("GRID_FLICK").ok().and_then(|v| v.parse().ok());
+    // Per car: pose and tick at the turn, the velocities since; how many are done.
+    type Flick = ([f32; 16], u64, Vec<[f32; 3]>);
+    let mut turning: Vec<(Option<Flick>, u32)> = vec![(None, 0); cars];
+    // Per car: where a running stop began, its tick; and how many are done.
+    let mut stopping: Vec<Option<([f32; 16], u64)>> = vec![None; cars];
+    let mut stops_done = vec![0u32; cars];
     // Each car's own AI classes and statistics (brake tables).
     let mut by_model = std::collections::BTreeMap::new();
     for model in &models {
@@ -946,6 +990,68 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 multi.ticks,
             );
         }
+        if let Some((high, low)) = stops {
+            for i in 0..cars {
+                let car = &multi.cars[i];
+                let v = car.velocity();
+                let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                if stopping[i].is_none() && speed >= high {
+                    stopping[i] = Some((car.pose(), multi.ticks));
+                } else if let Some((from, tick)) = stopping[i].filter(|_| speed <= low) {
+                    let p = car.pose();
+                    let way = (0..3).map(|k| (p[12 + k] - from[12 + k]).powi(2)).sum::<f32>().sqrt();
+                    let discs = car.heat().map(|h| h.wheels.map(|w| w.disc.round()));
+                    stops_done[i] += 1;
+                    println!(
+                        "stop car{i} n={} metres={way:.1} seconds={:.2} discs={discs:?}",
+                        stops_done[i],
+                        (multi.ticks - tick) as f32 * grid_tools::source_vehicle::DELTA
+                    );
+                    stopping[i] = None;
+                }
+                controls[i] = Controls {
+                    throttle: if stopping[i].is_some() { 0. } else { 1. },
+                    brake: if stopping[i].is_some() { 1. } else { 0. },
+                    ..controls[i]
+                };
+            }
+        }
+        if let Some(high) = flick {
+            for (i, (turn, done)) in turning.iter_mut().enumerate() {
+                let car = &multi.cars[i];
+                let v = car.velocity();
+                let speed = (v[0] * v[0] + v[2] * v[2]).sqrt();
+                if turn.is_none() && speed >= high {
+                    *turn = Some((car.pose(), multi.ticks, Vec::new()));
+                }
+                let Some((from, tick, path)) = turn else {
+                    controls[i] = Controls { throttle: 1., brake: 0., ..controls[i] };
+                    continue;
+                };
+                path.push([v[0], v[1], v[2]]);
+                let time = (multi.ticks - *tick) as f32 * grid_tools::source_vehicle::DELTA;
+                if time < 1. {
+                    let steering = if *done % 2 == 0 { 1. } else { -1. };
+                    controls[i] = Controls { throttle: 0.3, brake: 0., steering, ..controls[i] };
+                    continue;
+                }
+                // Sideways: the change of velocity across the first direction of travel.
+                let first = path[0];
+                let length = (first[0] * first[0] + first[2] * first[2]).sqrt();
+                let across = |a: [f32; 3]| (a[2] * first[0] - a[0] * first[2]) / length;
+                let p = car.pose();
+                let way = across(std::array::from_fn(|k| p[12 + k] - from[12 + k])).abs();
+                // Over 0.16 s each, against the direction of travel at that moment.
+                let peak = path.windows(11).map(|w| {
+                    let (a, b) = (w[0], w[10]);
+                    let l = (a[0] * a[0] + a[2] * a[2]).sqrt();
+                    ((b[2] * a[0] - b[0] * a[2]) / l).abs() / (10. * grid_tools::source_vehicle::DELTA)
+                });
+                *done += 1;
+                println!("flick car{i} n={done} metres={way:.2} peak={:.2}", peak.fold(0f32, f32::max));
+                *turn = None;
+            }
+        }
         // GRID_STOP_CAR0=tick: car 0 brakes to a stop and stays there (avoid check).
         if stop_car0.is_some_and(|t| multi.ticks >= t) {
             controls[0] = Controls {
@@ -1100,6 +1206,29 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     multi.ticks, w.car, f32::from_bits(multi.cars[w.car].state.car.owner.vehicle[0x1648 / 4]),
                     v[0], v[1], v[2], shift[0], shift[1], shift[2],
                 ))?;
+            }
+        }
+        if let Some(out) = &mut heat_work {
+            for car in &multi.cars {
+                out.write_all(&car.state.car.owner.vehicle[0x1648 / 4].to_le_bytes())?;
+                for w in car.wheel_work() {
+                    let [across, along] = w.force;
+                    for v in [w.load, across, along, w.slip[0], w.slip[1], w.brake, w.spin] {
+                        out.write_all(&v.to_le_bytes())?;
+                    }
+                }
+            }
+        }
+        if let Some(out) = &mut heat_trace
+            && multi.ticks.is_multiple_of(25)
+        {
+            for (i, car) in multi.cars.iter().enumerate() {
+                let Some(h) = car.heat() else { continue };
+                write!(out, "{}\t{i}\t{:.1}", multi.ticks, f32::from_bits(car.state.car.owner.vehicle[0x1648 / 4]))?;
+                for (k, w) in h.wheels.iter().enumerate() {
+                    write!(out, "\t{:.1}\t{:.1}\t{:.1}\t{:.3}\t{:.3}", w.surface, w.bulk, w.disc, h.grip(k), h.brake(k))?;
+                }
+                writeln!(out)?;
             }
         }
         // GRID_HANG_CHECK=N: every N ticks, bodies asleep or parked without

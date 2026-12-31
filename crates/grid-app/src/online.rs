@@ -118,11 +118,18 @@ impl Setup {
                 files: checksum(root, route, car, tables)?,
                 damage,
                 share: shares_touches(),
+                heat: Default::default(),
                 name: String::new(),
                 look: String::new(),
                 aids: aids.split(",damage").next().unwrap_or_default().into(),
             },
         })
+    }
+
+    /// Both cars' tyre temperature and brake fade.
+    pub(crate) fn heated(mut self, heat: grid_tools::heat::Options) -> Self {
+        self.terms.heat = heat;
+        self
     }
 
     /// With the player's name, if the profile has one.

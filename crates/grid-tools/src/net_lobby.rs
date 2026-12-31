@@ -286,6 +286,7 @@ mod tests {
             files: 0,
             damage: true,
             share: true,
+            heat: Default::default(),
             aids: String::new(),
             name: "Anna".into(),
             look: String::new(),

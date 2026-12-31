@@ -47,6 +47,7 @@ pub mod engine_audio_whine;
 pub mod mech_audio;
 pub mod music;
 pub mod garage_audio;
+pub mod heat;
 pub mod hud_audio;
 pub mod entity_geometry;
 pub mod exhaust_flame;

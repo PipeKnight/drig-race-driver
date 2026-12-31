@@ -399,7 +399,7 @@ mod tests {
     use super::*;
 
     fn terms() -> Terms {
-        Terms { program: "1".into(), route: "r".into(), car: "c".into(), laps: 1, files: 1, damage: false, share: true, aids: String::new(), name: String::new(), look: String::new() }
+        Terms { program: "1".into(), route: "r".into(), car: "c".into(), laps: 1, files: 1, damage: false, share: true, heat: Default::default(), aids: String::new(), name: String::new(), look: String::new() }
     }
 
     struct Random(u64);
