@@ -195,6 +195,21 @@ unpacked executable.
   restart key R does nothing in Pro Mode.
 - Reputation: +20 % for Pro Mode, +10 % for the head camera, and the row's `rep_bonus_factor`
   (CAREER_RESEARCH.md §3.2).
+- The page is the glyph `pre_event_options`, Driver Assists `options_driver_aids`; both ask for the
+  zone's `_sub` camera [D]. A driver offer's pages stand in GRID World's zone 2, those of one's own
+  events, head-to-heads and Le Mans in the cars' zone 6 [O recordings of 27 December 2026].
+- The rows are in a `stacker_top`, so the two hidden ones leave no gap. Difficulty has ends
+  (`wrap="false"`), the other values go round.
+- Under the rows are plates as wide as their texts (`race_options_info`, `race_options_rep`). 0x51ED90
+  fills them, also in the page's update [D]:
+  - the Flashbacks that the difficulty and Pro Mode leave (0x4D5420);
+  - the reputation at stake with the settings' factor on top. An offer has its
+    `objective_reputation_bonus` (0x639690), an own event the first place's part (0x665460) of the pot
+    it still has (0x65F130). A head-to-head shows none (`reputation_enabled=false`);
+  - the prize for the first place (0x4DB140), only on `event_options_lm`, whatever the settings.
+  Recorded: the 24 Hours at Normal 27.000 and $200.000; offers 203, 135 and 162.
+- Driver Assists repeats the reputation plate (`show_reputation`), except after a head-to-head, on
+  Race Day and for a test drive.
 
 **First race**, "Licence Qualifier".
 - The main menu's career button asks `is_first_career_race` (0x57B660 → 0x4C7250). Until
@@ -372,14 +387,43 @@ Two home-page rows once the team exists: "Team mate: NAME" and "Sponsors: N rece
 
 ## The car cards' fan (F2034)
 
-Read for backlog row 782; the port does not draw it yet. View Cars, Select Car and the Le Mans team entry show their cars as cards of glyph `car_sel_panes` (feNonPersistentDatabase): 21 `car_select_fob` and 21 magnets `m0` to `m20`. `ScreenVehicleSelect*` in `states.xml` names their events in `pane_control`.
+View Cars, Select Car and the Le Mans team entry show their cars as cards of glyph `car_sel_panes` (feNonPersistentDatabase): 21 `car_select_fob` and 21 magnets `m0` to `m20`. `ScreenVehicleSelect*` in `states.xml` names their events in `pane_control`.
 
 - [D] The cards are a ring. Card `i` hangs on magnet `(i - front) mod count` (0x492580); a list longer than `max_pane_num` (21) is cut (0x484DE0).
 - [D] A press sends every card one event and a fraction (0x4924C0, 0x492420). The new front card gets `next_activate` or `prev_activate` with fraction 0. A card that passes the front on the way gets `..._activate_deactivate` (0x484E80), every other `play_to_pack`.
 - [D] The fraction of the k-th card behind the front is `1 - (k - 1) / (max_pane_num - 2)`, kept within 0 to 1: the first behind it is folded most.
-- [O] The events turn the card's `animhelper` within 0.3 s; `PLAYTOFRAC` runs to a frame between 0.5333 and 0.7333. [I] The fraction picks the frame linearly between the two.
+- [O] The events turn the card's `animhelper` within 0.3 s; `PLAYTOFRAC` runs to a frame between 0.5333 and 0.7333. The frame is `min` + (`max` − `min`) × fraction, as for the race display's `FEEVENTPLAYTOFRAC` ([FRONT_END_FLOW.md](FRONT_END_FLOW.md)) [D]. `osd::Event::with_share` sets it.
 - [O] The whole fan opens in 0.5 s and closes in 0.25 s (`car_sel_panes_root`, magnets' places and turns).
-- [D] `flow.xml`: View Cars asks for the region first (`vehicle_region_select`; an empty one answers `no_vehicles_in_region`). eBay offers are reached only from a car the event sells (`buy_vehicle_buttons`), up to three of that one model. `wait_garage_car_load` loads the selected car into the garage before `view_vehicle` shows it.
+- [D] `flow.xml`: View Cars asks for the region first (`vehicle_region_select`; an empty one answers `no_vehicles_in_region`). eBay offers are reached only from a car the event sells (`buy_vehicle_buttons`), up to three of that one model; the port does the same where it draws the cards, but does not ask for a region (row 952). `wait_garage_car_load` loads the selected car into the garage before `view_vehicle` shows it.
+- [V] The car in the garage follows the cards (`vehicle_select_change_car` 0x53F250). A card that rests for more than 3 s (0xCC3BF8) while another car stands there sends `vehicle_load_request` (0x524BB0); a turn starts the time anew. Button 3, on a car of one's own only (+0x3FA), sends it at once and answers `view_car`.
+- [D] `view_car` leads through `car_unlock_prepare` (black in 0.5 s) and `wait_garage_car_load` to `view_vehicle`, a `StateGarageSkipablePresentation` with the four cameras of `car_unlock`, and back to the page.
+
+The port draws it with `career_cards.rs` (the glyph and its events) and `career_screen/car_pages.rs` (which cars, their figures and buttons):
+
+- Select Car, View Cars, a car's buttons and the Sell Car question use it. Select Car stands on zone 6's magnet. View Cars and its buttons stand in zone 23. The region page there (`car_region_select` at the garage's node `car_region_sel`) is three cases, glyph `car_sel_case`; `show_screen` opens one in 1.2 s, and the opened case holds the cards' place (`magnet=carselect`) and its own camera (`camera=car_region`, field of view 39.43 degrees; style `select_car_region`, 0.7 s) [D]. The port always opens the first case, because it does not ask for the region (row 952). Choosing a case also sends it `case_forward` (0x50C020), which brings it 4.18 units nearer to the camera; the way back undoes it (`case_back`, 0x5249D0) [D]. Without the garage the text pages stay.
+- `career_enter`, `open_career` and `career_exit` open and close the fan; `open_career` gets each card's share as a turn does [I]. View Cars' own `open` is slower (0.6 s instead of 0.5 s); the port uses the same events for both [I].
+- `arrows_in`/`arrows_out` and `buttons_in`/`buttons_out` slide the arrows and the buttons in and out, and `next_pane`/`prev_pane` nudge an arrow [D]. The buttons take the arrows' place [O].
+- A car's picture (`car_renders`) is bright after `owned` and a flat dark shape after `not_owned`; the original sends the second for a car the team does not have (0x552010) [V]. The recording of 27 December 2026 shows it on a Plymouth AAR Cuda with "List Price" [O]; the port's shape has the same tone (96 of 255 against 92) and edge.
+- The glow of the plates and arrows swells and fades: `g_level` + `g_variance` × the pulse at `g_rate` ([fe3d.rs](../crates/grid-app/src/fe3d.rs)) [D]. The arrows are nearly all glow (`GlowAmount` 0.9). The maps of dirt and pattern lie in `b_persistent.pssg`; the two databases hold 4 by 4 stand-ins of the same names [O]. With a stand-in a material counts as dirty all over, and what glows stays dark.
+- The words on a card are Sale Value, Discipline (`db_<vehicle_class.type_string_id>`), Top Speed, Acceleration, Grip and Brakes [O].
+- A chosen car is asked for at once (0x53A580) [V]. Race Options has View Car too when a car of one's own enters the event, and not for a driver offer [O].
+- The car on show and View Car: `Screen::rest_car`, `chosen_car`, `view_car`, and `garage_floor.rs` ([GARAGE_WORLD.md](GARAGE_WORLD.md) "The car on show"). A press anywhere ends View Car as Select does, since its picture has no hints to press (AUTHORED).
+- In Select Car, Select enters the event with an owned car. For another car it brings the buttons Buy New and Buy On eBay.
+
+## The eBay pages
+
+`garage_menu_pages.rs` draws `ebay_buy_car` and `ebay_sell_car` (feNonPersistentDatabase) before zone 6's `_sub` camera, on their own magnets [D].
+
+- Buying: up to three offers of the one model that was in front, each an `ebay_auction_item` with the car's picture, seller, mileage, event wins, events entered, wrecks and Buy It Now price. Compared with the two pages of the recording of 27 December 2026 [O].
+- The four figures: mileage without a thousands separator, event wins, **events entered** and wrecks (0x512550). The page of one's own car has race wins in that place [V].
+- An offer's picture wears a livery its seller drives in `event_driver`, drawn by a generator with the seller's id as seed; a seller without a race in this model shows any of the model's liveries (0x4EE920). The grounds are seven, no two alike on a page; the last offer takes its first, by the listing's number (0x552580, 0x4E3580). For one's own car it is the team's livery, and a ground from the vehicle's id (0x4C7870) [V]. All six recorded offers come out right, history, livery and ground (`ebay_offers_look_as_recorded`).
+- The chosen offer and the chosen row stand nearer to the camera, as in every glyph whose `activate` moves its plate [D].
+- The seller's line names the driver and the driver's team (`ebay_buy_screen_seller`).
+- Selling: the car with its history and the three terms, duration, start price and fixed price. Select asks `ebay_sell_auction_begin_*` (No/Yes) before the auction starts.
+- The picture of one's own car is `car_free_race_<car>_user`; a `_bonus` car shows its model's [D: only those names exist]. An offer's is `car_free_race_<livery>`; the grounds are `car_ebay_bg_bg_01` to `_07` [D].
+- The same movement of the chosen board now also shows on Driver Offers and Team Mate, as recorded there [O].
+- An arrow of a selling row with nothing behind it is pale [O]: it gets `active_disable` on the chosen row and `disable` on another instead of `activate` and `deactivate` (0x495900, asked for both sides by 0x4959F0) [V], and its `Alpha` goes from 0.75 to 0.35 [O]. Both events are a `FEEVENTNEAREST`: of its steps the one whose frame is nearest runs (0x4BA250) [I]; `osd::Step::Nearest`.
+- Help stands on button 4 of the buying page (`ebay_buy_help`). The guide says `Ebay_Buy_Help`, cuts short what it was saying, and does not begin the line again while it runs (`IBNonQueueingSpeech`, 0x512920) [V].
 
 ## Window and race hand-off
 

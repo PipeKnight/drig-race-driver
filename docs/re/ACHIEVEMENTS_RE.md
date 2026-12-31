@@ -1,7 +1,7 @@
 # Achievements in the original executable
 
 Where GRID (2008, PC) decides its achievements, the thresholds it reads, and how DRIG's
-race-side achievements (`crates/grid-app/src/achievements/race.rs`) map to them. Written for
+achievements (`crates/grid-app/src/achievements/race.rs` and `career.rs`) map to them. Written for
 the race-side batch (December 2026); the catalogue and status table are in
 [ACHIEVEMENTS.md](../ACHIEVEMENTS.md).
 
@@ -32,13 +32,14 @@ code (below).
 
 | Address | Name | Conditions it checks |
 |---|---|---|
-| 0x5D0EF0 | `race_achievement_tick` | [D] Not a per-tick check: the race listener's finish callback (below, "When the checks run"). Back To Front: the gear is reverse (gear index 9) when the player crosses the line in position 0, in event types other than 3 and 4. Hard Charger (index 0x24): a win whose grid slot is the last (`count − 1`) of more than 11 cars. Also Flashback & Win 0x2c, Spin & Win 0x0c, Sunday Drivers 0x2e and 0x32 (rules below). |
+| 0x5D0EF0 | `race_achievement_tick` | [D] Not a per-tick check: the race listener's finish callback (below, "When the checks run"). Back To Front: the gear is reverse (gear index 9) when the player crosses the line in position 0, in event types other than 3 and 4. Hard Charger (index 0x24): a win whose grid slot is the last (`count − 1`) of more than 11 cars. Also Flashback & Win 0x2c, Spin & Win 0x0c, Sunday Drivers 0x2e and Le Mans Rookie 0x32 (rules below). |
 | 0x5D4200 | `achievement_periodic_check` | [D] The manager's per-update check (vtable +0 slot 1): distance, airtime, Car Wreck, Speed Demon, the drift indexes, You Again?, Keep Rolling, the odometers, Road Block and others (rules below). |
-| 0x5C4520 | `achievement_lap_completed` | [D] The race listener's lap callback (below). |
-| 0x5D5F00 | `race_finish_achievements` | [D] At the player's finish; its argument is the finishing position (−1: not classified). Index 0x18 for any classified offline finish (New Kid on the Block [I]) and 0x4a for position 0 (First Win [I]). Index 0x5b counts won races with no contact flag (`[app+0x2190]+0x154`, the contact byte of the car monitor, which a Flashback restores); a race with contact sets the event flag 0xd8 instead. Index 0x13 counts vehicles marked `count_towards_achievement`; 0x37 and 0x3f compare the venues and city tracks raced; also 0x18, 0x4a, 0x56, 0x57, 0x5c, 0x2a, 0x14. |
-| 0x5C47B0 | `event_end_achievements` | [D] When an event ends. Gentleman Driver (index 0x23): the event was won and the event flag 0xd8 is clear; the flag is cleared for the next event. Also 0x45, 0x20, 0x48, 0x4b, 0x40, 0x49. |
+| 0x5C4520 | `achievement_lap_completed` | [D] The race listener's lap callback: Record Breaker 0x3b ("Career rules"). |
+| 0x5D5F00 | `race_finish_achievements` | [D] At the player's finish; its argument is the finishing position (−1: not classified). Index 0x18 for any classified offline finish (New Kid on the Block [I]) and 0x4a for position 0 (First Win [I]). Index 0x5b counts won races with no contact flag (`[app+0x2190]+0x154`, the contact byte of the car monitor, which a Flashback restores); a race with contact sets the event flag 0xd8 instead. Index 0x13 needs every vehicle marked `count_towards_achievement`; 0x37 and 0x3f compare the venues and city tracks raced ("Career rules"); also 0x18, 0x4a, 0x56, 0x57, 0x5c, 0x2a, 0x14. |
+| 0x5C47B0 | `event_end_achievements` | [D] When an event ends. Gentleman Driver (index 0x23): the event was won and the event flag 0xd8 is clear; the flag is cleared for the next event. Also Touge King 0x45, Full Rep 0x20, Winning Streak 0x48, Team Win 0x4b, 1st and 2nd at Global 0x40 and Le Mans Legend 0x49 ("Career rules"). |
 | 0x5C3890 | `lap_record_check` | [D] A completed lap against its record; a world record unlocks 0x41 through 0x5B80E0. |
 | 0x653B60 | `sell_car_achievement` | [D] A sale above the purchase price unlocks 0x35 (Power Seller, career). |
+| 0x5821F0 | `hire_team_mate_achievement` | [D] Hire & Fire 0x2b through 0x5B8170. |
 | 0x656100 | `add_money` | [D] The first purchase unlocks 0x19 through 0x5B7ED0 (First Wheels, career). |
 | 0x709000 | `online_race_achievements` | [D] Online indexes 0x4f, 0x51, 0x4c, 0x4d. |
 | 0x424650 | `total_damage_percent` | [D] The total damage percentage that `terminalDamageAchievement` is compared with (docs/MECHANICAL_DAMAGE.md). |
@@ -64,9 +65,9 @@ constructor 0x5C42C0 writes other defaults first (`secondsInAir` 4.0, `money` 1e
 | `longestDrift` | 5 (s) | `DRIFT_SECONDS` |
 | `notPileUpSize` | 3 | `PILEUP_OVER` |
 | `terminalDamageAchievement` | 0.25 | `SEVERE_DAMAGE_PERCENT` (25 %) |
-| `lemansCircuitId` | 33 | not used: DRIG recognises the Le Mans race by its time limit |
-| `recordBreaker` | 90 (s) | planned (Okatama lap) |
-| `money` | 1400000 | planned (Filthy Rich, career) |
+| `lemansCircuitId` | 33 | `RECORD_LAYOUT`: despite its name, the layout of Record Breaker (`track_model` 33, the Okutama Grand Circuit) |
+| `recordBreaker` | 90 (s) | `RECORD_SECONDS` |
+| `money` | 1400000 | `RICH` (career.rs) |
 
 ## When the checks run (F1437)
 
@@ -144,9 +145,54 @@ plus the lap fraction capped at the event laps (0x5CBD40), "event laps" 0x5E62B0
 | Combo King (0x11), Keep Drifting (0x33) | 0x5D4200 | drift combo >= 50; drift length >= 5 s |
 | Gentleman Driver (0x23) | 0x5C47B0 | event won, event flag +0xe0 clear (no round finished with the contact byte), the mode record field `[+0x38]+0x10` == 0, not head-to-head (0x637930) and 0x468C60 false |
 
-[I] The index-to-title mapping is semantic (the executable holds no name table); 0x32 (gated by
-the mode object's vtable +0x98, `0x99A720() == 0` and online checks) is not identified. The
-reader of `lemansCircuitId` (+0xe4) for Le Mans Rookie was not found in these three handlers.
+[I] The executable holds no name table, so the titles come from the rules. [O] The indices rise in the
+catalogue's order for every achievement whose rule names it, which settles the others: 0x32 is Le Mans
+Rookie (gated by the mode object's vtable +0x98, `0x99A720() == 0` and online checks), 0x48 is Winning
+Streak and 0x4b is Team Win.
+
+## Career rules
+
+"Rank", "place" and "position" count from 0. DRIG's names are in `achievements/career.rs` unless noted.
+
+| Achievement (index) | Site | Rule [D] |
+|---|---|---|
+| Gotta Drive 'Em All (0x13) | 0x5D5F00 | every `vehicle` with `count_towards_achievement` (45) has a driven distance above 0 |
+| Driver for Hire (0x14) | 0x5D57D0 | the completed driver offers cover Europe, the United States and Japan |
+| When Will I Be Famous? (0x15) | 0x5F9DA0 | the player's place in any event's Hall of Fame is below 5 |
+| Global License (0x17) | 0x5D4200 | rank 3 in any of the four regions |
+| First Wheels (0x19) | 0x656100 | a car was bought for a price other than 0 |
+| Full Rep (0x20) | 0x5C47B0 | event won, difficulty > 3, Pro Mode, head camera, manual gears and realistic damage on, traction, brake and steering aids off, format 0, 1, 2, 3, 5 or 6 |
+| Corporate Power (0x21) | 0x5D4200 | the major and all 7 minor sponsor places are filled |
+| Head 2 Head (0x2a) | 0x5D5F00 | a head-to-head event was won |
+| Hire & Fire (0x2b) | 0x5821F0 | 0x4DBFD0 compares `driver.rank_id`: the new team mate's is above the replaced one's; there must be one |
+| Filthy Rich (0x34) | 0x5D4200 | money > 1,400,000 |
+| Power Seller (0x35) | 0x653B60 | sold for more than the car's price paid (car +0x18), which is not 0 |
+| Globe Hopper (0x37) | 0x5D5F00 | every `track` with `count_towards_stats` (15, 0x5CBC30) raced |
+| Top of the Tree (0x39), Top of Team Leaderboard (0x3a) | 0x5D4200 | first in the driver or the team rankings, while the own team exists (0x628F20). The team's place is looked at only after a paid own event (0x67B910 sets the flag +0x3E50), so a new team, last in the list with place 0, does not count |
+| Record Breaker (0x3b) | 0x5C4520 | a lap of `track_model` 33 in its own direction above 1 s and below 90 s, in any car |
+| Seasoned Pro (0x3e) | 0x5D4200 | 51 events won; 0x65D440 counts them, and only the reward routine of the team's own events calls it, not those of head-to-heads and Le Mans |
+| City Slicker (0x3f) | 0x5D5F00 | every `city_track` (7, 0x6091A0) raced |
+| 1st and 2nd at Global (0x40) | 0x5C47B0 | 0x6707A0: the places of the player and the team mate add up to 1, in an event of the International region |
+| Hot Lap (0x41) | 0x5C3890 | a completed lap below the `world_record` row of the layout and the car's grade |
+| Touge King (0x45) | 0x5C47B0 | a touge event won on difficulty > 3, in any game mode |
+| Le Mans Legend (0x49) | 0x5C47B0 | a Le Mans event won in Pro Mode |
+| Team Win (0x4b) | 0x5C47B0 | its third argument, while the own team exists |
+
+- [D] 0x5C47B0 reads the race options from the block that 0x4CF0E0 copies: +0x24 difficulty, +0x28
+  realistic damage, +0x2C Pro Mode, +0x30 head camera, +0x34 traction aid, +0x38 transmission, +0x3C
+  brake aid, +0x40 steering aid.
+- [I] Difficulty 4 is Extreme and 5 Ninja, as in the options' own table (DRIG's star level).
+- [I] The caller of 0x5C47B0 was not found. Its first argument is taken as "the player won the event"
+  and its third as "the team has the most points" (DRIG: the team win bonus of the bank page).
+- [I] The format numbers count `competition_format` from 0, one less than its ids: Full Rep leaves out
+  the drift freestyle, the endurance race and the head-to-head.
+- [O] The database has 45 ordinary events in the three regions and 6 in the International one, which
+  makes the 51 of Seasoned Pro.
+- [I] The original checks the career's state each update. DRIG checks it at each save, and
+  credits an older career when it is opened.
+- [D] The 8 Ball Pack rules need a car with `dlc` id 1: Drift Master a combo of manager +0xf4 (99),
+  Gas Guzzler more than 250 miles, Clean Passing a win from the last slot without contact. Not ported
+  (backlog row 220).
 
 ## DRIG mapping and interpretations
 

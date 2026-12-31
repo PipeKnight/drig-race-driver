@@ -100,16 +100,19 @@ impl From<&RawBindings> for bool {
 pub(crate) struct RawPass {
     bindings: RawBindings,
     shared_timeline: bool,
+    /// The authored terms have full weight for the whole race, so the shader leaves the engine's own
+    /// lighting out (row 903). False where the engine's lighting still takes over at dusk.
+    full_weight: bool,
 }
 
 impl AsBindGroup for RawPass {
-    type Data = (bool, bool);
+    type Data = (bool, bool, bool);
     type Param = <RawBindings as AsBindGroup>::Param;
 
     fn label() -> &'static str { "RawPass" }
 
     fn bind_group_data(&self) -> Self::Data {
-        (self.bindings.bind_group_data(), self.shared_timeline)
+        (self.bindings.bind_group_data(), self.shared_timeline, self.full_weight)
     }
 
     fn unprepared_bind_group(
@@ -154,7 +157,7 @@ impl MaterialExtension for RawPass {
         _: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        let (cheap, shared_timeline) = key.bind_group_data;
+        let (cheap, shared_timeline, full_weight) = key.bind_group_data;
         if cheap && crate::mapped_ornament::specialize_cheap(
             d, key.mesh_key, &SHADER, None, "GRID_SCENERY_CHEAP_MESH",
         ) {
@@ -168,11 +171,9 @@ impl MaterialExtension for RawPass {
                 println!("source_coverage unsupported_variant samples={} reason={why:?} fallback=stock_descriptor", d.multisample.count);
             }
         }
-        // Developer trial (row 903): no standard lighting under the authored one at full weight, the same picture.
-        if crate::dev::var("GRID_RAW_SHADER").as_deref() == Ok("once")
-            && let Some(fragment) = d.fragment.as_mut().filter(|f| f.shader == SHADER)
-        {
-            fragment.shader_defs.push("DRIG_AUTHORED_RAIL".into());
+        if let Some(fragment) = d.fragment.as_mut().filter(|f| f.shader == SHADER) {
+            let words = crate::dev::var("GRID_RAW_SHADER").unwrap_or_default();
+            lighting_defs(&mut fragment.shader_defs, full_weight && !crate::hide_materials::raw_trial(), &words);
         }
         if shared_timeline && let Some(fragment) = d.fragment.as_mut().filter(|f| f.shader == SHADER) {
             fragment.shader_defs.push("GRID_SHARED_TIMELINE".into());
@@ -181,6 +182,19 @@ impl MaterialExtension for RawPass {
             }
         }
         Ok(())
+    }
+}
+/// Row 903: at full authored weight the engine's lighting is not compiled in (`GRID_AUTHORED_ONLY`); only
+/// skipping it at run time did not stop the Adreno 740's freezes. No scene spawns a clustered decal
+/// (scene_setup.rs refuses them), so the loop over them is left out too. `GRID_RAW_SHADER` (developer
+/// switch) brings them back for comparisons: `twice` the engine's lighting, `decals` the loop.
+fn lighting_defs(defs: &mut Vec<ShaderDefVal>, full_weight: bool, words: &str) {
+    let has = |word| words.split(',').any(|w| w.trim() == word);
+    if full_weight && has_def(defs, "VERTEX_UVS_A") && !has("twice") {
+        defs.push("GRID_AUTHORED_ONLY".into());
+    }
+    if has("decals") {
+        defs.push("GRID_RAW_DECALS".into());
     }
 }
 pub(crate) fn def_name(d: &ShaderDefVal) -> &str {
@@ -436,6 +450,7 @@ fn raw_material(base: &StandardMaterial) -> RawMaterial {
                 cutout_sampler: None, ordered_samples: false,
                 timeline: crate::mapped_ornament::TIMELINE_LIGHT },
             shared_timeline: false,
+            full_weight: false,
         },
     }
 }
@@ -479,6 +494,7 @@ pub(crate) fn apply_rgb(
         bindings.loading = *loading;
     }
     if let Some((light, specular)) = source {
+        material.extension.full_weight = light.full_weight() && !material.base.unlit;
         bindings.light = light;
         bindings.specular = specular;
         bindings.authored = true;
@@ -490,12 +506,24 @@ pub(crate) fn apply_rgb(
 }
 
 /// Applies a timeline sample to the authored materials that do not read it
-/// from TIMELINE_LIGHT (`shared`: the timeline writes that buffer).
+/// from TIMELINE_LIGHT (`shared`: the timeline writes that buffer). `steady`:
+/// the authored terms keep full weight at every time of day.
 pub(crate) fn apply_timeline(
     materials: &mut Assets<RawMaterial>,
     sample: super::track_surface::InfieldLight,
     shared: bool,
+    steady: bool,
 ) {
+    let full = |mat: &RawMaterial| steady && sample.weight == 1. && !mat.base.unlit;
+    let changed: Vec<_> = materials.iter()
+        .filter(|(_, mat)| mat.extension.bindings.authored && mat.extension.full_weight != full(mat))
+        .map(|(id, _)| id)
+        .collect();
+    for id in changed {
+        if let Some(mut mat) = materials.get_mut(id) {
+            mat.extension.full_weight = full(&mat);
+        }
+    }
     let active: Vec<_> = materials.iter()
         .filter(|(_, mat)| mat.extension.bindings.authored && !(shared && mat.extension.shared_timeline))
         .map(|(id, _)| id)
@@ -1379,6 +1407,53 @@ mod tests {
         }
     }
 
+    /// The engine's lighting is left out only where the authored terms replace it for the whole race: a fixed
+    /// light at full weight, or a clock with the original's night light. Row 903.
+    #[test]
+    fn engine_lighting_is_compiled_out_only_at_steady_full_weight() {
+        let sample = |weight| crate::track_surface::InfieldLight {
+            weight,
+            ..crate::mapped_ornament::shared_timeline_tests::sample(1., true, true)
+        };
+        let terms = |weight| {
+            let mut terms = crate::mapped_ornament::Terms::default();
+            terms.apply_timeline(sample(weight));
+            terms
+        };
+        let build = |base: &StandardMaterial, source| {
+            apply_rgb(raw_material(base), source, None, Handle::default(), false, true)
+        };
+        assert!(build(&base(), Some((terms(1.), None))).extension.full_weight);
+        assert!(!build(&base(), Some((terms(0.), None))).extension.full_weight);
+        assert!(!build(&base(), None).extension.full_weight);
+        assert!(!build(&StandardMaterial { unlit: true, ..base() }, Some((terms(1.), None))).extension.full_weight);
+
+        // A clocked route starts at weight 0 and has no authored weight of its own.
+        let mut materials = Assets::<RawMaterial>::default();
+        let clocked = materials.add(build(&base(), Some((terms(0.), None))));
+        let plain = materials.add(build(&base(), None));
+        let full = |m: &Assets<RawMaterial>| [&clocked, &plain].map(|h| m.get(h).unwrap().extension.full_weight);
+        for (weight, steady, wanted) in [(1., false, false), (1., true, true), (0.4, true, false), (1., true, true), (1., false, false)] {
+            apply_timeline(&mut materials, sample(weight), true, steady);
+            assert_eq!(full(&materials), [wanted, false], "weight {weight} steady {steady}");
+        }
+    }
+
+    #[test]
+    fn lighting_defs_follow_weight_mesh_and_developer_words() {
+        let defs = |uv: bool, full, words: &str| {
+            let mut defs: Vec<ShaderDefVal> = if uv { vec!["VERTEX_UVS_A".into()] } else { Vec::new() };
+            lighting_defs(&mut defs, full, words);
+            [has_def(&defs, "GRID_AUTHORED_ONLY"), has_def(&defs, "GRID_RAW_DECALS")]
+        };
+        assert_eq!(defs(true, true, ""), [true, false]);
+        assert_eq!(defs(true, false, ""), [false, false]);
+        assert_eq!(defs(false, true, ""), [false, false]);
+        assert_eq!(defs(true, true, "twice"), [false, false]);
+        assert_eq!(defs(true, true, "decals"), [true, true]);
+        assert_eq!(defs(true, true, "twice, decals"), [false, true]);
+    }
+
     /// Authored materials that read TIMELINE_LIGHT keep their uniform terms;
     /// the others still get the sample written, and only authored materials
     /// can read the buffer.
@@ -1399,11 +1474,11 @@ mod tests {
         let mut expected = terms.clone();
         expected.apply_timeline(sample);
         let sun = |materials: &Assets<RawMaterial>, i: usize| materials.get(&handles[i]).unwrap().extension.bindings.light.sun();
-        apply_timeline(&mut materials, sample, true);
+        apply_timeline(&mut materials, sample, true, false);
         assert_eq!(sun(&materials, 0), terms.sun());
         assert_eq!(sun(&materials, 1), expected.sun());
         // A device without the buffer: every authored material is written.
-        apply_timeline(&mut materials, sample, false);
+        apply_timeline(&mut materials, sample, false, false);
         assert_eq!(sun(&materials, 0), expected.sun());
     }
 

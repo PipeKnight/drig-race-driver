@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use grid_formats::{osd, osd_glyph, pssg};
 use std::{collections::HashMap, path::Path};
 
-use super::{Menu, MenuResult};
+use super::{Menu, MenuResult, PlatePart, PlateText, pack_plate};
 use crate::{fe3d::{self, Fe3dMaterial}, osd_scene, results_art};
 
 /// End Of Season and Start Of Season.
@@ -24,7 +24,25 @@ pub(crate) const OFFER_CARS: &str = "driver_offers_pill_";
 pub(super) const PICTURES: &str = "frontend/b_garage.pssg";
 /// Team Mate.
 pub(crate) const TEAM_MATES: &str = "team_management";
-const ALL: [&str; 3] = [SEASON, OFFERS, TEAM_MATES];
+/// The used cars of one model, and a car's own auction.
+pub(crate) const EBAY_BUY: &str = "ebay_buy_car";
+pub(crate) const EBAY_SELL: &str = "ebay_sell_car";
+/// The cars and the settings to choose from there.
+pub(crate) const EBAY_CARS: [&str; 3] = ["1", "2", "3"];
+pub(crate) const EBAY_TERMS: [&str; 3] = ["duration", "start_price", "buy_now_price"];
+/// Their pictures: the car in the team's paint (`..._350_user`), what is
+/// behind it, and the two signs [D].
+pub(crate) const EBAY_CAR: &str = "car_free_race_";
+pub(crate) const EBAY_GROUND: &str = "car_ebay_bg_bg_0";
+pub(crate) const EBAY_SIGNS: [&str; 2] = ["ebay_logo_ebay", "buy_it_now_logo"];
+/// Race Options and Driver Assists, in GRID World's zone and, for an event of
+/// one's own, where the cars are.
+pub(crate) const OPTIONS: [&str; 2] = ["pre_event_options", "pre_event_options@cars"];
+pub(crate) const AIDS: [&str; 2] = ["options_driver_aids", "options_driver_aids@cars"];
+/// Their rows from the top; a page hides those it does not have.
+pub(crate) const OPTION_ROWS: [&str; 7] = ["difficulty", "gridpos", "realisticdam", "promode", "headcam", "driveraids", "race"];
+pub(crate) const AID_ROWS: [&str; 4] = ["traction", "gearbox", "brake", "steering"];
+const ALL: [&str; 9] = [SEASON, OFFERS, TEAM_MATES, EBAY_BUY, EBAY_SELL, OPTIONS[0], OPTIONS[1], AIDS[0], AIDS[1]];
 /// The panes of one offer (Event and Car), a tab below each, and the gap
 /// between the tabs (`tab_control` with `tab_spacing` [D `system/states.bin`]).
 const PANES: [&str; 2] = ["pane_0", "pane_1"];
@@ -36,7 +54,25 @@ pub(crate) const ROUTE_GRID: &str = super::preview::ROUTE_GRID;
 const IN_FRONT: f32 = 9.;
 /// GRID World's zone.
 const ZONE: u8 = 2;
+
+/// The zone a page stands in: the eBay pages where the cars are.
+fn zone(glyph: &str) -> u8 {
+    if matches!(glyph, EBAY_BUY | EBAY_SELL) || glyph.ends_with("@cars") { crate::career_cards::ZONE } else { ZONE }
+}
+
+/// The glyph a page is drawn with.
+fn file(glyph: &str) -> &str {
+    glyph.split_once('@').map_or(glyph, |(file, _)| file)
+}
+
+/// A page of rows with values.
+fn has_rows(glyph: &str) -> bool {
+    OPTIONS.contains(&glyph) || AIDS.contains(&glyph)
+}
 /// How a page leaves: Team Mate has two ways of its own (0x509FE0) [D].
+/// The looks of a piece: at rest, of the chosen item, of the others, and an
+/// arrow's at its end on either.
+const STATES: usize = 5;
 const EXITS: [&str; 2] = ["exit", "exit_standard"];
 
 /// An open page: its glyph and the text of each item (`stat_1/header`). A
@@ -50,6 +86,11 @@ pub(crate) struct View {
     pub hidden: Vec<String>,
     /// The items to choose from, and the chosen one.
     pub choices: Option<(&'static [&'static str], usize)>,
+    /// An item that is always lit as the chosen one.
+    pub lit: Option<&'static str>,
+    /// The arrows with nothing behind them, by item and whether the left one:
+    /// they are pale.
+    pub ends: Vec<(&'static str, bool)>,
     /// The texture an item's picture shows.
     pub pictures: HashMap<String, String>,
     /// The choice whose panes are open, and the pane in front.
@@ -162,6 +203,8 @@ fn layer(names: &[&str], text: bool, front: f32) -> f32 {
         true => 3.,
         false if names.iter().any(|n| n.starts_with("component/tm_pie_label=")) => 2.7,
         false if names.iter().any(|n| n.starts_with("component/tm_pie_segment=")) => 1.5,
+        // A car stands before its ground.
+        false if names.iter().any(|n| n.starts_with("library/car_free_race=")) => 2.7,
         false if front > 0.05 => 2.5,
         false if names.iter().any(|n| n.starts_with('{')) => 2.,
         false => 1.,
@@ -180,6 +223,17 @@ fn pane_layer(names: &[&str], text: bool) -> f32 {
         false if names[0] == "null=centre_face" => 1.,
         false if names[0] == "null=frame" || any("component/v_tab=") => 2.,
         false => 3.,
+    }
+}
+
+/// The same on a page of rows: the arrows and the sign of the reputation lie
+/// on the plates.
+fn row_layer(names: &[&str], text: bool) -> f32 {
+    let on_plate = |n: &&str| n.starts_with("component/options_arrow=") || n.starts_with("component/rep_icon=");
+    match text {
+        true => 3.,
+        false if names.iter().any(on_plate) => 2.5,
+        false => 1.,
     }
 }
 
@@ -213,7 +267,11 @@ pub(super) fn pictures<'a>(bundle: &'a pssg::Tree<'_>) -> Vec<&'a [u8]> {
     (0..bundle.nodes.len())
         .filter(|&i| bundle.name(i) == b"TEXTURE")
         .filter_map(|i| bundle.string(i, b"id").ok())
-        .filter(|id| id.starts_with(OFFER_CARS.as_bytes()) || id.starts_with(LOGOS.as_bytes()) || *id == ROUTE_GRID.as_bytes())
+        .filter(|id| {
+            [OFFER_CARS, LOGOS, EBAY_GROUND].iter().any(|kind| id.starts_with(kind.as_bytes()))
+                || id.starts_with(EBAY_CAR.as_bytes()) && !id.ends_with(b"_hero")
+                || [ROUTE_GRID, EBAY_SIGNS[0], EBAY_SIGNS[1]].iter().any(|name| *id == name.as_bytes())
+        })
         .collect()
 }
 
@@ -226,8 +284,13 @@ struct Piece {
     items: Vec<String>,
     key: String,
     shape: Mat4,
+    /// How far it moves when its item is chosen, and in what time.
+    step: Option<(Vec3, f32)>,
     /// The row of texts it stands in.
     line: Option<usize>,
+    plate: Option<PlatePiece>,
+    /// The row it closes up with (`Motion::slots`).
+    slot: Option<usize>,
     mesh: osd::Mesh,
     text: Option<osd::TextLayout>,
     bounds: [f32; 6],
@@ -264,6 +327,43 @@ struct PanePiece {
     route: Option<String>,
 }
 
+/// A piece of a [`Plate`], with the key of its own text or sign there.
+#[derive(Clone, Debug)]
+struct PlatePiece {
+    plate: usize,
+    part: PlatePart,
+    key: Option<String>,
+}
+
+/// A plate as wide as its texts under the rows (`race_options_info`,
+/// `race_options_rep`): the Flashbacks, the reputation at stake, the prize.
+#[derive(Clone, Debug)]
+struct Plate {
+    page: usize,
+    item: String,
+    /// The `stacker_right` it shares with others.
+    stack: Option<usize>,
+    /// From where to where it reaches on its page in the file.
+    span: [f32; 2],
+    /// Its texts from the right, and their width in the file.
+    texts: Vec<PlateText>,
+    width: f32,
+}
+
+/// How far the plates of one stack move, from the right: each has its place
+/// in the file and how much narrower it is now, `None` when it is hidden.
+/// The first one shown takes the right end, the next keep their gaps.
+fn stack_plates(plates: &[([f32; 2], Option<f32>)]) -> Vec<f32> {
+    let mut right = plates.first().map_or(0., |plate| plate.0[1]);
+    plates.iter().enumerate().map(|(i, &(span, narrower))| {
+        let Some(narrower) = narrower else { return 0. };
+        let shift = right - span[1];
+        let gap = plates.get(i + 1).map_or(0., |next| span[0] - next.0[1]);
+        right = span[0] + shift + narrower - gap;
+        shift
+    }).collect()
+}
+
 /// Texts in a `stacker_left`: each keeps its gap to the end of the one before
 /// it, and under an `anchor_x` the whole line keeps its middle.
 #[derive(Clone, Debug, Default)]
@@ -278,7 +378,8 @@ struct TextLine {
 struct LinePart {
     key: String,
     x: f32,
-    layout: osd::TextLayout,
+    /// `None` for a sign after the texts: it is as wide as it is.
+    layout: Option<osd::TextLayout>,
     bounds: [f32; 6],
 }
 
@@ -304,6 +405,8 @@ struct Motion {
     /// The camera of an open choice, in the garage.
     camera: Option<PageCamera>,
     mount: Mat4,
+    /// The rows in a `stacker_top`, from the top, with their places.
+    slots: Vec<(String, Vec3)>,
 }
 
 /// A page's own camera, with its places in the garage's units.
@@ -345,10 +448,13 @@ pub(super) struct Art {
     motions: Vec<Motion>,
     pieces: Vec<Piece>,
     lines: Vec<TextLine>,
+    plates: Vec<Plate>,
     pub(super) materials: Vec<osd::Material>,
-    /// The values at rest, of the chosen item and of the others.
-    values: Vec<[fe3d::Values; 3]>,
-    lights: fe3d::Lights,
+    /// The values at rest, of the chosen item and of the others, then of an
+    /// arrow at its end on the chosen item and on the others.
+    values: Vec<[fe3d::Values; STATES]>,
+    /// The light of [`ZONE`] and of the cars' zone.
+    lights: [fe3d::Lights; 2],
 }
 
 pub(super) fn read(
@@ -363,15 +469,19 @@ pub(super) fn read(
         motions: Vec::new(),
         pieces: Vec::new(),
         lines: Vec::new(),
+        plates: Vec::new(),
         materials: Vec::new(),
         values: Vec::new(),
-        lights: fe3d::Lights::read(params, room.1, Some(&format!("zone_{ZONE:02}"))).ok_or("no garage lighting group")?,
+        lights: {
+            let light = |zone: u8| fe3d::Lights::read(params, room.1, Some(&format!("zone_{zone:02}"))).ok_or("no garage lighting group");
+            [light(ZONE)?, light(zone(EBAY_BUY))?]
+        },
     };
     let mut known = HashMap::new();
     let mut own_animations: HashMap<(usize, usize), Vec<osd::Animation>> = HashMap::new();
     for glyph in ALL {
         let (home, root) = both.iter().enumerate()
-            .find_map(|(home, scene)| Some((home, scene.node(&format!("{glyph}_root"))?)))
+            .find_map(|(home, scene)| Some((home, scene.node(&format!("{}_root", file(glyph)))?)))
             .ok_or_else(|| format!("no {glyph} glyph"))?;
         let scene = both[home];
         let (animation, mut moving) = scene.root_animations(scenes[home].1, root)?.into_iter()
@@ -391,7 +501,7 @@ pub(super) fn read(
             })
             .ok_or_else(|| format!("{glyph} does not slide in"))?;
         let page = art.motions.len();
-        let mount = super::mount(both[0], room.0, ZONE, glyph, common)?;
+        let mount = super::mount(both[0], room.0, zone(glyph), file(glyph), common)?;
         let tabs = scene.root_animations(scenes[home].1, root)?.into_iter().find(|a| a.event("next").is_some() && a.event("open").is_some());
         let mut camera = None;
         if let Some(tabs) = &tabs {
@@ -419,17 +529,29 @@ pub(super) fn read(
             tabs: tabs.map(|a| (a.events.clone(), a.event("open").map_or(a.default_frame, |open| open.at(a.default_frame, 0.).0))),
             camera,
             mount,
+            slots: Vec::new(),
         });
-        let rests = rests(scenes, home, root)?;
-        let placed = osd_glyph::expand_with(&both, home, root, &Mat4::IDENTITY.to_cols_array(), &|s, i| {
-            if s == home && moving.iter().any(|m| m.0 == i) {
-                return Mat4::IDENTITY.to_cols_array();
-            }
-            rests.get(&(s, i)).copied().unwrap_or(both[s].nodes[i].local)
-        });
+        let expand = |rests: &Rests| {
+            osd_glyph::expand_with(&both, home, root, &Mat4::IDENTITY.to_cols_array(), &|s, i| {
+                if s == home && moving.iter().any(|m| m.0 == i) {
+                    return Mat4::IDENTITY.to_cols_array();
+                }
+                rests.get(&(s, i)).copied().unwrap_or(both[s].nodes[i].local)
+            })
+        };
+        let placed = expand(&rests(scenes, home, root, None)?.0);
+        // Where the same parts stand in a chosen item.
+        let (chosen, seconds) = rests(scenes, home, root, Some("activate"))?;
+        let chosen_placed = expand(&chosen);
         let node = |i: usize| &both[placed[i].scene].nodes[placed[i].node];
         let up = |i: usize| std::iter::successors(Some(i), |&i| placed[i].parent);
         let mut stacks: HashMap<usize, usize> = HashMap::new();
+        let mut plates: HashMap<usize, usize> = HashMap::new();
+        let mut slots: Vec<(String, Vec3)> = placed.iter().enumerate()
+            .filter(|(i, p)| node(*i).name().starts_with("gadget/") && p.parent.is_some_and(|q| node(q).name().starts_with("stacker_top=")))
+            .map(|(i, p)| (item(node(i).name()).to_owned(), Mat4::from_cols_array(&p.world).w_axis.truncate()))
+            .collect();
+        slots.sort_by(|a, b| b.1.y.total_cmp(&a.1.y));
         for (index, p) in placed.iter().enumerate() {
             let node_here = node(index);
             let Some(render) = &node_here.render else { continue };
@@ -451,11 +573,21 @@ pub(super) fn read(
                     art.lines[at].parts.push(LinePart {
                         key: key.clone(),
                         x: node_here.local[12],
-                        layout: layout.clone(),
+                        layout: Some(layout.clone()),
                         bounds: node_here.bounds,
                     });
                     line = Some(at);
                 }
+            } else if glyph == EBAY_SELL
+                && let Some((part, stack)) = up(index).find_map(|i| Some((i, placed[i].parent.filter(|&q| node(q).name().starts_with("stacker_left="))?)))
+            {
+                // The sign of Buy It Now follows the words before it.
+                let at = *stacks.entry(stack).or_insert_with(|| {
+                    art.lines.push(TextLine { page, centred: false, parts: Vec::new() });
+                    art.lines.len() - 1
+                });
+                art.lines[at].parts.push(LinePart { key: key.clone(), x: node(part).local[12], layout: None, bounds: node_here.bounds });
+                line = Some(at);
             }
             // A choice changes a material only through the animation of a glyph
             // the piece belongs to, the nearest first: a pane's frame and tab
@@ -475,21 +607,26 @@ pub(super) fn read(
                         free.insert(own)
                     }
                 };
-                states = animations.iter().find_map(|a| results_art::animation_values(a, &source.id, base));
+                states = animations.iter().find_map(|a| {
+                    let [chosen, other] = results_art::animation_values(a, &source.id, base)?;
+                    // The arrow's events at the end of a range (0x495900) [D].
+                    let end = |event, state| results_art::values_after(a, &source.id, base, event).unwrap_or(state);
+                    Some([chosen, other, end("active_disable", chosen), end("disable", other)])
+                });
                 if states.is_some() {
                     // The sign of the reputation keeps its light ring on the
                     // chosen board; only the points beside it turn dark [M].
                     if both[scene].nodes[top].name() == REPUTATION_SIGN {
-                        states = states.map(|[_, other]| [other; 2]);
+                        states = states.map(|[_, other, ..]| [other; STATES - 1]);
                     }
                     break;
                 }
             }
-            let [chosen, other] = states.unwrap_or([base; 2]);
+            let [chosen, other, chosen_end, other_end] = states.unwrap_or([base; STATES - 1]);
             let changes = states.map(|states| states.map(|v| [v.colour, v.a].map(|v| v.to_array().map(f32::to_bits))));
             let material = *known.entry((p.scene, render.material, changes)).or_insert_with(|| {
                 art.materials.push(source.clone());
-                art.values.push([base, chosen, other]);
+                art.values.push([base, chosen, other, chosen_end, other_end]);
                 art.materials.len() - 1
             });
             let slice = names.iter().find_map(|n| n.strip_prefix("component/tm_pie_segment="));
@@ -532,13 +669,62 @@ pub(super) fn read(
                 let at = moving.iter().find(|m| (home, m.0) == (placed[i].scene, placed[i].node))?;
                 at.1.pane
             });
+            let plate = up(index)
+                .find(|&i| ["object/race_options_info=", "object/race_options_rep="].iter().any(|kind| node(i).name().starts_with(kind)))
+                .map(|at| {
+                    let own = *plates.entry(at).or_insert_with(|| {
+                        art.plates.push(Plate {
+                            page,
+                            item: item(node(at).name()).to_owned(),
+                            stack: placed[at].parent.filter(|&q| node(q).name().starts_with("stacker_right=")),
+                            span: [f32::MAX, f32::MIN],
+                            texts: Vec::new(),
+                            width: 0.,
+                        });
+                        art.plates.len() - 1
+                    });
+                    let plate = &mut art.plates[own];
+                    let world = Mat4::from_cols_array(&p.world);
+                    for x in [node_here.bounds[0], node_here.bounds[3]] {
+                        let x = world.transform_point3(Vec3::X * x).x;
+                        plate.span = [plate.span[0].min(x), plate.span[1].max(x)];
+                    }
+                    // The reputation's sign is in the row of texts as one.
+                    let sign = up(index).find(|&i| node(i).name().starts_with("component/rep_icon="));
+                    let text = match (&node_here.text, sign) {
+                        (Some(layout), _) => Some(PlateText { key: key.clone(), x: node_here.local[12], layout: Some(layout.clone()), bounds: node_here.bounds }),
+                        (None, Some(sign)) => Some(PlateText { key: "sign".into(), x: node(sign).local[12], layout: None, bounds: node_here.bounds }),
+                        _ => None,
+                    };
+                    let part = if text.is_some() { PlatePart::Text } else { PlatePart::of(node_here.name(), &node_here.bounds) };
+                    if let PlatePart::Middle(width) = part {
+                        plate.width = width;
+                    }
+                    let own_key = text.as_ref().map(|text| text.key.clone());
+                    if let Some(text) = text {
+                        match plate.texts.iter_mut().find(|known| known.key == text.key) {
+                            Some(known) => {
+                                known.bounds[0] = known.bounds[0].min(text.bounds[0]);
+                                known.bounds[3] = known.bounds[3].max(text.bounds[3]);
+                            }
+                            None => plate.texts.push(text),
+                        }
+                    }
+                    PlatePiece { plate: own, part, key: own_key }
+                });
+            // What stands below the rows goes with the last of them.
+            let slot = slots.iter().position(|(row, _)| names.iter().any(|n| n.starts_with("gadget/") && item(n) == row))
+                .or_else(|| plate.as_ref().and_then(|_| slots.len().checked_sub(1)));
             art.pieces.push(Piece {
                 page,
+                plate,
+                slot,
                 mover: up(index).find_map(|i| {
                     moving.iter().position(|m| (home, m.0) == (placed[i].scene, placed[i].node))
                 }),
                 layer: match pane {
                     Some(_) => pane_layer(&names, node_here.text.is_some()),
+                    None if has_rows(glyph) => row_layer(&names, node_here.text.is_some()),
                     None => layer(&names, node_here.text.is_some(), p.world[14] + node_here.bounds[5]),
                 },
                 pane: pane.map(|pane| PanePiece {
@@ -550,6 +736,11 @@ pub(super) fn read(
                 items: names.iter().map(|n| item(n).to_owned()).collect(),
                 key,
                 shape: Mat4::from_cols_array(&p.world),
+                step: {
+                    let [from, to] = [p, &chosen_placed[index]].map(|p| Mat4::from_cols_array(&p.world).w_axis.truncate());
+                    // The panes turn as a whole.
+                    (pane.is_none() && from.distance(to) > 1e-4).then_some((to - from, seconds))
+                },
                 line,
                 mesh: render.mesh.clone(),
                 text: node_here.text.clone(),
@@ -560,6 +751,10 @@ pub(super) fn read(
                 label,
             });
         }
+        art.motions[page].slots = slots;
+    }
+    for plate in &mut art.plates {
+        plate.texts.sort_by(|a, b| b.x.total_cmp(&a.x));
     }
     for line in &mut art.lines {
         line.parts.sort_by(|a, b| a.x.total_cmp(&b.x));
@@ -583,15 +778,21 @@ fn page_camera(scene: &osd::Scene<'_>, root: usize, mount: &Mat4, event: Option<
     })
 }
 
+/// The local place of a node, by its scene and its number there.
+type Rests = HashMap<(usize, usize), [f32; 16]>;
+
 /// The places of the parts' nodes: a glyph used in a page rests on its
-/// animations' default frame, not on the place saved in the node [D].
+/// animations' default frame, not on the place saved in the node [D]. After
+/// `event` those that have it stand on its last frame; also its longest time.
 fn rests(
     scenes: [(&osd::Scene<'_>, &pssg::Tree<'_>); 2],
     home: usize,
     root: usize,
-) -> MenuResult<HashMap<(usize, usize), [f32; 16]>> {
+    event: Option<&str>,
+) -> MenuResult<(Rests, f32)> {
     let mut known = HashMap::new();
     let mut places = HashMap::new();
+    let mut seconds = 0_f32;
     for part in osd_glyph::expand(&scenes.map(|s| s.0), home, root) {
         let (scene, tree) = scenes[part.scene];
         let mut top = part.node;
@@ -610,12 +811,15 @@ fn rests(
         for animation in &*animations {
             let channels: Vec<_> = animation.channels.iter().filter(|c| results_art::targets(c, node)).collect();
             if !channels.is_empty() {
-                local = results_art::animated(&local, &channels, animation.default_frame);
+                let rest = animation.default_frame;
+                let event = event.and_then(|name| animation.event(name));
+                seconds = event.map_or(seconds, |event| seconds.max(event.seconds(rest)));
+                local = results_art::animated(&local, &channels, event.map_or(rest, |event| event.at(rest, f32::MAX).0));
             }
         }
         places.insert((part.scene, part.node), local);
     }
-    Ok(places)
+    Ok((places, seconds))
 }
 
 /// How far each text of a line moves, from the widths the texts really have
@@ -654,7 +858,12 @@ struct Drawn {
     items: Vec<String>,
     key: String,
     shape: Mat4,
+    step: Option<(Vec3, f32)>,
+    /// How much of the step it stood in at a time, and whether it is chosen.
+    stood: (f32, f32, bool),
     line: Option<usize>,
+    plate: Option<PlatePiece>,
+    slot: Option<usize>,
     pane: Option<PanePiece>,
     slice: Option<Slice>,
     label: Option<Label>,
@@ -663,6 +872,11 @@ struct Drawn {
     bounds: [f32; 6],
     family: u32,
 }
+
+/// A page of rows as a test counts it: its glyph, rows and pieces of arrows,
+/// and of each plate its item, its texts and whether it has its ends.
+#[cfg(test)]
+pub(super) type RowPage = (&'static str, usize, usize, Vec<(String, usize, bool)>);
 
 #[cfg(test)]
 impl Art {
@@ -675,6 +889,27 @@ impl Art {
             count(&|p| p.label.is_some()),
             count(&|p| arrow_side(&p.items).is_some()),
         ]
+    }
+
+    /// Per page of rows: its rows, arrows' pieces, plates and their texts.
+    pub(super) fn row_pages(&self) -> Vec<RowPage> {
+        self.motions.iter().enumerate().filter(|(_, m)| has_rows(m.glyph)).map(|(page, m)| {
+            let rows = self.pieces.iter().filter(|p| p.page == page && p.key.ends_with("/header")).count();
+            let arrows = self.pieces.iter().filter(|p| p.page == page && arrow_side(&p.items).is_some() && p.plate.is_none()).count();
+            let plates = self.plates.iter().filter(|p| p.page == page)
+                .map(|p| (p.item.clone(), p.texts.len(), p.width > 10. && p.span[0] < p.span[1] - p.width)).collect();
+            (m.glyph, rows, arrows, plates)
+        }).collect()
+    }
+
+    /// The arrows of eBay's three terms, and how light their signs are in
+    /// each of the five looks.
+    pub(super) fn sale_arrows(&self) -> (usize, Vec<[f32; STATES]>) {
+        let arrow = |p: &&Piece| arrow_side(&p.items).is_some() && p.items.iter().any(|item| EBAY_TERMS.contains(&item.as_str()));
+        let mut light: Vec<_> = self.pieces.iter().filter(arrow).map(|p| self.values[p.material].map(|v| v.colour.w))
+            .filter(|light| light[1] != light[3]).collect();
+        light.dedup();
+        (self.pieces.iter().filter(arrow).count(), light)
     }
 
     /// How many plates and car pictures each board of Driver Offers has.
@@ -694,9 +929,9 @@ impl Art {
         (of, self.motions.iter().any(|m| m.camera.is_some()))
     }
 
-    /// The pieces of the reputation's signs, and those a choice repaints.
+    /// The pieces of the reputation's signs on the boards, and those a choice repaints.
     pub(super) fn signs(&self) -> [usize; 2] {
-        let sign = |p: &&Piece| p.text.is_none() && p.items.iter().any(|item| item == "icon_rp");
+        let sign = |p: &&Piece| p.text.is_none() && p.plate.is_none() && p.items.iter().any(|item| item == "icon_rp");
         let repainted = |p: &&Piece| self.values[p.material][1] != self.values[p.material][2];
         [self.pieces.iter().filter(sign).count(), self.pieces.iter().filter(sign).filter(repainted).count()]
     }
@@ -713,9 +948,9 @@ impl Art {
 
 /// How a kind of piece is drawn: at rest, chosen and not chosen.
 struct Look {
-    states: [Handle<Fe3dMaterial>; 3],
+    states: [Handle<Fe3dMaterial>; STATES],
     /// The same in the pane before the other.
-    front: [Handle<Fe3dMaterial>; 3],
+    front: [Handle<Fe3dMaterial>; STATES],
     /// It shows a picture of its item.
     picture: bool,
 }
@@ -735,6 +970,10 @@ pub(crate) struct Pages {
     motions: Vec<Motion>,
     lines: Vec<TextLine>,
     shifts: Vec<Vec<f32>>,
+    plates: Vec<Plate>,
+    /// Where the texts of each plate stand, how wide it is and how far it
+    /// moves in its stack.
+    fits: Vec<(Vec<f32>, f32, f32)>,
     looks: Vec<Look>,
     /// The pictures by name, and the materials made with them.
     pictures: HashMap<String, Handle<Image>>,
@@ -765,19 +1004,29 @@ impl Pages {
 
 pub(super) fn install(app: &mut App, art: Art, textures: &HashMap<String, Handle<Image>>, reflection: &Handle<Image>) {
     let world = app.world_mut();
-    let mut constants = art.lights.constants(None, None, 0.);
-    constants.letters.z = 1. / crate::garage_world::TRACK_SCALE;
-    let mut known: HashMap<(usize, bool, u32, bool, bool), usize> = HashMap::new();
+    let constants = art.lights.map(|lights| {
+        let mut constants = lights.constants(None, None, 0.);
+        constants.letters.z = 1. / crate::garage_world::TRACK_SCALE;
+        constants
+    });
+    let mut known: HashMap<(usize, bool, u32, bool, bool, usize), usize> = HashMap::new();
     let mut looks: Vec<Look> = Vec::new();
     for piece in art.pieces {
         let source = &art.materials[piece.material];
         let texture = |slot| source.texture(slot).and_then(|id| textures.get(id)).cloned().unwrap_or_default();
         let solid = piece.text.is_some();
         let family = fe3d::family(&source.effect).expect("known front-end family");
-        let look = *known.entry((piece.material, solid, piece.layer.to_bits(), piece.pane.is_some(), piece.body)).or_insert_with(|| {
+        let place = usize::from(zone(art.motions[piece.page].glyph) != ZONE);
+        let look = *known.entry((piece.material, solid, piece.layer.to_bits(), piece.pane.is_some(), piece.body, place)).or_insert_with(|| {
             let mut assets = world.resource_mut::<Assets<Fe3dMaterial>>();
+            // States that look the same share a material.
             let mut made = |bias: f32| {
-                art.values[piece.material].map(|values| assets.add(Fe3dMaterial {
+                let mut known: Vec<(fe3d::Values, Handle<Fe3dMaterial>)> = Vec::new();
+                art.values[piece.material].map(|values| {
+                    if let Some((_, same)) = known.iter().find(|(own, _)| *own == values) {
+                        return same.clone();
+                    }
+                    known.push((values, assets.add(Fe3dMaterial {
                     cull_back_faces: fe3d::one_sided(source) || piece.body,
                     two_sided: false,
                     solid,
@@ -787,8 +1036,10 @@ pub(super) fn install(app: &mut App, art: Art, textures: &HashMap<String, Handle
                     pattern: texture("TPattern"),
                     diffuse: texture("TDiffuseMap"),
                     values,
-                    constants,
-                }))
+                    constants: constants[place],
+                    })));
+                    known.last().expect("just made").1.clone()
+                })
             };
             let states = made(0.);
             looks.push(Look {
@@ -815,7 +1066,11 @@ pub(super) fn install(app: &mut App, art: Art, textures: &HashMap<String, Handle
                 items: piece.items,
                 key: piece.key,
                 shape: piece.shape,
+                step: piece.step,
+                stood: (0., f32::NEG_INFINITY, false),
                 line: piece.line,
+                plate: piece.plate,
+                slot: piece.slot,
                 pane: piece.pane,
                 slice: piece.slice,
                 label: piece.label,
@@ -842,6 +1097,8 @@ pub(super) fn install(app: &mut App, art: Art, textures: &HashMap<String, Handle
         shifts: vec![Vec::new(); art.lines.len()],
         motions: art.motions,
         lines: art.lines,
+        fits: vec![(Vec::new(), 0., 0.); art.plates.len()],
+        plates: art.plates,
         looks,
         pictures: textures.clone(),
         made: HashMap::new(),
@@ -882,9 +1139,34 @@ fn draw(
         p.changed = false;
         for (line, shifts) in p.lines.iter().zip(&mut p.shifts).filter(|(line, _)| line.page == page) {
             *shifts = line_shifts(line, |part| {
+                let Some(layout) = &part.layout else { return Some([part.bounds[0], part.bounds[3]]) };
                 let text = view.texts.get(&part.key).filter(|t| !t.is_empty())?;
-                Some(osd_scene::text_span(&menu.fonts[&part.layout.font], text, &part.layout, &part.bounds))
+                Some(osd_scene::text_span(&menu.fonts[&layout.font], text, layout, &part.bounds))
             });
+        }
+        for (plate, fit) in p.plates.iter().zip(&mut p.fits).filter(|(plate, _)| plate.page == page) {
+            let (shifts, width) = pack_plate(&plate.texts, |part| {
+                let layout = part.layout.as_ref()?;
+                let text = view.texts.get(&part.key).map_or("", String::as_str);
+                Some(osd_scene::text_span(&menu.fonts[&layout.font], text, layout, &part.bounds))
+            });
+            *fit = (shifts, width, 0.);
+        }
+        let mut stacks: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (i, plate) in p.plates.iter().enumerate().filter(|(_, plate)| plate.page == page) {
+            if let Some(stack) = plate.stack {
+                stacks.entry(stack).or_default().push(i);
+            }
+        }
+        for mut stack in stacks.into_values() {
+            stack.sort_by(|&a, &b| p.plates[b].span[1].total_cmp(&p.plates[a].span[1]));
+            let places: Vec<_> = stack.iter().map(|&i| {
+                let plate = &p.plates[i];
+                (plate.span, (!view.hidden.contains(&plate.item)).then(|| plate.width - p.fits[i].1))
+            }).collect();
+            for (i, shift) in stack.into_iter().zip(stack_plates(&places)) {
+                p.fits[i].2 = shift;
+            }
         }
     }
     let motion = &p.motions[page];
@@ -922,6 +1204,7 @@ fn draw(
         }
     }
     let (choices, chosen) = view.choices.unwrap_or_default();
+    let rows: Vec<&str> = motion.slots.iter().map(|row| row.0.as_str()).filter(|row| !view.hidden.iter().any(|hidden| hidden == row)).collect();
     for (mut piece, mut transform, mut visibility, mut mesh, mut material) in &mut pieces {
         let piece = &mut *piece;
         let look = &p.looks[piece.look];
@@ -960,6 +1243,37 @@ fn draw(
         if let Some(label) = &piece.label {
             shape = label_place(label, label_widths.get(&label.key).copied().unwrap_or_default(), &piece.bounds, &shape);
         }
+        if let Some(PlatePiece { plate, part, key }) = &piece.plate {
+            let (shifts, width, aside) = &p.fits[*plate];
+            let plate = &p.plates[*plate];
+            let own = key.as_ref().and_then(|key| plate.texts.iter().position(|text| text.key == *key));
+            let shift = aside + own.and_then(|at| shifts.get(at)).unwrap_or(&0.);
+            shape *= Mat4::from_translation(Vec3::X * shift) * part.fitted(*width, plate.width);
+        }
+        if let Some(slot) = piece.slot {
+            shape = Mat4::from_translation(super::closed_up(&motion.slots, &rows, &motion.slots[slot].0)) * shape;
+        }
+        let choice = choices.iter().position(|choice| piece.items.iter().any(|item| item == choice));
+        let state = match &piece.pane {
+            Some(pane) => 1 + usize::from(pane.pane != view.tab),
+            None if view.lit.is_some_and(|lit| piece.items.iter().any(|item| item == lit)) => 1,
+            None => choice.map_or(0, |choice| 1 + usize::from(choice != chosen)),
+        };
+        let end = arrow_side(&piece.items).zip(choice).is_some_and(|(left, choice)| view.ends.contains(&(choices[choice], left)));
+        let look_state = if end { state + 2 } else { state };
+        if let Some((step, seconds)) = piece.step {
+            let (from, since, was) = piece.stood;
+            let share = stands(piece.stood, seconds, now);
+            if was != (state == 1) {
+                // A page that has just come opens with its choice made.
+                let from = if since.is_infinite() { f32::from(state == 1) } else { share };
+                piece.stood = (from, now, state == 1);
+            } else if since.is_infinite() {
+                piece.stood = (from, now, was);
+            }
+            // The step is in the glyph's own space, the shifts of a text in its box.
+            shape = Mat4::from_translation(step * stands(piece.stood, seconds, now)) * shape;
+        }
         let world = motion.mount * piece.mover.map_or(Mat4::IDENTITY, |m| places[m]) * shape;
         transform.set_if_neq(Transform::from_matrix(world));
         if let Some(slice) = &mut piece.slice {
@@ -977,15 +1291,10 @@ fn draw(
             }
             continue;
         }
-        let choice = choices.iter().position(|choice| piece.items.iter().any(|item| item == choice));
-        let state = match &piece.pane {
-            Some(pane) => 1 + usize::from(pane.pane != view.tab),
-            None => choice.map_or(0, |choice| 1 + usize::from(choice != chosen)),
-        };
         let ahead = piece.pane.as_ref().is_some_and(|pane| Some(pane.pane) == front);
-        let plain = if ahead { &look.front[state] } else { &look.states[state] };
+        let plain = if ahead { &look.front[look_state] } else { &look.states[look_state] };
         let wanted = match picture {
-            Some((name, picture)) => p.made.entry((piece.look, state + 3 * usize::from(ahead), name.clone())).or_insert_with(|| {
+            Some((name, picture)) => p.made.entry((piece.look, look_state + STATES * usize::from(ahead), name.clone())).or_insert_with(|| {
                 let plain = materials.get(plain).expect("made with the page").clone();
                 materials.add(Fe3dMaterial { diffuse: picture.clone(), ..plain })
             }).clone(),
@@ -996,10 +1305,10 @@ fn draw(
         }
         let pressed = match (&piece.pane, choice) {
             (Some(PanePiece { pane, tab: Some(TabPart::Middle), .. }), _) => Some(Pressed::Tab(*pane)),
-            (None, Some(choice)) if view.glyph == TEAM_MATES && arrow_side(&piece.items).is_some() => {
+            (None, Some(choice)) if (matches!(view.glyph, TEAM_MATES | EBAY_SELL) || has_rows(view.glyph)) && arrow_side(&piece.items).is_some() => {
                 arrow_side(&piece.items).map(|left| Pressed::Arrow(choice, left))
             }
-            (None, Some(choice)) if piece.text.is_none() && ["pill", "pill_header", "pil_content"].iter().any(|own| belongs(&piece.items, own)) => {
+            (None, Some(choice)) if piece.text.is_none() && ["pill", "pill_header", "pil_content", "pill_content"].iter().any(|own| belongs(&piece.items, own)) => {
                 Some(Pressed::Choice(choice))
             }
             _ => None,
@@ -1010,6 +1319,13 @@ fn draw(
             p.areas.push((pressed, area));
         }
     }
+}
+
+/// How much of its step a piece stands in at `now`: from the share it had at
+/// a time to the whole of a chosen item, or to none.
+fn stands((from, since, chosen): (f32, f32, bool), seconds: f32, now: f32) -> f32 {
+    let u = if seconds > 0. { ((now - since) / seconds).clamp(0., 1.) } else { 1. };
+    from + (f32::from(chosen) - from) * u * u * (3. - 2. * u)
 }
 
 /// The side of an arrow (`component/options_arrow=left`) a piece belongs to.
@@ -1191,6 +1507,17 @@ mod tests {
     }
 
     #[test]
+    fn a_plate_takes_the_place_of_a_hidden_one_beside_it() {
+        // The reputation at the right end, the Flashbacks 0.4 before it.
+        let [rep, flash] = [[-12.9, 0.], [-50., -13.3]];
+        let near = |a: Vec<f32>, b: [f32; 2]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4);
+        assert!(near(stack_plates(&[(rep, Some(0.)), (flash, Some(0.))]), [0., 0.]));
+        // Four units narrower: the next follows.
+        assert!(near(stack_plates(&[(rep, Some(4.)), (flash, Some(10.))]), [0., 4.]));
+        assert!(near(stack_plates(&[(rep, None), (flash, Some(10.))]), [0., 13.3]));
+    }
+
+    #[test]
     fn a_tab_is_as_wide_as_its_text_and_stands_after_the_one_before() {
         let widths = [3., 2.];
         let at = |part, pane| tab_place(part, pane, &widths, &Mat4::from_translation(Vec3::new(0.39, 0., 0.)));
@@ -1254,7 +1581,7 @@ mod tests {
         let layout = osd::TextLayout {
             font: String::new(), height: 1., depth: 0., h_align: 0, v_align: 0, wrapping: 0, line_spacing: 1., tracking: 0., case: 0,
         };
-        let part = |key: &str, x, width| LinePart { key: key.into(), x, layout: layout.clone(), bounds: [0., 0., 0., width, 1., 0.] };
+        let part = |key: &str, x, width| LinePart { key: key.into(), x, layout: Some(layout.clone()), bounds: [0., 0., 0., width, 1., 0.] };
         let mut line = TextLine { page: 0, centred: false, parts: vec![part("a", 0., 40.), part("b", 42., 20.)] };
         // The first text is 10 wide, the second 6: a gap of 2 stays.
         let span = |p: &LinePart| Some([0., if p.key == "a" { 10. } else { 6. }]);

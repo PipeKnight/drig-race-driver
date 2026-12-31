@@ -2744,6 +2744,9 @@ fn present(
             art.bind_preview(preview);
         }
         let page = menu.page.garage_screen();
+        // Only the difficulty has ends (`wrap=false`), the rest goes round.
+        let difficulty = menu.rows().iter().position(|row| *row == Row::Difficulty).filter(|_| menu.page != Page::DriverAids);
+        let level = menu.choice.difficulty;
         let items = if menu.page == Page::DriverAids {
             ["traction", "gearbox", "brake", "steering"].into_iter().map(Some).collect()
         } else {
@@ -2758,6 +2761,7 @@ fn present(
                 bound.push(index);
                 Some(crate::garage_menu::RaceDayRow {
                     item, header: header.clone(), value: value.clone(), selected: *selected, index,
+                    ends: if difficulty == Some(index) { [level == 0, level + 1 >= menu.difficulties] } else { [false; 2] },
                 })
             }).collect();
         art.bind_race_day_rows(page, rows);

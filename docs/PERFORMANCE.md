@@ -2456,6 +2456,15 @@ start), `source_trees::swap_shadow_twins`, `shadow_cull::cull` and `shadow_layou
 - The test `one_pass_equals_the_four_systems` compares both paths in 60 random scenes.
 - With the phone preset at Donington the lists take about 8.5 % of the main thread's instructions instead of about 15 %.
 
+### Plugins the game does not use (F2078)
+
+`crates/grid-app/src/unused_plugins.rs` leaves Bevy's picking, animation, gizmo, sprite and glTF plugins out of every app of the
+game. `GRID_UNUSED_PLUGINS=1` keeps them.
+
+- Code that needs one of them (`Pointer` events, `AnimationPlayer`, `Gizmos`, `Sprite`, `Text2d`, a `.gltf` file) has to take it off
+  the list there. Without its plugin it does nothing or panics for a missing resource.
+- Small systems cost more clock cycles than instructions: compare them by cycles.
+
 ### Camera lists in one pass (F1842)
 
 `crates/grid-app/src/camera_lists.rs` fills the `VisibleEntities` of all active cameras in one pass. `GRID_CAMERA_LISTS=0`

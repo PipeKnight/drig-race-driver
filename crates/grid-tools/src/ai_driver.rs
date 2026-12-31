@@ -155,6 +155,14 @@ fn wrap(a: f32) -> f32 {
     (a + std::f32::consts::PI).rem_euclid(tau) - std::f32::consts::PI
 }
 
+/// Where another car was at the last projection: id, segment, position.
+type OtherPlace = (u32, usize, [f32; 3]);
+
+/// A car farther than this from its last place did not drive there: a civilian
+/// car came back to the road, or a car was reset. The original compares the progress
+/// that each car keeps itself (record +0x100, 0x7ACA60).
+const OTHER_JUMP: f32 = 10.;
+
 impl Line {
     /// A test line through `points` (lateral +z, racing limits ±5 m, track
     /// limits ±8 m), closed unless `open`.
@@ -833,6 +841,19 @@ impl Line {
     pub fn reset_target(&self, p: [f32; 3]) -> ([f32; 3], [f32; 3]) {
         let (point, direction, _, _) = self.at(self.arc(p));
         (point, direction)
+    }
+
+    /// Arc length of the car `id` at `p`: near its last place, or over the whole
+    /// line after a jump.
+    fn arc_of_other(&self, places: &mut Vec<OtherPlace>, id: u32, p: [f32; 3]) -> f32 {
+        let place = places.iter_mut().find(|x| x.0 == id);
+        let hint = place.as_ref().filter(|x| dot3(sub(p, x.2), sub(p, x.2)) < OTHER_JUMP * OTHER_JUMP).map(|x| x.1);
+        let (segment, arc, _) = self.project(p, hint);
+        match place {
+            Some(x) => (x.1, x.2) = (segment, p),
+            None => places.push((id, segment, p)),
+        }
+        arc
     }
 
     /// Projection of `p` near segment `hint` (or globally): segment, arc
@@ -1817,7 +1838,7 @@ impl Parameters {
 }
 
 /// Traffic behaviour parameters (shipped config, built-in defaults where absent).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Traffic {
     ov_reject: f32,
     ov_side_reject: f32,
@@ -1861,6 +1882,55 @@ pub struct Traffic {
     prediction_ratio: f32,
     cruise_speed: f32,
     view_angle: f32,
+}
+
+impl Traffic {
+    /// attempt_overtake (0x77DB90): the car an overtake is about. `others`: the
+    /// observed cars in the order of their list ([`observable`]); `own_front`, `f`,
+    /// `velocity` with the speed: our own; `previous`: the last target.
+    fn attempt_overtake(
+        &self,
+        others: &[Other],
+        own_front: [f32; 3],
+        f: [f32; 3],
+        (velocity, speed): ([f32; 4], f32),
+        previous: Option<u32>,
+        oncoming: bool,
+    ) -> Option<Other> {
+        // The nearest car that qualifies, unless an oncoming one follows it.
+        let mut best = self.ov_reject;
+        let mut target = None;
+        for r in others {
+            let d = sub(r.rear(), own_front);
+            let along = dot3(d, f);
+            let lat = dot3(d, horizontal(r.left)).abs();
+            let closing = speed - r.speed();
+            let near = 0. < along && along < best && lat < self.ov_side_reject;
+            let qualifies = near
+                && if Some(r.id) == previous {
+                    closing > self.ov_continue
+                } else {
+                    along < self.ov_auto_accept
+                        || (closing > self.ov_speed_difference && along / closing < self.ov_time)
+                        || (closing <= self.ov_speed_difference
+                            && along < self.ov_slow_reject
+                            && r.speed() < self.ov_slow_speed)
+                };
+            if qualifies {
+                best = along;
+                target = Some(*r);
+                continue;
+            }
+            // @0x77DED6: a traffic car that comes toward us, up to four times as
+            // far as the car taken so far. It takes that car's place and leaves
+            // its distance: the last one in the list wins.
+            let meeting = (0..3).map(|k| velocity[k] * r.velocity[k]).sum::<f32>() < 0.;
+            if oncoming && r.traffic && 0. < along && along < ONCOMING_REACH * best && meeting {
+                target = Some(*r);
+            }
+        }
+        target
+    }
 }
 
 /// A car's AI traffic extents (m) along its own axes from the body origin.
@@ -3074,7 +3144,8 @@ const TRAFFIC_BEHAVIOURS: [Behaviour; 6] = [
     Behaviour::Alongside,
     Behaviour::Avoid,
 ];
-/// Oncoming traffic counts from this many times ovRejectDistance (0xCB0F28).
+/// Oncoming traffic counts from this many times the distance of the car ahead that
+/// an overtake is about, or of ovRejectDistance without one (0xCB0F28).
 const ONCOMING_REACH: f32 = 4.;
 /// 0x77B8F0: the gap a civilian car keeps (0xCB51B0, also how far it looks),
 /// the side distance it looks at and the gap below which it brakes hard.
@@ -3284,8 +3355,8 @@ pub struct AiDriver {
     /// reset_track_view_timer (0x789D30, behaviour object +0x10): time with
     /// a frontal collided_obstruction since it last fired.
     track_view_timer: f32,
-    /// Racing-line segment of each other car's last projection (by id).
-    other_segments: Vec<(u32, usize)>,
+    /// Each other car's place at its last projection.
+    other_places: Vec<OtherPlace>,
     look_ahead: f32,
     /// The look-ahead point's arc of the last valid track view.
     view_ahead: f32,
@@ -3541,7 +3612,7 @@ impl AiDriver {
             segment: None,
             gate_link: None,
             track_view_timer: 0.,
-            other_segments: Vec::new(),
+            other_places: Vec::new(),
             view_ahead: 0.,
             view_lost: false,
             curvature: 0.,
@@ -3810,16 +3881,7 @@ impl AiDriver {
         let along: Vec<f32> = others
             .iter()
             .map(|o| {
-                let hint = self
-                    .other_segments
-                    .iter()
-                    .find(|x| x.0 == o.id)
-                    .map(|x| x.1);
-                let (i, s, _) = data.line.project(o.position, hint);
-                match self.other_segments.iter_mut().find(|x| x.0 == o.id) {
-                    Some(x) => x.1 = i,
-                    None => self.other_segments.push((o.id, i)),
-                }
+                let s = data.line.arc_of_other(&mut self.other_places, o.id, o.position);
                 data.line.along(centre_arc, s)
             })
             .collect();
@@ -3944,43 +4006,10 @@ impl AiDriver {
             }
         }
 
-        // attempt_overtake (0x77DB90): nearest qualifying car ahead.
-        let mut best = tr.ov_reject;
-        let mut attempt = None;
-        for r in others {
-            let d = sub(r.rear(), own_front);
-            let along = dot3(d, f);
-            let lat = dot3(d, horizontal(r.left)).abs();
-            let closing = speed - r.speed();
-            if !(0. < along && along < best && lat < tr.ov_side_reject) {
-                continue;
-            }
-            let ok = if Some(r.id) == self.attempt_target {
-                closing > tr.ov_continue
-            } else {
-                along < tr.ov_auto_accept
-                    || (closing > tr.ov_speed_difference && along / closing < tr.ov_time)
-                    || (closing <= tr.ov_speed_difference
-                        && along < tr.ov_slow_reject
-                        && r.speed() < tr.ov_slow_speed)
-            };
-            if ok && p.test_attempt_overtake {
-                best = along;
-                attempt = Some(*r);
-            }
-        }
-        if p.avoid_oncoming && p.test_attempt_overtake {
-            // @0x77DED6: a traffic car that comes toward us is a target from
-            // four times the distance on, when no car ahead qualifies.
-            // AUTHORED order: the original takes whichever its list names last.
-            attempt = attempt.or_else(|| {
-                others.iter().find(|r| {
-                    let along = dot3(sub(r.rear(), own_front), f);
-                    let meeting = (0..3).map(|k| v[k] * r.velocity[k]).sum::<f32>() < 0.;
-                    r.traffic && 0. < along && along < ONCOMING_REACH * tr.ov_reject && meeting
-                }).copied()
-            });
-        }
+        let attempt = p
+            .test_attempt_overtake
+            .then(|| tr.attempt_overtake(others, own_front, f, (v, speed), self.attempt_target, p.avoid_oncoming))
+            .flatten();
         self.attempt_target = attempt.map(|r| r.id);
 
         // alongside (0x795C00): overlapping cars within asRejectDistance.
@@ -6187,6 +6216,61 @@ mod tests {
             })
             .collect();
         (line, lines)
+    }
+
+    #[test]
+    fn an_oncoming_car_takes_the_place_of_the_car_ahead() {
+        let traffic = super::Traffic {
+            ov_reject: 60., ov_side_reject: 12., ov_speed_difference: 0.1, ov_continue: -2., ov_time: 3.,
+            ov_auto_accept: 3., ov_slow_speed: 12., ov_slow_reject: 12.,
+            ..Default::default()
+        };
+        let car = |id, z: f32, speed: f32| super::Other {
+            id,
+            position: [0., 0., z],
+            velocity: [0., 0., speed, 0.],
+            forward: [0., 0., speed.signum()],
+            left: [1., 0., 0.],
+            extents: super::Extents { half_width: 0.9, front: 0., rear: 0. },
+            human: false,
+            traffic: speed < 0.,
+        };
+        let target = |others: &[super::Other], previous| {
+            let own = ([0.; 3], [0., 0., 1.], ([0., 0., 40., 0.], 40.));
+            traffic.attempt_overtake(others, own.0, own.1, own.2, previous, true).map(|r| r.id)
+        };
+        let (rival, near, far) = (car(1, 15., 30.), car(2, 59., -20.), car(3, 61., -20.));
+        // Within four times the rival's 15 m the oncoming car wins, farther not.
+        assert_eq!(target(&[rival, near], None), Some(2));
+        assert_eq!(target(&[rival, near], Some(1)), Some(2));
+        assert_eq!(target(&[rival, car(3, 61., -20.)], None), Some(1));
+        // The last one of two, and the car ahead when it stands after it.
+        assert_eq!(target(&[rival, near, car(4, 58., -20.)], None), Some(4));
+        assert_eq!(target(&[far, rival], None), Some(1));
+        // Alone from 240 m on.
+        assert_eq!(target(&[car(5, 239., -20.)], None), Some(5));
+        assert_eq!(target(&[car(5, 241., -20.)], None), None);
+        // A car of the traffic that drives our way is no oncoming one.
+        let same_way = super::Other { traffic: true, ..car(6, 100., 20.) };
+        assert_eq!(target(&[same_way], None), None);
+    }
+
+    #[test]
+    fn a_car_that_comes_back_elsewhere_is_found_there() {
+        // Up one side of a hairpin and down the other, 20 m apart.
+        let leg = |x: f32, z: [f32; 2]| (0..=20).map(move |i| [x, 0., z[0] + (z[1] - z[0]) * i as f32 / 20.]);
+        let points: Vec<[f32; 3]> = leg(0., [0., 200.]).chain(leg(20., [200., 0.])).chain(leg(40., [0., 200.])).collect();
+        let line = super::Line::test_polyline(points, true);
+        let mut places = Vec::new();
+        assert_eq!(line.arc_of_other(&mut places, 7, [1., 0., 50.]), 50.);
+        // Driving on, against the line too.
+        for z in (30..50).rev() {
+            assert_eq!(line.arc_of_other(&mut places, 7, [1., 0., z as f32]), z as f32);
+        }
+        // Off the road and back at the end of the line: 200 + 20 + 200 + 20 + 180.
+        assert_eq!(line.arc_of_other(&mut places, 7, [41., 0., 180.]), 620.);
+        assert_eq!(line.arc_of_other(&mut places, 7, [41., 0., 179.]), 619.);
+        assert_eq!(places.len(), 1);
     }
 
     #[test]

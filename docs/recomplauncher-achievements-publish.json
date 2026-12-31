@@ -60,6 +60,55 @@
       "points": 25
     },
     {
+      "id": 9,
+      "event": "drive-base-roster",
+      "title": "Gotta Drive 'Em All",
+      "description": "You’ve driven every car in the game!",
+      "points": 25
+    },
+    {
+      "id": 10,
+      "event": "race-for-teams-in-every-region",
+      "title": "Driver for Hire",
+      "description": "You have raced for a team from every region!",
+      "points": 10
+    },
+    {
+      "id": 11,
+      "event": "enter-hall-of-fame",
+      "title": "When Will I Be Famous?",
+      "description": "You have got onto the Hall of Fame Leaderboard",
+      "points": 25
+    },
+    {
+      "id": 12,
+      "event": "unlock-global-license",
+      "title": "Global License",
+      "description": "You have just unlocked your Global License",
+      "points": 25
+    },
+    {
+      "id": 13,
+      "event": "first-career-car-purchase",
+      "title": "First Wheels",
+      "description": "You have bought your first car!",
+      "points": 5
+    },
+    {
+      "id": 14,
+      "event": "max-race-reputation",
+      "title": "Full Rep",
+      "description": "You have earned the full reputation available on EXTREME difficulty",
+      "points": 10
+    },
+    {
+      "id": 15,
+      "event": "fill-sponsor-slots",
+      "title": "Corporate Power",
+      "description": "You filled all livery slots with sponsors!",
+      "points": 10
+    },
+    {
       "id": 16,
       "event": "win-with-manual-gears",
       "title": "Stick Shift",
@@ -100,6 +149,20 @@
       "title": "Long Haul",
       "description": "You’ve driven 1,600km/1,000 miles",
       "points": 50
+    },
+    {
+      "id": 22,
+      "event": "first-career-head-to-head-win",
+      "title": "Head 2 Head",
+      "description": "You won your first Head 2 Head!",
+      "points": 25
+    },
+    {
+      "id": 23,
+      "event": "hire-higher-ranked-teammate",
+      "title": "Hire & Fire",
+      "description": "You've replaced your teammate with a higher ranked driver",
+      "points": 10
     },
     {
       "id": 24,
@@ -144,11 +207,88 @@
       "points": 10
     },
     {
+      "id": 30,
+      "event": "afford-murcielago-gtr",
+      "title": "Filthy Rich",
+      "description": "You earned enough money to buy the Lamborghini Murcielago GTR",
+      "points": 25
+    },
+    {
+      "id": 31,
+      "event": "sell-car-for-profit",
+      "title": "Power Seller",
+      "description": "You sold a car for more money than you paid for it",
+      "points": 25
+    },
+    {
+      "id": 32,
+      "event": "race-at-every-venue",
+      "title": "Globe Hopper",
+      "description": "You have raced at every location in the game",
+      "points": 25
+    },
+    {
+      "id": 33,
+      "event": "lead-career-driver-standings",
+      "title": "Top of the Tree",
+      "description": "Congratulations! You climbed to the top of the Driver Leaderboard",
+      "points": 25
+    },
+    {
+      "id": 34,
+      "event": "lead-career-team-standings",
+      "title": "Top of Team Leaderboard",
+      "description": "You climbed to the top of the Team Leaderboard",
+      "points": 25
+    },
+    {
+      "id": 35,
+      "event": "okatama-full-under-90-seconds",
+      "title": "Record Breaker",
+      "description": "You completed a lap of Okatama Grand Circuit in under 90 seconds",
+      "points": 10
+    },
+    {
+      "id": 36,
+      "event": "win-all-career-event-trophies",
+      "title": "Seasoned Pro",
+      "description": "You've won all the Event Trophies",
+      "points": 25
+    },
+    {
+      "id": 37,
+      "event": "race-at-every-city-venue",
+      "title": "City Slicker",
+      "description": "You’ve raced in every city!",
+      "points": 25
+    },
+    {
+      "id": 38,
+      "event": "finish-team-one-two-at-global-tier",
+      "title": "1st and 2nd at Global",
+      "description": "Congratulations! Your team was placed 2nd and 1st!",
+      "points": 25
+    },
+    {
+      "id": 39,
+      "event": "beat-authored-lap-benchmark",
+      "title": "Hot Lap",
+      "description": "You broke the original lap record!",
+      "points": 25
+    },
+    {
       "id": 40,
       "event": "career-reach-200-mph",
       "title": "Speed Demon",
       "description": "You topped 200mph",
       "points": 10
+    },
+    {
+      "id": 41,
+      "event": "win-touge-on-highest-difficulty",
+      "title": "Touge King",
+      "description": "You won a Touge Event on EXTREME",
+      "points": 25
     },
     {
       "id": 42,
@@ -163,6 +303,20 @@
       "title": "Winning Streak",
       "description": "You have won all races in an Event!",
       "points": 10
+    },
+    {
+      "id": 44,
+      "event": "win-le-mans-in-pro-mode",
+      "title": "Le Mans Legend",
+      "description": "You’re a True Pro! You beat the 24hr Le Mans",
+      "points": 25
+    },
+    {
+      "id": 45,
+      "event": "first-career-team-event-win",
+      "title": "Team Win",
+      "description": "Your team has won its first Event!",
+      "points": 25
     }
   ]
 }

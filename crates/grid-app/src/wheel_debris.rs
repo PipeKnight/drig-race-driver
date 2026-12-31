@@ -437,6 +437,7 @@ pub(crate) fn install(app: &mut App, root: &Path) -> Result<(), Box<dyn std::err
         .add_systems(
             Update,
             present
+                .after(super::replay_effects::run)
                 .after(super::drive_present)
                 .after(super::ground_effect_assets::validation_camera),
         );
@@ -484,7 +485,7 @@ fn start(
                 Handle::default()
             }
         };
-        let mesh = meshes.add(empty.build(i, Vec3::X, Vec3::Y));
+        let mesh = meshes.add(empty.build(i, 0., Vec3::X, Vec3::Y));
         let material = materials.add(crate::display_blend::card(StandardMaterial {
             base_color_texture: Some(image),
             alpha_mode: AlphaMode::Blend,
@@ -549,6 +550,7 @@ pub(crate) fn simulate(
 
 fn present(
     debris: Option<ResMut<WheelDebris>>,
+    (driving, replay): (Res<super::Driving>, Option<Res<crate::replay::Replay>>),
     camera: Query<&GlobalTransform, With<super::ViewerCamera>>,
     mut meshes: ResMut<Assets<Mesh>>,
     stream: Option<Res<super::mesh_stream::MeshStream>>,
@@ -558,6 +560,7 @@ fn present(
     let stream = stream.as_deref().filter(|_| stream_enabled());
     let start = std::time::Instant::now();
     let (right, up) = (camera.right().as_vec3(), camera.up().as_vec3());
+    let back = (1. - crate::replay::drawn_part(replay.as_ref().and_then(|r| r.session.as_ref()), &driving)) * grid_tools::source_vehicle::DELTA;
     let debris = &mut *debris;
     for (i, slot) in debris.slots.iter_mut().enumerate() {
         // Rebuild every frame while particles exist (the camera moves), and
@@ -571,7 +574,7 @@ fn present(
             // Streamed over a padded asset: no AssetEvent::Modified, which
             // would make Bevy visit every mesh entity that frame (row 459).
             Some(stream) => {
-                let quads = debris.store.quads(i, right, up);
+                let quads = debris.store.quads(i, back, right, up);
                 let centre = bevy::camera::primitives::Aabb::enclosing(
                     quads.iter().flat_map(|q| q.positions.map(Vec3::from_array)),
                 )
@@ -580,7 +583,7 @@ fn present(
                 stream.sort_centre(slot.entity, centre);
             }
             None => {
-                let mesh = debris.store.build(i, right, up);
+                let mesh = debris.store.build(i, back, right, up);
                 if let Some(mut target) = meshes.get_mut(&slot.mesh) {
                     *target = mesh;
                 }

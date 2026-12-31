@@ -293,6 +293,19 @@ fn install(
     Ok(())
 }
 
+/// Another car stands on the first slot: its contact shadow on the floor.
+pub(crate) fn set_contact(world: &mut World, (atlas, volume, [layer, strength]): (Handle<Image>, [Vec4; 3], [f32; 2])) {
+    let Some(mut materials) = world.get_resource_mut::<Assets<GarageMaterial>>() else { return };
+    let floors: Vec<_> = materials.iter().filter(|(_, material)| material.extension.contact.is_some()).map(|(id, _)| id).collect();
+    for id in floors {
+        let Some(mut material) = materials.get_mut(id) else { continue };
+        let surface = &mut material.extension;
+        surface.contact = Some(atlas.clone());
+        surface.inputs.contact = volume;
+        surface.inputs.controls = surface.inputs.controls.xy().extend(layer).extend(strength);
+    }
+}
+
 pub(crate) fn attach(
     mut commands: Commands,
     bindings: Res<Bindings>,

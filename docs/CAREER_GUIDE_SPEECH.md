@@ -95,7 +95,8 @@ message a page posts; `speech::Manager::post`, `busy`, `silence` and the totals 
 is `Career::guide` and goes into the career save. In the app, `guide_voice` (`GuideVoice::open`, `leave`,
 `store`) speaks on the Codriver group of the front end's mix, and one system, `career_screen/voice.rs`, compares the
 page on show with the last one and opens the states of section 4 on the way in. The way back from a page below stays
-silent, as the original's `back=true` links pass the parent by.
+silent, as the original's `back=true` links pass the parent by. Help on the eBay buying page goes past the queue
+(`GuideVoice::help`).
 
 Different from the original:
 
@@ -104,7 +105,7 @@ Different from the original:
 - Without the 3D garage, whose scenes speak their own lines (GARAGE_WORLD.md "Presentations"), the lines of the garages,
   of the sponsors and of the founded team are spoken on entering the page behind them. The original never reaches the scene of a car won (GARAGE_WORLD.md "Presentations").
 - The hint on a tier takes the highest open tier of the region, as the port has one page for all of them [I].
-- `Ebay_Buy_Help` on button 4 and the two lines of the bracket (row 575) have no page to belong to.
+- The two lines of the bracket (row 575) have no page to belong to.
 
 ## 6. Not established
 

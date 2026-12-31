@@ -159,6 +159,17 @@ impl ShownPoses {
         tick as f64
     }
 
+    /// The part of the latest tick a frame shows: [`Self::alpha`], or all of it
+    /// while the race stands still.
+    pub(crate) fn part(&self, segment: u64, tick: u64) -> f32 {
+        if self.held(segment, tick) { 1. } else { self.alpha }
+    }
+
+    /// Whether the latest fixed step did not advance the race.
+    pub(crate) fn held(&self, segment: u64, tick: u64) -> bool {
+        self.previous_tick.is_some_and(|(s, before)| s != segment || tick.checked_sub(before) != Some(1))
+    }
+
     /// Apply presentation offsets before deciding whether a cut skips the
     /// previous pose. Continuous and stepwise state must use the same interval.
     pub(crate) fn sample(&self, slot: usize, current: Mat4, rows: u32) -> (Mat4, u32) {
@@ -826,6 +837,8 @@ mod correction_tests {
             shown.alpha = alpha;
             assert_eq!(shown.scene_tick(3, 100), 99. + f64::from(alpha));
             assert_eq!(shown.scene_tick(3, 99), 99.);
+            // Held at the tick before, the latest tick is shown whole.
+            assert_eq!([100, 99].map(|tick| shown.part(3, tick)), [alpha, 1.]);
             assert_eq!(shown.scene_tick(3, 72), 72.);
             assert_eq!(shown.scene_tick(3, 200), 200.);
             assert_eq!(shown.scene_tick(4, 100), 100.);

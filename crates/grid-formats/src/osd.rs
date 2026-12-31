@@ -214,6 +214,13 @@ pub enum Step {
     Trigger(Cue),
     /// A play step with a local clock and optional child cues.
     TimedPlay { frame: f32, clock: Clock, cues: Vec<Cue> },
+    /// Play to a share of the way between two frames, which the caller sets
+    /// (`FEEVENTPLAYTOFRAC`, [`Event::with_share`]); without it nothing moves.
+    PlayToShare { min: f32, max: f32 },
+    /// One of several steps, each with a frame of its own: the one whose
+    /// frame is nearest to where the animation stands (`FEEVENTNEAREST`,
+    /// type 0xC6DE20) [I: the choice; the frames D].
+    Nearest(Vec<(f32, Step)>),
     /// A named event used as an inline command.
     Nested(Event),
 }
@@ -259,13 +266,24 @@ pub struct Event {
 }
 
 impl Event {
+    /// The event with its [`Step::PlayToShare`] steps bound for the frame
+    /// `min` + (`max` - `min`) x `share`.
+    pub fn with_share(&self, share: f32) -> Self {
+        let steps = self.steps.iter().map(|step| match step {
+            Step::PlayToShare { min, max } => Step::PlayTo(min + (max - min) * share),
+            Step::Nested(event) => Step::Nested(event.with_share(share)),
+            step => step.clone(),
+        });
+        Self { steps: steps.collect(), ..self.clone() }
+    }
+
     /// The sum of the children's time budgets before the wrapper override
     /// (0x4855F0). A bare play step contributes its absolute key span.
     pub fn length(&self, from: f32) -> f32 {
         let mut at = from;
         let mut length = 0.;
         for step in &self.steps {
-            let (span, end) = step.span(at);
+            let (span, end) = step.taken(at).span(at);
             length += span;
             at = end;
         }
@@ -318,9 +336,10 @@ impl Event {
         };
         let mut at = from;
         for step in &self.steps {
+            let step = step.taken(at);
             let (span, end) = step.span(at);
             match step {
-                Step::Goto(_) => {}
+                Step::Goto(_) | Step::PlayToShare { .. } | Step::Nearest(_) => {}
                 Step::Trigger(cue) => cues.push(cue),
                 Step::PlayTo(_) if budget < span => return (at + budget * (end - at).signum(), false),
                 Step::PlayTo(_) => {}
@@ -355,9 +374,19 @@ impl Event {
 }
 
 impl Step {
+    /// The step that runs from frame `at`: the nearest of several, else itself.
+    fn taken(&self, at: f32) -> &Self {
+        let far = |way: &(f32, Step)| (way.0 - at).abs();
+        match self {
+            Self::Nearest(ways) => ways.iter().min_by(|a, b| far(a).total_cmp(&far(b))).map_or(self, |way| way.1.taken(at)),
+            step => step,
+        }
+    }
+
     pub fn changes_frame(&self) -> bool {
         match self {
-            Self::Trigger(_) => false,
+            Self::Trigger(_) | Self::PlayToShare { .. } => false,
+            Self::Nearest(ways) => ways.iter().any(|way| way.1.changes_frame()),
             Self::Nested(event) => event.steps.iter().any(Self::changes_frame),
             _ => true,
         }
@@ -366,6 +395,7 @@ impl Step {
     pub fn plays_frame(&self) -> bool {
         match self {
             Self::PlayTo(_) | Self::TimedPlay { .. } => true,
+            Self::Nearest(ways) => ways.iter().any(|way| way.1.plays_frame()),
             Self::Nested(event) => event.steps.iter().any(Self::plays_frame),
             _ => false,
         }
@@ -374,6 +404,7 @@ impl Step {
     fn span(&self, from: f32) -> (f32, f32) {
         match self {
             Self::Goto(frame) => (0., *frame),
+            Self::PlayToShare { .. } | Self::Nearest(_) => (0., from),
             Self::PlayTo(frame) => ((frame - from).abs(), *frame),
             Self::Trigger(cue) => (cue.clock.duration.max(0.), from),
             Self::TimedPlay { frame, clock, .. } => {
@@ -387,9 +418,9 @@ impl Step {
 
 impl Event {
     fn end_frame(&self, from: f32) -> f32 {
-        self.steps.iter().fold(from, |frame, step| match step {
+        self.steps.iter().fold(from, |frame, step| match step.taken(frame) {
             Step::Goto(frame) | Step::PlayTo(frame) | Step::TimedPlay { frame, .. } => *frame,
-            Step::Trigger(_) => frame,
+            Step::Trigger(_) | Step::PlayToShare { .. } | Step::Nearest(_) => frame,
             Step::Nested(event) => event.end_frame(frame),
         })
     }
@@ -797,7 +828,8 @@ pub fn animations(tree: &Tree<'_>) -> Result<Vec<Animation>> {
             b"NEANIMCHANNEL_BEZIERFLOAT" | b"NEANIMCHANNEL_BEZIERFLOAT4" | b"NEANIMCHANNEL_GROUPXYZ" => {
                 channels.insert(text(tree, i, b"id")?, i);
             }
-            b"FEANIMDATA" | b"FEEVENT" | b"FEEVENTGOTO" | b"FEEVENTPLAYTO" | b"FEPLAYTOTRIGGERS" | b"FEEVENTTRIGGER" => {
+            b"FEANIMDATA" | b"FEEVENT" | b"FEEVENTGOTO" | b"FEEVENTPLAYTO" | b"FEEVENTPLAYTOFRAC" | b"FEEVENTNEAREST" | b"FEPLAYTOTRIGGERS"
+            | b"FEEVENTTRIGGER" => {
                 if let Some(id) = optional_text(tree, i, b"id") {
                     fe.insert(id, i);
                 }
@@ -985,6 +1017,25 @@ fn read_fe_event(
     remaining: &mut usize,
 ) -> Event {
     ancestors.push(node);
+    let steps = read_fe_steps(tree, fe, node, ancestors, remaining).into_iter().map(|(_, step)| step).collect();
+    ancestors.pop();
+    let clock = read_clock(tree, node);
+    Event {
+        name: optional_text(tree, node, b"nickname").unwrap_or_default(),
+        duration: clock.duration,
+        tangents: clock.tangents,
+        steps,
+    }
+}
+
+/// The steps below `node`, each with its `frame`.
+fn read_fe_steps(
+    tree: &Tree<'_>,
+    fe: &BTreeMap<String, usize>,
+    node: usize,
+    ancestors: &mut Vec<usize>,
+    remaining: &mut usize,
+) -> Vec<(f32, Step)> {
     let mut steps = Vec::new();
     for child in fe_chain(tree, fe, optional_text(tree, node, b"firstchild")) {
         if *remaining == 0 {
@@ -1002,6 +1053,9 @@ fn read_fe_event(
                     Step::TimedPlay { frame, clock, cues: Vec::new() }
                 }
             }
+            b"FEEVENTPLAYTOFRAC" => {
+                Step::PlayToShare { min: optional_float(tree, child, b"min"), max: optional_float(tree, child, b"max") }
+            }
             b"FEEVENTTRIGGER" => Step::Trigger(read_cue(tree, child)),
             b"FEPLAYTOTRIGGERS" => {
                 let mut cues: Vec<_> = fe_chain(tree, fe, optional_text(tree, child, b"firstchild"))
@@ -1017,18 +1071,17 @@ fn read_fe_event(
             b"FEEVENT" if ancestors.len() < 32 && !ancestors.contains(&child) => {
                 Step::Nested(read_fe_event(tree, fe, child, ancestors, remaining))
             }
+            b"FEEVENTNEAREST" if ancestors.len() < 32 && !ancestors.contains(&child) => {
+                ancestors.push(child);
+                let ways = read_fe_steps(tree, fe, child, ancestors, remaining);
+                ancestors.pop();
+                Step::Nearest(ways)
+            }
             _ => continue,
         };
-        steps.push(step);
+        steps.push((frame, step));
     }
-    ancestors.pop();
-    let clock = read_clock(tree, node);
-    Event {
-        name: optional_text(tree, node, b"nickname").unwrap_or_default(),
-        duration: clock.duration,
-        tangents: clock.tangents,
-        steps,
-    }
+    steps
 }
 
 /// Every `CUBEMAPTEXTURE` of a package, in file order (an OSD scene's
@@ -1389,6 +1442,34 @@ mod tests {
 
     fn cue(name: &str) -> Step {
         Step::Trigger(Cue { name: name.into(), clock: Clock::default(), attributes: Vec::new() })
+    }
+
+    #[test]
+    fn a_share_step_stands_still_until_its_share_is_set() {
+        let event = Event {
+            name: "play_to_pack".into(),
+            duration: 0.3,
+            tangents: [0., 0.],
+            steps: vec![Step::PlayToShare { min: 0.5, max: 0.7 }, cue("complete")],
+        };
+        assert_eq!(event.at(0.2, 0.3).0, 0.2);
+        assert!(!event.steps.iter().any(Step::changes_frame));
+        let near = |share: f32, frame: f32| (event.with_share(share).at(0.2, 0.3).0 - frame).abs() < 1e-6;
+        assert!(near(0., 0.5) && near(1., 0.7) && near(0.25, 0.55));
+    }
+
+    /// `disable` of a carousel's arrow: played to its frame from near by,
+    /// jumped to from the chosen row's.
+    #[test]
+    fn the_nearest_of_several_steps_runs() {
+        let event = |steps| Event { name: "disable".into(), duration: 0., tangents: [1., 1.], steps };
+        let jump = Step::Nested(event(vec![Step::Goto(0.25)]));
+        let disable = event(vec![Step::Nearest(vec![(0.25, Step::PlayTo(0.25)), (1.25, jump)]), cue("complete")]);
+        assert_eq!(disable.at(0.5, 0.125).0, 0.375);
+        assert_eq!((disable.seconds(0.5), disable.at(0.5, 0.25).0), (0.25, 0.25));
+        assert_eq!((disable.seconds(1.), disable.at(1., 0.)), (0., (0.25, vec!["complete"], true)));
+        assert!(disable.steps.iter().any(Step::plays_frame) && disable.end_frame(1.) == 0.25);
+        assert_eq!(event(vec![Step::Nearest(Vec::new())]).at(0.5, 1.).0, 0.5);
     }
 
     #[test]

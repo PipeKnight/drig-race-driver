@@ -158,7 +158,7 @@ enum Panel {
     /// Driver Offers and one offer's details (`driver_offers`).
     Offers,
     OfferDetails,
-    /// Select Car (`car_select`).
+    /// Select Car and View Cars (`car_select`).
     Cars,
     Reward(usize),
 }
@@ -170,7 +170,7 @@ impl Panel {
             Page::Details(_) => Panel::Details,
             Page::DriverOffers => Panel::Offers,
             Page::OfferDetails(_) => Panel::OfferDetails,
-            Page::Cars(_) => Panel::Cars,
+            Page::Cars(_) | Page::Garage | Page::Car(_) => Panel::Cars,
             Page::Rewards(_, at) => Panel::Reward(*at),
             _ => Panel::Other,
         }
@@ -245,7 +245,9 @@ impl PanelSound {
         if panel == Panel::Cars && self.panel == Panel::Cars && cursor < cars && self.car != cursor
         {
             // 0x53F250: every change of the shown car.
-            let name = if cursor < self.car {
+            // Past the last one the ring goes on at the first.
+            let ring = cars > 2 && self.car.abs_diff(cursor) == cars - 1;
+            let name = if (cursor < self.car) != ring {
                 "car_select_left"
             } else {
                 "car_select_right"
@@ -265,6 +267,8 @@ impl PanelSound {
 /// Plays one frame of the career screen's panel sounds.
 pub(super) fn play_frame(screen: &mut super::Screen, dt: f32, sink: Option<&HudSink>) {
     let cars = match &screen.page {
+        // While its buttons are out the front car stays.
+        Page::Cars(_) | Page::Garage if screen.car_page() => screen.car_count(),
         Page::Cars(_) => screen.actions().len().saturating_sub(1),
         _ => 0,
     };

@@ -7,6 +7,9 @@ use grid_tools::career::data::OfferObjective;
 use grid_tools::career::guide::{Moment, Reward as Earned};
 use grid_tools::career::{GarageScene, Payout};
 
+/// What Help says on eBay's buying page (`speech_id` of `buy_vehicle_ebay_3`).
+const EBAY_HELP: &str = "Ebay_Buy_Help";
+
 /// The event behind the Rewards pages, for the guide's comment.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Rewarded {
@@ -171,6 +174,10 @@ pub(super) fn speak(
     // Questions over a page do not leave it.
     if matches!(&place, Place::Page(Page::ExitAsk | Page::UpdateAsk | Page::ResumeEvent | Page::DiscardEvent)) {
         return;
+    }
+    if screen.help {
+        screen.help = false;
+        voice.help(EBAY_HELP);
     }
     let mate = screen.career.team_mate.as_ref().map(|m| m.driver_id);
     let listings = screen.career.ebay.listings.len();

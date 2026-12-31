@@ -53,6 +53,13 @@ was tested").
 - ALSA: PulseAudio and PipeWire provide it.
 - The AppImage needs FUSE 2 (`libfuse2`), or run it as `./DRIG-....AppImage --appimage-extract-and-run`.
 
+### Quitting
+
+DRIG ends at once when it is left: it writes its last log lines and skips the exit handlers of the
+loaded libraries (`log_out::exit`). NVIDIA's driver (seen in 620.73.04) often crashes or loops for
+ever in its own, because the graphics devices of the screens still live
+(F2081).
+
 ## Building
 
 ### Build host

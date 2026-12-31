@@ -25,11 +25,28 @@ use std::{
 use crate::{CarModel, car_baked_shading, car_numbers, car_reflection_overlay, livery_borders, team_livery, texture_upload};
 
 /// What a car's body picture goes through after the livery and its number.
-struct Coat {
+pub(crate) struct Coat {
+    car: CarModel,
+    /// Shared by the cars of one model.
+    canvas: Arc<std::sync::OnceLock<Option<team_livery::Canvas>>>,
     /// Its key among the car's textures.
     key: String,
     borders: Option<livery_borders::Plan>,
     shading: Option<car_baked_shading::Body>,
+}
+
+impl Coat {
+    /// For the car `model`, whose pictures in `car` have gone through all
+    /// their steps.
+    pub(crate) fn new(model: &CarModel, key: String, car: &crate::Car, shading: &mut BTreeMap<String, car_baked_shading::Body>) -> Self {
+        Self {
+            car: model.clone(),
+            canvas: Default::default(),
+            borders: livery_borders::plan(car, &key),
+            shading: shading.remove(&key),
+            key,
+        }
+    }
 }
 
 /// What the cars wear: the livery and the number of each car.
@@ -38,28 +55,30 @@ pub(crate) type Wear = (team_livery::Design, [Number; 2]);
 /// Where the painted pictures arrive; `None` when a step failed.
 type Painted = Mutex<mpsc::Receiver<Option<Vec<Image>>>>;
 
+#[derive(Clone)]
 struct Shop {
     root: PathBuf,
-    car: CarModel,
     /// The player's and the team-mate's.
-    coats: Vec<Coat>,
-    canvas: std::sync::OnceLock<Option<team_livery::Canvas>>,
+    coats: Vec<Arc<Coat>>,
 }
 
 impl Shop {
     /// The body pictures as they are uploaded, by the car.
     fn paint(&self, (design, numbers): &Wear) -> Option<Vec<Image>> {
         let start = std::time::Instant::now();
-        let canvas = self.canvas.get_or_init(|| {
-            team_livery::Canvas::read(&self.root, &self.car)
-                .inspect_err(|error| warn!("garage repaint: {error}"))
-                .ok()
-        });
-        let plain = canvas.as_ref()?.paint(&self.root, design).inspect_err(|error| warn!("garage repaint: {error}")).ok()?;
-        let plain = &plain;
+        // Two cars of one model wear the same picture under their numbers.
+        let mut plains: Vec<(&Arc<_>, Arc<Vec<u8>>)> = Vec::new();
+        for coat in &self.coats {
+            let same = plains.iter().find(|(canvas, _)| Arc::ptr_eq(canvas, &coat.canvas)).map(|(_, plain)| plain.clone());
+            let plain = match same {
+                Some(plain) => plain,
+                None => Arc::new(self.plain(coat, design)?),
+            };
+            plains.push((&coat.canvas, plain));
+        }
         let images = std::thread::scope(|scope| {
-            let cars: Vec<_> = self.coats.iter().zip(numbers)
-                .map(|(coat, number)| scope.spawn(move || self.finish(coat, plain, *number)))
+            let cars: Vec<_> = self.coats.iter().zip(&plains).zip(numbers)
+                .map(|((coat, (_, plain)), number)| scope.spawn(move || self.finish(coat, plain, *number)))
                 .collect();
             cars.into_iter().map(|car| car.join().ok()?).collect::<Option<Vec<_>>>()
         });
@@ -67,8 +86,18 @@ impl Shop {
         images
     }
 
+    /// The body picture of the livery alone.
+    fn plain(&self, coat: &Coat, design: &team_livery::Design) -> Option<Vec<u8>> {
+        let canvas = coat.canvas.get_or_init(|| {
+            team_livery::Canvas::read(&self.root, &coat.car)
+                .inspect_err(|error| warn!("garage repaint: {error}"))
+                .ok()
+        });
+        canvas.as_ref()?.paint(&self.root, design).inspect_err(|error| warn!("garage repaint: {error}")).ok()
+    }
+
     fn finish(&self, coat: &Coat, plain: &[u8], number: Number) -> Option<Image> {
-        let mut dds = car_numbers::prepared(&self.root, &self.car, plain, number)
+        let mut dds = car_numbers::prepared(&self.root, &coat.car, plain, number)
             .inspect_err(|error| warn!("garage repaint: {error}"))
             .ok()?;
         if let Some(filled) = coat.borders.as_ref().and_then(|plan| livery_borders::filled(&dds, plan)) {
@@ -84,10 +113,12 @@ impl Shop {
 /// The parked cars' body pictures and what they are to show.
 #[derive(Resource)]
 pub(crate) struct Repaint {
-    shop: Arc<Shop>,
-    images: Vec<Handle<Image>>,
+    shop: Shop,
+    /// By the coat; `None` until the scene's setup has bound them.
+    images: Vec<Option<Handle<Image>>>,
     wanted: Option<Wear>,
-    shown: Wear,
+    /// `None`: the cars do not all wear the same.
+    shown: Option<Wear>,
     /// The wear that is being painted, and where its pictures arrive.
     job: Option<(Wear, Painted)>,
 }
@@ -99,7 +130,25 @@ impl Repaint {
 
     /// The cars' pictures, once they are uploaded.
     pub(crate) fn bind(&mut self, handles: &BTreeMap<String, Handle<Image>>) {
-        self.images = self.shop.coats.iter().filter_map(|coat| handles.get(&coat.key).cloned()).collect();
+        for (coat, image) in self.shop.coats.iter().zip(&mut self.images) {
+            if let Some(new) = handles.get(&coat.key) {
+                *image = Some(new.clone());
+            }
+        }
+    }
+
+    /// Another car stands in the player's place and wears `wear`. Its picture
+    /// is bound by the scene's setup.
+    pub(crate) fn replace(&mut self, coat: Coat, wear: &Wear) {
+        let newest = self.wanted.take().or_else(|| self.job.take().map(|(wear, _)| wear)).or_else(|| self.shown.clone());
+        self.job = None;
+        if self.shown.as_ref() != Some(wear) {
+            self.shown = None;
+        }
+        self.wanted = newest;
+        if let (Some(old), Some(image)) = (self.shop.coats.first_mut(), self.images.first_mut()) {
+            (*old, *image) = (Arc::new(coat), None);
+        }
     }
 }
 
@@ -125,19 +174,20 @@ pub(crate) fn install(
     car: &crate::Car,
     mut shading: BTreeMap<String, car_baked_shading::Body>,
 ) {
-    let coats = keys.into_iter()
+    let canvas: Arc<std::sync::OnceLock<_>> = Default::default();
+    let coats: Vec<_> = keys.into_iter()
         .filter(|key| car.textures.contains_key(key))
-        .map(|key| Coat { borders: livery_borders::plan(car, &key), shading: shading.remove(&key), key })
+        .map(|key| Arc::new(Coat { canvas: canvas.clone(), ..Coat::new(model, key, car, &mut shading) }))
         .collect();
     let deliveries = Deliveries::default();
     let Some(render) = app.get_sub_app_mut(RenderApp) else { return };
     render.insert_resource(deliveries.clone()).add_systems(Render, deliver.in_set(RenderSystems::PrepareResources));
     app.insert_resource(deliveries)
         .insert_resource(Repaint {
-            shop: Arc::new(Shop { root: root.to_owned(), car: model.clone(), coats, canvas: Default::default() }),
-            images: Vec::new(),
+            images: vec![None; coats.len()],
+            shop: Shop { root: root.to_owned(), coats },
             wanted: None,
-            shown,
+            shown: Some(shown),
             job: None,
         })
         .add_systems(PostUpdate, work);
@@ -157,10 +207,10 @@ fn work(
             Ok(Ok(painted)) => painted,
             _ => None,
         };
-        repaint.shown = wear.clone();
+        repaint.shown = Some(wear.clone());
         repaint.job = None;
         for (handle, new) in repaint.images.iter().zip(painted.into_iter().flatten()) {
-            let Some(texels) = new.data else { continue };
+            let (Some(handle), Some(texels)) = (handle, new.data) else { continue };
             let texels = Arc::new(texels);
             // The car's paint program reads a copy with encoded texels.
             let same = copies.iter().flat_map(|copies| copies.of(handle.id()));
@@ -184,7 +234,7 @@ fn work(
             }
         }
     }
-    let Some(wear) = repaint.wanted.take_if(|_| !repaint.images.is_empty()).filter(|wear| *wear != repaint.shown) else {
+    let Some(wear) = repaint.wanted.take_if(|_| repaint.images.iter().any(Option::is_some)).filter(|wear| repaint.shown.as_ref() != Some(wear)) else {
         return;
     };
     let (send, painted) = mpsc::channel();

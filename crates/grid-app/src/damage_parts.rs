@@ -529,6 +529,9 @@ impl Part {
 #[derive(Clone, Default)]
 struct CarDamage {
     totals: [f32; ZONES],
+    /// The parts that are loose or off. One in its place is not listed: a
+    /// `Part` is large, and to look at every part of every car a few times a
+    /// frame mostly waited for memory.
     parts: BTreeMap<&'static str, Part>,
     windows: [Glass; 6],
     lights: Vec<bool>,
@@ -1130,8 +1133,7 @@ pub(crate) fn tick(
     // Every fixed step, also one that does not advance: what each part was
     // drawn at before it.
     for car in &mut damage.cars {
-        // An attached part is always at its default, which was drawn there.
-        for part in car.parts.values_mut().filter(|p| p.state != State::Attached) {
+        for part in car.parts.values_mut() {
             part.before = (part.angle, part.world(), part.hung);
         }
         for wheel in car.wheels.iter_mut().flatten() {
@@ -1270,12 +1272,8 @@ pub(crate) fn tick(
                 *glass = forced.windows[w];
             }
         }
-        // In most ticks no state is new. Both tables are sorted by the same
-        // names, so a look at each pair tells, without searching by name.
-        let same = |((a, part), (b, state)): ((&&str, &Part), (&&str, &State))| std::ptr::eq(*a, *b) && part.state == *state;
-        let news = !forced.parts.is_empty()
-            || car.parts.len() != r.parts.states.len()
-            || !car.parts.iter().zip(&r.parts.states).all(same);
+        // In most ticks no state is new.
+        let news = !forced.parts.is_empty() || news(&car.parts, &r.parts.states);
         let states = r.parts.states.iter().filter(|_| news).map(|(&name, &state)| (name, state));
         let states = states
             .filter(|(name, _)| !forced.parts.iter().any(|(f, _)| f == name))
@@ -1341,6 +1339,9 @@ pub(crate) fn tick(
             }
             part.state = state;
         }
+        if news {
+            car.parts.retain(|_, part| part.state != State::Attached);
+        }
         // A loose part is where its body hangs. Without one (forced damage) an
         // AUTHORED swing: a damped spring around a half-open rest angle,
         // driven by the car's inertial acceleration along the opening
@@ -1403,6 +1404,13 @@ pub(crate) fn tick(
             }
         }
     }
+}
+
+/// Whether the simulation's states differ from a car's table, which lists
+/// only the parts that are loose or off; both are sorted by name.
+fn news(parts: &BTreeMap<&'static str, Part>, states: &BTreeMap<&'static str, State>) -> bool {
+    let off = states.iter().filter(|(_, state)| **state != State::Attached);
+    !off.map(|(name, state)| (*name, *state)).eq(parts.iter().map(|(name, part)| (*name, part.state)))
 }
 
 /// The exterior part whose drawn state a player's draw takes. Every frame
@@ -1694,7 +1702,17 @@ fn present(
         .enumerate()
         .map(|(index, car)| match replayed.and_then(|s| s.cars.get(index)) {
             Some(shown) => shown.parts.is_empty(),
-            None => car.parts.values().all(|p| p.state == State::Attached),
+            None => car.parts.is_empty(),
+        })
+        .collect();
+    // An opponent without any damage: each of its draws is only shown.
+    let intact: Vec<bool> = damage
+        .cars
+        .iter()
+        .zip(&whole)
+        .enumerate()
+        .map(|(index, (car, &whole))| {
+            index != 0 && whole && car.windows.iter().all(|w| *w == Glass::Intact) && !car.lights.contains(&true)
         })
         .collect();
     let mut world_placed = Vec::new();
@@ -1719,6 +1737,12 @@ fn present(
         let Some(car) = damage.cars.get(index) else {
             continue;
         };
+        if intact[index] && !interior {
+            if *visibility != Visibility::Inherited {
+                *visibility = Visibility::Inherited;
+            }
+            continue;
+        }
         let m = damage.car_model.get(index).copied().unwrap_or(0);
         let (config, layout) = (
             &damage.models[m].config,
@@ -1730,7 +1754,7 @@ fn present(
         let whole = whole[index];
         let own = if whole { None } else { drawn(car, replayed_car, name, alpha) };
         // Its wing mirror is off: the cockpit mirror glass keeps its frame.
-        let lost_housing = name != joint.0 && own.is_some_and(|(state, ..)| state == State::Detached);
+        let lost_housing = own.is_some_and(|(state, ..)| state == State::Detached) && name != joint.0;
         // The nearest of the part and its parents (9D6340: a door's window and
         // mirror, the boot's spoiler, a bumper's or wing's lights) that hangs
         // or is off carries it.
@@ -2593,6 +2617,30 @@ mod tests {
         let all = [Glass::Smashed; 6];
         assert!(!cockpit_hidden(crate::cockpit::Slots::default(), &all, false));
         assert!(!cockpit_hidden(slot("int_reflection_l"), &all, false));
+    }
+
+    /// The table lists only parts that are loose or off; the simulation's
+    /// states list every part.
+    #[test]
+    fn only_a_changed_part_state_is_news() {
+        let part = |state| Part { state, ..Default::default() };
+        let mut states: BTreeMap<&'static str, State> = PARTS.iter().map(|p| (*p, State::Attached)).collect();
+        let mut parts = BTreeMap::new();
+        assert!(!news(&parts, &states));
+        states.insert("door_fl", State::Loose);
+        assert!(news(&parts, &states));
+        parts.insert("door_fl", part(State::Loose));
+        assert!(!news(&parts, &states));
+        states.insert("door_fl", State::Detached);
+        assert!(news(&parts, &states));
+        parts.insert("door_fl", part(State::Detached));
+        states.insert("bonnet", State::Loose);
+        assert!(news(&parts, &states));
+        states.insert("bonnet", State::Attached);
+        assert!(!news(&parts, &states));
+        // A Flashback puts the door back.
+        states.insert("door_fl", State::Attached);
+        assert!(news(&parts, &states));
     }
 
     #[test]
