@@ -2,7 +2,8 @@
 //! case-sensitive filesystems (docs/PLATFORMS_AND_INPUT_RESEARCH.md 1.4, P5).
 //!
 //! Discovery reads the Steam library manifests and, on Windows, the GOG
-//! installation path from the registry. Nothing is written.
+//! installation path from the registry. On macOS also try Feral GRID.app.
+//! Nothing is written.
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -294,17 +295,47 @@ pub fn steam_roots() -> Vec<PathBuf> {
     out
 }
 
+const MAC_DATA: &str = "Contents/Resources/Data";
+
+/// Normalize both a Finder application and its actual data directory. Keep
+/// Windows installs flat. A private DRIG bundle preserves the same layout.
+pub fn data_root(dir: &Path) -> PathBuf {
+    let nested = dir.join(MAC_DATA);
+    if nested.is_dir() && !dir.join(MARKER).is_file() {
+        nested
+    } else {
+        dir.to_owned()
+    }
+}
+
+/// The executable is read as data for collision and damage parameters.
+pub fn parameter_image(root: &Path) -> PathBuf {
+    if root.ends_with(MAC_DATA) && !root.join("grid.exe").is_file() {
+        // The suffix guarantees both parents.
+        root.parent().unwrap().parent().unwrap().join("MacOS/GRID")
+    } else {
+        resolve_case(root, "grid.exe")
+    }
+}
+
 /// Whether `dir` looks like a GRID installation (marker file, any casing).
 pub fn is_install(dir: &Path) -> bool {
-    dir.join(MARKER).is_file()
-        || FileIndex::build(dir).is_ok_and(|index| index.find(MARKER).is_some_and(|p| p.is_file()))
+    let root = data_root(dir);
+    resolve_case(&root, MARKER).is_file()
+        && (!root.ends_with(MAC_DATA) || parameter_image(&root).is_file())
 }
 
 /// Check the parts of a desktop copy that DRIG uses at startup. This is a
-/// compatibility check on local content. It does not identify a retail edition
-/// (Steam and GOG pass alike). Names match in any letter case, as the game
-/// reads them on Linux.
+/// content check for PC copies. A Mac bundle must also have a supported
+/// parameter image, since the executable layout differs across platforms.
 pub fn validate_desktop_copy(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let root = data_root(dir);
+    let dir = root.as_path();
+    if dir.ends_with(MAC_DATA) {
+        let image = parameter_image(dir);
+        let bytes = std::fs::read(&image).map_err(|error| format!("{}: {error}", image.display()))?;
+        crate::private_parameters::body_impact(&bytes)?;
+    }
     for name in ["cars", "tracks"] {
         if !resolve_case(dir, name).is_dir() {
             return Err(format!("Missing {name}/. Select the installed GRID (2008) folder.").into());
@@ -347,7 +378,7 @@ pub fn discover(steam_roots: &[PathBuf]) -> Result<PathBuf, Vec<PathBuf>> {
             continue;
         }
         if is_install(&candidate) {
-            return Ok(candidate);
+            return Ok(data_root(&candidate));
         }
         tried.push(candidate);
     }
@@ -358,17 +389,24 @@ pub fn discover(steam_roots: &[PathBuf]) -> Result<PathBuf, Vec<PathBuf>> {
 /// editions are installed. Copies without installer metadata can be selected
 /// explicitly with `--game-root`.
 pub fn discover_desktop() -> Result<PathBuf, Vec<PathBuf>> {
-    discover_with_fallback(&steam_roots(), gog_install_paths())
+    let mut fallback: Vec<_> = gog_install_paths().collect();
+    if cfg!(target_os = "macos") {
+        fallback.push(PathBuf::from("/Applications/GRID.app"));
+        if let Some(home) = std::env::var_os("HOME") {
+            fallback.push(PathBuf::from(home).join("Applications/GRID.app"));
+        }
+    }
+    discover_with_fallback(&steam_roots(), fallback.into_iter())
 }
 
 fn discover_with_fallback(
     steam_roots: &[PathBuf],
-    gog_paths: impl Iterator<Item = PathBuf>,
+    fallback_paths: impl Iterator<Item = PathBuf>,
 ) -> Result<PathBuf, Vec<PathBuf>> {
     discover(steam_roots).or_else(|mut tried| {
-        for candidate in gog_paths {
+        for candidate in fallback_paths {
             if is_install(&candidate) {
-                return Ok(candidate);
+                return Ok(data_root(&candidate));
             }
             tried.push(candidate);
         }
@@ -425,6 +463,34 @@ fn gog_install_path(view: u32) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mac_bundle_resolves_data_without_a_windows_executable() {
+        let temp = std::env::temp_dir().join(format!("drig-feral-{}", std::process::id()));
+        let app = temp.join("My Games/GRID.app");
+        let data = app.join("Contents/Resources/Data");
+        let image = app.join("Contents/MacOS/GRID");
+        std::fs::create_dir_all(data.join("cars/lac")).unwrap();
+        std::fs::write(data.join(MARKER), b"fixture").unwrap();
+        assert!(!is_install(&app));
+        std::fs::create_dir_all(image.parent().unwrap()).unwrap();
+        std::fs::write(&image, [0xce, 0xfa, 0xed, 0xfe]).unwrap();
+        for path in [&app, &data] {
+            assert!(is_install(path));
+            assert_eq!(data_root(path), data);
+            assert_eq!(parameter_image(&data_root(path)), image);
+            assert!(validate_desktop_copy(path).unwrap_err().to_string().contains("unsupported Mac"));
+        }
+        let fallback = [temp.join("missing"), app.clone()];
+        assert_eq!(discover_with_fallback(&[], fallback.into_iter()), Ok(data.clone()));
+        let flat = temp.join("Grid");
+        std::fs::create_dir_all(flat.join("Cars/LAC")).unwrap();
+        std::fs::write(flat.join("Cars/LAC/LAC.NED"), b"fixture").unwrap();
+        assert!(is_install(&flat));
+        assert_eq!(data_root(&flat), flat);
+        assert_eq!(parameter_image(&flat), flat.join("grid.exe"));
+        std::fs::remove_dir_all(temp).unwrap();
+    }
 
     #[test]
     fn copy_validation_rejects_an_incomplete_install() {

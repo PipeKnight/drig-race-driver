@@ -81,6 +81,68 @@ class RebuildTests(unittest.TestCase):
                 (installed / "grid.exe").unlink()
                 self.assertEqual(MOD.game_folder(), fallback.resolve())
 
+    def test_feral_lookup_needs_both_the_data_and_parameter_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory).resolve()
+            app = home / "Applications/My GRID.app"
+            data = app / "Contents/Resources/Data"
+            for name in MOD.MARKERS[1:]:
+                marker = data / name
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.touch()
+            (data / "tracks").mkdir()
+            with patch.object(MOD, "ROOT", home), patch.object(MOD, "MAC_APP", app), \
+                    patch.object(MOD, "INSTALLED_GAME_ROOT", home / "missing"), patch.object(Path, "home", return_value=home):
+                with self.assertRaises(RuntimeError):
+                    MOD.game_folder(app)
+                image = app / "Contents/MacOS/GRID"
+                image.parent.mkdir()
+                image.write_bytes(b"fixture")
+                self.assertEqual(MOD.game_folder(), app)
+                self.assertEqual(MOD.game_folder(data), app)
+                with self.assertRaises(RuntimeError):
+                    MOD.game_folder(home / "unrelated")
+                (data / "database/schema.bin").unlink()
+                with self.assertRaises(RuntimeError):
+                    MOD.game_folder(app)
+
+    @unittest.skipUnless(os.uname().sysname == "Darwin", "uses macOS cp -cR")
+    def test_feral_private_copy_keeps_data_and_image_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            source = root / "GRID.app"
+            target = root / "bundle/Grid"
+            for name in ("Contents/MacOS/GRID", "Contents/Resources/Data/cars/test", "Contents/Frameworks/unrelated"):
+                f = source / name
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_bytes(b"fixture")
+            MOD.PACKAGER["copy_game"](source, target)
+            self.assertEqual((target / "Contents/MacOS/GRID").read_bytes(), b"fixture")
+            self.assertTrue((target / "Contents/Resources/Data/cars/test").is_file())
+            self.assertFalse((target / "Contents/Frameworks").exists())
+
+    def test_finder_launch_uses_a_saved_mac_app_with_spaces(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            macos = root / "DRIG.app/Contents/MacOS"
+            macos.mkdir(parents=True)
+            (macos.parent / "Resources").mkdir()
+            launcher = macos / "DRIG"
+            launcher.write_text(MOD.PACKAGER["LAUNCHER"])
+            engine = macos / "grid-app"
+            engine.write_text('#!/bin/sh\nif [ "$1" = --check-game-copy ]; then test "$2" = "$EXPECTED"; exit $?; fi\nprintf "%s\\n" "$@"\n')
+            engine.chmod(0o755)
+            image = root / "My Games/GRID.app/Contents/MacOS/GRID"
+            image.parent.mkdir(parents=True)
+            image.touch()
+            game = str(root / "My Games/GRID.app")
+            data = root / "DRIG-data"
+            data.mkdir()
+            (data / "game-root.txt").write_text(game + "\n")
+            args = subprocess.check_output(["sh", launcher], text=True,
+                                           env=dict(os.environ, EXPECTED=game, GRID_DATA_DIR=str(data)))
+            self.assertEqual(args.splitlines(), ["--data-dir", str(data), "--game-root", game])
+
     def scenario(self, fail=False, keep_cache=False, release_tag=None):
         with tempfile.TemporaryDirectory(prefix="GRID rebuild test ") as directory:
             root = Path(directory) / "working tree"

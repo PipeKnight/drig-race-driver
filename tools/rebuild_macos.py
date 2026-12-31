@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -22,7 +23,10 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLED_GAME_ROOT = Path("/Applications/DRIG.app/Contents/Resources/Grid")
 GIB = 1024 ** 3
-MARKERS = ("grid.exe", "cars/lac/lac.ned", "database/schema.bin", "database/database.bin")
+# -I omits the scripts directory from sys.path.
+PACKAGER = runpy.run_path(str(Path(__file__).with_name("build_macos.py")))
+MARKERS = PACKAGER["MARKERS"]
+MAC_APP = Path("/Applications/GRID.app")
 
 
 def game_folder(explicit=None):
@@ -37,9 +41,10 @@ def game_folder(explicit=None):
         saved = Path.home() / "Library/Application Support/GRID Reassembly/game-root.txt"
         if saved.is_file():
             candidates.append(Path(saved.read_text().strip()))
+        candidates.extend([MAC_APP, Path.home() / "Applications/GRID.app"])
     for path in candidates:
-        if all((path / marker).is_file() for marker in MARKERS):
-            return path.resolve()
+        if found := PACKAGER["installation"](path):
+            return found
     raise RuntimeError("Не найдены полные файлы GRID. Укажи папку через --game-root PATH.")
 
 
@@ -196,7 +201,7 @@ def build(args, runner):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--game-root", type=Path, help="folder of your purchased Windows GRID 2008")
+    parser.add_argument("--game-root", type=Path, help="purchased Windows GRID 2008 folder or Feral GRID.app")
     parser.add_argument("--code-only", action="store_true", help="omit original game resources")
     parser.add_argument("--release-tag", help="build a tagged player release (e.g. v0.1.0; requires --code-only)")
     parser.add_argument("--keep-cache", action="store_true", help="retain Cargo cache for faster future builds")
