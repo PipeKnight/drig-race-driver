@@ -8,6 +8,10 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2140](F2140.md) | 2026-12-31 | Why a recorded Midnight Touge may show no civilian car |
+| [F2139](F2139.md) | 2027-01-01 | The original's civilian cars, recorded |
+| [F2138](F2138.md) | 2026-12-31 | Midnight Touge ignores the grid position |
+| [F2137](F2137.md) | 2026-12-31 | How often the original places a field |
 | [F2136](F2136.md) | 2026-12-31 | Loose pieces meet only the cars near them |
 | [F2135](F2135.md) | 2026-12-31 | Cars in a shared contact group keep their record |
 | [F2134](F2134.md) | 2026-12-27 | Race replays can be saved and watched later |

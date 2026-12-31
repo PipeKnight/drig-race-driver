@@ -205,6 +205,10 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2140](log/F2140.md) | 2026-12-31 | Why a recorded Midnight Touge may show no civilian car |
+| [F2139](log/F2139.md) | 2027-01-01 | The original's civilian cars, recorded |
+| [F2138](log/F2138.md) | 2026-12-31 | Midnight Touge ignores the grid position |
+| [F2137](log/F2137.md) | 2026-12-31 | How often the original places a field |
 | [F2136](log/F2136.md) | 2026-12-31 | Loose pieces meet only the cars near them |
 | [F2135](log/F2135.md) | 2026-12-31 | Cars in a shared contact group keep their record |
 | [F2134](log/F2134.md) | 2026-12-27 | Race replays can be saved and watched later |
@@ -261,10 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2083](log/F2083.md) | 2026-12-31 | Touge drivers see a civilian car that came back to the road |
 | [F2082](log/F2082.md) | 2026-12-31 | An oncoming car takes the place of the car ahead in a touge driver's overtake |
 | [F2081](log/F2081.md) | 2026-12-31 | Quitting on Linux ends without the driver's clean-up |
-| [F2080](log/F2080.md) | 2026-12-30 | Stones, dust, sparks and steam stand where the cars are drawn |
-| [F2079](log/F2079.md) | 2026-12-31 | Intact cars and standing display animations cost less |
-| [F2078](log/F2078.md) | 2026-12-30 | Bevy plugins the game does not use are left out |
-| [F2077](log/F2077.md) | 2026-12-31 | Row 903: the phone's day freezes came with lighting code the see-through scenery never needs; it is no longer compiled in |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

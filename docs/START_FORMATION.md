@@ -171,13 +171,31 @@ Test: `multi::tests::restart_places_the_field_again_continuing_the_formation_str
 with room: each restart moves each car by exactly the difference of consecutive draws;
 Donington: no draw, the same poses; the field then ticks).
 
+## 9. How often a field is placed [D] ([F2137](../log/F2137.md), rows 300 and 301)
+
+Place_field `0x916F20` has four callers, and one of them, `0x60DB40`, is a debug key handler.
+
+- **First race: twice.** The loading task `0x615850` places the field when the last car is in (state 8,
+  `0x600520`). The race set-up `0x669700` then ends in the reset handler `0x65B2C0` (call at `0x669FD4`,
+  no condition), which places it again. The cars stand at the draws n + 1 to 2n.
+- **Restart: once more**, by the reset handler.
+- **Drift GP: once more each time.** `0x5BF7E0(0)` at the end of the reset handler selects the standing
+  group and calls place_field again when the event's format is 3. The intro stages its pair
+  (`0x5C54D0`: group 5, one draw per car with room), and its end (`0x5BF7E0(1)`, `0x598180`) places the
+  field again.
+
+**Recorded** ([F2139](../log/F2139.md)) [V]: Shibuya, 12 cars, three restarts of one race. Eight cars have room (slots 2 to 7, 9
+and 10). Their side offsets are the draws 17 to 24, 25 to 32 and 33 to 40 of `Mt(0x12345678)`, 1.9 mm rms; the next best
+assignment is 29 mm off. So the first field took 16 draws, two placements, and each restart took one. The Drift GP was not
+recorded.
+
+The port loads the field with the draws 1 to n and places it once per restart. It is left so: the offset is
+another draw from the same range, at most 0.42 m on the 2 m slots of Shibuya and Detroit's stadium, and
+nothing on the other grids. Nobody can see the difference.
+
+Modes 2 and 3 of `0x915270` belong to groups of other types than 1 to 5. The game selects types 1, 2 and 5
+only (section 5), so no car is placed by them.
+
 ## Open
 
-- [I] Load-time placement count (FIDELITY_BACKLOG row 300): load_vehicles_task_update
-  `0x615850` state 8 calls `0x600520`, which calls `0x6333C0` and place_field too. If the
-  first race's field is placed twice before the lights, its offsets are draws n+1..2n, not
-  1..n as the port and the section 6 probe assume. Needs the call order traced, or a live
-  read of the start poses on a grid with room (Shibuya).
-- [I] Drift GP restart (row 301): the reset handler's `0x5BF7E0(0)` restores the Drift GP
-  grid after place_field; whether it places the pair again (one more draw each) is not traced.
 - Rolling start for a future test-drive mode (section 5, row 277).
