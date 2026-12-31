@@ -20,7 +20,7 @@ python -I tools\import_autosport_track.py $as $grid sepang/0,1 --title "Sepang" 
 - **Drift circuits.** They are offered for Drift Battle and Drift GP instead of races (`grid-track-pack --drift STEM` copies the two Race Day rows GRID uses for eight cars). Autosport starts two cars there, so `drift_slots()` adds six slots behind them, in rows of two 8 m apart along the course. DRIG v0.1.5 has no base results for added routes, so by its code the virtual rivals of Drift GP score 0; the seven cars of Drift Battle are real opponents. Autosport's drift zones are not carried over, because GRID scores the whole lap. `--drift 0,2` ("+ drift" in the app) offers the same two events on race layouts, besides their races.
 - **`--out`** writes the mod to another folder under `local/`, and `--json` lists the tracks for other programs.
 - **`--view`** (default 3) multiplies the distance at which objects vanish.
-- **Career.** `--career europe|usa|japan` ("Career events" in the app) puts the track into the career events of that region and the global ones; without it the track is in Race Day only. `grid-track-pack --career N` adds one `event_track_pool` row per event, which DRIG merges from packs. The row copies the event's own middle race and keeps its distance in laps. Its `order_index` is -1, so an event's first run takes one race on each added track. Later runs take the layouts driven least. Left out are head-to-heads, Le Mans, Drift GP and other events of one race, and fields larger than the start grid (16 slots in the cities).
+- **Career.** `--career europe|usa|japan` (only in the script; the app makes events of your own instead, see below) puts the track into the career events of that region and the global ones; without it the track is in Race Day only. `grid-track-pack --career N` adds one `event_track_pool` row per event, which DRIG merges from packs. The row copies the event's own middle race and keeps its distance in laps. Its `order_index` is -1, so an event's first run takes one race on each added track. Later runs take the layouts driven least. Left out are head-to-heads, Le Mans, Drift GP and other events of one race, and fields larger than the start grid (16 slots in the cities).
 - **`--filler`** names the GRID route that gives the sky, lighting, effects and Race Day rows (default Donington route_0).
 - An existing mod folder is not overwritten.
 
@@ -29,6 +29,13 @@ python -I tools\import_autosport_track.py $as $grid sepang/0,1 --title "Sepang" 
 `tools/track-converter` (egui, a workspace of its own) picks tracks and layouts, converts a list of them and installs them in the DRIG folder. It finds free pack numbers, refuses while DRIG runs, starts DRIG on a layout, and removes tracks. The version that an install displaces goes to `local/track-converter/previous`, where Undo finds it. The program must stay inside the repository, because it runs the script.
 
 The track list is split into tracks that GRID lacks and tracks it has too. The installed tracks form a tree: each opens to its layouts, with start buttons per layout (Race, and Battle and GP where drift events are offered) and the map and length of the one pointed at. The drift buttons set `type` and `route` under `[event]` in DRIG's `settings.ini`, as the menu does, and start DRIG with `--race`; `--track` would start a race where a layout has both. Remove deletes a track with its earlier version after a second click; Undo brings back the version that the last install replaced.
+
+**Events.** The Events tab makes career events of the player's own, on added tracks and GRID's own circuits, without converting anything again. An event has a name, up to five races with their laps, a prize, and an event of GRID whose cars, opponents and rules it takes (races or Drift Battle). All of them form one mod, `my-events`, with one database pack: one `tier` and per event the rows of `event`, `event_driver` (12 at most), `event_vehicle` and `event_track_pool`. DRIG v0.1.5 lists them as **MY EVENTS** under GRID World > Race Events and treats them like the original packs' events ([DLC_PACKS.md](DLC_PACKS.md) section 4.2): a team is needed, they pay money and no reputation, and the opponents have the rank Rookie.
+
+- The mod takes one of the six pack numbers, so five tracks fit beside it.
+- `events.json` in the mod is the list, with the tracks named by folder. After every install, removal or Undo of a track the app builds the pack anew from it. A race whose track is missing is left out until the track is back.
+- Row ids start at 20,000. An event keeps its number, by which a saved career knows it.
+- On an event's first run DRIG drives the races in their order, but a second layout of the same place comes after the others. Later runs start with the layouts driven least.
 
 ```powershell
 cargo build --release --manifest-path tools/track-converter/Cargo.toml
@@ -44,7 +51,7 @@ With the `windows-gnu` toolchain and no MinGW, cargo stops at `dlltool ... Creat
 | `track.jpk` | Bounds per chunk; triangle `v0 = a<<2 \| b>>6`, `v0+c`, `v0+d`, material `b&7`. Decoded to a mesh and rebuilt by `grid-track-mesh` |
 | Surface codes | GRID keys by the `MECHANICS` names of both `surface_materials.xml`; an unknown code becomes `DEFA` and is reported |
 | `progress_track.xml` 3.0.0 | 2.0.0; each gate's crossing becomes a course point |
-| `ai_track.xml`, `ai_vehicle_track.xml` | Optimal line only, brake lines renumbered. A GRID class without data of its own takes the touring data |
+| `ai_track.xml`, `ai_vehicle_track.xml` | Optimal line only, brake lines renumbered. A GRID class without data of its own takes the touring data. Seven drift circuits have no class file or an empty one; there every class takes the racing line's own braking data |
 | `grids.pssg` | `slot_010`, or `slot_010_r02` in the cities, renamed to `slot_10` |
 | `ornaments.bin`, `trees.bin` | One list per object kind; night-only instances left out |
 | `objects.ens`, `route_objecttypes.pssg` (text) | Binary PSSG with GRID's schema. Two physics names that GRID lacks take the nearest one |
