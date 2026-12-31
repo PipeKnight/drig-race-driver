@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 
-SHOWN = re.compile(r"online version=1|race_for_two|drive_event_menu version=1 event=(?:page|go)|drive_race_result|drive_menu|panicked|^Error")
+SHOWN = re.compile(r"online version=1|race_for_two|drive_event_menu version=1 event=(?:page|go)|drive_race_result|drive_menu|panicked|^Error|^shader_error ")
 
 
 def text(log):
@@ -117,7 +117,7 @@ def main():
         for side, log, process in games:
             back = process.poll() is None and "event=back_to_menu" in text(log)
             print(f"{side}: {'back in the menu' if back else 'NOT back in the menu'}")
-            failed |= not back
+            failed |= not back or "\nshader_error " in text(log)
             process.kill()
             process.wait()
             print("\n".join(line[:240] for line in text(log).splitlines() if SHOWN.search(line)))
@@ -130,7 +130,7 @@ def main():
             process.wait()
             print(f"{side}: TIMEOUT")
         expected = args.event == "kill" and side == "join"
-        failed |= process.returncode != 0 and not expected
+        failed |= process.returncode != 0 and not expected or "\nshader_error " in text(log)
         print(f"--- {side} rc={process.returncode} {log}")
         print("\n".join(line[:240] for line in text(log).splitlines() if SHOWN.search(line)))
     if len(games) == 2 and args.event != "kill":

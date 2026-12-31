@@ -273,6 +273,8 @@ if ($OwnEvent) {
     if ($raceResults -ne 1 -or $payouts -ne 1) { $missing = 'exactly one collected result and payout' }
 }
 if (-not $PagesOnly -and $FrontEnd -eq 'host' -and $hostWindows -ne 1) { $missing = 'exactly one host window' }
+$shader = $lines | Where-Object { $_ -match '^shader_error ' } | Select-Object -First 1
+if ($shader) { $missing = "$(if ($missing) { "$missing; " })$shader" }
 $ok = ($code -eq $expected) -and (-not $missing)
 $verdict = if ($ok) { 'PASS' } else { 'FAIL' }
 $mode = if ($Season) { 'season' } elseif ($OwnEvent) { "own-event-$OwnCase" } elseif ($PagesOnly) { 'pages' } else { 'loop' }

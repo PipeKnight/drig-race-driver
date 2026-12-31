@@ -153,7 +153,7 @@ def main():
         shutil.copy2(shot, out / 'window-shot-results.png')
     if scene_shot.exists():
         shutil.copy2(scene_shot, out / 'window-shot-drift-scene.png')
-    problems = []
+    problems = re.findall(r'^shader_error .*', text, re.M)
     if not shots:
         problems.append('no results_shot line (did the race finish?)')
     if not shot.exists():

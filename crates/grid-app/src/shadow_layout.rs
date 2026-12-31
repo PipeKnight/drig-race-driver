@@ -1095,6 +1095,14 @@ fn patch(source: &str, (mode, soft, car_soft, bias): Filter, fixed: bool) -> Res
     Ok(source.replacen(BEVY_IMPORT, LAYOUT_IMPORT, 1).replacen(BEVY_FETCH, &fetch, 1))
 }
 
+/// The change of Bevy's shadow module alone, for the shader compile test.
+#[cfg(test)]
+pub(crate) fn patch_for_test(world: &mut World) {
+    use bevy::ecs::system::RunSystemOnce;
+    world.insert_resource(LayoutQuality(Quality::default()));
+    world.run_system_once(patch_shader).unwrap();
+}
+
 fn patch_shader(
     mut shaders: ResMut<Assets<Shader>>,
     quality: Res<LayoutQuality>,

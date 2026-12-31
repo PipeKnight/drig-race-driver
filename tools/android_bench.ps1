@@ -158,7 +158,7 @@ function Get-LimitSummary([string]$path) {
 
 # Why a log does not count, or '' (row 505): the game quit, a rendering error, or no race.
 function Get-RunFault([string]$log, [bool]$alive, [int]$ticks) {
-    $error1 = Select-String -Path $log -Pattern 'Caught rendering error|panicked at' -Context 0, 5 | Select-Object -First 1
+    $error1 = Select-String -Path $log -Pattern 'Caught rendering error|panicked at|shader_error ' -Context 0, 5 | Select-Object -First 1
     $detail = if ($error1) { ((@($error1.Line) + $error1.Context.PostContext | ForEach-Object { ($_ -replace "$([char]27)\[[0-9;]*m", '' -replace '^\[[^\]]*\]\s*', '').Trim() }) -join ' | ') } else { '' }
     if ($detail.Length -gt 500) { $detail = $detail.Substring(0, 500) }
     $quit = Select-String -Path $log -Pattern 'Quitting the application|front end ended with exit code [1-9]' | Select-Object -First 1

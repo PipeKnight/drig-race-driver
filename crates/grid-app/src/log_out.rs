@@ -162,7 +162,16 @@ fn finish() {
 /// on their threads then, and the clean-up of NVIDIA's driver (seen in
 /// 620.73.04) often waits for them for ever at full load, called by `exit`:
 /// the window is gone, the program is not. The kernel frees all of it.
+///
+/// A run that took pictures does not end well when shaders were missing in them.
 pub fn exit(code: i32) -> ! {
+    let code = match crate::shader_errors::failure() {
+        Some(error) if code == 0 => {
+            eprintln!("grid-app: {error}");
+            1
+        }
+        _ => code,
+    };
     finish();
     #[cfg(target_os = "linux")]
     crate::start_watch::os::end(code);
@@ -175,7 +184,7 @@ pub struct FlushOnDrop;
 
 impl Drop for FlushOnDrop {
     fn drop(&mut self) {
-        if cfg!(target_os = "linux") && !std::thread::panicking() {
+        if !std::thread::panicking() && (cfg!(target_os = "linux") || crate::shader_errors::failure().is_some()) {
             exit(0);
         }
         finish();

@@ -149,7 +149,7 @@ class Trace:
             kind, state = line.split()[1].split("=")
             self.info["metalfx"], self.info["metalfx_state"] = kind, state
             self.info["metalfx_input"] = fields(line).get("input", "")
-        if "panicked at" in line or "Validation Error" in line:
+        if "panicked at" in line or "Validation Error" in line or line.startswith("shader_error "):
             self.errors.append(line.strip())
 
     def check(self, mode, reflection, size, ticks, smoke=False):

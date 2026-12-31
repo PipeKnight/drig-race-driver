@@ -54,8 +54,8 @@ kill -0 "$game"
 timeout 8s xwininfo -name DRIG | grep 'Map State: IsViewable'
 grep 'event=attach screen=Career' /tmp/drig.log
 grep 'GRID was not found automatically' /tmp/drig.log
-if grep -E 'panicked at|wgpu Validation Error' /tmp/drig.log; then
-    echo 'VERDICT fail: panic or validation error' >&2
+if grep -E 'panicked at|wgpu Validation Error|^shader_error ' /tmp/drig.log; then
+    echo 'VERDICT fail: panic, validation error or shader error' >&2
     exit 1
 fi
 echo "VERDICT pass image=$(basename "${image[0]}")"

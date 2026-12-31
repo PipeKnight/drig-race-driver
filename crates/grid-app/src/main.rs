@@ -194,6 +194,7 @@ mod latency_trace;
 mod gpu_passes;
 mod gpu_dred;
 mod gpu_loss;
+mod shader_errors;
 mod gpu_recovery;
 mod fixed_ticks;
 mod main_systems;

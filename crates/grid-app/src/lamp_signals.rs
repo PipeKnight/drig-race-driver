@@ -8,6 +8,13 @@ use std::{
 pub(crate) mod runtime;
 pub(crate) mod audit;
 mod display;
+
+/// The change of Bevy's material module alone, for the shader compile test.
+#[cfg(test)]
+pub(crate) fn patch_for_test(world: &mut World) {
+    world.insert_resource(display::DisplayLamp::default());
+    display::patch_material_shader(world);
+}
 use runtime::State;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {

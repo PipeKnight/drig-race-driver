@@ -96,9 +96,12 @@ def run_shot(exe, out, name, spec, resolution, timeout):
     car = re.search(r'drive_car car=(\S+) label="([^"]*)"', text)
     route = re.search(r'route=(tracks/\S+)', text)
     verdict = 'pass' if last.exists() else ('exit %s' % code if code is not None else 'timeout')
+    shader = re.search(r'^shader_error .*', text, re.M)
+    if shader:
+        verdict = shader[0]
     print(f"{name}: {verdict} frames={len(frames)} car={car.group(2) if car else '?'} "
           f"({car.group(1) if car else '?'}) route={route.group(1) if route else '?'} log={log}")
-    return last.exists()
+    return last.exists() and not shader
 
 
 def publish(out, names):

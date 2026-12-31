@@ -105,7 +105,7 @@ def main():
                                     data / f'whole-{at}.log', args.timeout)
                 whole = data / f'whole-{at}.png'
                 mean, far = difference(shots[0], whole) if code == 0 and whole.exists() else (999., 1.)
-                ok = mean < limit and 'panicked' not in text
+                ok = mean < limit and 'panicked' not in text and '\nshader_error ' not in text
                 good &= ok
                 lines.append(f'{name} at {at} s, whole race: {"ok" if ok else "FAIL"} mean {mean:.3f} far {100 * far:.2f}%{twice}')
                 # The live replay begins with its first frame, not at 0; the clip begins with its part.
@@ -119,7 +119,7 @@ def main():
                                         {'GRID_REPLAY_CAPTURE': f'{began + float(at) - begins:.3f}', 'GRID_REPLAY_FULL': '1'},
                                         data / f'clip-{kind}-{at}.log', args.timeout)
                     mean, far = difference(shots[0], shot) if code == 0 and shot.exists() else (999., 1.)
-                    ok = mean < limit and 'panicked' not in text
+                    ok = mean < limit and 'panicked' not in text and '\nshader_error ' not in text
                     good &= ok
                     lines.append(f'{name} at {at} s, clip of the {kind}: {"ok" if ok else "FAIL"} mean {mean:.3f} '
                                  f'far {100 * far:.2f}% file {clip.stat().st_size / 1e6:.2f} MB code {code}')
@@ -134,7 +134,7 @@ def main():
                 lines.append(f'{name} at {at} s: FAIL saved run: code {code}')
                 continue
             mean, far = difference(*shots)
-            ok = mean < limit and 'panicked' not in text
+            ok = mean < limit and 'panicked' not in text and '\nshader_error ' not in text
             good &= ok
             lines.append(f'{name} at {at} s: {"ok" if ok else "FAIL"} mean {mean:.3f} far {100 * far:.2f}%{twice} '
                          f'file {size / 1e6:.2f} MB of {raw / 1e6:.2f} MB in {ms} ms, runs {live_s:.0f}+{saved_s:.0f} s')

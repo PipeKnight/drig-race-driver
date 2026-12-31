@@ -650,6 +650,19 @@ fn patch_pair(lighting: &str, functions: &str, foliage: bool) -> Result<(String,
     Ok((l, f))
 }
 
+/// The change of Bevy's lighting modules alone, for the shader compile test.
+#[cfg(test)]
+pub(crate) fn patch_for_test(world: &mut World, source_night: bool) {
+    use bevy::ecs::system::RunSystemOnce;
+    world.insert_resource(Admission::default());
+    if source_night {
+        world.init_resource::<SourceNight>();
+    } else {
+        world.remove_resource::<SourceNight>();
+    }
+    world.run_system_once(patch_loaded_shader).unwrap();
+}
+
 fn patch_loaded_shader(
     mut shaders: ResMut<Assets<Shader>>,
     mut admission: ResMut<Admission>,

@@ -188,6 +188,8 @@ if ($code -eq 'timeout') { $fails.Add("no exit after $TimeoutSec s, $hung") }
 elseif ($code -ne 0) { $fails.Add("exit code $code") }
 $panic = $lines | Where-Object { $_ -match 'panicked at' } | Select-Object -First 1
 if ($panic) { $fails.Add("panic: $panic") }
+$shader = $lines | Where-Object { $_ -match '^shader_error ' } | Select-Object -First 1
+if ($shader) { $fails.Add($shader) }
 
 $idleEnd = if ($CheckOnly) { 'unknown' } else { Get-Busy }
 

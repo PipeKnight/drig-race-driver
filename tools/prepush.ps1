@@ -915,7 +915,7 @@ function Invoke-Identity([string]$Log) {
 }
 
 # One offscreen frame (F714). Fails on a non-zero exit, a caught rendering error (Bevy logs wgpu
-# validation errors so) or no picture before the step deadline (5 minutes).
+# validation errors so), a shader error or no picture before the step deadline (5 minutes).
 function Invoke-RenderSmoke([string]$Log) {
     $app = Join-Path (Get-TargetDir) 'release\grid-app.exe'
     $png = Join-Path $Out 'render-smoke.png'
@@ -925,9 +925,9 @@ function Invoke-RenderSmoke([string]$Log) {
         Add-Content -LiteralPath $Log -Value 'render-smoke: no exit before the step deadline'
         return $code
     }
-    $errors = @(Select-String -LiteralPath $Log -SimpleMatch 'Caught rendering error').Count
+    $errors = @(Select-String -LiteralPath $Log -Pattern 'Caught rendering error|^shader_error ').Count
     $picture = Test-Path -LiteralPath $png
-    Add-Content -LiteralPath $Log -Value "render-smoke: exit $code, caught rendering errors $errors, picture $picture"
+    Add-Content -LiteralPath $Log -Value "render-smoke: exit $code, rendering and shader errors $errors, picture $picture"
     if ($code -ne 0 -or $errors -or -not $picture) { return 1 }
     return 0
 }

@@ -33,26 +33,7 @@ pub(crate) fn add_run_plugins(
         // The app's own simulation without a window, GPU or audio: the
         // renderer is never created (no wgpu backend) and every frame
         // advances exactly one fixed tick, as fast as the CPU allows.
-        app.add_plugins(with_profile(
-            DefaultPlugins
-                .set(bevy::render::RenderPlugin {
-                    render_creation: bevy::render::settings::RenderCreation::Automatic(
-                        Box::new(bevy::render::settings::WgpuSettings {
-                            backends: None,
-                            ..default()
-                        }),
-                    ),
-                    ..default()
-                })
-                .set(WindowPlugin {
-                    primary_window: None,
-                    exit_condition: ExitCondition::DontExit,
-                    ..default()
-                })
-                .disable::<WinitPlugin>()
-                .disable::<bevy::audio::AudioPlugin>(),
-            false,
-        ))
+        app.add_plugins(with_profile(without_device(), false))
         .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO))
         .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
             Duration::from_secs_f64(f64::from(grid_tools::source_vehicle::DELTA)),
@@ -64,6 +45,7 @@ pub(crate) fn add_run_plugins(
         .set_error_handler(headless_error);
         println!("drive_headless version=1 dt={}", grid_tools::source_vehicle::DELTA);
     } else if let Some(path) = output {
+        crate::shader_errors::capture_run();
         if drive && let Some(cine) = cine::Cine::from_env(render_fps, false)? {
             app.insert_resource(cine)
                 .add_systems(First, cine::pace.before(bevy::time::TimeSystems))
@@ -244,6 +226,7 @@ pub(crate) fn with_profile(
     // A lost GPU device ends the game with one clear line and exit code 30
     // instead of a render-thread panic (backlog row 168).
     let plugins = plugins.add(crate::gpu_loss::GpuLossPlugin);
+    let plugins = plugins.add(crate::shader_errors::ShaderErrorsPlugin);
     let plugins = crate::unused_plugins::without(plugins);
     #[cfg(feature = "dlaa")]
     let plugins = native_dlaa::plugins(plugins, _temporal_scene);
@@ -253,4 +236,20 @@ pub(crate) fn with_profile(
         ..default()
     });
     plugins
+}
+
+/// Bevy's plugins without a window, a graphics device (no wgpu backend, so the renderer is never
+/// created) and sound: for the headless simulation and for the test that compiles the shaders.
+pub(crate) fn without_device() -> bevy::app::PluginGroupBuilder {
+    DefaultPlugins
+        .set(bevy::render::RenderPlugin {
+            render_creation: bevy::render::settings::RenderCreation::Automatic(Box::new(bevy::render::settings::WgpuSettings {
+                backends: None,
+                ..default()
+            })),
+            ..default()
+        })
+        .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
+        .disable::<WinitPlugin>()
+        .disable::<bevy::audio::AudioPlugin>()
 }

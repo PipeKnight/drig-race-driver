@@ -7,6 +7,10 @@ pub(crate) fn install(app: &App) {
         return;
     }
 
+    embed(app);
+}
+
+pub(crate) fn embed(app: &App) {
     // Bevy 0.19.1 embeds this shader during plugin build and loads it in
     // RenderStartup. Keep the existing asset key and binding/output layout.
     app.world().resource::<EmbeddedAssetRegistry>().insert_asset(

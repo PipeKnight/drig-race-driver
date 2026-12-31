@@ -787,7 +787,7 @@ const HANDOVER: &str = "#ifdef GRID_CROWD_DISTANCE_FADE
 #endif
 ";
 /// Keep the camera depth and motion passes on the same faded card coverage.
-fn install_distance_prepass(mut shaders: ResMut<Assets<Shader>>, mut installed: Local<bool>) {
+pub(crate) fn install_distance_prepass(mut shaders: ResMut<Assets<Shader>>, mut installed: Local<bool>) {
     use bevy::shader::{ShaderImport, Source};
     if *installed { return; }
     let Some(id) = shaders.iter().find_map(|(id, shader)| {

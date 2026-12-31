@@ -59,7 +59,7 @@ ENTER, BACK = (13, 0x1C), (27, 1)
 UP, DOWN, LEFT, RIGHT = (38, 0x148), (40, 0x150), (37, 0x14B), (39, 0x14D)
 ANSI = re.compile(r"\x1b\[[\d;]*m")
 FAILURE = re.compile(r"panicked at|Validation Error|event=go_failed|Cannot save screenshot|Failed to map screenshot"
-                     r"|^gpu_device_lost |^gpu_uncaptured_error |Couldn't get swap chain texture: Validation")
+                     r"|^gpu_device_lost |^gpu_uncaptured_error |^shader_error |Couldn't get swap chain texture: Validation")
 
 # Event, route, car and any field-specific settings. The class fields
 # come from the actual grid, not the catalogue's nominal maximum.

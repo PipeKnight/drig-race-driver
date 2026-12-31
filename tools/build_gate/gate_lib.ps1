@@ -269,7 +269,7 @@ function Update-GateLog {
                 if ($Run.Audio.Count -lt 5) { $Run.Audio.Add($line.Trim()) }
                 continue
             }
-            if ($line -match '^\S+\s+ERROR\s' -or $line -match '^\s*ERROR\s') {
+            if ($line -match '^\S+\s+ERROR\s' -or $line -match '^\s*ERROR\s' -or $line.StartsWith('shader_error ')) {
                 if ($Run.Errors.Count -lt 5) { $Run.Errors.Add($line.Trim()) }
             }
         }

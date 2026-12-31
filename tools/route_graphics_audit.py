@@ -163,7 +163,7 @@ def judge(entry, folder):
     if omitted and sum(omitted) != spawned:
         flags.append(f'water drawn {water}')
     panics = len(re.findall(r'panicked', text))
-    errors = [l for l in text.splitlines() if re.search(r'\bERROR\b', l)]
+    errors = [l for l in text.splitlines() if re.search(r'\bERROR\b|^shader_error ', l)]
     if panics:
         flags.append(f'panic {panics}')
     if errors:

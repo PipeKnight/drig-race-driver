@@ -300,6 +300,26 @@ rendering errors); it passed `--view start`, which has no skinned mesh in frame.
 exit, a "Caught rendering error" line, no picture or no exit within 5 minutes fails it. It
 covers the first frame of the static viewer only, not driving or breaking props.
 
+Shader checks (F2179). A shader that does not compile leaves its objects out of the picture; the
+game writes one line into its log and goes on. Two checks look for that:
+
+- `shader_errors::tests::every_shader_compiles` (grid-app, no graphics card and no game files, so it
+  runs in every tier that tests the crate). It finds the shaders in the source itself: every
+  `text, "name.wgsl"` of a Rust file, whether the text is a file, a constant, `concat!` or `format!`,
+  and Bevy's shaders with the changes the game makes to them at the start. Bevy's own `ShaderCache`
+  puts the imports together and naga checks the module, with the defines that real pipelines asked
+  for (`crates/grid-app/src/shader_errors/variants.tsv`), by day, by night and by a phone's night. A shader without a
+  record is tried with the defines of Bevy's material passes, and a define that our code can set but
+  no record has is tried on top of the recorded ones. WGSL that reaches no compiled shader fails the
+  test. It does not compare a shader with its bind groups or vertex buffers: only a device does.
+- A run that takes pictures (`--render`, `GRID_WINDOW_SHOTS` and the other picture switches) ends with
+  exit code 1 when a pipeline failed or still waits for a shader or an import. Every run prints a
+  `shader_error state=failed|missing pipeline="..."` line for each, once; the scripts in `tools/` that
+  read the log fail on it (`tools/tests/test_capture_scripts.py`).
+
+After a change of the defines, record them again: run scenes that use them with
+`GRID_SHADER_VARIANTS=1` and give the logs to `py -I tools/shader_variants.py LOG...`.
+
 Linux Clippy (F1461; since F1462 only with `-Clippy` or `GRID_PREPUSH_CLIPPY=1`, CI runs it on
 every push). Wherever Clippy runs (every tier but docs, and `-Precheck`), the gate also
 runs `tools\linux_clippy.ps1` under the same build-lock hold (`linux-clippy`, limit 20 min): the

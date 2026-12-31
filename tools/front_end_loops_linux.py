@@ -91,7 +91,7 @@ def main():
     env = dict(os.environ, GRID_MENU_AUTO=str(a.ticks), GRID_AUTOPILOT="1", GRID_MENU_LOOPS=str(a.races))
     env.setdefault("DISPLAY", ":0")
     log_path = os.path.join(a.out, "grid-app.log")
-    rows, verdict, start = [], "", time.time()
+    rows, verdict, start, shaders = [], "", time.time(), 0
     with open(log_path, "w") as log, open(log_path + ".err", "w") as err:
         app = subprocess.Popen([os.path.abspath(a.exe), "--menu", "--data-dir", data], env=env,
                                stdout=subprocess.PIPE, stderr=err, text=True, errors="replace")
@@ -108,6 +108,8 @@ def main():
                 r["live"] = float(m[1]) if (m := re.search(r"live_mb=([\d.]+)", line)) else 0.0
                 r["tags"] = m[1] if (m := re.search(r"live_tags=(\S+)", line)) else ""
                 rows.append(r)
+            elif line.startswith("shader_error "):
+                shaders += 1
             elif "front_end_loops version=1 races=" in line:
                 verdict = line.strip()
         code = app.wait()
@@ -117,9 +119,9 @@ def main():
     for i, r in enumerate(rows):
         print(f"{i:4} " + " ".join(f"{r[k]:8.0f}" for k in keys) + ("  " + r["tags"] if r["tags"] else ""))
     grow = {k: slope([r[k] for r in rows]) for k in keys[1:]}
-    ok = len(rows) == a.races + 1 and grow["private"] <= a.limit and grow["gpu"] <= a.limit
+    ok = not shaders and len(rows) == a.races + 1 and grow["private"] <= a.limit and grow["gpu"] <= a.limit
     print("per race over the last half: " + " ".join(f"{k}={v:+.2f}" for k, v in grow.items()))
-    print(f"front_end_loops_linux exit={code} races={len(rows) - 1} verdict={'pass' if ok else 'fail'} log={log_path}")
+    print(f"front_end_loops_linux exit={code} races={len(rows) - 1} shader_errors={shaders} verdict={'pass' if ok else 'fail'} log={log_path}")
     return 0 if ok else 1
 
 

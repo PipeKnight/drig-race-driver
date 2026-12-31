@@ -127,6 +127,8 @@ $waits = @($lines | Select-String 'event=exit next=Code\(\d+\) waited=([\d.]+)' 
 $errLines = if (Test-Path $err) { Get-Content $err } else { @() }
 $shots = @(@($lines) + @($errLines) | Select-String 'Screenshot saved').Count
 $shotsOk = (-not $WindowShots) -or ($shots -ge 4)
+$shader = $lines | Where-Object { $_ -match '^shader_error ' } | Select-Object -First 1
+if ($shader) { $missing = "$(if ($missing) { "$missing; " })$shader" }
 $ok = ($code -eq 0) -and (-not $missing) -and $shotsOk
 # The window sizes every screen showed (screen_transition window_shown), to
 # check -WindowArgs '--resolution','WxH' on every path (backlog row 147).

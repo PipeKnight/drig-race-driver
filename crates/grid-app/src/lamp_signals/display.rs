@@ -21,7 +21,7 @@ pub(super) fn install(app: &mut App, track_grade: bool) {
     }
 }
 
-fn patch_material_shader(world: &mut World) {
+pub(super) fn patch_material_shader(world: &mut World) {
     let state = world.resource::<DisplayLamp>();
     if state.ready || state.refused || !crate::night_lights::shader_extensions_ready(world) {
         return;

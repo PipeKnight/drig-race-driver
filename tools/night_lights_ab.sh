@@ -19,7 +19,7 @@ for r in "$@"; do
           --resolution 1280x720 --render "$d/final.png" > "$d/run.out" 2>&1
       fi
       code=$?
-      bad=$(grep -ac 'panicked\|Caught rendering error' "$d/run.out")
+      bad=$(grep -ac 'panicked\|Caught rendering error\|^shader_error ' "$d/run.out")
       [ $code -ne 0 ] || [ "$bad" -ne 0 ] && fail=$((fail + 1))
       if [ $kind = drive ] && [ $v = on ] && grep -aq 'mode=ForcedNight' "$d/run.out" && ! grep -aq 'driving=true' "$d/run.out"; then fail=$((fail + 1)); fi
       echo "$kind $n $v exit=$code errors=$bad $(grep -a 'night_lights \(version\|shown\)' "$d/run.out" | tr '\n' ' ' | cut -c1-200)"

@@ -26,6 +26,6 @@ for r in "$@"; do
     --resolution 1280x720 --graphics-audit "$OUT/$n" --graphics-audit-points "$POINTS" \
     --render "$OUT/$n/final.png" > "$OUT/$n/run.out" 2>&1
   code=$?
-  echo "$r exit=$code $(grep -a 'graphics_audit_materials' "$OUT/$n/run.out" | tail -1 | sed 's/ file=.*//') $(grep -a 'graphics_audit verdict\|^grid-app:\|ERROR' "$OUT/$n/run.out" | tail -1 | sed 's/ directory=.*//')" >> "$OUT/summary.txt"
+  echo "$r exit=$code $(grep -a 'graphics_audit_materials' "$OUT/$n/run.out" | tail -1 | sed 's/ file=.*//') $(grep -a 'graphics_audit verdict\|^grid-app:\|ERROR\|^shader_error ' "$OUT/$n/run.out" | tail -1 | sed 's/ directory=.*//')" >> "$OUT/summary.txt"
 done
 echo "graphics_audit_all routes=$(wc -l < "$OUT/summary.txt") flagged=$(grep -c 'verdict=FLAG' "$OUT/summary.txt") errors=$(grep -vc 'verdict=PASS\|verdict=FLAG' "$OUT/summary.txt") summary=$OUT/summary.txt"

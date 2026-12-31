@@ -236,8 +236,10 @@ def main():
             verdict = f'FAIL: smoke depth resized to {smoke[-1][0]}x{smoke[-1][1]} but no smoke material rebound'
         else:
             verdict += f'; smoke depth {smoke[-1][0]}x{smoke[-1][1]} rebound by {smoke[-1][2]} materials'
-    # F763: split pills (leader's race clock, the others' signed differences).
     text = log_path.read_text(errors='replace')
+    if m := re.search(r'^shader_error .*', text, re.M):
+        verdict = f'FAIL: {m[0]}'
+    # F763: split pills (leader's race clock, the others' signed differences).
     # The first OSD line at the new size (the client area, smaller than the window).
     moved = [m for m in re.finditer(r'^osd_display bound=true size=(\d+)x(\d+)', text, re.M)
              if (int(m.group(1)), int(m.group(2))) != (1280, 800)]

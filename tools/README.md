@@ -208,6 +208,7 @@ Contents: [Process: log, indexes, pre-push, release, builds and disk](#process-l
 | [preview_mesh.py](preview_mesh.py) | Orthographic diagnostic plot of private OBJ sources, without scene assembly. | [PSSG_PAYLOADS](../docs/PSSG_PAYLOADS.md) |
 | [probe_grid_light_math.py](probe_grid_light_math.py) | Bounded isolated x86 probe of the pinned private GRID lighting calculation. | [SOURCE_SKY_LIGHTING](../docs/SOURCE_SKY_LIGHTING.md) |
 | [route_graphics_audit.py](route_graphics_audit.py) | Graphics audit of every raceable route: an autopilot lap per route, chase and cockpit shots, a verdict table. | [GRAPHICS_ROUTE_AUDIT](../docs/GRAPHICS_ROUTE_AUDIT.md) |
+| [shader_variants.py](shader_variants.py) | Collect the shader variants of real pipelines for the shader compile test (docs/TOOLCHAIN.md "Shader checks"). | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | [survey_pssg_payloads.py](survey_pssg_payloads.py) | Read-only exploratory PSSG survey. | [PSSG_PAYLOADS](../docs/PSSG_PAYLOADS.md) |
 | [validate_pssg_payloads.py](validate_pssg_payloads.py) | Compare native Rust exports to independent read-only PSSG surveys. | [DONINGTON_SCENE](../docs/DONINGTON_SCENE.md) |
 
@@ -688,6 +689,7 @@ description is the first header found. Rows with a single file are validators wi
 | symbols_merge | Resolve a rebase conflict in docs/re/symbols.tsv row by row, keyed by address. | [symbols_merge.py](symbols_merge.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | symbols_merge_test | Self-test of tools/symbols_merge.py: rows and columns of both sides are combined, real clashes refused. | [symbols_merge_test.py](symbols_merge_test.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | test_build_order | With little free memory the push gate builds the grid-app binary before its test program. | [tests/test_build_order.py](tests/test_build_order.py) |  |
+| test_capture_scripts | A script that takes pictures, or looks for a panic in the game's log, also looks for shader errors. | [tests/test_capture_scripts.py](tests/test_capture_scripts.py) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | test_check_public_apk | Exercise tools/check_public_apk.py on synthetic APKs: a code-only layout passes, game data fails closed. | [tests/test_check_public_apk.py](tests/test_check_public_apk.py) | [ANDROID](../docs/ANDROID.md) |
 | test_crash_repro | Run one libtest binary N times in parallel mode and print a crash verdict (F922: the grid-app test process killed by an access violation in a GPU driver). | [test_crash_repro.ps1](test_crash_repro.ps1) | [TOOLCHAIN](../docs/TOOLCHAIN.md) |
 | test_crate_warnings | The push gate finds compiler warnings from crates/ in a cargo log and ignores all others. | [tests/test_crate_warnings.py](tests/test_crate_warnings.py) |  |

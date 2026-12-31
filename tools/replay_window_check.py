@@ -107,6 +107,8 @@ def main():
     problems = []
     if 'panicked' in text:
         problems.append('panic')
+    if m := re.search(r'^shader_error .*', text, re.M):
+        problems.append(m[0])
     if not replays:
         problems.append('no replay started')
     elif args.slow and replays[0].get('slow') != 'true':

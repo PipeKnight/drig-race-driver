@@ -45,7 +45,7 @@ $lines = Get-Content -LiteralPath $log
 $verdict = $lines | Where-Object { $_ -match '^front_end_loops version=1 races=' } | Select-Object -Last 1
 $attach = @($lines | Where-Object { $_ -match 'front_end version=1 event=attach' } | ForEach-Object { ($_ -split 'screen=')[1] }) -join ','
 $built = @($lines | Where-Object { $_ -match 'front_end version=1 event=built' } | ForEach-Object { if ($_ -match 'screen=(\w+) ok=(\w+) seconds=([\d.]+)') { "$($Matches[1]):$($Matches[3])" } }) -join ','
-$errors = @(Get-Content -LiteralPath "$log.err" | Where-Object { $_ -match 'panicked|ERROR|grid-app:' }).Count
+$errors = @(Get-Content -LiteralPath "$log.err" | Where-Object { $_ -match 'panicked|ERROR|grid-app:' }).Count + @($lines | Where-Object { $_ -match '^shader_error ' }).Count
 $code = if ($timedOut) { 'timeout' } else { $app.ExitCode }
 $pass = (-not $timedOut) -and $app.ExitCode -eq 0 -and $verdict -match 'verdict=pass' -and $errors -eq 0
 Write-Host "front_end_loops_smoke exit=$code seconds=$seconds error_lines=$errors attach=[$attach] built=[$built]"
