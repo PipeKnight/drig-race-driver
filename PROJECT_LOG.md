@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2081](log/F2081.md) | 2026-12-31 | Quitting on Linux ends without the driver's clean-up |
 | [F2080](log/F2080.md) | 2026-12-30 | Stones, dust, sparks and steam stand where the cars are drawn |
 | [F2079](log/F2079.md) | 2026-12-31 | Intact cars and standing display animations cost less |
 | [F2078](log/F2078.md) | 2026-12-30 | Bevy plugins the game does not use are left out |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2024](log/F2024.md) | 2026-12-29 | The career pages of the loading screen wear their own light and camera |
 | [F2023](log/F2023.md) | 2026-12-28 | The loading screen wears the original's light and picture |
 | [F2022](log/F2022.md) | 2026-12-29 | With touch buttons the drift meter stands opposite the handbrake |
-| [F2021](log/F2021.md) | 2026-12-28 | The Milan pile-up: dents and impacts cost less, loose parts keep their graphics copy |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

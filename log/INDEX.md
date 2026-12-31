@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2081](F2081.md) | 2026-12-31 | Quitting on Linux ends without the driver's clean-up |
 | [F2080](F2080.md) | 2026-12-30 | Stones, dust, sparks and steam stand where the cars are drawn |
 | [F2079](F2079.md) | 2026-12-31 | Intact cars and standing display animations cost less |
 | [F2078](F2078.md) | 2026-12-30 | Bevy plugins the game does not use are left out |
