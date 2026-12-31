@@ -431,6 +431,22 @@ substeps, a swept test or a different exit face? Answered from the master projec
 - Still not swept then: cars, the boundary sheet (AE95B0) and piece/car pairs (AE34B0 between
   two bodies). Cars followed with row 83, the rest with row 10 (below).
 
+### The player's car: nine slabs (30 December 2026)
+
+B15B70 walks every shape of the body [D]. One shape with 0.75 · r below the step is enough; then the pairs of all shapes are swept, each with its own margin. The player's car, alone on the road, is nine slabs with margin 0.125 m ([CAR_COLLISION.md](CAR_COLLISION.md)). The ray cast has no margins, so the slabs' cores meet the road 0.1 m later than one hull with the same surface. The port swept the one hull for every car and therefore lifted the player's car out of landings that the original leaves to the ordinary contacts.
+
+Checked [V] with a recording of the original (San Francisco, BMW 320si, 100 s of driving, every physics step with the correction in body +0x360) against the port's stage alone, from the same 5,979 steps:
+
+| | Steps moved | Also moved by the original | Missed | Extra |
+| --- | --- | --- | --- | --- |
+| Original | 8 (1.8 to 55.6 mm) | | | |
+| Port, nine slabs | 8, each within 0.1 mm of the original | 8 | 0 | 0 |
+| Port, one hull (before) | 9 | 4 | 4 | 5 (1.1 to 38.2 mm) |
+
+- A car with other cars within 8 m, and every opponent, keeps the one hull, as its ordinary contacts do. The original guards these cars too [D]: the stage has no test for the owner of a body. A rival has one piece with margin 0.02 there, which the one hull stands for. The player's car near others has nine pieces with margin 0.02, which is not ported (row 1093).
+- From which speed [V]: before any contact the recorded car is swept from a step between 0.1993 and 0.2095 m; the port's slabs of the BMW give 0.2015 m (12 m/s). After it had hit a wall the limit was 0.166 to 0.178 m: a dented slab is thinner. The one hull of an opponent is much thicker, so its limit is higher (over 0.43 m a step for the Lacetti at Donington, about 28 m/s).
+- Open-wheel cars have boxes round their wheels ([CAR_COLLISION.md](CAR_COLLISION.md)). They are shapes of the body like the others: one fast box is enough, and the boxes are swept against the standing props, the only fixed shapes they meet.
+
 ### Cars (row 83, 12 December 2026) [V]
 
 The port swept only pieces and lost wheels. B11F40 sets byte +0x416 on every body, cars
@@ -452,10 +468,9 @@ single-step entry, a downward exit. That seed no longer reproduces on 068b4535; 
 shows the same mechanism.
 
 Port:
-- `BodyGeometry::continuous_sweep`: the B15B70 test for a car hull (the byte +0x416, the
-  0.75 · r radius, `step`), then `Track::sweep_road` and `Track::sweep_props` against the
+- `BodyGeometry::continuous_sweep`: the B15B70 test for the car's shapes (the byte +0x416, the
+  0.75 · r radius, `step`; the player's slabs since 30 December, above), then `Track::sweep_road` and `Track::sweep_props` against the
   road and the route boxes.
-- Open-wheel cars have boxes round their wheels ([CAR_COLLISION.md](CAR_COLLISION.md)). They are shapes of the body like the others: one fast box is enough, and the boxes are swept against the standing props, the only fixed shapes they meet.
 - `continuous_cars`: the sweeps run in parallel; a pass in body order then keeps the shared
   record budget (MAX_RECORDS 1000), re-sweeps a car whose records would overflow it with the
   room left, and applies the response (B3A700, B14550).

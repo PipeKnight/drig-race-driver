@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2200](F2200.md) | 2026-12-30 | The tunnelling protection sweeps the player's slabs |
+| [F2199](F2199.md) | 2026-12-29 | Crests: the car and the camera against the original |
 | [F2198](F2198.md) | 2027-01-02 | The tests of the catch-up cap no longer depend on a busy machine |
 | [F2197](F2197.md) | 2027-01-02 | Row 1080: the Shibuya capture's two states are not a pipeline compiling |
 | [F2196](F2196.md) | 2027-01-02 | Row 1061: fetching draw parameters once per run works but saves nothing measurable |

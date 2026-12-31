@@ -815,8 +815,8 @@ impl BodyGeometry {
 
     /// B15B70 for the car body (world phase 2, before the contacts;
     /// docs/ROBUSTNESS_RESEARCH.md section 7): B11F40 sets body byte +0x416
-    /// for every body, cars included, so a car whose hull moved more than
-    /// 0.75 of its radius this step is swept against the road chunks
+    /// for every body, cars included, so a car that moved more than 0.75 of
+    /// one shape's radius this step has all its shapes swept against the road chunks
     /// (AE4700), the route boxes and round primitives (AE34B0) and the
     /// boundary sheet (AE3F20), from its
     /// end pose minus the step's displacement. `room`: records left this
@@ -850,8 +850,9 @@ impl BodyGeometry {
         let (displacement, previous, ..) = grid_world::continuous::step(body);
         // B15B70 walks the body's shapes: one fast shape is enough, and then
         // the pairs of every shape are swept, each with its own margin. The
-        // car's body counts as its one hull here.
-        let parts = std::slice::from_ref(self);
+        // ray cast has no margins, so the rounded slabs meet the road later
+        // than the one hull with the same surface would.
+        let parts = self.parts();
         if !parts.iter().chain(wheels).any(|part| {
             let radius = grid_world::continuous::radius(part.shape.mesh());
             grid_world::continuous::is_fast(radius, displacement)

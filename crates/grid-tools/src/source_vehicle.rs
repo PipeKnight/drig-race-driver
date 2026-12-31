@@ -4111,6 +4111,134 @@ mod tests {
         assert_eq!(bodies[0], fast);
     }
 
+    /// The player's car with its nine slabs and the same car with one hull,
+    /// a body at rest and the shared surfaces.
+    fn swept_shapes() -> (Runtime, [crate::body_geometry::BodyGeometry; 2]) {
+        let root = std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT required");
+        let root = Path::new(&root);
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let mut runtime = Runtime::lacetti(root, "slot_00", 200679).unwrap();
+        let slabs = runtime.prepare_body_geometry(root, &table).unwrap();
+        let mut hull = slabs.clone();
+        hull.set_round(false);
+        assert_eq!([slabs.parts().len(), hull.parts().len()], [9, 1]);
+        (runtime, [slabs, hull])
+    }
+
+    /// The body after one step of `motion` from where it stands.
+    fn stepped(
+        body: &grid_world::contact_groups::Body,
+        motion: [f32; 3],
+    ) -> grid_world::contact_groups::Body {
+        let mut b = *body;
+        b.copy_within(0x1c0 / 4..0x1d0 / 4, 0x2a0 / 4);
+        for (j, m) in motion.iter().enumerate() {
+            b[0x1c0 / 4 + j] = (f32::from_bits(b[0x1c0 / 4 + j]) + m).to_bits();
+        }
+        b
+    }
+
+    /// The case of row 83 (Yokohama Docks, the end plate of a trailer): one
+    /// step at 27 m/s would carry the nose through a plate 0.18 m thick. The
+    /// sweep stops the car inside the plate, and the plate then pushes it back
+    /// and not down. The one hull is thicker and swept from a longer step on.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
+    fn a_thin_plate_stops_a_fast_car_with_either_shape() {
+        let (runtime, shapes) = swept_shapes();
+        let body = runtime.state.car.owner.physical;
+        let axis = |r: usize| -> [f32; 3] {
+            std::array::from_fn(|j| f32::from_bits(body[(0x190 + r * 16) / 4 + j]))
+        };
+        let ahead = axis(2);
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let nose = |b: &grid_world::contact_groups::Body| {
+            let points = shapes[1].hull_world_points(b).unwrap();
+            points.into_iter().map(|p| dot(p, ahead)).fold(f32::MIN, f32::max)
+        };
+        const HALF: [f32; 3] = [1.36, 0.345, 0.089];
+        // The plate's near face stands 0.1 m ahead of the nose, its middle at
+        // the height of the body's centre.
+        let centre: [f32; 3] = std::array::from_fn(|j| f32::from_bits(body[0x1c0 / 4 + j]));
+        let face = nose(&body) + 0.1;
+        let far = face + HALF[2] - dot(centre, ahead);
+        let row = |v: [f32; 3], w: f32| [v[0], v[1], v[2], w];
+        let plate = crate::entity_geometry::PropBox::fixed(
+            [
+                row(axis(0), 0.),
+                row(axis(1), 0.),
+                row(ahead, 0.),
+                row(std::array::from_fn(|j| centre[j] + ahead[j] * far), 1.),
+            ],
+            HALF,
+        );
+        let mut track = crate::track::Track::empty();
+        track.attach_props(crate::entity_geometry::Props::new(vec![plate]));
+        for (shape, speed) in shapes.iter().zip([27., 34.]) {
+            let n = shape.parts().len();
+            let mut b = stepped(&body, ahead.map(|x| x * speed * 0.016));
+            assert!(nose(&b) > face + 2. * HALF[2] + 0.1, "the step ends behind the plate");
+            let swept = shape
+                .continuous_sweep(&track, &runtime.surfaces, &b, 1000)
+                .unwrap()
+                .unwrap_or_else(|| panic!("{n} shapes: {speed} m/s is fast"));
+            assert!(crate::body_geometry::BodyGeometry::continuous_apply(&swept, &mut b).unwrap());
+            let depth = nose(&b) - face;
+            assert!((-0.01..HALF[2] * 2.).contains(&depth), "{n} shapes: {depth} m into the plate");
+            let mut touches = 0;
+            for part in shape.parts() {
+                let pose = part.pose(&b).unwrap();
+                let found = track
+                    .body_contacts(part.mesh(), pose, part.query(), 20, 1000, |_| Ok(false))
+                    .unwrap();
+                for hit in found {
+                    let normal = hit.contact.normal;
+                    let back = dot([normal[0], normal[1], normal[2]], ahead);
+                    assert!(back.abs() > 0.9, "{n} shapes: normal {normal:?}");
+                    touches += 1;
+                }
+            }
+            eprintln!("{n} shapes: {depth:.3} m into the plate, {touches} contacts");
+            assert!(touches > 0, "{n} shapes: the plate holds the car");
+        }
+    }
+
+    /// A landing: the step ends with the hull 1 cm in the ground. The one
+    /// hull is swept back out of it; the slabs, whose cores lie 0.1 m inside
+    /// the same surface, do not reach the ground, so the ordinary contacts
+    /// take the hit [V: the original's eight lifts in 100 s of driving agree
+    /// with the slabs, not with the hull].
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
+    fn a_landing_lifts_the_one_hull_but_not_the_slabs() {
+        let (runtime, shapes) = swept_shapes();
+        let body = stepped(&runtime.state.car.owner.physical, [0., 3., 0.]);
+        let after = stepped(&body, [0.8, -0.1, 0.]);
+        let low = |b: &grid_world::contact_groups::Body| {
+            let points = shapes[1].hull_world_points(b).unwrap();
+            points.into_iter().map(|p| p[1]).fold(f32::MAX, f32::min)
+        };
+        let ground = low(&after) + 0.01;
+        let at = |j: usize| f32::from_bits(after[0x1c0 / 4 + j]);
+        let floor = crate::entity_geometry::PropBox::fixed(
+            [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [at(0), ground - 0.5, at(2), 1.]],
+            [20., 0.5, 20.],
+        );
+        let mut track = crate::track::Track::empty();
+        track.attach_props(crate::entity_geometry::Props::new(vec![floor]));
+        let moved = shapes.each_ref().map(|shape| {
+            let mut b = after;
+            let swept = shape
+                .continuous_sweep(&track, &runtime.surfaces, &b, 1000)
+                .unwrap()
+                .expect("50 m/s is fast");
+            crate::body_geometry::BodyGeometry::continuous_apply(&swept, &mut b).unwrap();
+            low(&b) - low(&after)
+        });
+        assert_eq!(moved[0], 0.);
+        assert!(moved[1] > 0.005, "{} m", moved[1]);
+    }
+
     #[test]
     #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
     fn source_driving_donington_body_geometry() {

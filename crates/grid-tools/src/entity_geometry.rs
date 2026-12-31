@@ -53,6 +53,30 @@ enum Shape {
     Round(RoundShape),
 }
 
+#[cfg(test)]
+impl PropBox {
+    /// A fixed box with half extents `half`, placed by `matrix`.
+    pub(crate) fn fixed(matrix: grid_world::physical_pose::Matrix, half: [f32; 3]) -> Self {
+        let reach: [f32; 3] =
+            std::array::from_fn(|j| (0..3).map(|i| (matrix[i][j] * half[i]).abs()).sum());
+        let at = matrix[3];
+        Self {
+            template: "fixed".into(),
+            bounds: std::array::from_fn(|j| {
+                if j < 3 { at[j] - reach[j] } else { at[j - 3] + reach[j - 3] }
+            }),
+            positions: Vec::new(),
+            entity: None,
+            post: None,
+            limit: f32::MAX,
+            damaged: false,
+            contacts: true,
+            material: *b"DEFA",
+            shape: Shape::Box(BoxShape { matrix, half, margin: 0.02 }),
+        }
+    }
+}
+
 /// Shared between clones until one changes a box (`Arc::make_mut`).
 #[derive(Clone)]
 pub struct Props {

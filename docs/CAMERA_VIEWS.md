@@ -442,7 +442,7 @@ Camera time is simulation time: committed ticks × 0.016 s between frames. So pa
 **Camera clock (F612, `camera::Clock`).** The original updates every view once per rendered frame with the frame time, and several of its rules have no dt, so its camera depends on the frame rate [D]:
 - the head-cam springs' centering (0x83E6D0). The spring's frequency is about √(centering/dt), so the head springs are about **1.6 times as stiff at 165 fps as at 60 fps** (√(165/60) = 1.66; body 18 against 11 rad/s, head 25 against 15 rad/s; test `head_springs_stiffen_with_the_frame_rate`);
 - the look smoothing of every view (0.2 per message, 0x7FE690, 0x840A30, 0x801230);
-- the close-follow damp (once per frame);
+- the close-follow damp (once per frame). It is why the car dips and rises in the picture over a crest: the eye keeps the height of the old slope and follows at 8 % per frame. Half of that swing is gone after 0.33 s at 30 fps, 0.17 s at 60 fps and 0.07 s at 165 fps ([F2199](../log/F2199.md));
 - the spin hold. It counts frames, and its arming test divides a frame's change of |ω'| by the frame time, so a jump that lands within one frame reads 2.75 times as large at 165 fps as at 60 fps [I].
 
 The port's default, `Clock::Tick`, steps once per physics tick (0.016 s) whatever the display rate, as the original at 62.5 fps [AUTHORED: the owner's rule F320, no hardware-dependent behaviour, with the F286 fixed step; coordinator decision of 27 October 2026]. In it:
