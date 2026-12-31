@@ -382,12 +382,13 @@ fn attach(
     );
 }
 
-/// The materials of all trees, for a route whose light follows the time of
+/// The materials of all trees and the ground cover, for a route whose light follows the time of
 /// day (Le Mans).
 #[derive(SystemParam)]
 pub(crate) struct Foggy<'w> {
     cards: Option<ResMut<'w, Assets<crate::tree_cards::CardMaterial>>>,
     trees: Option<ResMut<'w, Assets<TreeMaterial>>>,
+    cover: Option<ResMut<'w, Assets<crate::ground_detail::CoverMaterial>>>,
 }
 
 impl Foggy<'_> {
@@ -398,6 +399,9 @@ impl Foggy<'_> {
         }
         if let Some(trees) = self.trees.as_deref_mut() {
             follow(trees, light, now.fog);
+        }
+        if let Some(cover) = self.cover.as_deref_mut() {
+            crate::ground_detail::follow(cover, light, now.fog.map(|fog| Terms::from(Some(fog))));
         }
     }
 }

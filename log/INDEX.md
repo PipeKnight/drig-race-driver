@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2164](F2164.md) | 2027-01-01 | Ground cover takes the original's light by day |
 | [F2163](F2163.md) | 2027-01-01 | Phone render thread: where the Mali-G68's render thread goes; a per-frame mesh uniform cache is slower |
 | [F2162](F2162.md) | 2027-01-01 | Two scripted runs of one race line up the same cars |
 | [F2161](F2161.md) | 2027-01-01 | Interface text keeps the shape of the game's letters |

@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2164](log/F2164.md) | 2027-01-01 | Ground cover takes the original's light by day |
 | [F2163](log/F2163.md) | 2027-01-01 | Phone render thread: where the Mali-G68's render thread goes; a per-frame mesh uniform cache is slower |
 | [F2162](log/F2162.md) | 2027-01-01 | Two scripted runs of one race line up the same cars |
 | [F2161](log/F2161.md) | 2027-01-01 | Interface text keeps the shape of the game's letters |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2107](log/F2107.md) | 2026-12-30 | The staged results have the original's own picture effect |
 | [F2106](log/F2106.md) | 2026-12-30 | The results camera turns to the two cars, and the bars stay on |
 | [F2105](log/F2105.md) | 2026-12-30 | The original's music in menus, races and replays |
-| [F2104](log/F2104.md) | 2026-12-30 | The import list test counts only its own reads |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

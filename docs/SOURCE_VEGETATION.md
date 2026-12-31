@@ -334,6 +334,13 @@ has not run on one (`GRID_TREE_LIGHT=source` tries it). A forced night keeps the
 `night_lights.wgsl` replaces. `GRID_TREE_LIGHT=engine` draws trees with the engine's lighting, for
 review.
 
+**Ground cover takes the same light.** [V] `ground_cover_billboard.cg.fp` lights the blades by the
+trees' formula and fades them into the same fog colour; the normal is the ground's, and the vertex
+program cuts N.L at zero before the back light reads it. Unlike leaves, the blades read the sun's
+shadow by day too. The factor each blade brings along is always 1 [D: 0x94FAF0]. Port:
+`ground_cover_lit.wgsl` with `tree_fog::TreeFog`. `GRID_GRASS_LIGHT=engine` draws them with the
+engine's lighting, for review.
+
 ### Sheets cast no shadow (F781)
 
 The tree setup 0x970C40 (`tree_shader_select` in docs/re/symbols.tsv) [D] picks the shaderpack

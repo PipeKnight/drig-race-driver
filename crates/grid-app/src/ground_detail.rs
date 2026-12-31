@@ -4,13 +4,14 @@
 //! `ground_cover.pssg` (sprites and `gc_billboard.tga`) are read from the
 //! purchased installation for the selected route's track. Presentation only.
 use super::mesh_stream::{MeshStream, VertexLayout, put};
+use super::tree_fog::{Light, SourceLight, Terms, TreeFog};
 use bevy::camera::primitives::Aabb;
 use bevy::{
     asset::{RenderAssetUsages, uuid_handle},
-    mesh::{Indices, PrimitiveTopology},
-    pbr::{ExtendedMaterial, MaterialExtension},
+    mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology},
+    pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline},
     prelude::*,
-    render::render_resource::{AsBindGroup, ShaderType},
+    render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError},
     shader::ShaderRef,
     tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
 };
@@ -45,7 +46,9 @@ const TURN_COS: f32 = 0.9998;
 const MARGIN: f32 = 6.;
 
 const SHADER: Handle<Shader> = uuid_handle!("a9b2b0e1-4de3-4237-a7bb-c3488244f121");
-type CoverMaterial = ExtendedMaterial<StandardMaterial, CoverFacing>;
+/// The original's light by day (`ground_cover_lit.wgsl`).
+const LIT: Handle<Shader> = uuid_handle!("5d0f6a0e-6a55-4d3b-8a43-0b8f5f0f2c61");
+pub(crate) type CoverMaterial = ExtendedMaterial<StandardMaterial, CoverFacing>;
 
 /// The main camera every pass faces, as the CPU path used it.
 #[derive(Clone, Copy, Debug, Default, ShaderType)]
@@ -57,10 +60,24 @@ struct CoverView {
     fade: Vec4,
 }
 
-#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-struct CoverFacing {
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug, Default)]
+#[bind_group_data(SourceLight)]
+pub(crate) struct CoverFacing {
     #[uniform(100)]
     view: CoverView,
+    #[uniform(100)]
+    light: Light,
+    #[uniform(100)]
+    fog: Vec4,
+    #[uniform(100)]
+    range: Vec4,
+    source: SourceLight,
+}
+
+impl From<&CoverFacing> for SourceLight {
+    fn from(cover: &CoverFacing) -> Self {
+        cover.source
+    }
 }
 
 impl MaterialExtension for CoverFacing {
@@ -73,6 +90,44 @@ impl MaterialExtension for CoverFacing {
     fn deferred_vertex_shader() -> ShaderRef {
         SHADER.into()
     }
+    /// The engine's light keeps the engine's program; the passes before the
+    /// colour pass keep theirs always.
+    fn specialize(
+        _: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.bind_group_data != SourceLight::Engine
+            && let Some(fragment) = &mut descriptor.fragment
+            && !fragment.shader_defs.contains(&"PREPASS_PIPELINE".into())
+        {
+            fragment.shader = LIT;
+            fragment.shader_defs.extend(key.bind_group_data.defs().iter().map(|&def| def.into()));
+        }
+        Ok(())
+    }
+}
+
+/// The cover's light and fog follow the time of day (Le Mans).
+pub(crate) fn follow(materials: &mut Assets<CoverMaterial>, light: Light, fog: Option<Terms>) {
+    let stale: Vec<_> = materials
+        .iter()
+        .filter(|(_, m)| {
+            let own = &m.extension;
+            own.source != SourceLight::Engine
+                && (own.light.stale(light) || fog.is_some_and(|now| Terms { fog: own.fog, range: own.range }.stale(now)))
+        })
+        .map(|(id, _)| id)
+        .collect();
+    for id in stale {
+        if let Some(mut material) = materials.get_mut(id) {
+            material.extension.light = light;
+            if let Some(now) = fog && material.extension.range != Vec4::ZERO {
+                (material.extension.fog, material.extension.range) = (now.fog, now.range);
+            }
+        }
+    }
 }
 
 /// Coverage requires multisampling. Native DLAA and the mobile preset (no MSAA:
@@ -84,6 +139,7 @@ fn cover_material(
     fade_start: f32,
     graphics: &super::graphics::Settings,
     mobile: bool,
+    day: TreeFog,
 ) -> CoverMaterial {
     let no_msaa = graphics.enhanced() || graphics.uses_native_reconstruction() || mobile;
     let alpha_mode = if no_msaa && graphics.grass_soft_alpha {
@@ -102,6 +158,9 @@ fn cover_material(
         cull_mode: None,
         ..default()
     };
+    // The original's fog goes with its light.
+    let Terms { fog, range } = day.fog.filter(|_| day.source != SourceLight::Engine).into();
+    base.fog_enabled &= range == Vec4::ZERO;
     // ground_cover_billboard.cg.fp takes 0.3 of the lamps' light.
     crate::night_lights::mark_foliage(&mut base, 0.3, 0.);
     ExtendedMaterial {
@@ -111,6 +170,10 @@ fn cover_material(
                 fade: Vec4::new(fade_start, 0., 0., 0.),
                 ..default()
             },
+            light: day.light,
+            fog,
+            range,
+            source: day.source,
         },
     }
 }
@@ -512,6 +575,10 @@ pub(crate) fn install(
         SHADER.id(),
         Shader::from_wgsl(include_str!("ground_cover.wgsl"), "grid_ground_cover.wgsl"),
     )?;
+    app.world_mut().resource_mut::<Assets<Shader>>().insert(
+        LIT.id(),
+        Shader::from_wgsl(include_str!("ground_cover_lit.wgsl"), "grid_ground_cover_lit.wgsl"),
+    )?;
     app.add_plugins(MaterialPlugin::<CoverMaterial>::default())
         .init_resource::<MeshStream>()
         .insert_resource(PendingDetail(Some(loaded)))
@@ -541,6 +608,7 @@ fn start(
     mut commands: Commands,
     mut pending: ResMut<PendingDetail>,
     graphics: Res<super::graphics::Settings>,
+    day: Option<Res<TreeFog>>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<CoverMaterial>>,
@@ -569,7 +637,10 @@ fn start(
         loaded.distances.fade_start,
         &graphics,
         super::mobile::enabled(),
+        // `GRID_GRASS_LIGHT=engine` keeps the engine's light, for review.
+        day.filter(|_| crate::dev::var("GRID_GRASS_LIGHT").as_deref() != Ok("engine")).map(|day| *day).unwrap_or_default(),
     );
+    let source = material.extension.source;
     let alpha_mode = material.base.alpha_mode;
     let material = materials.add(material);
     let entity = commands
@@ -589,7 +660,7 @@ fn start(
             .insert(bevy::light::NotShadowReceiver);
     }
     println!(
-        "ground_detail_shading receive_shadows={} ssao={} alpha={alpha_mode:?} normals=terrain",
+        "ground_detail_shading receive_shadows={} ssao={} alpha={alpha_mode:?} normals=terrain light={source:?}",
         graphics.grass_receive_shadows, graphics.ambient_occlusion
     );
     commands.insert_resource(GroundDetail {
@@ -915,7 +986,7 @@ mod tests {
         present_after_the_camera(&mut app);
         app.add_systems(Update, (live, replayed).chain().in_set(crate::engine_sound::PlaceView));
         let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(cover_mesh(&[], 1));
-        let material = cover_material(Handle::default(), 0.7, &crate::graphics::Settings::default(), false);
+        let material = cover_material(Handle::default(), 0.7, &crate::graphics::Settings::default(), false, TreeFog::default());
         let material = app.world_mut().resource_mut::<Assets<CoverMaterial>>().add(material);
         let entity = app.world_mut().spawn_empty().id();
         app.insert_resource(GroundDetail {
@@ -1101,10 +1172,10 @@ mod tests {
                         grass_soft_alpha: soft,
                         ..default()
                     };
-                    let phone = cover_material(texture.clone(), 0.7, &graphics, true);
+                    let phone = cover_material(texture.clone(), 0.7, &graphics, true, TreeFog::default());
                     let single = if soft { AlphaMode::Blend } else { AlphaMode::Mask(0.5) };
                     assert_eq!(phone.base.alpha_mode, single);
-                    let material = cover_material(texture.clone(), 0.7, &graphics, false);
+                    let material = cover_material(texture.clone(), 0.7, &graphics, false, TreeFog::default());
                     let expected = match (enhanced, aa, soft) {
                         (false, 0..=2, _) => AlphaMode::AlphaToCoverage,
                         (_, _, true) => AlphaMode::Blend,
@@ -1134,6 +1205,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// By day the cover takes the trees' light and fog and leaves the engine's
+    /// fog; with the engine's light nothing of it changes.
+    #[test]
+    fn the_cover_takes_the_trees_light_by_day() {
+        let fog = grid_formats::track_lighting::Fog {
+            base_height: 0., top_height: 883., distance: 100., density_cap: 0.4, colour: [1.; 3], brightness: 2.,
+        };
+        let graphics = crate::graphics::Settings::default();
+        let make = |source| cover_material(Handle::default(), 0.7, &graphics, false, TreeFog { fog: Some(fog), light: Light::default(), source });
+        let day = make(SourceLight::Day);
+        assert!(!day.base.fog_enabled);
+        assert_eq!((day.extension.fog, day.extension.range.x), (Vec4::new(2., 2., 2., 0.4), 0.01));
+        assert_eq!(SourceLight::from(&day.extension), SourceLight::Day);
+        let engine = make(SourceLight::Engine);
+        assert!(engine.base.fog_enabled && engine.extension.range == Vec4::ZERO);
+        let mut assets = Assets::<CoverMaterial>::default();
+        let (day, engine) = (assets.add(day), assets.add(engine));
+        let thicker = Terms::from(Some(grid_formats::track_lighting::Fog { density_cap: 0.8, ..fog }));
+        follow(&mut assets, Light::default(), Some(thicker));
+        assert_eq!(assets.get(&day).unwrap().extension.fog.w, 0.8);
+        assert_eq!(assets.get(&engine).unwrap().extension.fog, Vec4::ZERO);
     }
 
     #[test]
