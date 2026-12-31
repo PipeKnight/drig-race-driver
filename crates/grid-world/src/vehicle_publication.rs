@@ -5,7 +5,7 @@ pub const VEHICLE_WORDS: usize = 0x21000 / 4;
 pub const PHYSICAL_WORDS: usize = 0x424 / 4;
 #[derive(Clone)]
 pub struct State {
-    pub vehicle: Vec<u32>,
+    pub vehicle: crate::vehicle_record::Record,
     pub physical: [u32; PHYSICAL_WORDS],
     /// Independent original global damage RNG. None retains the legacy
     /// below-threshold scope; Some opts into the owned collision producer.
@@ -54,7 +54,7 @@ pub(crate) fn update_without_rebuild(input: &State, delta: f32) -> State {
 
 /// [`update_without_rebuild`] in place.
 pub(crate) fn update_in(next: &mut State, delta: f32) {
-    let b = &mut next.vehicle;
+    let b = next.vehicle.tick_mut();
     let mut timer = f(b, 0xc798);
     if timer > 0. {
         timer -= delta;
@@ -85,7 +85,7 @@ mod tests {
     fn zero_delta_still_decays_expired_state_and_clears_unused_w() {
         let mut s = State {
             damage_random_state: None,
-            vehicle: vec![0; VEHICLE_WORDS],
+            vehicle: vec![0; VEHICLE_WORDS].into(),
             physical: [0; PHYSICAL_WORDS],
         };
         s.vehicle[0x1620 / 4] = 4;

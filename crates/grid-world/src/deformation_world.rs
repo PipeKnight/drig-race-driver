@@ -11,7 +11,7 @@ pub struct Registration {
     /// each tick's caller fills it from the car's record first (the solo
     /// `vehicle_world` path copies it, the multi-car runtime moves it in and
     /// leaves it empty after the tick), so nothing reads it outside a tick.
-    pub owner: Vec<u32>,
+    pub owner: crate::vehicle_record::Record,
     pub limit: deformation_contact_limit::Parameters,
     pub bulk: deformation_callback_state::Parameters,
     /// Independent CRT stream; never aliases the body-event global RNG.
@@ -56,7 +56,7 @@ pub(crate) fn calculate_group(
     // The frame sees the owner with its +C7F8 link cleared. A failed check
     // restores the registration; a failure inside the frame drops its owner
     // record, which the callers discard with the failed world tick.
-    registration.owner[0xc7f8 / 4] = 0;
+    registration.owner.tick_mut()[0xc7f8 / 4] = 0;
     let prepared = deforming_physical_frame::prepare(deforming_physical_frame::Input {
         frame,
         owner: &registration.owner,
@@ -71,7 +71,7 @@ pub(crate) fn calculate_group(
     let prepared = match prepared {
         Ok(prepared) => prepared,
         Err(error) => {
-            registration.owner[0xc7f8 / 4] = 0xd240;
+            registration.owner.tick_mut()[0xc7f8 / 4] = 0xd240;
             return Err(error);
         }
     };
@@ -85,7 +85,7 @@ pub(crate) fn calculate_group(
         }
     }
     registration.owner = result.owner;
-    registration.owner[0xc7f8 / 4] = 0xd240;
+    registration.owner.tick_mut()[0xc7f8 / 4] = 0xd240;
     registration.random_seed = result.random_seed;
     registration.bulk_calls += u64::from(result.bulk_invoked);
     registration.records += result.records as u64;
@@ -130,7 +130,7 @@ pub(crate) fn calculate_multi_group(
             return Err(Error("invalid carried deformation registration"));
         }
         let mut owner = owner.clone();
-        owner[0xc7f8 / 4] = 0;
+        owner.tick_mut()[0xc7f8 / 4] = 0;
         let mut bulk = registration.bulk.clone();
         if registration.rigid {
             // No impact reaches the speed that destroys the engine (0xA06050).
@@ -163,7 +163,7 @@ pub(crate) fn calculate_multi_group(
             .as_deref_mut()
             .expect("registered owner");
         registration.owner = o.owner;
-        registration.owner[0xc7f8 / 4] = 0xd240;
+        registration.owner.tick_mut()[0xc7f8 / 4] = 0xd240;
         registration.bulk_calls += u64::from(o.bulk_invoked);
         registration.records += o.records as u64;
     }

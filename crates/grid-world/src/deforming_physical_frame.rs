@@ -3,6 +3,7 @@
 use crate::{
     Error, contact_groups::Shape, deformation_callback_state as bulk,
     deformation_contact_limit as limit, deformation_preparation, impact_frame, impact_step,
+    vehicle_record::Record,
 };
 
 /// The contacts one owner's deformation takes per step: the original's
@@ -24,7 +25,7 @@ fn selection(contacts: &[[u32; 32]], disabled: impl Fn(u32) -> bool) -> Vec<usiz
 
 #[derive(Clone)]
 struct Context {
-    owner: Vec<u32>,
+    owner: Record,
     physical: [u32; 0x424 / 4],
     contacts: Vec<[u32; 32]>,
     settings: Vec<u32>,
@@ -47,7 +48,7 @@ impl impact_frame::Callbacks for Context {
     ) -> Result<(), Error> {
         // In place: an error discards the whole context.
         let (_, complete) = deformation_preparation::calculate_in(
-            &mut self.owner[0x2300 / 4..0xc800 / 4],
+            &mut self.owner.tick_mut()[0x2300 / 4..0xc800 / 4],
             &mut self.grid,
             &self.physical,
             std::array::from_fn(|i| f32::from_bits(self.physical[0x1c0 / 4 + i])),
@@ -97,7 +98,7 @@ impl impact_frame::Callbacks for Context {
             &self.bulk,
             self.random_seed,
         )?;
-        self.owner = result.owner;
+        self.owner.replace(result.owner);
         self.physical = result.physical;
         self.random_seed = result.random_seed;
         self.bulk_invoked = true;
@@ -129,7 +130,7 @@ pub struct Input<'a> {
 }
 pub struct Output {
     pub frame: impact_frame::Output,
-    pub owner: Vec<u32>,
+    pub owner: Record,
     pub contacts: Vec<[u32; 32]>,
     pub random_seed: u32,
     pub bulk_invoked: bool,
@@ -138,7 +139,7 @@ pub struct Output {
 pub fn calculate(input: Input<'_>) -> Result<Output, Error> {
     let (frame, owner) = (input.frame, input.owner);
     let context = prepare(input)?;
-    finish(frame, None, context, owner.to_vec())
+    finish(frame, None, context, owner.to_vec().into())
 }
 
 /// The checked frame state of [`calculate`], waiting for its owner record.
@@ -215,7 +216,7 @@ pub(crate) fn prepare(input: Input<'_>) -> Result<Prepared, Error> {
         limit,
     )?;
     Ok(Prepared(Context {
-        owner: Vec::new(),
+        owner: Record::default(),
         physical,
         contacts: contacts.to_vec(),
         settings: settings.to_vec(),
@@ -237,7 +238,7 @@ pub(crate) fn finish(
     frame: &impact_frame::Input,
     rows: Option<Vec<crate::contact_rows::Row>>,
     Prepared(mut context): Prepared,
-    owner: Vec<u32>,
+    owner: Record,
 ) -> Result<Output, Error> {
     context.owner = owner;
     let (frame, c) = impact_frame::calculate_with_callbacks_rows(frame, rows, context)?;

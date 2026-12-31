@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2109](log/F2109.md) | 2026-12-31 | A tick copies only what a tick changes in a car |
 | [F2108](log/F2108.md) | 2026-12-29 | A new licence is announced on the reputation page |
 | [F2107](log/F2107.md) | 2026-12-30 | The staged results have the original's own picture effect |
 | [F2106](log/F2106.md) | 2026-12-30 | The results camera turns to the two cars, and the bars stay on |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2052](log/F2052.md) | 2026-12-29 | Phones: Haruna's night routes lose their glow; the original's night light stays off there because it hangs the GPU |
 | [F2051](log/F2051.md) | 2026-12-29 | Tyre smoke fades near the camera, moves between ticks, and its wheel ring stands upright |
 | [F2050](log/F2050.md) | 2026-12-29 | Row 941 trial rejected: extracting the shadow-winding marker once saves nothing measurable |
-| [F2049](log/F2049.md) | 2026-12-29 | A hard crash no longer stops a car that drives alone |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

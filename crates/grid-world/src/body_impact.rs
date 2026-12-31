@@ -116,9 +116,9 @@ pub fn calculate_in_place(
     // In place: bytes B13/B14 and the physical record read below are not
     // among the words written before them.
     let damage = byte(&state.vehicle, 0xb13) != 0 && byte(&state.vehicle, 0xb14) != 0;
-    state.vehicle[0x1568 / 4] = 0;
+    state.vehicle.front_mut()[0x1568 / 4] = 0;
     let mask = 0xff << 8; // Byte BA5 in its containing word.
-    state.vehicle[0xba5 / 4] &= !mask;
+    state.vehicle.front_mut()[0xba5 / 4] &= !mask;
     if damage {
         let (random, applied) = collision_damage::calculate_in_place(
             state,
@@ -128,10 +128,10 @@ pub fn calculate_in_place(
             random_state,
         )?;
         out_random = random;
-        state.vehicle[0xba5 / 4] |= u32::from(applied) << 8;
+        state.vehicle.front_mut()[0xba5 / 4] |= u32::from(applied) << 8;
     }
     let a: [f32; 4] = std::array::from_fn(|j| f(&state.physical, 0x220 + j * 4));
-    let b = &mut state.vehicle;
+    let b = state.vehicle.front_mut();
     if event.impact > f(b, 0x15a0) && f(b, 0x2e8) < p.timer_cap {
         b[0x2e8 / 4] = p.timer_cap.to_bits();
     }

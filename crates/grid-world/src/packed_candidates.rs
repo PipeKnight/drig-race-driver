@@ -144,21 +144,61 @@ pub fn collect_decoded(mesh: &Mesh<'_>, bounds: [V; 2], capacity: usize) -> Resu
 
 /// Collector result with the stamps of identities below 4096 as a bit set
 /// (the published stamp table holds 1 exactly for those identities).
-pub(crate) struct Collected {
+///
+/// The lists belong to the thread: a car's sweeps and contacts ask some
+/// hundreds of times a tick, and each asked for new memory. Dropping the
+/// result gives them back for the thread's next query.
+pub(crate) struct Collected(Option<Box<Lists>>);
+
+pub(crate) struct Lists {
     pub accepted: Vec<usize>,
     pub visited: Vec<usize>,
     seen: [u64; 64],
 }
 
+impl std::ops::Deref for Collected {
+    type Target = Lists;
+    fn deref(&self) -> &Lists {
+        self.0.as_ref().expect("held until the drop")
+    }
+}
+
+impl std::ops::DerefMut for Collected {
+    fn deref_mut(&mut self) -> &mut Lists {
+        self.0.as_mut().expect("held until the drop")
+    }
+}
+
+impl Drop for Collected {
+    fn drop(&mut self) {
+        // A thread that ends has no next query.
+        let _ = LISTS.try_with(|lists| lists.set(self.0.take()));
+    }
+}
+
 impl Collected {
-    pub(crate) fn output(self) -> Output {
+    /// Empty lists, those of the thread's last query if they are back.
+    fn empty() -> Self {
+        let mut lists = LISTS.take().unwrap_or_else(|| {
+            // Sized for a typical query so the lists do not regrow on every
+            // push (F1575).
+            let list = || Vec::with_capacity(INITIAL_CAPACITY);
+            Box::new(Lists { accepted: list(), visited: list(), seen: [0; 64] })
+        });
+        lists.accepted.clear();
+        lists.visited.clear();
+        lists.seen = [0; 64];
+        Self(Some(lists))
+    }
+
+    pub(crate) fn output(mut self) -> Output {
         let mut stamps = [0; 4096];
         for (id, stamp) in stamps.iter_mut().enumerate() {
             *stamp = u16::from(self.seen[id / 64] >> (id % 64) & 1 != 0);
         }
         Output {
-            accepted: self.accepted,
-            visited: self.visited,
+            accepted: std::mem::take(&mut self.accepted),
+            visited: std::mem::take(&mut self.visited),
             stamps,
         }
     }
@@ -185,14 +225,7 @@ pub(crate) fn collect_set(
     }
     let half: V = std::array::from_fn(|j| 0.5 * (bounds[1][j] - bounds[0][j]));
     let center: V = std::array::from_fn(|j| bounds[0][j] + half[j]);
-    // Sized for a typical query so the lists do not regrow on every push
-    // (F1575); the contents are unchanged.
-    let initial = capacity.min(INITIAL_CAPACITY);
-    let mut output = Collected {
-        accepted: Vec::with_capacity(initial),
-        visited: Vec::with_capacity(initial),
-        seen: [0; 64],
-    };
+    let mut output = Collected::empty();
     STACK.with_borrow_mut(|stack| {
         traverse(mesh, bounds, capacity, center, half, &mut output, stack)
     })?;
@@ -206,6 +239,7 @@ const INITIAL_CAPACITY: usize = 64;
 type Node = (usize, [f32; 4], usize);
 thread_local! {
     static STACK: std::cell::RefCell<Vec<Node>> = const { std::cell::RefCell::new(Vec::new()) };
+    static LISTS: std::cell::Cell<Option<Box<Lists>>> = const { std::cell::Cell::new(None) };
 }
 
 fn traverse(
@@ -214,7 +248,7 @@ fn traverse(
     capacity: usize,
     center: V,
     half: V,
-    output: &mut Collected,
+    output: &mut Lists,
     stack: &mut Vec<Node>,
 ) -> Result<(), Error> {
     stack.clear();

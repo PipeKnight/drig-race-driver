@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2109](F2109.md) | 2026-12-31 | A tick copies only what a tick changes in a car |
 | [F2108](F2108.md) | 2026-12-29 | A new licence is announced on the reputation page |
 | [F2107](F2107.md) | 2026-12-30 | The staged results have the original's own picture effect |
 | [F2106](F2106.md) | 2026-12-30 | The results camera turns to the two cars, and the bars stay on |

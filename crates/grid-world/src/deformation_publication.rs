@@ -118,7 +118,7 @@ pub fn calculate_owned(mut next: State, delta: f32) -> Result<State, Error> {
         ));
     }
     vehicle_publication::update_in(&mut next, delta);
-    let b = &mut next.vehicle;
+    let b = next.vehicle.tick_mut();
     if b[0xc7a0 / 4] == 1 {
         wreck(b);
     }
@@ -224,7 +224,7 @@ pub fn after_geometry_rebuild_owned(mut next: State, delta: f32) -> Result<State
     if byte(&next.vehicle, 0xc7f2) != 0 {
         put_byte(&mut next.vehicle, 0xc7f2, 0);
         put_byte(&mut next.vehicle, 4, 1);
-        next.vehicle = crate::wheel_deformation_state::calculate(&next.vehicle)?;
+        next.vehicle = crate::wheel_deformation_state::calculate(&next.vehicle)?.into();
     }
     calculate_owned(next, delta)
 }
@@ -278,7 +278,7 @@ mod tests {
     #[test]
     fn late_view_failure_preserves_earlier_decay_mode_and_velocity_state() {
         let mut state = State {
-            vehicle: vec![0; VEHICLE_WORDS],
+            vehicle: vec![0; VEHICLE_WORDS].into(),
             physical: [0; 0x424 / 4],
             damage_random_state: Some(17),
         };

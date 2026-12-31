@@ -276,10 +276,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let state = grid_world::vehicle_outer::State {
                     owner: grid_world::vehicle_publication::State {
                         damage_random_state: None,
-                        vehicle,
+                        vehicle: vehicle.into(),
                         physical: words(record, RECORD + 0x21000 - 0x2600),
                     },
-                    frame,
+                    frame: Box::new(frame),
                 };
                 let result = if wheel_producer {
                     let tail = RECORD + 0x21000 - 0x2600 + 0x424 + 8 + 64 * 8;
@@ -356,7 +356,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         surfaces.joined(token)
                     })?
                 };
-                frame = result.state.frame;
+                frame = *result.state.frame;
                 put(record, RECORD, &result.state.owner.vehicle[0x2600 / 4..]);
                 put(
                     record,

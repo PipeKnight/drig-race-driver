@@ -466,7 +466,7 @@ impl Runtime {
         // and pads.
         let assisted = ai.is_none() && self.assists.input == Input::Keyboard;
         for b in [
-            &mut staged.owner.vehicle[..],
+            staged.owner.vehicle.front_mut(),
             &mut staged.frame.body[..],
         ] {
             byte(b, 0xe24, u8::from(shift == Some(Shift::Up)));

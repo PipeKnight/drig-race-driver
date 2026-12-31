@@ -218,7 +218,7 @@ pub struct ReplayedWords {
 impl ReplayedWords {
     pub fn of(runtime: &Runtime) -> Self {
         Self {
-            vehicle: runtime.state.car.owner.vehicle.clone(),
+            vehicle: runtime.state.car.owner.vehicle.to_vec(),
             physical: runtime.state.car.owner.physical.to_vec(),
         }
     }

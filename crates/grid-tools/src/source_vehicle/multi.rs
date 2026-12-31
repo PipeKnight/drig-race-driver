@@ -71,6 +71,7 @@ pub struct MultiRuntime {
     retired: Vec<Option<Retirement>>,
     /// Cars retired by the last tick.
     newly_retired: Vec<usize>,
+    spares: Spares,
     /// Per car: a reset car that other cars pass through (the original's
     /// collision layer 0xE, 0x5EBF90; [`Self::set_ghost`]).
     ghost: Vec<bool>,
@@ -190,6 +191,32 @@ fn hold(body: &mut contact_groups::Body, held: &[u32; KINEMATIC_WORDS]) {
     body[KINEMATICS..KINEMATICS + KINEMATIC_WORDS].copy_from_slice(held);
 }
 
+/// Each car's state of the tick before the last, for its memory only: a tick
+/// works on a copy of the state (some 150 KB a car), and this is where the
+/// next copy goes.
+#[derive(Default)]
+struct Spares(Vec<std::sync::Mutex<Option<vehicle_manager::State>>>);
+
+impl Clone for Spares {
+    /// A checkpoint needs none.
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl Spares {
+    fn take(&self, car: usize) -> Option<vehicle_manager::State> {
+        self.0.get(car)?.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    fn keep(&mut self, car: usize, state: vehicle_manager::State) {
+        if self.0.len() <= car {
+            self.0.resize_with(car + 1, Default::default);
+        }
+        *self.0[car].get_mut().unwrap_or_else(|e| e.into_inner()) = Some(state);
+    }
+}
+
 /// One car's vehicle stage, staged before the common advance.
 struct Staged {
     state: vehicle_manager::State,
@@ -201,6 +228,7 @@ struct Staged {
 
 /// Controls, track queries and the vehicle manager of one car against its
 /// body record from the previous world.
+#[allow(clippy::too_many_arguments)] // One call, from the step.
 fn vehicle_stage(
     car: &Runtime,
     base: &crate::body_geometry::BodyGeometry,
@@ -209,10 +237,11 @@ fn vehicle_stage(
     delta: f32,
     pool: &wheel_contacts::Pool,
     density: f32,
+    spare: Option<vehicle_manager::State>,
 ) -> Result<Staged, Error> {
-    let mut state = car.staged_car(controls)?;
+    let mut state = car.staged_car(controls, spare)?;
     state.owner.physical = physical;
-    state.owner.vehicle[0x21c4 / 4] = density.to_bits();
+    state.owner.vehicle.front_mut()[0x21c4 / 4] = density.to_bits();
     state
         .frame
         .body
@@ -258,7 +287,7 @@ fn vehicle_stage(
                     .unwrap_or(base)
                     .deformation_publication_owned(owner, delta)?;
                 // The wheel damage check follows inside the job.
-                car.rigid_dents.hide(&mut next.vehicle, vehicle, geometry.is_some())?;
+                car.rigid_dents.hide(next.vehicle.tick_mut(), vehicle, geometry.is_some())?;
                 if geometry.is_some() {
                     rebuilt = geometry;
                 }
@@ -268,7 +297,7 @@ fn vehicle_stage(
         published = rebuilt;
         // The job read a centre shift without the far dents; this is the car's own.
         let shift = super::CENTRE_SHIFT;
-        manager.job.state.owner.vehicle[shift.clone()].copy_from_slice(&vehicle[shift]);
+        manager.job.state.owner.vehicle.tick_mut()[shift.clone()].copy_from_slice(&vehicle[shift]);
         if let Some(current) = &car.deformation_registration {
             registration = Some(deformation_world::Registration {
                 // Moved, not copied: the staged state's vehicle is not read
@@ -587,6 +616,7 @@ impl MultiRuntime {
             newly_retired: Vec::new(),
             player: 0,
             rival_mass: grid_world::rival_mass::RACE,
+            spares: Spares::default(),
             sitting_out: vec![false; n],
             sat_out: vec![0; n],
             skipped: 0,
@@ -1225,7 +1255,7 @@ impl MultiRuntime {
             })
             .collect();
         for (car, scale) in self.cars.iter_mut().zip(scales) {
-            car.state.car.owner.vehicle[0x1560 / 4] = scale.to_bits();
+            car.state.car.owner.vehicle.front_mut()[0x1560 / 4] = scale.to_bits();
         }
         // The manager's inter-car factor (0x9B2330) runs before the jobs on
         // the cars' words from the last tick: slipstream air density.
@@ -1240,12 +1270,13 @@ impl MultiRuntime {
         let stages = {
             let taking_part: Vec<bool> =
                 (0..n).map(|i| self.takes_part(i) && !self.sitting_out[i]).collect();
-            let (cars, geometry, taking_part, previous, densities) = (
+            let (cars, geometry, taking_part, previous, densities, spares) = (
                 &self.cars,
                 &self.geometry,
                 &taking_part,
                 &previous,
                 &densities,
+                &self.spares,
             );
             crate::parallel::map(n, self.parallel, |i| {
                 taking_part[i].then(|| {
@@ -1257,6 +1288,7 @@ impl MultiRuntime {
                         previous.manager.parameters[0],
                         &blank,
                         densities[i],
+                        spares.take(i),
                     )
                 })
             })
@@ -1844,17 +1876,20 @@ impl MultiRuntime {
             // A held car's clock still runs with the race.
             car.ticks += 1;
             car.lap_events.clear();
-            let Some(state) = state else {
+            let Some(mut state) = state else {
                 continue;
             };
             if let Some(registration) = registrations[i].take() {
                 if registration.rigid {
                     let before = &car.state.car.owner.vehicle;
-                    car.rigid_dents.add(before, &state.owner.vehicle);
+                    if !before.same_rest(&state.owner.vehicle) {
+                        car.rigid_dents.add(before, &state.owner.vehicle);
+                    }
                 }
                 car.deformation_registration = Some(registration);
             }
-            car.state.car = state;
+            state.owner.vehicle.seal();
+            self.spares.keep(i, std::mem::replace(&mut car.state.car, state));
             car.accumulate_dirt();
             car.cache = cache;
             if let Some(timed) = timed {

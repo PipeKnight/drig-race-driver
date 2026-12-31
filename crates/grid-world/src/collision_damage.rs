@@ -257,6 +257,6 @@ fn apply(
         apply(0x14, 0x120, 0x340, main_gain)?;
     }
     vehicle_handling::effects(&mut mutable, queries, true)?;
-    state.vehicle[m / 4..(m + 0x460) / 4].copy_from_slice(&mutable);
+    state.vehicle.tick_mut()[m / 4..(m + 0x460) / 4].copy_from_slice(&mutable);
     Ok((next_random, true))
 }
