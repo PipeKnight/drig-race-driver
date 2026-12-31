@@ -27,6 +27,7 @@ CODE_ONLY = {
     "kotlin/collections/collections.kotlin_builtins": b"k",
     "lib/arm64-v8a/libgrid_android.so": b"\x7fELF",
     "assets/grid-import/import.txt": b"grid-import 1\n",
+    "assets/grid-import/content.txt": b"grid-content 1\n",
     "assets/grid-import/settings.ini": b"[input]\n",
     "assets/dexopt/baseline.prof": b"pro",
     "assets/dexopt/baseline.profm": b"prm",
@@ -40,6 +41,9 @@ class CheckPublicApkTests(unittest.TestCase):
         root = Path(self.dir.name)
         self.manifest = root / "import.txt"
         sha = hashlib.sha256(GAME_BYTES).hexdigest()
+        self.content = root / "content.txt"
+        added = hashlib.sha256(b"another track").hexdigest()
+        self.content.write_text(f"grid-content 1\nversion {'0' * 64}\ntrack\teurope/milan\tMilan\n13\t{added}\ttracks/m.pssg\ttrack:europe/milan\n", encoding="utf-8")
         self.manifest.write_text(f"grid-import 1\nversion {'0' * 64}\n{len(GAME_BYTES)}\t{sha}\tpssg/track.pssg\n", encoding="utf-8")
         self.root = root
 
@@ -53,7 +57,7 @@ class CheckPublicApkTests(unittest.TestCase):
                 z.writestr(name, data)
         out = io.StringIO()
         with redirect_stdout(out):
-            code = MOD.main([str(apk), "--manifest", str(self.manifest)])
+            code = MOD.main([str(apk), "--manifest", str(self.manifest), "--manifest", str(self.content)])
         return code, out.getvalue()
 
     def test_code_only_layout_passes(self):
@@ -71,6 +75,11 @@ class CheckPublicApkTests(unittest.TestCase):
         code, out = self.run_check({**CODE_ONLY, "res/raw/innocent.png": GAME_BYTES})
         self.assertEqual(code, 1)
         self.assertIn("game-file:pssg/track.pssg", out)
+
+    def test_a_file_of_an_added_track_is_caught_too(self):
+        code, out = self.run_check({**CODE_ONLY, "res/raw/innocent.png": b"another track"})
+        self.assertEqual(code, 1)
+        self.assertIn("game-file:tracks/m.pssg", out)
 
     def test_build_output_names_are_exact(self):
         code, out = self.run_check({**CODE_ONLY, "assets/dexopt/track.prof": b"x", "lib/DebugProbesKt.bin": b"y"})

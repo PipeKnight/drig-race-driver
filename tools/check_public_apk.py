@@ -1,16 +1,16 @@
 """Prove that a public DRIG APK holds code only, no original GRID file (docs/ANDROID.md "Public APK").
 
-    py -I tools/check_public_apk.py PATH.apk [--manifest android/app/src/main/assets/grid-import/import.txt]
+    py -I tools/check_public_apk.py PATH.apk [--manifest LIST]...
 
 Fails closed (exit 1) when any entry of the APK
   - lies outside the code-only layout (AndroidManifest.xml, classes*.dex, resources.arsc, res/,
-    META-INF/, kotlin/ metadata, lib/arm64-v8a/*.so, and the two import assets
-    assets/grid-import/import.txt and assets/grid-import/settings.ini, and three exact build
+    META-INF/, kotlin/ metadata, lib/arm64-v8a/*.so, and the three import assets
+    assets/grid-import/import.txt, content.txt and settings.ini, and three exact build
     outputs: assets/dexopt/baseline.prof(m) and DebugProbesKt.bin);
   - is any other file under assets/ (the private bundle lives in assets/grid-data/);
   - has a game-file extension (.pssg, .wip, .big, .raw, .exe, .bin outside kotlin/, ...) anywhere;
-  - has the SHA-256 of a file the import manifest lists (every file the phone needs, so a game
-    file under another name is caught as well), or the manifest is missing or empty;
+  - has the SHA-256 of a file that import.txt or content.txt lists (every file a phone can import, so
+    a game file under another name is caught as well), or one of the lists is missing or empty;
   - is a lib/ ABI other than arm64-v8a.
 Prints one verdict line: public_apk=pass entries=N bytes=B manifest_hashes=M so=..., or
 public_apk=fail reasons=... followed by at most 20 offending entries. Exit 2 on a usage error.
@@ -24,9 +24,10 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_MANIFEST = ROOT / "android" / "app" / "src" / "main" / "assets" / "grid-import" / "import.txt"
+IMPORT = ROOT / "android" / "app" / "src" / "main" / "assets" / "grid-import"
+DEFAULT_MANIFESTS = [str(IMPORT / "import.txt"), str(IMPORT / "content.txt")]
 
-ALLOWED_ASSETS = {"assets/grid-import/import.txt", "assets/grid-import/settings.ini"}
+ALLOWED_ASSETS = {"assets/grid-import/import.txt", "assets/grid-import/content.txt", "assets/grid-import/settings.ini"}
 # Exact names the Android release build adds by itself: ART baseline profiles (androidx
 # profileinstaller) and kotlinx-coroutines' debug-probe stub. Still hash-checked against the manifest.
 BUILD_OUTPUTS = {"assets/dexopt/baseline.prof", "assets/dexopt/baseline.profm", "DebugProbesKt.bin"}
@@ -52,7 +53,7 @@ def read_manifest(path):
     hashes = {}
     for line in Path(path).read_text(encoding="utf-8").splitlines()[2:]:
         parts = line.split("\t")
-        if len(parts) == 3 and re.fullmatch(r"[0-9a-f]{64}", parts[1]):
+        if len(parts) in (3, 4) and re.fullmatch(r"[0-9a-f]{64}", parts[1]):
             hashes[parts[1]] = parts[2]
     return hashes
 
@@ -100,19 +101,22 @@ def check(apk, manifest_hashes):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("apk")
-    parser.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
+    parser.add_argument("--manifest", action="append", help="instead of the committed import.txt and content.txt")
     args = parser.parse_args(argv)
     if not Path(args.apk).is_file():
         print(f"public_apk=fail reasons=missing-apk path={args.apk}")
         return 2
-    try:
-        hashes = read_manifest(args.manifest)
-    except OSError as e:
-        print(f"public_apk=fail reasons=manifest-unreadable ({e})")
-        return 1
-    if not hashes:
-        print(f"public_apk=fail reasons=manifest-empty path={args.manifest}")
-        return 1
+    hashes = {}
+    for path in args.manifest or DEFAULT_MANIFESTS:
+        try:
+            listed = read_manifest(path)
+        except OSError as e:
+            print(f"public_apk=fail reasons=manifest-unreadable ({e})")
+            return 1
+        if not listed:
+            print(f"public_apk=fail reasons=manifest-empty path={path}")
+            return 1
+        hashes.update(listed)
     try:
         entries, total, libs, problems = check(args.apk, hashes)
     except zipfile.BadZipFile as e:

@@ -333,10 +333,15 @@ fn strip(tree: &pssg::Tree, id: &[u8]) -> Result<(UVec2, Vec<u8>), Box<dyn Error
     Ok((UVec2::new(w, h), data[..n].as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect()))
 }
 
+/// The font's file that a display of an interior names.
+pub(crate) fn font_file(name: &str) -> String {
+    format!("simplefonts/{name}_font.xml")
+}
+
 /// `simplefonts/<name>_font.xml` with its strip from `simple_fonts.pssg`.
 /// The strip is stored bottom-up: read upright, glyph 0 is at the top.
 fn font(root: &Path, name: &str) -> Result<Font, Box<dyn Error>> {
-    let xml = grid_formats::game_fs::read_to_string(root.join(format!("simplefonts/{name}_font.xml")))?;
+    let xml = grid_formats::game_fs::read_to_string(root.join(font_file(name)))?;
     let f = interior::read_simple_font(&xml)?;
     let bytes = crate::read(&root.join("simplefonts/simple_fonts.pssg"))?;
     let tree = pssg::read_tree(&bytes)?;

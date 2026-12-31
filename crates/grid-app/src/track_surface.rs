@@ -928,6 +928,24 @@ struct Definition {
     controls: Vec4,
     colours: [Vec4; 2],
 }
+
+impl Definition {
+    /// A reflective road without its reflection: the ordinary road's program has the same light, and
+    /// with no lobe saved nothing takes the reflection's place. Bevy's own lighting is no substitute:
+    /// it draws Shibuya's road at night nearly white (backlog row 663).
+    fn drop_reflection(&mut self) {
+        if self.encoded_lighting == Some(EncodedLighting::ReflectiveRoad) {
+            self.encoded_lighting = source_road_light().then_some(EncodedLighting::Road);
+            self.phong = Vec4::ZERO;
+        }
+    }
+}
+
+/// Roads take the original's light sum; `GRID_SOURCE_ROAD_LIGHT=off` leaves them to Bevy's.
+fn source_road_light() -> bool {
+    crate::dev::var("GRID_SOURCE_ROAD_LIGHT").as_deref() != Ok("off")
+}
+
 struct Draw {
     material: String,
     uv: Vec<[f32; 2]>,
@@ -1212,7 +1230,7 @@ fn read_surfaces(
                     Some(EncodedLighting::Infield)
                 }
                 b"#track_surface_simple.fx" | b"#track_surface.fx"
-                    if crate::dev::var("GRID_SOURCE_ROAD_LIGHT").as_deref() != Ok("off") => Some(EncodedLighting::Road),
+                    if source_road_light() => Some(EncodedLighting::Road),
                 b"#track_surface_reflective.fx" => Some(EncodedLighting::ReflectiveRoad),
                 _ => None,
             },
@@ -1428,12 +1446,7 @@ pub fn install(
     }
     let forward = !matches!(settings.reflection_mode, 1 | 2);
     if !reflective_enabled(settings) {
-        for definition in source.definitions.values_mut() {
-            if definition.encoded_lighting == Some(EncodedLighting::ReflectiveRoad) {
-                definition.encoded_lighting = None;
-                definition.phong = Vec4::ZERO;
-            }
-        }
+        source.definitions.values_mut().for_each(Definition::drop_reflection);
     }
     let encoded_road_definitions = source.definitions.values()
         .filter(|definition| definition.encoded_lighting == Some(EncodedLighting::Road)).count();
@@ -2292,6 +2305,25 @@ mod shared_infield_tests {
             dry.set_infield_light(sample(1., weight));
             assert_eq!(wet.bindings.infield_direction.w, 1.);
             assert_eq!(dry.bindings.infield_direction.w, weight);
+        }
+    }
+
+    /// Every reflective road keeps the original's light when the picture mode has no road reflections.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn a_road_without_its_reflection_keeps_the_source_light() {
+        use super::{Definition, EncodedLighting, read_source};
+        use grid_tools::route::Route;
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let mut source = read_source(&root, &Route::new("tracks/japan/shibuya/route_0").unwrap()).unwrap();
+        let reflective: Vec<String> = source.definitions.iter()
+            .filter(|(_, d)| d.encoded_lighting == Some(EncodedLighting::ReflectiveRoad))
+            .map(|(name, _)| name.clone()).collect();
+        assert_eq!(reflective.len(), 59);
+        source.definitions.values_mut().for_each(Definition::drop_reflection);
+        for name in reflective {
+            let d = &source.definitions[&name];
+            assert!(d.encoded_lighting == Some(EncodedLighting::Road) && d.phong == Vec4::ZERO, "{name}");
         }
     }
 

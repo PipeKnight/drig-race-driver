@@ -769,6 +769,14 @@ fn turn(event: &osd::Event, from: f32, current: usize) -> Option<(f32, usize)> {
         .min_by(|a, b| a.0.total_cmp(&b.0))
 }
 
+/// The line over a touge's staged cars.
+pub(crate) const TOUGE_CUE: &str = "TougeIntro";
+
+/// Every line that [`rival_intro_cue`] can choose.
+#[cfg(not(target_os = "android"))]
+pub(crate) const RIVAL_CUES: [&str; 5] =
+    ["DriftGPIntro", "DriftGPIntro_Youichi", "DriftGPIntro_Madoka", "DriftGPIntro_Nobushige", "DriftGPIntro_Kazuhiro"];
+
 /// The rival's intro speech of a Drift GP (0x5A1BD0, by the rival's driver
 /// id at +0x18) [D]; the four named rivals have their own.
 pub(crate) fn rival_intro_cue(driver: Option<i32>) -> &'static str {
@@ -982,6 +990,7 @@ mod tests {
         });
         let drift_gp = Intro::DriftGp(&pair);
         assert_eq!(drift_reveal(&Intro::Grid, "shibuya"), None);
+        assert!([None, Some(0x18), Some(0x1C7), Some(0x1A), Some(0x1B)].iter().all(|&d| RIVAL_CUES.contains(&rival_intro_cue(d))));
         use crate::touge_event::Format;
         let midnight = Intro::Touge(Format::Midnight, None);
         assert_eq!(drift_reveal(&midnight, "haruna"), Some("haruna_drift_intro_reveal"));

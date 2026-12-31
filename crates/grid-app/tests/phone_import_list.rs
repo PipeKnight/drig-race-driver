@@ -51,7 +51,7 @@ const PACK_CHECK: &str =
 const MUSIC: &str =
     "the music, 333 MB: the import does not bring it, and the game looks whether it is there first";
 
-/// Paths no phone opens, each with the reason. An entry that the sources no
+/// Paths no phone opens (`@` for any car's folder), each with the reason. An entry that the sources no
 /// longer spell out, or that is on the list by now, fails the test as well.
 const NOT_ON_A_PHONE: &[(&str, &str)] = &[
     (
@@ -89,22 +89,14 @@ const NOT_ON_A_PHONE: &[(&str, &str)] = &[
     ("database/dlc-database-a*.bin", "an extra-content pack's"),
     ("language/language_*_dlc_*.lng", "an extra-content pack's"),
     (
-        "cars/lac/livery_hero/textures_high/*_tex_high_hero.pssg",
-        "the installation has no such livery; the menu asks before it offers one",
-    ),
-    (
-        "cars/user_liveries/liveries",
-        "the team's livery: offered to a named career team only, and phones have no career",
+        "cars/@/livery_hero/textures_high/*_tex_high_hero.pssg",
+        "most cars have no such livery; the menu asks before it offers one",
     ),
     (
         "frontend/b_garage.pssg",
         "the career's podium and livery pages",
     ),
     ("frontend/b_garage_01.pssg", "the career's livery page"),
-    (
-        "frontend/persistentdataupdate.xml",
-        "the default team livery, see `cars/user_liveries/liveries`; asked for before it is read",
-    ),
     ("audio/*.wio", MUSIC),
     ("audio/music/music0*.wim", MUSIC),
     ("audio/music/raceend.wim", MUSIC),
@@ -112,23 +104,21 @@ const NOT_ON_A_PHONE: &[(&str, &str)] = &[
     ("gameconfig/ebay.xml", "the career"),
     ("gameconfig/rewards.xml", "the career"),
     ("gameconfig/season_leaderboards_setup.xml", "the career"),
-    (
-        "gameconfig/demolition_derby.xml",
-        "demolition derby: its arena is not imported",
-    ),
-    (
-        "gameconfig/drift.xml",
-        "drift events: their cars are not imported",
-    ),
-    ("gameconfig/touge.xml", "touge: its roads are not imported"),
 ];
 
+/// The base list, which every import copies, and the files the player may add (docs/ANDROID_TRACKS.md): those of
+/// a track or car come with it, the rest with an event.
 fn list() -> Vec<String> {
-    include_str!("../../../android/app/src/main/assets/grid-import/import.txt")
-        .lines()
-        .filter_map(|line| line.split('\t').nth(2))
-        .map(str::to_ascii_lowercase)
-        .collect()
+    let base = include_str!("../../../android/app/src/main/assets/grid-import/import.txt");
+    let added = include_str!("../../../android/app/src/main/assets/grid-import/content.txt");
+    let base = base.lines().filter_map(|line| line.split('\t').nth(2));
+    let added = added.lines().filter_map(|line| {
+        let mut parts = line.split('\t').skip(2);
+        let (path, owners) = (parts.next()?, parts.next()?);
+        let own = ["cars/", "characters/", "interiors/", "simplefonts/", "tracks/"].iter().any(|f| path.starts_with(f));
+        (path.contains('/') && (own || owners.contains("event:"))).then_some(path)
+    });
+    base.chain(added).map(str::to_ascii_lowercase).collect()
 }
 
 /// `text` without its `#[cfg(test)] mod … { … }` blocks and comment lines,
@@ -218,6 +208,8 @@ fn wanted(path: &str, cars: &BTreeSet<&str>, list: &[String]) -> Vec<String> {
     match parts[..] {
         ["cars" | "interiors", "*", ..] => cars
             .iter()
+            // Nobody sits in the road's traffic: the game has no interior of it.
+            .filter(|car| parts[0] == "cars" || **car != grid_tools::touge_traffic::MODEL)
             .map(|car| path.replacen("/*", &format!("/{car}"), 1))
             .collect(),
         ["tracks", region, track, ..] if !region.contains('*') && !track.contains('*') => {
@@ -299,7 +291,9 @@ fn every_game_file_the_sources_name_is_on_the_phones_import_list() {
             if list.iter().any(|f| names(&path, f)) {
                 continue;
             }
-            match NOT_ON_A_PHONE.iter().position(|(known, _)| *known == path) {
+            // The same file of any car.
+            let any_car = path.strip_prefix("cars/").and_then(|p| p.split_once('/')).map(|(_, file)| format!("cars/@/{file}"));
+            match NOT_ON_A_PHONE.iter().position(|(known, _)| *known == path || any_car.as_deref() == Some(*known)) {
                 Some(i) => drop(used.insert(i)),
                 None => unknown.push(format!("{path} ({place})")),
             }

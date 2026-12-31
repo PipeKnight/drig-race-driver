@@ -156,20 +156,9 @@ final class GridImporter {
             if (fields.length != 3) {
                 throw new IOException("import.txt line " + number + ": expected 3 fields");
             }
-            long size;
-            try {
-                size = Long.parseLong(fields[0]);
-            } catch (NumberFormatException e) {
-                throw new IOException("import.txt line " + number + ": bad size " + fields[0]);
-            }
-            String sha = fields[1].toLowerCase(Locale.ROOT);
-            if (size < 0 || !sha.matches("[0-9a-f]{64}")) {
-                throw new IOException("import.txt line " + number + ": bad size or hash");
-            }
-            checkPath(fields[2], number);
-            Entry entry = new Entry(fields[2], size, sha);
+            Entry entry = entry(fields[0], fields[1], fields[2], "import.txt line " + number);
             if (entry.path.equals(EXE)) {
-                if (executables.putIfAbsent(size, entry) != null) {
+                if (executables.putIfAbsent(entry.size, entry) != null) {
                     throw new IOException("import.txt line " + number + ": repeated grid.exe size");
                 }
                 if (executables.size() > 1) {
@@ -184,8 +173,24 @@ final class GridImporter {
         return new Manifest(version, entries, executables);
     }
 
+    /** One row's file, checked; {@code place} names the row in an error. */
+    static Entry entry(String sizeText, String shaText, String path, String place) throws IOException {
+        long size;
+        try {
+            size = Long.parseLong(sizeText);
+        } catch (NumberFormatException e) {
+            throw new IOException(place + ": bad size " + sizeText);
+        }
+        String sha = shaText.toLowerCase(Locale.ROOT);
+        if (size < 0 || !sha.matches("[0-9a-f]{64}")) {
+            throw new IOException(place + ": bad size or hash");
+        }
+        checkPath(path, place);
+        return new Entry(path, size, sha);
+    }
+
     /** Relative, '/'-separated, no empty, "." or ".." segment: stays inside Grid/. */
-    private static void checkPath(String path, int number) throws IOException {
+    private static void checkPath(String path, String place) throws IOException {
         boolean bad = path.isEmpty() || path.startsWith("/") || path.indexOf('\\') >= 0
                 || path.indexOf(':') >= 0;
         if (!bad) {
@@ -197,7 +202,7 @@ final class GridImporter {
             }
         }
         if (bad) {
-            throw new IOException("import.txt line " + number + ": bad path " + path);
+            throw new IOException(place + ": bad path " + path);
         }
     }
 
@@ -430,6 +435,17 @@ final class GridImporter {
             // An unreadable journal means copying everything again.
         }
         return done;
+    }
+
+    /** Replaces the journal, after files were removed. */
+    static void rewriteJournal(File dataDir, Map<String, String> done) throws IOException {
+        StringBuilder text = new StringBuilder();
+        for (Map.Entry<String, String> file : done.entrySet()) {
+            text.append(file.getValue()).append('\t').append(file.getKey()).append('\n');
+        }
+        File part = new File(dataDir, JOURNAL + ".part");
+        write(part, text.toString().getBytes(StandardCharsets.UTF_8));
+        replace(part, new File(dataDir, JOURNAL));
     }
 
     /** Bytes still to copy (for the free-space check). */

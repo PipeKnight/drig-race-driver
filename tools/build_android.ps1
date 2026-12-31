@@ -56,6 +56,8 @@ param(
     # -Priority: queue the build lock ahead of every ordinary waiter (Enter-BuildLock
     # -Priority), for a phone run while the device is connected for a limited time.
     [switch]$Priority,
+    # -VersionCode: for a developer APK that must install over a newer one (the default is 1).
+    [int]$VersionCode = 0,
     # -Event: the bundled event profile (push_android_data.ps1 -Event); a
     # non-default event adds -<event> to the APK name.
     [ValidateSet('donington', 'drift-nurburgring', 'washington')]
@@ -155,7 +157,7 @@ try {
         # -PgridBundleAssets, which a release build refuses in build.gradle).
         $assetDir = Join-Path $root 'android\app\src\main\assets'
         $assets = @(Get-ChildItem -LiteralPath $assetDir -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($assetDir.Length + 1).Replace('\', '/') } | Sort-Object)
-        if (($assets -join ',') -ne 'grid-import/import.txt,grid-import/settings.ini') { throw "android/app/src/main/assets holds more than the two import files: $($assets -join ', ')" }
+        if (($assets -join ',') -ne 'grid-import/content.txt,grid-import/import.txt,grid-import/settings.ini') { throw "android/app/src/main/assets holds more than the three import files: $($assets -join ', ')" }
         $cargoToml = [IO.File]::ReadAllText((Join-Path $root 'Cargo.toml'))
         if ($cargoToml -notmatch '(?ms)^\[workspace\.package\].*?^version = "(\d+)\.(\d+)\.(\d+)"') { throw 'no workspace version in Cargo.toml' }
         $versionName = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
@@ -170,6 +172,7 @@ try {
             $checkEvents = @('donington', 'washington')
         }
     }
+    if ($VersionCode -and -not $Player) { $gradleArgs += "-PgridVersionCode=$VersionCode" }
     $jni = Join-Path $root 'android\app\build\rust-jniLibs'
     if (Test-Path -LiteralPath $jni) { Remove-Item -LiteralPath $jni -Recurse -Force }
     $started = Get-Date
@@ -196,6 +199,11 @@ try {
         $checkTarget = Join-Path $root 'local\android\bundle-check'
         & cargo build --release -p grid-app --target-dir $checkTarget
         if ($LASTEXITCODE -ne 0) { throw 'the desktop build for the bundle check failed' }
+        if ($Player) {
+            # The tracks and events the import offers, against the installation (docs/ANDROID_TRACKS.md).
+            & (Join-Path $checkTarget 'release\grid-app.exe') --phone-content --check --game-root $GameRoot | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw 'content.txt is stale: run grid-app --phone-content and commit it' }
+        }
         # Every event the bundle's menu offers (Donington and the Viper race at
         # Washington in every bundle, F615), on the case-sensitive stage (F921).
         foreach ($checked in $checkEvents) {

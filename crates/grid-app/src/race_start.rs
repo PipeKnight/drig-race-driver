@@ -5,7 +5,9 @@ pub(crate) mod name_fit;
 mod reveal;
 mod test_offer;
 pub(crate) mod drift_stage;
-pub(crate) use reveal::{noise_seed, rival_intro_cue, Grid, Intro, Reveal};
+#[cfg(not(target_os = "android"))]
+pub(crate) use reveal::RIVAL_CUES;
+pub(crate) use reveal::{TOUGE_CUE, noise_seed, rival_intro_cue, Grid, Intro, Reveal};
 pub(crate) use test_offer::TestTarget;
 
 use bevy::prelude::*;
@@ -360,7 +362,7 @@ impl Presentation {
         } else if let Some((target, _)) = self.source.test_offer {
             target.cue()
         } else {
-            "TougeIntro"
+            TOUGE_CUE
         })
     }
 

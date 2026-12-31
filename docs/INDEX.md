@@ -722,6 +722,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [ANDROID_GPU.md](ANDROID_GPU.md) Android GPU cost (P12, phone) — 25 November 2026, Claude Code.
 - [ANDROID_OPTIMIZATION_LEADS.md](ANDROID_OPTIMIZATION_LEADS.md) Android optimisation leads from the owner's other porting projects — 22 December 2026, Claude Code.
 - [ANDROID_PLAN.md](ANDROID_PLAN.md) Android performance and look plan — **Status (2026-12-23)** · The default profile, with motion blur, runs at about 38 FPS on Donington and 30 FPS on …
+- [ANDROID_TRACKS.md](ANDROID_TRACKS.md) More tracks, events and cars on Android — Plan and state of bringing the rest of Race Day to phones.
 - [DRIVER_AIDS.md](DRIVER_AIDS.md) Driver Aids screen and graded aids — The front-end Driver Aids options screen of the playable app and the port's graded Traction Control and Braking Assist.
 - [DRIVING_ASSISTS_RESEARCH.md](DRIVING_ASSISTS_RESEARCH.md) Driving assists: research, port and test matrix — Static analysis only: Ghidra 12.1.4 (read-only private copy of the phase3 project, the original was locked by another …
 - [MACOS.md](MACOS.md) Native macOS build — Build the Rust engine on a Mac and package it as a code-only `DRIG.app`.

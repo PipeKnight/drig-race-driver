@@ -254,7 +254,8 @@ GRID folder (docs/ANDROID.md, "Importing the game data").
 
 You need Android 12 or newer on a 64-bit ARM phone (almost every phone since
 2019; there is no 32-bit or x86 build). During the import the phone needs
-room for the copied GRID folder plus the 830 MB the app keeps.
+room for the copied GRID folder (up to 11 GB) plus the 850 MB the app keeps, and more for
+the tracks you add.
 
 1. Copy the GRID folder of your Windows installation (Steam:
    `steamapps\common\Grid`, the folder with `grid.exe`) to the phone, into a
@@ -264,10 +265,55 @@ room for the copied GRID folder plus the 830 MB the app keeps.
    install unknown apps. If Play Protect warns about an unknown developer,
    choose "Install anyway".
 3. Start **DRIG**, tap **Choose GRID folder** and pick
-   `Documents/GRID`. The app checks the files, copies the 1957 it needs
-   (about 830 MB) and then opens the menu. If the import is interrupted, the
+   `Documents/GRID`. The app checks the files, copies the 1966 it needs
+   (about 850 MB) and then opens the menu. If the import is interrupted, the
    next start offers **Continue**.
-4. After the import you can delete `Documents/GRID`.
+4. After the import you can delete `Documents/GRID`. Keep it if you want to add
+   more tracks later (next section).
+
+### More tracks and events
+
+The first import brings Donington Park and one route in Washington, the
+Chevrolet Lacetti and the Dodge Viper. Everything else in Race Day can be added from the same
+GRID folder. There is nothing to pick out by hand: copy the whole folder as in
+step 1, and the app takes the files that a choice needs.
+
+1. On the first start, tap **Add tracks and events** before you choose the
+   folder. Later, open **Race Day** and choose **More Tracks and Events**, the
+   last entry; the game closes and the list opens.
+2. Tick what you want. The list shows the size of each choice, and below it the
+   sum, the free space and what is still needed.
+3. Tap **Copy** (**Done** on the first start, then **Choose GRID folder**). If
+   the copy is interrupted, the next start offers to continue. **Play without
+   them** there removes the unfinished tracks and events again.
+
+Every track runs with the cars that are already there: a **Custom Race** on each
+of them, and a time trial where the track has a lap. A road such as Mount
+Haruna's is a duel against one car, and Yokohama has drift areas as well.
+
+| Track | Size | To know |
+|---|---|---|
+| Jarama | 65 MB | |
+| Washington, all routes | 72 MB | not tried on a phone |
+| Istanbul Park | 80 MB | |
+| Spa Francorchamps | 97 MB | needs more memory than Donington |
+| Nürburgring | 104 MB | needs more memory than Donington |
+| Le Mans | 114 MB | needs the most memory and runs slowest |
+| Long Beach | 120 MB | |
+| Shibuya | 120 MB | at night; phones show the road without wet reflections |
+| Okutama | 173 MB | not tried on a phone |
+| San Francisco | 180 MB | |
+| Milan | 186 MB | |
+| Yokohama | 186 MB | with the drift areas, which were not tried on a phone |
+| Detroit | 198 MB | not tried on a phone |
+| Mount Haruna | 220 MB | not tried on a phone from this list |
+
+An event such as GT Club or Touring Cars brings its cars and then runs on every
+track you have that belongs to it. Small ones are GT Club (127 MB), Demolition
+Derby (135 MB with its cars, plus Detroit), Touring Cars (155 MB) and
+Prestige (165 MB). Fields with many different cars are much larger, up to
+1,183 MB for the 24 Hours of Le Mans, and need more memory. None of these
+events has been tried on a phone yet.
 
 A newer APK installs over the old one and keeps the imported files. A test
 build from someone else is signed with another key: Android then refuses the

@@ -156,20 +156,50 @@ public class MainActivity extends GameActivity {
         try {
             BundleExtractor.Manifest manifest = BundleExtractor.bundled(this);
             java.io.File dataDir = getExternalFilesDir(null);
-            if (manifest == null || (dataDir != null && BundleExtractor.upToDate(dataDir, manifest))) {
+            boolean ready = manifest == null
+                    // Tracks that are only half copied would be offered in the menu.
+                    ? dataDir == null || ContentList.unfinished(dataDir).isEmpty()
+                    : dataDir != null && BundleExtractor.upToDate(dataDir, manifest);
+            if (ready) {
                 return true;
             }
         } catch (Exception e) {
             Log.e("grid", "dataReady: cannot read the bundled data list", e);
             return true;
         }
-        Log.w("grid", "dataReady: bundled data not (fully) copied; opening the copy screen");
+        Log.w("grid", "dataReady: the game data is not (fully) copied; opening the copy screen");
         runOnUiThread(() -> {
             startActivity(new Intent(this, LauncherActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
             finish();
         });
         return false;
+    }
+
+    /** Whether this APK can add tracks and events from the player's own files (code-only APK). */
+    public boolean canAddContent() {
+        try {
+            String[] assets = getAssets().list(GridImporter.ASSET_ROOT);
+            return assets != null && java.util.Arrays.asList(assets).contains(ContentList.ASSET);
+        } catch (java.io.IOException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Race Day's "More Tracks": ends the game and opens the choice of tracks
+     * and events. A new process then reads the files that were added.
+     */
+    public void addContent() {
+        runOnUiThread(() -> {
+            startActivity(new Intent(this, RelaunchActivity.class)
+                    .putExtra(RelaunchActivity.EXTRA_PID, Process.myPid())
+                    .putExtra(LauncherActivity.EXTRA_CONTENT, true)
+                    .putExtra(LauncherActivity.EXTRA_RECOMP_SESSION,
+                            getIntent().getStringExtra(LauncherActivity.EXTRA_RECOMP_SESSION))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            finish();
+        });
     }
 
     /**

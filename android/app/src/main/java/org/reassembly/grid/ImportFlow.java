@@ -5,14 +5,17 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.UriPermission;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -27,8 +30,14 @@ import java.io.PrintWriter;
 import java.io.Reader;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * The code-only APK's import screens (P10, docs/ANDROID.md "Importing the
@@ -51,6 +60,13 @@ final class ImportFlow {
     private static LauncherActivity shown;
     private static GridImporter.Manifest manifest;
     private static File dataDir;
+    /** Tracks and events beyond the base list; null when the APK has none. */
+    private static ContentList content;
+    /** The tracks and events chosen on {@link #chooser}. */
+    private static final Set<String> chosen = new TreeSet<>();
+
+    /** An import ended while this process ran; its activity may start the game. */
+    private static boolean finished;
 
     private static ProgressBar bar;
     private static TextView status;
@@ -61,6 +77,7 @@ final class ImportFlow {
         dataDir = folder;
         try {
             manifest = readManifest(activity);
+            content = readContent(activity);
         } catch (Exception e) {
             problem(activity, "Cannot read the import file list of this APK.", e, false);
             return;
@@ -68,6 +85,17 @@ final class ImportFlow {
         if (dataDir == null) {
             problem(activity, "The app's storage folder is not available (shared storage not mounted?).",
                     null, false);
+            return;
+        }
+        if (worker == null && content != null && !ContentList.unfinished(dataDir).isEmpty()) {
+            show(activity);
+            unfinishedScreen(activity);
+            return;
+        }
+        if (worker == null && content != null && basePresent()
+                && activity.getIntent().getBooleanExtra(LauncherActivity.EXTRA_CONTENT, false)) {
+            show(activity);
+            chooser(activity);
             return;
         }
         if (worker == null && GridImporter.upToDate(dataDir, manifest)) {
@@ -92,9 +120,7 @@ final class ImportFlow {
             activity.startGame();
             return;
         }
-        synchronized (ImportFlow.class) {
-            shown = activity;
-        }
+        show(activity);
         if (worker != null) {
             progressScreen(activity, "Copying the game data");
         } else if (GridImporter.olderComplete(dataDir, manifest)) {
@@ -106,9 +132,21 @@ final class ImportFlow {
         }
     }
 
+    private static void show(LauncherActivity activity) {
+        synchronized (ImportFlow.class) {
+            shown = activity;
+        }
+    }
+
+    /** The base list's files are there: imported, or put there by adb or an older bundled APK. */
+    private static boolean basePresent() {
+        return !GridImporter.interrupted(dataDir, manifest)
+                && new File(dataDir, GridImporter.GRID + "/" + GridImporter.EXE).isFile()
+                || GridImporter.installedVersion(dataDir) != null;
+    }
+
     static void resumed(LauncherActivity activity) {
-        if (shown == activity && worker == null && manifest != null && dataDir != null
-                && GridImporter.upToDate(dataDir, manifest)) {
+        if (shown == activity && worker == null && finished) {
             activity.startGame();
         }
     }
@@ -125,6 +163,18 @@ final class ImportFlow {
         try (Reader reader = new InputStreamReader(activity.getAssets().open(
                 GridImporter.ASSET_ROOT + "/" + GridImporter.MANIFEST), StandardCharsets.UTF_8)) {
             return GridImporter.parse(reader);
+        }
+    }
+
+    private static ContentList readContent(Activity activity) throws Exception {
+        String path = GridImporter.ASSET_ROOT + "/" + ContentList.ASSET;
+        String[] assets = activity.getAssets().list(GridImporter.ASSET_ROOT);
+        if (assets == null || !java.util.Arrays.asList(assets).contains(ContentList.ASSET)) {
+            return null;
+        }
+        try (Reader reader = new InputStreamReader(activity.getAssets().open(path),
+                StandardCharsets.UTF_8)) {
+            return ContentList.parse(reader);
         }
     }
 
@@ -183,6 +233,15 @@ final class ImportFlow {
         return row;
     }
 
+    /** Keeps a screen clear of the status and navigation bars and the camera hole, which newer Androids draw over it. */
+    private static void clearOfBars(View screen) {
+        screen.setOnApplyWindowInsetsListener((view, insets) -> {
+            Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return insets;
+        });
+    }
+
     private static void show(Activity activity, LinearLayout column, View focus) {
         bar = null;
         status = null;
@@ -190,6 +249,7 @@ final class ImportFlow {
         scroll.setBackgroundColor(Color.BLACK);
         scroll.setFillViewport(true);
         scroll.addView(column);
+        clearOfBars(scroll);
         activity.setContentView(scroll);
         if (focus != null) {
             focus.requestFocus();
@@ -211,11 +271,18 @@ final class ImportFlow {
                 + "or the folder above it).\n"
                 + "3. The app checks " + manifest.entries.size() + " files ("
                 + megabytes(manifest.totalBytes()) + ") and copies them into its own storage. "
-                + "Afterwards the copy in Documents can be deleted.\n\n"
+                + "Afterwards the copy in Documents can be deleted; keep it if you want to add "
+                + "more tracks later.\n\n"
                 + "Free space needed: about " + megabytes(manifest.totalBytes() + SPARE_BYTES)
-                + "; free now: " + megabytes(dataDir.getUsableSpace()) + ".");
+                + "; free now: " + megabytes(dataDir.getUsableSpace()) + "."
+                + (chosen.isEmpty() ? "" : "\n\nAlso chosen: " + chosenNames() + " ("
+                        + megabytes(content.bytes(chosen, content.paths(dataDir, manifest)))
+                        + ")."));
         LinearLayout row = row(activity, column);
         Button choose = button(activity, row, "Choose GRID folder", v -> pick(activity));
+        if (content != null) {
+            button(activity, row, "Add tracks and events", v -> chooser(activity));
+        }
         button(activity, row, "Close", v -> activity.finish());
         show(activity, column, choose);
     }
@@ -241,6 +308,155 @@ final class ImportFlow {
         }
         button(activity, row, "Play without them", v -> activity.startGame());
         show(activity, column, add);
+    }
+
+    /** The names of the chosen tracks and events. */
+    private static String chosenNames() {
+        List<String> names = new ArrayList<>();
+        for (Map.Entry<String, String> track : content.tracks.entrySet()) {
+            if (chosen.contains("track:" + track.getKey())) {
+                names.add(track.getValue());
+            }
+        }
+        for (ContentList.Event event : content.events) {
+            if (chosen.contains(event.item())) {
+                names.add(event.name);
+            }
+        }
+        return String.join(", ", names);
+    }
+
+    /**
+     * Tracks and events to add, each with what it still has to copy. An event
+     * brings its cars. Opened before the first import and from Race Day.
+     */
+    private static void chooser(LauncherActivity activity) {
+        Set<String> there = content.paths(dataDir, manifest);
+        Set<String> complete = content.complete(there);
+        chosen.removeAll(complete);
+        LinearLayout column = column(activity, "Tracks and events");
+        text(activity, column, "Each track comes with all its routes. An event brings its cars and runs "
+                + "on every track you have that belongs to it.");
+        TextView sum = new TextView(activity);
+        Map<CheckBox, String> boxes = new LinkedHashMap<>();
+        Runnable update = () -> {
+            StringBuilder line = new StringBuilder("To copy: " + megabytes(content.bytes(chosen, there))
+                    + "   Free: " + megabytes(dataDir.getUsableSpace()));
+            for (String hint : content.hints(chosen, there)) {
+                line.append('\n').append(hint);
+            }
+            sum.setText(line);
+        };
+        text(activity, column, "Tracks").setTextColor(Color.WHITE);
+        for (Map.Entry<String, String> track : content.tracks.entrySet()) {
+            option(activity, column, boxes, "track:" + track.getKey(), track.getValue(), there, complete, update);
+        }
+        text(activity, column, "Events").setTextColor(Color.WHITE);
+        for (ContentList.Event event : content.events) {
+            if (!event.anyCar) {
+                String name = event.tracks.size() > 2 ? event.name
+                        : event.name + " (" + content.names(event.tracks) + ")";
+                option(activity, column, boxes, event.item(), name, there, complete, update);
+            }
+        }
+        // The sum and the buttons stay below the list while it scrolls.
+        LinearLayout page = new LinearLayout(activity);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(Color.BLACK);
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(column);
+        page.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        LinearLayout foot = new LinearLayout(activity);
+        foot.setOrientation(LinearLayout.VERTICAL);
+        foot.setPadding(dp(activity, 24), dp(activity, 8), dp(activity, 24), dp(activity, 8));
+        sum.setTextColor(Color.WHITE);
+        sum.setTextSize(16);
+        sum.setMaxLines(4);
+        foot.addView(sum);
+        LinearLayout row = row(activity, foot);
+        boolean base = basePresent();
+        button(activity, row, base ? "Copy" : "Done", v -> {
+            if (!base) {
+                welcome(activity);
+            } else if (chosen.isEmpty()) {
+                activity.startGame();
+            } else {
+                run(activity, savedTree(activity), false);
+            }
+        });
+        button(activity, row, "All", v -> tick(boxes, true));
+        button(activity, row, "None", v -> tick(boxes, false));
+        if (base) {
+            button(activity, row, "Back to the game", v -> {
+                chosen.clear();
+                activity.startGame();
+            });
+        }
+        page.addView(foot);
+        update.run();
+        bar = null;
+        status = null;
+        clearOfBars(page);
+        activity.setContentView(page);
+        if (!boxes.isEmpty()) {
+            boxes.keySet().iterator().next().requestFocus();
+        }
+    }
+
+    private static void tick(Map<CheckBox, String> boxes, boolean on) {
+        for (CheckBox box : boxes.keySet()) {
+            box.setChecked(on);
+        }
+    }
+
+    private static void option(Activity activity, LinearLayout column, Map<CheckBox, String> boxes,
+            String item, String name, Set<String> there, Set<String> complete, Runnable update) {
+        CheckBox box = new CheckBox(activity);
+        box.setTextSize(16);
+        box.setTextColor(Color.LTGRAY);
+        if (complete.contains(item)) {
+            box.setText(name + (basePresent() ? "   on this phone" : "   included"));
+            box.setChecked(true);
+            box.setEnabled(false);
+        } else {
+            box.setText(name + "   " + megabytes(content.bytes(Collections.singleton(item), there)));
+            box.setChecked(chosen.contains(item));
+            box.setOnCheckedChangeListener((view, on) -> {
+                if (on) {
+                    chosen.add(item);
+                } else {
+                    chosen.remove(item);
+                }
+                update.run();
+            });
+            boxes.put(box, item);
+        }
+        column.addView(box, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+
+    /** Chosen tracks and events were being copied when the app ended. */
+    private static void unfinishedScreen(LauncherActivity activity) {
+        chosen.clear();
+        chosen.addAll(ContentList.unfinished(dataDir));
+        LinearLayout column = column(activity, "Adding tracks did not finish");
+        text(activity, column, "Still to copy: " + megabytes(content.bytes(chosen,
+                GridImporter.journal(dataDir).keySet())) + " for " + chosenNames()
+                + ". Without them the parts copied so far are removed.");
+        LinearLayout row = row(activity, column);
+        Button resume = button(activity, row, "Continue", v -> run(activity, savedTree(activity), false));
+        button(activity, row, "Choose GRID folder", v -> pick(activity));
+        button(activity, row, "Play without them", v -> {
+            try {
+                content.drop(dataDir, manifest);
+            } catch (IOException e) {
+                problem(activity, "The unfinished tracks could not be removed.", e, false);
+                return;
+            }
+            chosen.clear();
+            activity.startGame();
+        });
+        show(activity, column, resume);
     }
 
     private static void resumeScreen(LauncherActivity activity) {
@@ -381,6 +597,7 @@ final class ImportFlow {
                 return;
             }
             shown = activity;
+            finished = false;
             activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             progressScreen(activity, "Checking the GRID folder");
             byte[] settings;
@@ -438,7 +655,19 @@ final class ImportFlow {
                                 + "(the one with grid.exe).", java.util.Collections.emptyList(), false));
                 return;
             }
-            GridImporter.Check check = GridImporter.check(resolver, manifest);
+            // Chosen tracks and events come after the base list, whose files they build on.
+            Set<String> added = new TreeSet<>(chosen);
+            boolean withBase = added.isEmpty() || !basePresent();
+            GridImporter.Manifest wanted = added.isEmpty() ? null : content.manifest(added);
+            GridImporter.Check check = GridImporter.check(resolver, withBase ? manifest : wanted);
+            GridImporter.Manifest base = withBase ? check.manifest : null;
+            long remaining = GridImporter.remainingBytes(dataDir, check.manifest);
+            if (withBase && wanted != null) {
+                GridImporter.Check more = GridImporter.check(resolver, wanted);
+                check.missing.addAll(more.missing);
+                check.wrongSize.addAll(more.wrongSize);
+                remaining += content.bytes(added, content.paths(dataDir, manifest));
+            }
             if (!check.ok() && !(acceptMismatches && check.usable())) {
                 java.util.List<String> items = new java.util.ArrayList<>();
                 for (String path : check.missing) {
@@ -461,44 +690,41 @@ final class ImportFlow {
                                 + "Copy the whole GRID folder again and pick it.", items, false));
                 return;
             }
-            GridImporter.Manifest selected = check.manifest;
-            long remaining = GridImporter.remainingBytes(dataDir, selected);
             long free = dataDir.getUsableSpace();
             if (free < remaining + SPARE_BYTES) {
+                long needed = remaining + SPARE_BYTES;
                 post(a -> problemList(a, "Not enough free space",
-                        "The import needs about " + megabytes(remaining + SPARE_BYTES)
+                        "The import needs about " + megabytes(needed)
                                 + " more; " + megabytes(free) + " are free. Free some space and "
                                 + "choose the folder again.", java.util.Collections.emptyList(), false));
                 return;
             }
-            post(a -> progressScreen(a, "Copying the game data"));
-            long[] lastShown = {0};
-            List<String> mismatches = GridImporter.copy(resolver, selected, dataDir, acceptMismatches,
-                    (done, total, path) -> {
-                        long now = System.nanoTime();
-                        if (done == total || now - lastShown[0] > 100_000_000L) {
-                            lastShown[0] = now;
-                            post(a -> showProgress(done, total, path));
-                        }
-                    });
-            if (!mismatches.isEmpty()) {
-                post(a -> problemList(a, "Some files differ from the expected version",
-                        "These files have the right size but differ from the supported installation. "
-                                + "Copy them again from your installation, "
-                                + "or use them anyway (the game may then fail to start):",
-                        mismatches, true));
-                return;
+            if (base != null) {
+                post(a -> progressScreen(a, "Copying the game data"));
+                if (!copy(resolver, base, acceptMismatches)) {
+                    return;
+                }
+                post(a -> progressScreen(a, "Checking grid.exe"));
+                String error = NativeCheck.deriveTables(new File(dataDir, GridImporter.GRID).getPath());
+                if (error != null) {
+                    post(a -> problem(a, "The game's parameters could not be read from grid.exe: "
+                            + error, null, false));
+                    return;
+                }
+                GridImporter.finish(dataDir, base, settings);
             }
-            post(a -> progressScreen(a, "Checking grid.exe"));
-            String error = NativeCheck.deriveTables(new File(dataDir, GridImporter.GRID).getPath());
-            if (error != null) {
-                post(a -> problem(a, "The game's parameters could not be read from grid.exe: "
-                        + error, null, false));
-                return;
+            if (wanted != null) {
+                post(a -> progressScreen(a, "Copying the chosen tracks and events"));
+                ContentList.begin(dataDir, added);
+                if (!copy(resolver, wanted, acceptMismatches)) {
+                    return;
+                }
+                ContentList.finish(dataDir);
+                chosen.clear();
             }
-            GridImporter.finish(dataDir, selected, settings);
-            Log.i(TAG, "import: done in " + (System.nanoTime() - started) / 1_000_000 + " ms"
-                    + (acceptMismatches ? " (files with other contents accepted)" : ""));
+            Log.i(TAG, "import: done in " + (System.nanoTime() - started) / 1_000_000 + " ms, added "
+                    + added + (acceptMismatches ? " (files with other contents accepted)" : ""));
+            finished = true;
             post(LauncherActivity::startGame);
         } catch (Throwable e) {
             post(a -> problem(a, "The import failed.", e, true));
@@ -507,6 +733,28 @@ final class ImportFlow {
                 worker = null;
             }
         }
+    }
+
+    /** Copies one list; false after showing the files whose contents differ. */
+    private static boolean copy(GridImporter.Resolver resolver, GridImporter.Manifest files,
+            boolean acceptMismatches) throws IOException {
+        long[] lastShown = {0};
+        List<String> mismatches = GridImporter.copy(resolver, files, dataDir, acceptMismatches,
+                (done, total, path) -> {
+                    long now = System.nanoTime();
+                    if (done == total || now - lastShown[0] > 100_000_000L) {
+                        lastShown[0] = now;
+                        post(a -> showProgress(done, total, path));
+                    }
+                });
+        if (!mismatches.isEmpty()) {
+            post(a -> problemList(a, "Some files differ from the expected version",
+                    "These files have the right size but differ from the supported installation. "
+                            + "Copy them again from your installation, "
+                            + "or use them anyway (the game may then fail to start):",
+                    mismatches, true));
+        }
+        return mismatches.isEmpty();
     }
 
     private static void showProgress(long done, long total, String path) {

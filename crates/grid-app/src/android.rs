@@ -321,6 +321,18 @@ pub fn finish() {
     }
 }
 
+/// Whether this APK's import can add tracks and events (`MainActivity.canAddContent`; not in a bundled one).
+pub fn can_add_content() -> bool {
+    with_activity(|env, activity| env.call_method(activity, "canAddContent", "()Z", &[])?.z()) == Some(true)
+}
+
+/// `MainActivity.addContent()`: the game ends and the import's list of tracks and events opens.
+pub fn add_content() {
+    if with_activity(|env, activity| env.call_method(activity, "addContent", "()V", &[]).map(drop)).is_none() {
+        log(true, "more tracks: MainActivity.addContent failed");
+    }
+}
+
 /// Attaches the calling thread to the VM until it ends, so frequent `with_activity` calls from
 /// it do not attach and detach each time (the FFB thread).
 pub fn attach_thread() {

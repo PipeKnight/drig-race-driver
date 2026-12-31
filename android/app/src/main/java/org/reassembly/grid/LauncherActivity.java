@@ -35,6 +35,8 @@ import java.nio.charset.StandardCharsets;
 public class LauncherActivity extends Activity {
     private static final String TAG = "grid";
     static final String EXTRA_RECOMP_SESSION = "RL_SESSION";
+    /** Opens the choice of tracks and events (Race Day's "More Tracks"). */
+    static final String EXTRA_CONTENT = "content";
     /** One copy per process, even if the activity is recreated meanwhile. */
     private static Thread worker;
     private static LauncherActivity shown;

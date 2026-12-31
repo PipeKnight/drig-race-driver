@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2211](log/F2211.md) | 2026-12-31 | More tracks, cars and events on Android: the import goes by the game's data |
 | [F2210](log/F2210.md) | 2027-01-02 | A hull clear of the road and a wheel's ray cost fewer triangle tests |
 | [F2209](log/F2209.md) | 2027-01-01 | Tree light on cars without the hatched pattern |
 | [F2208](log/F2208.md) | 2027-01-02 | The spectator pass draws this frame's lamp samples |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2154](log/F2154.md) | 2026-12-30 | A part of a race replay can be saved as a small clip |
 | [F2153](log/F2153.md) | 2026-12-31 | Light shafts blend as in the original |
 | [F2152](log/F2152.md) | 2026-12-31 | Road paint and tyre marks lie under the light rays |
-| [F2151](log/F2151.md) | 2027-01-01 | Correction to F2142: why the staged hit into the rear wheel is harder now |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

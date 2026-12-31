@@ -131,6 +131,12 @@ impl Target {
 #[derive(Component)]
 pub struct DriverJoint(usize);
 
+/// The driver's clips. Rows with `small_cockpit` use the other character set, with the same clip
+/// indices (driver +0xE54 → mgr +0x24 / +0x28).
+pub(crate) fn clip_set(small: bool) -> &'static str {
+    if small { "characters/anims/small_cockpit_anims.pssg" } else { "characters/anims/driver_anims.pssg" }
+}
+
 /// Appends the driver's body to the cockpit parts and returns the driver,
 /// or `None` when the cockpit has no `D_bip_position` or no Neutral pose.
 #[allow(clippy::too_many_arguments)] // The cockpit's parts, as read once.
@@ -187,12 +193,10 @@ pub fn append(
     let Some(neutral) = sets.first().and_then(|s| s.clips.iter().find(|c| c.name == "Neutral")) else {
         return Ok(None);
     };
-    // small_cockpit rows use the other character set, with the same clip
-    // indices (driver +0xE54 → mgr +0x24 / +0x28).
-    let set = if reach.is_some_and(|(s, _)| s.small) { "small_cockpit_anims" } else { "driver_anims" };
-    let characters = neanim::read_sets(&pssg::read_tree(&read(&root.join(format!("characters/anims/{set}.pssg")))?)?)?;
+    let set = clip_set(reach.is_some_and(|(s, _)| s.small));
+    let characters = neanim::read_sets(&pssg::read_tree(&read(&root.join(set))?)?)?;
     let Some(clips) = characters.first().map(|s| &s.clips).filter(|c| c.len() > 4) else {
-        return Err(format!("{set}.pssg lacks the steering clips").into());
+        return Err(format!("{set} lacks the steering clips").into());
     };
     let find = |name: &str| joints.iter().position(|j| j.name == name).ok_or(format!("driver joint {name} absent"));
     let limb = |side: &str, upper: &str, lower: &str, end: &str, hint: &str, target| -> Result<Limb, String> {

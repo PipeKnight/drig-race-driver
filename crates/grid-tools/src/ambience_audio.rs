@@ -97,17 +97,9 @@ impl AutoPlay {
     pub fn load(root: &Path, name: &str) -> Result<Option<Arc<Self>>, String> {
         let audio = root.join("audio");
         let banks = read(&audio.join("autoplaybanks.bin"))?;
-        let Some(bank) = Self::bank_of(&banks, name)? else { return Ok(None) };
         let dictionary = read(&audio.join("CMSamples.dic"))?;
-        // The garages' banks are ADPCM (WIA), the tracks' PCM (WIP).
-        let extension = audio_dictionary::read(&dictionary)
-            .map_err(|e| format!("{e:?}"))?
-            .banks
-            .iter()
-            .find(|b| b.name.eq_ignore_ascii_case(&bank))
-            .map_or("WIP", |b| b.extension)
-            .to_owned();
-        let data = read(&audio.join(format!("{bank}.{extension}")))?;
+        let Some(file) = Self::file_of(&banks, &dictionary, name)? else { return Ok(None) };
+        let data = read(&root.join(file))?;
         Self::parse(
             &dictionary,
             &banks,
@@ -116,6 +108,20 @@ impl AutoPlay {
             &data,
         )
         .map(|a| a.map(Arc::new))
+    }
+
+    /// The bank's file for the AutoPlay `name`, relative to the game folder; `None` as in [`AutoPlay::load`].
+    pub fn bank_file(root: &Path, name: &str) -> Result<Option<String>, String> {
+        let audio = root.join("audio");
+        Self::file_of(&read(&audio.join("autoplaybanks.bin"))?, &read(&audio.join("CMSamples.dic"))?, name)
+    }
+
+    fn file_of(banks: &[u8], dictionary: &[u8], name: &str) -> Result<Option<String>, String> {
+        let Some(bank) = Self::bank_of(banks, name)? else { return Ok(None) };
+        // The garages' banks are ADPCM (WIA), the tracks' PCM (WIP).
+        let dictionary = audio_dictionary::read(dictionary).map_err(|e| format!("{e:?}"))?;
+        let row = dictionary.banks.iter().find(|b| b.name.eq_ignore_ascii_case(&bank));
+        Ok(Some(format!("audio/{bank}.{}", row.map_or("WIP", |b| b.extension))))
     }
 
     fn bank_of(banks: &[u8], name: &str) -> Result<Option<String>, String> {

@@ -2,6 +2,7 @@
 # (P9, docs/ANDROID.md). Development path only; the folder picker is P10.
 #
 #   powershell -NoProfile -File tools\push_android_data.ps1            # adb push
+#   powershell -NoProfile -File tools\push_android_data.ps1 -Also track:europe/milan,event:touring
 #   powershell -NoProfile -File tools\push_android_data.ps1 -Stage DIR # copy to DIR (desktop check, or MTP copy)
 #
 # Destination on the phone: /sdcard/Android/data/org.reassembly.grid/files,
@@ -27,7 +28,10 @@ param(
     [string]$Event = 'donington',
     # The private AI characteristics table for drift-nurburgring (data-dir relative
     # in the profile); never put into the repository.
-    [string]$Characteristics = (Join-Path $PSScriptRoot '..\local\ai-driver-characteristics.tsv')
+    [string]$Characteristics = (Join-Path $PSScriptRoot '..\local\ai-driver-characteristics.tsv'),
+    # More tracks and events, as the import's list names them (docs/ANDROID_TRACKS.md):
+    # -Also track:europe/milan,event:touring. An event brings its cars.
+    [string[]]$Also = @()
 )
 $ErrorActionPreference = 'Stop'
 
@@ -120,6 +124,28 @@ if ($Event -eq 'drift-nurburgring') {
         if ($traced | Where-Object { $_.StartsWith("cars\$stem\", [StringComparison]::OrdinalIgnoreCase) }) { continue }
         $items += @("cars\$stem", "audio\eng_$stem.WIP", "audio\mec_$stem.WIP",
             "audio\cars\${stem}engine.ini", "audio\cars\${stem}gear.ini")
+    }
+}
+if ($Also.Count) {
+    $rows = Get-Content -Encoding utf8 -LiteralPath (Join-Path $PSScriptRoot '..\android\app\src\main\assets\grid-import\content.txt') | ForEach-Object { , ($_ -split "`t") }
+    # powershell -File passes a comma list as one text.
+    $wanted = @($Also | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+    foreach ($name in $wanted) {
+        $kind, $key = $name -split ':', 2
+        $row = $rows | Where-Object { $_[0] -eq $kind -and $_[1] -eq $key } | Select-Object -First 1
+        if (-not $row -or $kind -notin @('track', 'event')) { throw "-Also ${name}: no such track or event in content.txt" }
+        if ($kind -eq 'event') { $wanted += @($row[4] -split ',' | ForEach-Object { "car:$_" }) }
+    }
+    $more = @($rows | Where-Object { $_.Count -eq 4 } | Where-Object { @($_[3] -split ',' | Where-Object { $wanted -contains $_ }).Count } |
+        ForEach-Object { $_[2].Replace('/', '\') })
+    Write-Output "also $($more.Count) files for $($wanted -join ' ')"
+    $known = @{}
+    foreach ($item in $items) { $known[$item.ToLowerInvariant()] = $true }
+    foreach ($file in $more) {
+        $path = $file.ToLowerInvariant()
+        $covered = $known.ContainsKey($path)
+        while (-not $covered -and $path.Contains('\')) { $path = $path.Substring(0, $path.LastIndexOf('\')); $covered = $known.ContainsKey($path) }
+        if (-not $covered) { $items += $file }
     }
 }
 $eventText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "..\android\events\$Event.ini")) -replace "`r`n", "`n"

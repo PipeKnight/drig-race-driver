@@ -186,6 +186,8 @@ mod ground_ao;
 mod graphics_benchmark;
 mod hide_materials;
 mod perf_test;
+#[cfg(not(target_os = "android"))]
+mod phone_content;
 mod perf_timing;
 mod blit_prewarm;
 mod pipeline_warmup;
@@ -596,6 +598,15 @@ fn main() {
     #[cfg(not(target_os = "android"))]
     if dev::ENABLED && args.first().is_some_and(|a| a == "--speech-files") {
         if let Err(error) = speech_sound::list_files(&args[1..]) {
+            eprintln!("grid-app: {error}");
+            crate::log_out::exit(1);
+        }
+        crate::log_out::exit(0);
+    }
+    // `--phone-content`: the tracks, cars and events a phone's import offers (phone_content.rs).
+    #[cfg(not(target_os = "android"))]
+    if dev::ENABLED && args.first().is_some_and(|a| a == "--phone-content") {
+        if let Err(error) = phone_content::command(&args[1..]) {
             eprintln!("grid-app: {error}");
             crate::log_out::exit(1);
         }

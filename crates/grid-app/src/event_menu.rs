@@ -513,6 +513,54 @@ impl Kind {
 /// The Demolition Derby's stock car (`Stock_Car` discipline) [D].
 pub(crate) const DEMOLITION_CAR: &str = "stk";
 
+/// The team's design: the career's `own`, else the one that a new career starts with.
+pub(crate) fn team_design(
+    root: &Path,
+    db: &grid_formats::database::Database,
+    own: Option<grid_tools::career::TeamLivery>,
+) -> Option<crate::team_livery::Design> {
+    let mut catalogue = grid_tools::career::data::Catalogue::from_database(db).ok()?;
+    if let Err(error) = catalogue.read_default_livery(root) {
+        eprintln!("default livery: {error}");
+    }
+    let design = own.or_else(|| catalogue.start_livery())?;
+    crate::team_livery::Design::from_choice(&catalogue.livery_choices, design)
+}
+
+/// The rules file of a format, if it has one of its own. A phone may lack it (docs/ANDROID_TRACKS.md).
+pub(crate) fn rules_file(kind: Kind) -> Option<&'static str> {
+    match kind {
+        Kind::DriftBattle | Kind::DriftGp | Kind::Freestyle => Some("gameconfig/drift.xml"),
+        Kind::Touge | Kind::ProTouge => Some("gameconfig/touge.xml"),
+        Kind::Demolition => Some("gameconfig/demolition_derby.xml"),
+        _ => None,
+    }
+}
+
+impl Course {
+    /// The original's format that a Custom Race runs as here; a lap needs none.
+    pub(crate) fn format(self) -> Option<Kind> {
+        match self {
+            Self::Circuit => None,
+            Self::Road { .. } => Some(Kind::Touge),
+            Self::DriftArea => Some(Kind::Freestyle),
+        }
+    }
+
+    /// Whether the installation has what that format needs beside the track; a phone may lack it
+    /// (docs/ANDROID_TRACKS.md).
+    pub(crate) fn runs(self, there: impl Fn(&str) -> bool) -> bool {
+        self.format().is_none_or(|kind| {
+            rules_file(kind).is_none_or(&there) && traffic_car(kind).is_none_or(|car| there(&format!("cars/{car}")))
+        })
+    }
+}
+
+/// The civilian car on the road of a format (docs/TOUGE.md "Traffic").
+pub(crate) fn traffic_car(kind: Kind) -> Option<&'static str> {
+    (kind == Kind::Touge).then_some(grid_tools::touge_traffic::MODEL)
+}
+
 /// Whether a discipline's field takes a car: the demolition stock car, else
 /// the raceable cars (`series::is_raceable`).
 pub(crate) fn runs_car(kind: Kind, stem: &str) -> bool {
@@ -608,7 +656,7 @@ fn course(root: &Path, path: &str) -> Option<(Course, usize)> {
 
 /// [`course`], read once per run of the game: the menu opens again after
 /// every race.
-fn known_course(root: &Path, path: &str) -> Option<(Course, usize)> {
+pub(crate) fn known_course(root: &Path, path: &str) -> Option<(Course, usize)> {
     type Known = BTreeMap<(PathBuf, String), Option<(Course, usize)>>;
     static KNOWN: std::sync::Mutex<Known> = std::sync::Mutex::new(BTreeMap::new());
     let key = (root.to_owned(), path.to_owned());
@@ -633,7 +681,8 @@ impl Catalog {
         let mut catalog = Self::build(db.as_ref(), labels, &present, |path, paired| {
             *capacities.entry((path.to_owned(), paired))
                 .or_insert_with(|| grid_capacity(root, path, paired))
-        }, |path| known_course(root, path));
+        }, |path| known_course(root, path).filter(|(course, _)| course.runs(|file| grid_formats::game_fs::exists(root.join(file)))));
+        catalog.types.retain(|t| rules_file(t.kind).is_none_or(|f| grid_formats::game_fs::is_file(root.join(f))));
         if let Some(db) = &db {
             catalog.read_stock_liveries(root, labels, db);
             catalog.read_records(db);
@@ -798,13 +847,15 @@ impl Catalog {
                     }
                     // The event's stock car (`Stock_Car` discipline) [D].
                     Kind::Demolition => cars(&[DEMOLITION_CAR]),
-                    // The pool's raceable cars (350Z, Skyline, Supra) after
-                    // the launcher's Lacetti.
+                    // The pool's raceable cars after the launcher's Lacetti.
                     _ => {
                         let mut list = vec![grid_tools::car::LACETTI.to_string()];
                         list.extend(series.raceable_cars().iter().map(|c| c.stem().to_string()));
                         let stems: Vec<&str> = list.iter().map(String::as_str).collect();
-                        cars(&stems)
+                        let found = cars(&stems);
+                        // The opponent is drawn from the whole pool too, and Midnight has traffic.
+                        let traffic = traffic_car(kind).is_none_or(|car| present(&format!("cars/{car}")));
+                        if traffic && found.len() == stems.len() { found } else { Vec::new() }
                     }
                 };
                 if cars.is_empty() {
@@ -963,6 +1014,20 @@ impl Catalog {
         cars.truncate(opponents);
         drivers.truncate(opponents);
         CustomRun { course: layout.map_or(Course::Circuit, |l| l.course), opponents, cars, drivers }
+    }
+
+    /// Whether the menu offers some car of an event in the team's design alone.
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn needs_team_design(&self, event: &str) -> bool {
+        let cars = self.stock_liveries.get(event);
+        cars.is_some_and(|cars| cars.values().any(|rows| rows.iter().all(|(livery, _)| *livery == Livery::Team)))
+    }
+
+    /// A car's name in the menu.
+    pub(crate) fn car_label(&self, stem: &str) -> String {
+        self.car_labels.get(stem).cloned().unwrap_or_else(|| {
+            Car::new(stem).map_or_else(|_| stem.to_owned(), |car| car.label().to_string())
+        })
     }
 
     pub fn find(&self, key: &str) -> Option<&EventType> {
@@ -1281,6 +1346,8 @@ pub enum Row {
     Address,
     /// Race for two: who is there.
     OtherPlayer,
+    /// The last row of the selection on a phone that can import more tracks and events (docs/ANDROID_TRACKS.md).
+    MoreTracks,
     /// The first row while a new DRIG version is known (update.rs).
     Update,
     /// The saved races (replay/theatre.rs), with the extra content.
@@ -1288,6 +1355,11 @@ pub enum Row {
 }
 
 impl Row {
+    /// Select acts on the row itself: it opens or starts something and has no value to change.
+    fn acts(self) -> bool {
+        matches!(self, Self::DriverAids | Self::Advanced | Self::GoToRace | Self::MoreTracks | Self::Replays | Self::Update)
+    }
+
     /// The plate of a Race Options row; the first page's rows take its plates
     /// in order ([`crate::garage_menu::RACE_DAY_PLATES`]).
     fn garage_item(self) -> Option<&'static str> {
@@ -1312,6 +1384,8 @@ pub enum Command {
     Back,
     /// Select on the update row (update::select).
     Update,
+    /// Select on [`Row::MoreTracks`]: leave for the import's list.
+    MoreTracks,
     /// The answer to the update question (update::answer).
     UpdateAnswer(bool),
     /// Play the race the Replay Theatre chose (replay::save::choose).
@@ -1379,6 +1453,8 @@ pub struct Menu {
     two: two::Two,
     /// The page that the garage shows.
     drawn: Page,
+    /// The phone's import can add tracks and events ([`Row::MoreTracks`]).
+    more_tracks: bool,
 }
 
 fn step_in<T: Clone + PartialEq>(list: &[T], current: &T, right: bool) -> T {
@@ -1438,6 +1514,7 @@ impl Menu {
             theatre: None,
             two: two::Two::default(),
             drawn: Page::Selection,
+            more_tracks: false,
         }
     }
 
@@ -1455,7 +1532,7 @@ impl Menu {
 
     /// The row from which Select goes on to the next page or the race.
     fn go_on(&self) -> usize {
-        self.rows().iter().rposition(|r| *r != Row::Replays).unwrap_or(0)
+        self.rows().iter().rposition(|r| !matches!(r, Row::Replays | Row::MoreTracks)).unwrap_or(0)
     }
 
     pub fn kind(&self) -> &EventType {
@@ -1518,6 +1595,9 @@ impl Menu {
         }
         if self.replays {
             rows.push(Row::Replays);
+        }
+        if self.more_tracks {
+            rows.push(Row::MoreTracks);
         }
         rows
     }
@@ -1630,7 +1710,7 @@ impl Menu {
                 };
             }
             Row::Grid => c.grid = step_in(&GridOption::MENU, &c.grid, right),
-            Row::DriverAids | Row::Advanced | Row::GoToRace | Row::Address | Row::OtherPlayer | Row::Update | Row::Replays => {}
+            Row::DriverAids | Row::Advanced | Row::GoToRace | Row::MoreTracks | Row::Address | Row::OtherPlayer | Row::Update | Row::Replays => {}
         }
     }
 
@@ -1757,7 +1837,7 @@ impl Menu {
         let command = self.navigate(nav);
         let side = self.exit_prompt.is_none()
             && (self.page == Page::DriverAids
-                || !matches!(self.rows().get(self.cursor), Some(Row::GoToRace | Row::Address | Row::Update | Row::Replays)));
+                || !matches!(self.rows().get(self.cursor), Some(Row::GoToRace | Row::MoreTracks | Row::Address | Row::Update | Row::Replays)));
         let place = command.is_some() || page != self.page || prompt.is_some() != self.exit_prompt.is_some();
         let moved = self.cursor != cursor
             || self.aids.focused() != aid_row
@@ -1822,7 +1902,7 @@ impl Menu {
             self.cursor = self.rows().iter().position(|r| *r == row).unwrap_or(0);
         }
         if nav.select {
-            if self.page == Page::Selection && !matches!(row, Row::Update | Row::Replays) {
+            if self.page == Page::Selection && !row.acts() {
                 if !self.may_continue() {
                     return None;
                 }
@@ -1857,6 +1937,7 @@ impl Menu {
             }
             Row::Update => return Some(Command::Update),
             Row::Replays => self.open_theatre(None),
+            Row::MoreTracks => return Some(Command::MoreTracks),
             _ => self.cursor = (self.cursor + 1).min(self.rows().len() - 1),
         }
         None
@@ -1893,7 +1974,7 @@ impl Menu {
             self.cursor = index;
             return None;
         }
-        if matches!(row, Row::DriverAids | Row::GoToRace | Row::Advanced | Row::Update | Row::Replays) {
+        if row.acts() {
             return self.select(row);
         }
         self.change(row, true);
@@ -1927,9 +2008,7 @@ impl Menu {
                     ),
                     Row::Car => (
                         l("free_race_button_car", "Car"),
-                        self.catalog.car_labels.get(&c.car).cloned().unwrap_or_else(|| {
-                            Car::new(&c.car).map_or_else(|_| c.car.clone(), |car| car.label().to_string())
-                        }),
+                        self.catalog.car_label(&c.car),
                     ),
                     Row::Livery => (
                         l("free_race_button_livery", "Livery"),
@@ -1987,6 +2066,7 @@ impl Menu {
                     ),
                     Row::Address => self.address_row(),
                     Row::OtherPlayer => self.other_row(),
+                    Row::MoreTracks => ("More Tracks and Events".into(), String::new()),
                     Row::Update => ("Update".into(), self.update_row.clone().unwrap_or_default()),
                     Row::Replays => (l(crate::replay::theatre::TITLE, "Replay Theatre"), String::new()),
                 };
@@ -2386,14 +2466,7 @@ impl Catalog {
         };
         let team = grid_tools::career::save::load(&crate::settings::data_dir().join(crate::career_screen::SAVE)).ok();
         let named_team = team.as_ref().is_some_and(|team| team.team_founded && !team.team_name.trim().is_empty());
-        if let Ok(mut catalogue) = grid_tools::career::data::Catalogue::from_database(db) {
-            if let Err(error) = catalogue.read_default_livery(root) {
-                eprintln!("default livery: {error}");
-            }
-            let choices = &catalogue.livery_choices;
-            let design = team.as_ref().and_then(|team| team.team_livery).or_else(|| catalogue.start_livery());
-            self.team_design = design.and_then(|design| crate::team_livery::Design::from_choice(choices, design));
-        }
+        self.team_design = team_design(root, db, team.as_ref().and_then(|team| team.team_livery));
         for event in &self.types {
             let discipline = disciplines.rows()
                 .find(|row| row.text("name_string_id").is_some_and(|name| name.eq_ignore_ascii_case(&event.key)))
@@ -2542,6 +2615,10 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     #[cfg(not(target_os = "android"))]
     catalog.add_race_for_two();
     let mut menu = Menu::with_difficulties(catalog, &first, difficulties);
+    #[cfg(target_os = "android")]
+    {
+        menu.more_tracks = crate::android::can_add_content();
+    }
     log_line!(
         "drive_event_menu version=1 event=open types={}",
         menu.catalog
@@ -3034,6 +3111,14 @@ fn update(
                 );
             }
         }
+        Some(Command::MoreTracks) => {
+            *done = true;
+            let kept = remember(&saving, menu.kind().kind, &menu.choice, &menu.two);
+            log_line!("drive_event_menu version=1 event=more_tracks choice_kept={}", kept.is_ok());
+            // The import's screens are Android's own; they open in a new process, whose menu then finds the files.
+            #[cfg(target_os = "android")]
+            crate::android::add_content();
+        }
         Some(Command::UpdateAnswer(yes)) => {
             if let Some(config) = updates.as_deref() {
                 crate::update::answer(yes, config);
@@ -3074,16 +3159,8 @@ fn update(
     }
 }
 
-/// Save the preference, then draw once for the whole race, including restarts.
-fn go(
-    saving: &Saving,
-    kind: Kind,
-    choice: &Choice,
-    aids: grid_tools::source_vehicle::assists::Assists,
-    live_options: bool,
-    catalog: &Catalog,
-    two: &two::Two,
-) -> Result<u8, String> {
+/// Keeps the choice for the next start of the menu.
+fn remember(saving: &Saving, kind: Kind, choice: &Choice, two: &two::Two) -> Result<(), String> {
     let old = match grid_formats::game_fs::read_to_string(&saving.settings) {
         Ok(text) => text.trim_start_matches('\u{feff}').to_owned(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -3102,7 +3179,20 @@ fn go(
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     crate::settings::write_replacing(&saving.settings, new)
-        .map_err(|e| format!("{}: {e}", saving.settings.display()))?;
+        .map_err(|e| format!("{}: {e}", saving.settings.display()))
+}
+
+/// Save the preference, then draw once for the whole race, including restarts.
+fn go(
+    saving: &Saving,
+    kind: Kind,
+    choice: &Choice,
+    aids: grid_tools::source_vehicle::assists::Assists,
+    live_options: bool,
+    catalog: &Catalog,
+    two: &two::Two,
+) -> Result<u8, String> {
+    remember(saving, kind, choice, two)?;
     let seed = crate::car_load::series_seed(None);
     let run = catalog.custom_run(choice, seed);
     let subroute = match (kind, run.course) {
@@ -3582,6 +3672,15 @@ env PATH=/x
         assert!(donington.contains(&CUSTOM_RACE.to_string()), "{donington:?}");
         assert!(!donington.contains(&"touring".to_string()), "{donington:?}");
         assert!(keys(&["lac", "bmw"]).contains(&"touring".to_string()));
+        // A touge draws its opponent from the pool: the Lacetti alone cannot start one.
+        let roads = |cars: &[&str]| -> Vec<String> {
+            let there = |p: &str| p.starts_with("tracks/japan/haruna") || cars.iter().any(|c| p == format!("cars/{c}"));
+            Catalog::build(Some(&db), &Labels::default(), &there, |_, _| 20, circuit).types.into_iter().map(|t| t.key).collect()
+        };
+        assert!(!roads(&["lac"]).contains(&"legal_touge".to_string()));
+        let pool = grid_tools::series::Series::from_database(&db, "legal_touge").unwrap().raceable_cars();
+        let pool: Vec<&str> = pool.iter().map(Car::stem).chain(["lac"]).collect();
+        assert!(roads(&pool).contains(&"legal_touge".to_string()));
     }
 
     #[test]
@@ -3616,6 +3715,45 @@ env PATH=/x
         assert!(!m.rows().contains(&Row::Difficulty) && !m.rows().contains(&Row::Grid));
         assert_eq!(m.step(press(|n| n.back = true)), None);
         assert_eq!(m.step(press(|n| n.select = true)), Some(Command::Quit));
+    }
+
+    #[test]
+    fn a_phone_ends_the_rows_with_more_tracks() {
+        let mut m = Menu::new(catalog(), &Choice::default());
+        assert!(!m.rows().contains(&Row::MoreTracks));
+        m.more_tracks = true;
+        assert_eq!(m.rows().last(), Some(&Row::MoreTracks));
+        // By keys: Up from the first row wraps to the last, Select leaves for the import's list.
+        assert_eq!(m.step(press(|n| n.up = true)), None);
+        assert_eq!(m.rows()[m.cursor], Row::MoreTracks);
+        m.sounds.clear();
+        assert_eq!(m.step(press(|n| n.right = true)), None);
+        assert!(m.sounds.is_empty(), "no value to change, no sound");
+        assert_eq!(m.step(press(|n| n.select = true)), Some(Command::MoreTracks));
+        assert_eq!(m.page, Page::Selection);
+        // By touch: the first tap selects the row, the second one takes it.
+        let last = m.rows().len() - 1;
+        m.cursor = 0;
+        assert_eq!(m.click(last), None);
+        assert_eq!(m.click(last), Some(Command::MoreTracks));
+        // The rows with values still lead to Race Options.
+        m.cursor = 0;
+        assert_eq!(m.step(press(|n| n.select = true)), None);
+        assert_eq!(m.page, Page::Options);
+        m.step(press(|n| n.back = true));
+        assert_eq!(m.view(&Labels::default()).rows.last().unwrap().0, "More Tracks and Events");
+        // The list ends the game's process: the next one finds the choice again, and the player's other settings.
+        let dir = std::env::temp_dir().join(format!("grid-menu-more-tracks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let saving = Saving { game_root: dir.clone(), settings: dir.join("settings.ini"), profile: dir.join(PROFILE) };
+        std::fs::write(&saving.settings, "[game]\nplayer_name = Anna\n").unwrap();
+        m.choice.laps = 7;
+        remember(&saving, m.kind().kind, &m.choice, &m.two).unwrap();
+        let mut kept = crate::settings::Settings::new();
+        kept.apply(&std::fs::read_to_string(&saving.settings).unwrap(), &dir).unwrap();
+        assert_eq!((saved(&kept.event), kept.player_name.as_deref()), (m.choice.clone(), Some("Anna")));
+        assert!(!saving.profile.exists(), "no race starts");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Back on the menu (the top screen; Escape, the menu's Back zone or the
@@ -4117,6 +4255,17 @@ env PATH=/x
         assert_eq!((m.cursor, shown(&mut m)), (n - 1, 2), "Up from the first row goes to the last");
         // As many rows as plates: none moves.
         assert_eq!((slide(0, 5, 6), slide(3, 0, 6), slide(0, 3, 4)), (0, 0, 0));
+    }
+
+    /// A phone with a road or a drift area is offered it only with the files of the format it runs as.
+    #[test]
+    fn a_course_needs_the_files_of_its_format() {
+        let road = Course::Road { both: true };
+        assert!(Course::Circuit.runs(|_| false));
+        assert!(!road.runs(|file| file == "gameconfig/touge.xml"), "no traffic");
+        assert!(road.runs(|file| ["gameconfig/touge.xml", "cars/tra"].contains(&file)));
+        assert!(!Course::DriftArea.runs(|file| file == "gameconfig/touge.xml"));
+        assert!(Course::DriftArea.runs(|file| file == "gameconfig/drift.xml"));
     }
 
     /// The rows and the race of each course: a lap race, a duel on a road,

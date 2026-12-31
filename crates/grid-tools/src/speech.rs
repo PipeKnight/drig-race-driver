@@ -505,6 +505,11 @@ impl Bank {
         }
         Ok(Self { speeches })
     }
+    /// The lines a speech chooses from; none if the bank lacks it.
+    pub fn lines(&self, name: &str) -> Vec<Line> {
+        let speech = self.find(name).map(|s| &self.speeches[s]);
+        speech.map_or_else(Vec::new, |s| s.variations.iter().map(|file| s.line(name, file)).collect())
+    }
     fn find(&self, name: &str) -> Option<usize> {
         self.speeches.iter().position(|s| s.name == name)
     }

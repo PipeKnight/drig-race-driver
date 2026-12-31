@@ -597,19 +597,27 @@ pub fn extra_liveries(stem: &str) -> Vec<(usize, &'static str)> {
     OVERLAY.get().map_or_else(Vec::new, |o| o.extra_liveries(stem))
 }
 
+/// A missing file's error with its name: on a phone or a damaged installation the player sees only this text.
+fn named<T>(path: &Path, result: io::Result<T>) -> io::Result<T> {
+    result.map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => io::Error::new(e.kind(), format!("{}: {e}", path.display())),
+        _ => e,
+    })
+}
+
 /// [`fs::read`] through [`resolve`].
 pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
-    fs::read(resolve(path.as_ref()))
+    named(path.as_ref(), fs::read(resolve(path.as_ref())))
 }
 
 /// [`fs::read_to_string`] through [`resolve`].
 pub fn read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
-    fs::read_to_string(resolve(path.as_ref()))
+    named(path.as_ref(), fs::read_to_string(resolve(path.as_ref())))
 }
 
 /// [`fs::File::open`] through [`resolve`].
 pub fn open(path: impl AsRef<Path>) -> io::Result<fs::File> {
-    fs::File::open(resolve(path.as_ref()))
+    named(path.as_ref(), fs::File::open(resolve(path.as_ref())))
 }
 
 /// [`fs::metadata`] through [`resolve`].
@@ -682,6 +690,18 @@ mod tests {
     fn write(path: &Path, bytes: &[u8]) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn a_missing_file_is_named() {
+        for error in [
+            read("nowhere/track.jpk").unwrap_err(),
+            read_to_string("nowhere/track.jpk").unwrap_err(),
+            open("nowhere/track.jpk").unwrap_err(),
+        ] {
+            assert_eq!(error.kind(), io::ErrorKind::NotFound);
+            assert!(error.to_string().starts_with("nowhere/track.jpk: "), "{error}");
+        }
     }
 
     #[test]
