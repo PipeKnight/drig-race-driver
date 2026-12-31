@@ -2334,6 +2334,31 @@ mod tests {
         assert_eq!(front.screen, Screen::Settings(category));
     }
 
+    /// The rows Light shafts and Mist reach a running race of the Enhanced
+    /// look at once, and nothing in the Base look.
+    #[test]
+    fn light_shafts_change_in_the_running_race() {
+        use crate::{graphics::Preset, light_shafts::Rays, picture::{Live, Row, Shafts}};
+        let before = Rays { rays: Shafts::Quarter, mist: Shafts::Original };
+        let after = Rays { rays: Shafts::Half, mist: Shafts::Quarter };
+        for (preset, expected) in [(Preset::Enhanced, after), (Preset::Baseline, before)] {
+            let mut app = App::new();
+            app.insert_resource(FrontEnd::options_menu(video(), Assists::default()))
+                .insert_resource(Live { flags: Default::default(), tone_flag: false, saturation_flag: false })
+                .insert_resource(crate::graphics::Settings { preset, ..Default::default() })
+                .insert_resource(before)
+                .add_systems(Update, crate::picture::apply);
+            app.update();
+            for row in [Row::LightShafts, Row::Mist] {
+                app.world_mut().resource_mut::<FrontEnd>().video.picture.change(row, true);
+            }
+            app.update();
+            assert_eq!(app.world().resource::<Rays>(), &expected, "{preset:?}");
+            let front = app.world().resource::<FrontEnd>();
+            assert_eq!(front.picture_running.live(Row::LightShafts), preset == Preset::Enhanced);
+        }
+    }
+
     /// Rows 400-402: a change of the picture on the Graphics page, Undo, and
     /// saving with keys that read back.
     #[test]

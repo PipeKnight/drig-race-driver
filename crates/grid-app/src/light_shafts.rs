@@ -18,6 +18,7 @@ use bevy::{
     },
     shader::ShaderRef,
 };
+use crate::picture::Shafts;
 use grid_formats::{material, pssg};
 use grid_tools::route::Route;
 use std::{collections::BTreeMap, path::Path};
@@ -33,13 +34,19 @@ pub struct Shaft {
     #[uniform(100)]
     colour: Vec4,
     // GodStrength * strength, GodDensity * density, smoke_scale, 1 to blend
-    // display values (a garage, whose surfaces are shaded in display values),
-    // 2 to do it for each colour by itself.
+    // display values (as the original does), 2 to do it for each colour by
+    // itself, 0 for linear light (comparisons).
     #[uniform(101)]
     controls: Vec4,
     // DustSpeedX/Y, distanceStart/EndFadeOut.
     #[uniform(102)]
     motion: Vec4,
+    // The enhanced look: how many layers of its haze a card counts for
+    // ([`layers`]), and how much of the warm hue the capped colour loses it
+    // keeps, 0 to 1. The third is 1 on a card with rays and 0 on mist, for
+    // [`follow`] (the shader does not read it).
+    #[uniform(103)]
+    extra: Vec4,
 }
 /// Whether each colour keeps its own share of the background: the light of a
 /// shaft is yellow, and one share for all leaves the white sky behind it white.
@@ -58,6 +65,63 @@ fn blending(display: bool, device: Option<&RenderDevice>) -> f32 {
     let each = device.is_some_and(|device| device.features().contains(WgpuFeatures::DUAL_SOURCE_BLENDING))
         && crate::dev::var("GRID_SHAFT_BLEND").as_deref() != Ok("shared");
     if !display { 0. } else if each { 2. } else { 1. }
+}
+
+/// How many layers of its haze a card counts for in the enhanced look: one is
+/// the original. `density` 1 is about as bright as the linear blend a race had
+/// before row 815, over dark, medium and bright backgrounds alike, but ends at
+/// the shaft's own colour. The rule comes from the card's texture: `godrays*`
+/// are sun rays; `godfog*` and `godwater` (mist, spray) have a density of their own.
+fn layers(density: f32, mist: f32, texture: Option<&[u8]>) -> f32 {
+    thickened(if is_ray(texture) { density } else { mist })
+}
+
+fn thickened(density: f32) -> f32 {
+    1. + 4.5 * density.max(0.)
+}
+
+fn is_ray(texture: Option<&[u8]>) -> bool {
+    texture.is_some_and(|name| name.starts_with(b"godrays"))
+}
+
+/// `GRID_SHAFT_DENSITY`, `GRID_MIST_DENSITY` and `GRID_SHAFT_TINT` for review.
+fn review(name: &str) -> Option<f32> {
+    crate::dev::var(name).ok().and_then(|value| value.parse().ok()).filter(|value: &f32| value.is_finite())
+}
+
+/// The player's choice for the cards of this race's Enhanced look (`[video]
+/// light_shafts` and `mist`); picture.rs changes it while the race runs.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Rays {
+    pub(crate) rays: Shafts,
+    pub(crate) mist: Shafts,
+}
+
+impl Rays {
+    /// The densities of rays and mist above the original's, and how much of
+    /// the warm hue the rays keep: the denser ones are warm, the original's
+    /// are capped. Mist stays pale.
+    fn values(self) -> [f32; 3] {
+        let tint = if self.rays == Shafts::Original { 0. } else { 1. };
+        [
+            review("GRID_SHAFT_DENSITY").unwrap_or(self.rays.density()),
+            review("GRID_MIST_DENSITY").unwrap_or(self.mist.density()),
+            review("GRID_SHAFT_TINT").unwrap_or(tint).clamp(0., 1.),
+        ]
+    }
+}
+
+/// Gives the cards the player's choice when it changes.
+fn follow(rays: Res<Rays>, mut materials: ResMut<Assets<ShaftMaterial>>) {
+    let [ray, mist, tint] = rays.values();
+    let mut changed = 0;
+    for (_, material) in materials.iter_mut() {
+        let extra = &mut material.extension.extra;
+        extra.x = thickened(if extra.z > 0. { ray } else { mist });
+        extra.y = tint * extra.z;
+        changed += 1;
+    }
+    println!("light_shafts event=live rays={ray} mist={mist} tint={tint} materials={changed}");
 }
 
 impl MaterialExtension for Shaft {
@@ -94,7 +158,9 @@ pub(crate) struct Source {
     materials: BTreeMap<String, (Shaft, bool)>,
 }
 
-pub fn install(app: &mut App, root: &Path, route: &Route, display: bool) -> Result<(), Box<dyn std::error::Error>> {
+/// `chosen` is the player's choice in a race of the Enhanced look; `None`
+/// (the Base look, garages) has the original's rays.
+pub fn install(app: &mut App, root: &Path, route: &Route, display: bool, chosen: Option<Rays>) -> Result<(), Box<dyn std::error::Error>> {
     let bytes = super::read(&root.join(route.track_file("objects.pssg")))?;
     let tree = pssg::read_tree(&bytes)?;
     let shaders: Vec<_> = material::read_constants(&tree)?
@@ -109,11 +175,17 @@ pub fn install(app: &mut App, root: &Path, route: &Route, display: bool) -> Resu
     let strength = lighting.scalar("lightShaft_strength").unwrap_or(1.);
     let density = lighting.scalar("lightShaft_density").unwrap_or(1.);
     let sun = Vec3::from(lighting.rgb("backlight_suncolour").unwrap_or([1.; 3]));
+    let textures: BTreeMap<_, _> =
+        material::read_texture_bindings(&tree)?.into_iter().map(|t| (t.shader, t.texture)).collect();
+    let [rays, mist, tint] = chosen.map_or([0.; 3], Rays::values);
     let materials = shaders.iter()
         .map(|s| {
             let c = |key: &[u8], i: usize| s.values.get(key).and_then(|v| v.get(i)).copied();
             let god = Vec3::new(c(b"GodColour", 0).unwrap_or(1.), c(b"GodColour", 1).unwrap_or(1.), c(b"GodColour", 2).unwrap_or(1.));
+            let texture = textures.get(s.shader).copied();
+            let ray = f32::from(u8::from(is_ray(texture)));
             let shaft = Shaft {
+                extra: Vec4::new(layers(rays, mist, texture), tint * ray, ray, 0.),
                 colour: (god * track_colour * sun).extend(1.),
                 controls: Vec4::new(
                     c(b"GodStrength", 0).unwrap_or(1.) * strength,
@@ -133,7 +205,7 @@ pub fn install(app: &mut App, root: &Path, route: &Route, display: bool) -> Resu
         })
         .collect::<BTreeMap<_, _>>();
     println!(
-        "light_shafts prepared materials={} lightShaft_colour={track_colour:?} strength={strength} density={density} sun={sun:?}",
+        "light_shafts prepared materials={} lightShaft_colour={track_colour:?} strength={strength} density={density} sun={sun:?} extra_rays={rays} extra_mist={mist} tint={tint}",
         materials.len()
     );
     crate::display_blend::install(app)?;
@@ -145,6 +217,10 @@ pub fn install(app: &mut App, root: &Path, route: &Route, display: bool) -> Resu
     app.insert_resource(Source { materials })
         .add_plugins(MaterialPlugin::<ShaftMaterial>::default())
         .add_systems(PostStartup, attach);
+    if let Some(chosen) = chosen {
+        app.insert_resource(chosen)
+            .add_systems(Update, follow.run_if(resource_changed::<Rays>.and_then(not(resource_added::<Rays>))));
+    }
     Ok(())
 }
 
@@ -184,12 +260,53 @@ pub(crate) fn attach(
 mod tests {
     use super::*;
 
+    #[test]
+    fn rays_thicken_and_mist_has_a_value_of_its_own() {
+        assert_eq!(layers(0., 0., Some(b"godrays3.tga")), 1.);
+        assert_eq!(layers(1., 0., Some(b"godrays3.tga")), 5.5);
+        assert_eq!(layers(1., 0., Some(b"godfog3.tga")), 1.);
+        assert_eq!(layers(1., 0., None), 1.);
+        assert_eq!(layers(0., 1., Some(b"godwater.tga")), 5.5);
+        assert_eq!(layers(-1., 0., Some(b"godrays.tga")), 1.);
+    }
+
+    /// The settings reach the cards of the running race: rays warm and denser
+    /// or the original's, mist denser but never warm.
+    #[test]
+    fn the_players_choice_reaches_the_rays_at_once() {
+        let mut app = App::new();
+        app.init_resource::<Assets<ShaftMaterial>>()
+            .insert_resource(Rays { rays: Shafts::Quarter, mist: Shafts::Original })
+            .add_systems(Update, follow.run_if(resource_changed::<Rays>.and_then(not(resource_added::<Rays>))));
+        let card = |extra| ShaftMaterial {
+            base: default(),
+            extension: Shaft { colour: Vec4::ONE, controls: Vec4::ONE, motion: Vec4::ZERO, extra },
+        };
+        let mut assets = app.world_mut().resource_mut::<Assets<ShaftMaterial>>();
+        let (ray, mist) = (assets.add(card(Vec4::new(2.125, 1., 1., 0.))), assets.add(card(Vec4::X)));
+        let extra = |app: &App, of: &Handle<ShaftMaterial>| {
+            app.world().resource::<Assets<ShaftMaterial>>().get(of).unwrap().extension.extra
+        };
+        app.update();
+        use Shafts::{Full, Half, Original, Quarter};
+        for (choice, layers, tint, thick) in [
+            (Rays { rays: Full, mist: Original }, 5.5, 1., 1.),
+            (Rays { rays: Original, mist: Half }, 1., 0., 3.25),
+            (Rays { rays: Quarter, mist: Full }, 2.125, 1., 5.5),
+        ] {
+            *app.world_mut().resource_mut::<Rays>() = choice;
+            app.update();
+            assert_eq!(extra(&app, &ray), Vec4::new(layers, tint, 1., 0.), "{choice:?}");
+            assert_eq!(extra(&app, &mist), Vec4::new(thick, 0., 0., 0.), "{choice:?}");
+        }
+    }
+
     /// Without a device that can keep a share per colour (phones), the cards
-    /// blend as before; a race's cards stay in linear light.
+    /// keep one share for all.
     #[test]
     fn cards_blend_per_colour_only_where_the_device_can() {
         assert_eq!((blending(false, None), blending(true, None)), (0., 1.));
-        let shaft = |w| Shaft { colour: Vec4::ONE, controls: Vec4::new(1., 1., 1., w), motion: Vec4::ZERO };
+        let shaft = |w| Shaft { colour: Vec4::ONE, controls: Vec4::new(1., 1., 1., w), motion: Vec4::ZERO, extra: Vec4::X };
         assert_eq!([0., 1., 2.].map(|w| PerColour::from(&shaft(w)).0), [false, false, true]);
     }
 }

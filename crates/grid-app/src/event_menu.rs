@@ -2127,7 +2127,7 @@ fn forwarded_flags(args: &[String], keep_settings: bool) -> Vec<String> {
             "--game-root" | "--data-dir" | "--settings" | "--aa" | "--tone-map" | "--post-saturation"
                 | "--graphics" | "--grade" | "--motion-shutter" | "--lamp-signals"
                 // The player's render scale and quality (player.rs).
-                | "--render-height" | "--quality"
+                | "--render-height" | "--quality" | "--light-shafts" | "--mist"
         ) && i + 1 < args.len()
         {
             if keep_settings || args[i] != "--settings" {

@@ -912,6 +912,9 @@ fn scene_app(
         saturation_flag: graphics.post_saturation_override.is_some(),
     });
     picture.apply_postprocess(ordinary_picture, &mut graphics.postprocess);
+    if ordinary_picture {
+        (graphics.light_shafts, graphics.mist) = (picture.light_shafts, picture.mist);
+    }
     println!("{}", picture.log_line(ordinary_picture));
     graphics.preset = graphics::Preset::for_scene(
         graphics_choice,

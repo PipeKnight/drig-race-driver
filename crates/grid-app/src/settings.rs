@@ -885,6 +885,8 @@ pub struct Settings {
     pub tint: Option<bool>,
     pub bloom: Option<bool>,
     pub vignette: Option<bool>,
+    pub light_shafts: Option<crate::picture::Shafts>,
+    pub mist: Option<crate::picture::Shafts>,
     /// `[video] shadows`: off, low, medium, high or ultra (shadow_layout.rs).
     pub shadows: Option<crate::shadow_layout::Quality>,
     /// `[graphics]`: the original's graphicsDetail preset and advanced options
@@ -1502,6 +1504,14 @@ impl Settings {
                 ("video", "tint") => self.tint = Some(on(&key, value).map_err(at)?),
                 ("video", "bloom") => self.bloom = Some(on(&key, value).map_err(at)?),
                 ("video", "vignette") => self.vignette = Some(on(&key, value).map_err(at)?),
+                ("video", "light_shafts") => {
+                    self.light_shafts = Some(crate::picture::Shafts::parse(value)
+                        .ok_or_else(|| at("light_shafts needs original, 0.25, 0.5 or 1".into()))?)
+                }
+                ("video", "mist") => {
+                    self.mist = Some(crate::picture::Shafts::parse(value)
+                        .ok_or_else(|| at("mist needs original, 0.25, 0.5 or 1".into()))?)
+                }
                 ("video", "tone_map") => {
                     let mut display = crate::graphics::Settings::default();
                     display.tone_map(value).map_err(|e| at(e.into()))?;
@@ -2216,8 +2226,8 @@ fn data_dir_flag(args: &[String]) -> PathBuf {
 }
 
 /// The player flags that set settings (player.rs) over the settings files:
-/// `--fullscreen`, `--windowed`, `--resolution`, `--render-height` and
-/// `--quality` as `[video]` keys, and `--game-root` (the last one wins) as
+/// `--fullscreen`, `--windowed`, `--resolution`, `--render-height`,
+/// `--quality`, `--light-shafts` and `--mist` as `[video]` keys, and `--game-root` (the last one wins) as
 /// `[game] root`. Every start that builds from [`load`] (menu, career,
 /// loading screen, `--list-tracks`) gets them; v0.1.0 applied `--game-root`
 /// only on the developer path. Returns the `[video]` override text.

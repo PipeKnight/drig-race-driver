@@ -255,6 +255,15 @@ pub(crate) fn parse(
         match arg.as_str() {
             // Already read by settings::load.
             // Already read by settings::load (player.rs overrides).
+            // The settings have both too; a capture reads only these.
+            "--light-shafts" => {
+                graphics.light_shafts = args.next().as_deref().and_then(picture::Shafts::parse)
+                    .ok_or("--light-shafts needs original, 0.25, 0.5 or 1")?;
+            }
+            "--mist" => {
+                graphics.mist = args.next().as_deref().and_then(picture::Shafts::parse)
+                    .ok_or("--mist needs original, 0.25, 0.5 or 1")?;
+            }
             "--render-height" | "--quality" => {
                 args.next();
             }

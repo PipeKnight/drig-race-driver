@@ -55,15 +55,43 @@ Material attachment precedes static batching, so the batcher cannot bake away th
 
 The original blends on display values. `display_blend.wgsl` (`grid::display_blend`) holds the shared
 functions for a linear target: `display_blend(rgb, alpha, dark)` is the premultiplied line that is
-exact over the display values `dark` and 0.9. One share of the background for all three colours
-leaves a white sky white behind a yellow shaft. The garages therefore give each colour its own
-share (`display_layer`, dual-source blending) where the graphics device can; others keep the one
-share (`GRID_SHAFT_BLEND=shared` for review). Race tracks still blend the cards in linear light
-and have not been compared with the original (backlog row 815).
+exact over the display values `dark` and `bright`; the shafts use 0.15 and 0.8, since the line is
+too dark in between (up to 17 of 255 with 0.1 and 0.9). One share of the background for all three colours
+leaves a white sky white behind a yellow shaft. Each colour therefore has its own share
+(`display_layer`, dual-source blending) where the graphics device can; others keep the one share
+(`GRID_SHAFT_BLEND=shared` for review). Garages and race tracks blend alike;
+`GRID_SHAFT_BLEND=linear` blends a race's shafts in linear light, as before.
+
+The original's frame has 8 bits, so each colour ends at one before it is blended. The sun of a
+race track goes up to 3 (Haruna: 2.96, 2.09, 1.02): its shafts are white or pale yellow, not
+orange. The garages' colours stay near or below one.
+
+### Denser rays for the enhanced look
+
+The owner likes the thick rays a race had before row 815 (San Francisco: "like smog"). They came from
+the linear blend and a colour above one, which also burnt Milan out and made a yellow cloud of
+Haruna's mist. The enhanced look can therefore draw a card as `n` layers of the same haze,
+`1 - (1 - alpha)^n` with `n = 1 + 4.5 x density`: 0 is the original, 1 about as bright as the old
+blend, and never beyond the shaft's own colour. The card's texture decides [AUTHORED]: `godrays*.tga`
+(every track but Haruna) are rays and take the density, `godfog3.tga` and `godwater.tga` (Haruna)
+are mist and spray and have a density of their own. Capped at one the sun's light is paler
+than the old look, which was orange. A tint from 0 to 1 brings that hue back: the uncapped colour taken
+as linear light and scaled until its strongest colour is as bright as before, so it cannot burn out.
+
+The owner chose density 0.25 with the warm hue as the enhanced look's default on 31 December 2026.
+"Light shafts" in PC Settings > Graphics offers Original (density and tint 0), 1/4, 1/2 and 1, all
+three with tint 1 (`[video] light_shafts`, `--light-shafts`; [SETTINGS.md](SETTINGS.md)), and changes
+the running race at once. "Mist and spray" beside it (`[video] mist`, `--mist`) gives Haruna's cards
+the same four values without the tint; its default is Original. Garages and the Base look keep the
+original's rays and mist. `GRID_SHAFT_DENSITY`, `GRID_MIST_DENSITY` and
+`GRID_SHAFT_TINT` override all of it for review.
+
+`GodColour` is one number in the pixel program (`c16.x`); the files save three. Every card of the
+game saves white, so the port's per-colour product gives the same.
 
 AUTHORED:
 - `timer` is seconds; the near-plane fade assumes a 0.5 m near plane;
-- the colour is used as linear HDR before the port's tone mapping;
+- with `GRID_SHAFT_BLEND=linear` the colour is used as linear HDR before the port's tone mapping;
 - the texture's green and blue are re-encoded from the sRGB upload.
 
 ## What they look like (owner's question)

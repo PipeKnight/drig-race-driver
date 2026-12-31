@@ -392,6 +392,10 @@ impl Setting {
                 Some("Needs Multisampling on.")
             }
             Setting::Picture(P::Look) if crate::mobile::enabled() => Some("Phones always use Base."),
+            Setting::Picture(P::LightShafts | P::Mist) if crate::mobile::enabled() => Some("Phones always use Base."),
+            Setting::Picture(P::LightShafts | P::Mist) if values.video.picture.look == Some(crate::graphics::Preset::Baseline) => {
+                Some("Needs the Enhanced look.")
+            }
             Setting::Picture(P::ToneMap | P::Saturation) if !grade_off => Some("Needs the track colour grade off."),
             Setting::Picture(P::Tint) if grade_off => Some("Needs the track colour grade on."),
             Setting::Option(Field::Hrtf) if values.options.speakers == crate::voice_out::Speakers::Mono => {
@@ -829,6 +833,11 @@ mod tests {
         assert!(!off(&values, Setting::Video(VideoRow::RenderHeight)));
         assert!(off(&values, Setting::Picture(P::ToneMap)));
         assert!(!off(&values, Setting::Picture(P::Tint)));
+        for row in [P::LightShafts, P::Mist] {
+            assert_eq!(off(&values, Setting::Picture(row)), crate::mobile::enabled());
+        }
+        values.video.picture.look = Some(crate::graphics::Preset::Baseline);
+        assert!(off(&values, Setting::Picture(P::LightShafts)) && off(&values, Setting::Picture(P::Mist)));
         values.video.picture.track_grade = Some(false);
         assert!(!off(&values, Setting::Picture(P::ToneMap)));
         assert!(off(&values, Setting::Picture(P::Tint)));
