@@ -969,6 +969,17 @@ fn grip_distance(tables: &[ai::GripTable], grip: f32, speed: f32) -> f32 {
     da + (table_distance(b, speed) - da) * t
 }
 
+/// Steering from which on the car cannot turn in any further.
+const FULL_LOCK: f32 = 0.99;
+
+/// Whether the bend may lift the throttle (0x77A940): above the brake line's
+/// target. AUTHORED for a car on another class's brake lines, which the original
+/// never has: also at full lock. Those targets can be too fast for the car, and
+/// below them it would accelerate through the bend while it already runs wide.
+fn corner_lifts(speed: f32, target: f32, steering: f32, borrowed_lines: bool) -> bool {
+    speed > target || (borrowed_lines && steering.abs() >= FULL_LOCK)
+}
+
 /// Shipped AI data for one track, vehicle class and car.
 #[derive(Clone)]
 pub struct AiData {
@@ -998,6 +1009,9 @@ pub struct AiData {
     /// The same data on the route's `traffic` line, when the config section
     /// switches trafficBehaviour on (cfg+0xC98; 0x794870 kind 5).
     traffic: Option<Box<AiData>>,
+    /// The brake lines are the nearest class's ([`Self::load_route_nearest`]): they
+    /// were made for a car that brakes and turns differently (see [`corner_lifts`]).
+    borrowed_lines: bool,
 }
 
 /// The racing line a car follows (line choice 0x794870).
@@ -1266,6 +1280,7 @@ impl AiData {
         // lines' own data, muscle cars (`muscle`/`promuscle`) on `muscle`
         // (item 3 of the overtaking series, drift lines matched to captures).
         let mut class_lines = ai::class_brake_lines_on(&vehicle_doc, ai_track, lines.unwrap_or(class))?;
+        let borrowed_lines = lines.is_some_and(|l| l != class);
         // [V] 0x792C80 falls back to the brake line's own data when the class
         // is absent. Haruna lists only streetgt, promuscle, muscle and clubgt,
         // and its own data has lines with all speeds 0, where a touring car
@@ -1351,6 +1366,7 @@ impl AiData {
             drift: None,
             start: None,
             traffic: None,
+            borrowed_lines,
         };
         if data.driver.get("trafficBehaviour").is_some_and(|&v| v != 0.) {
             let (line, brake_lines) =
@@ -5436,7 +5452,7 @@ impl AiDriver {
             // The corner lift (0x77A940) works only above the brake line's
             // target (controller +0x8, written by 0x7886C0): at or below it
             // the bend does not lift the throttle.
-            let corner = if speed > self.lines.target {
+            let corner = if corner_lifts(speed, self.lines.target, self.steering, data.borrowed_lines) {
                 remap(
                     self.curvature.abs(),
                     p.corner_lift[0],
@@ -6411,6 +6427,17 @@ mod tests {
         // A car of the traffic that drives our way is no oncoming one.
         let same_way = super::Other { traffic: true, ..car(6, 100., 20.) };
         assert_eq!(target(&[same_way], None), None);
+    }
+
+    #[test]
+    fn full_lock_lifts_the_throttle_only_on_another_classs_brake_lines() {
+        for borrowed in [false, true] {
+            assert!(super::corner_lifts(30., 27., 0.2, borrowed), "above the target");
+            assert!(!super::corner_lifts(26., 27., -0.9, borrowed), "below it, turning");
+        }
+        assert!(!super::corner_lifts(26., 27., -1., false));
+        assert!(super::corner_lifts(26., 27., -1., true));
+        assert!(super::corner_lifts(26., 27., 1., true));
     }
 
     #[test]
@@ -8064,6 +8091,15 @@ mod tests {
         let speeds = |d: &AiData| d.brake_lines.iter().map(|b| b.1.max_speed).collect::<Vec<_>>();
         assert_ne!(speeds(&own), speeds(&near));
         assert_eq!(own.vehicle, near.vehicle, "the driving settings stay the car's own");
+        assert!(near.borrowed_lines && !own.borrowed_lines);
+        // Haruna lists the Skyline's class, not the race 911's.
+        let haruna = crate::route::Route::new("tracks/japan/haruna/route_0").unwrap();
+        let haruna = haruna.with_subroute(1).unwrap();
+        for (stem, borrowed) in [("sky", false), ("vip", false), ("911", true)] {
+            let car = crate::car::Car::new(stem).unwrap();
+            let near = AiData::load_route_nearest(root, &haruna, &car, Some("midnight_touge")).unwrap();
+            assert_eq!(near.borrowed_lines, borrowed, "{stem}");
+        }
     }
 
     #[test]

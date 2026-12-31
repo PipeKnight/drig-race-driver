@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2113](log/F2113.md) | 2026-12-31 | A car on another class's brake lines lifts at full lock |
 | [F2112](log/F2112.md) | 2026-12-28 | The player's nationality decides the career's money, flag and units |
 | [F2111](log/F2111.md) | 2026-12-31 | Career Drift GP and touge events are knockouts |
 | [F2110](log/F2110.md) | 2026-12-30 | Custom Race: any car on any track in Race Day |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2056](log/F2056.md) | 2026-12-29 | The blinking grass in a filmed replay was the wrong camera |
 | [F2055](log/F2055.md) | 2026-12-29 | Spectators: skinning by matrix rows, seats beyond a body's reach settled at once |
 | [F2054](log/F2054.md) | 2026-12-29 | Grass turns to the camera that a replay draws |
-| [F2053](log/F2053.md) | 2026-12-29 | Row 903: limited cutout coordinates do not make the phone's freezes rarer |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

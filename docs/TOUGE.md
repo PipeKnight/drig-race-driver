@@ -107,7 +107,8 @@ Forward grids stand 3.6 m past their start gate; reverse grids stand 9.3 m behin
   - the track view never leaves the links, and a look-ahead past the last gate finds none: the target point, limits and curvature stay, the heading error is 0 and the stop test fires (0x788410, 0x798E90, F1716);
   - projection never uses a closing segment.
 - `AiData::load_route` / `load_named`, `Line::load_route`; `ai::track_named`, `class_brake_lines_on`, `class_names_on`.
-- AUTHORED brake fallback: when the car's class is absent and the route's own brake data has a zero-speed line, the route's first class is used (Haruna: `streetgt`). Without it the uphill touring car braked to a stop at such a line. With `GRID_AI_CLASS=streetgt` the same run took 143.641 s, the same as the fallback. No circuit route meets the condition: the survey outputs are unchanged.
+- AUTHORED brake fallback: when the car's class is absent and the route's own brake data has a zero-speed line, the route's first class is used (Haruna: `streetgt`). Without it the uphill touring car braked to a stop at such a line. With `GRID_AI_CLASS=streetgt` the same run took 143.641 s, the same as the fallback. The survey outputs are unchanged. 44 of the 92 routes have lines with zero speeds, so other cars meet the condition too: the stock car, which no route lists, and the civilian cars of a downhill Midnight Touge, whose AI track is the uphill one (row 1024).
+- AUTHORED: a car on the nearest class's brake lines (`load_route_nearest`, Custom Race only) also lifts the throttle for the bend at full lock (`ai_driver::corner_lifts`). The original lifts it only above the line's target, and `streetgt`'s targets are too fast for a race 911: uphill it accelerated at full lock and ran up to 8.9 m wide.
 - `grid::read_slot(tree, slot, subroute)`: the slot itself when it exists (every circuit), else `slot_NN_<id>` of subroute N's standing group.
 
 ### Race, inspector bounds and app
