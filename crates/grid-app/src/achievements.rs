@@ -1,14 +1,18 @@
-//! Local unlocks for player races. An empty file is the unlock; creating it
-//! exclusively makes repeats and simultaneous sessions harmless. The race-side
-//! conditions (telemetry, results, odometers, event rounds) live in [`race`]
-//! (docs/ACHIEVEMENTS.md, "Race-side achievements").
+//! Local unlocks for player races. A file is the unlock; creating it
+//! exclusively makes repeats and simultaneous sessions harmless. It holds the
+//! time in seconds since 1970 (empty in files from before January 2027). The race-side
+//! conditions (telemetry, results, odometers, event rounds) live in [`race`],
+//! those of GRID World in [`career`] (docs/ACHIEVEMENTS.md).
 
 use std::{
     fs, io,
     path::{Path, PathBuf},
 };
 
+pub(crate) mod career;
 pub(crate) mod launcher;
+#[allow(dead_code, reason = "the achievements page reads it (row 222)")]
+pub(crate) mod list;
 pub(crate) mod race;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -36,10 +40,32 @@ pub(crate) enum Achievement {
     SpeedDemon,
     BackToFront,
     WinningStreak,
+    EveryCar,
+    DriverForHire,
+    Famous,
+    GlobalLicense,
+    FirstWheels,
+    FullRep,
+    CorporatePower,
+    HeadToHead,
+    HireAndFire,
+    FilthyRich,
+    PowerSeller,
+    GlobeHopper,
+    TopOfTheTree,
+    TopTeam,
+    RecordBreaker,
+    SeasonedPro,
+    CitySlicker,
+    GlobalOneTwo,
+    HotLap,
+    TougeKing,
+    LeMansLegend,
+    TeamWin,
 }
 
 impl Achievement {
-    const ALL: [Self; 23] = [
+    const ALL: [Self; 45] = [
         Self::FirstFinish,
         Self::FirstWin,
         Self::FlashbackWin,
@@ -63,6 +89,28 @@ impl Achievement {
         Self::SpeedDemon,
         Self::BackToFront,
         Self::WinningStreak,
+        Self::EveryCar,
+        Self::DriverForHire,
+        Self::Famous,
+        Self::GlobalLicense,
+        Self::FirstWheels,
+        Self::FullRep,
+        Self::CorporatePower,
+        Self::HeadToHead,
+        Self::HireAndFire,
+        Self::FilthyRich,
+        Self::PowerSeller,
+        Self::GlobeHopper,
+        Self::TopOfTheTree,
+        Self::TopTeam,
+        Self::RecordBreaker,
+        Self::SeasonedPro,
+        Self::CitySlicker,
+        Self::GlobalOneTwo,
+        Self::HotLap,
+        Self::TougeKing,
+        Self::LeMansLegend,
+        Self::TeamWin,
     ];
 
     fn id(self) -> &'static str {
@@ -90,12 +138,33 @@ impl Achievement {
             Self::SpeedDemon => "career-reach-200-mph",
             Self::BackToFront => "win-crossing-line-in-reverse",
             Self::WinningStreak => "win-every-event-round",
+            Self::EveryCar => "drive-base-roster",
+            Self::DriverForHire => "race-for-teams-in-every-region",
+            Self::Famous => "enter-hall-of-fame",
+            Self::GlobalLicense => "unlock-global-license",
+            Self::FirstWheels => "first-career-car-purchase",
+            Self::FullRep => "max-race-reputation",
+            Self::CorporatePower => "fill-sponsor-slots",
+            Self::HeadToHead => "first-career-head-to-head-win",
+            Self::HireAndFire => "hire-higher-ranked-teammate",
+            Self::FilthyRich => "afford-murcielago-gtr",
+            Self::PowerSeller => "sell-car-for-profit",
+            Self::GlobeHopper => "race-at-every-venue",
+            Self::TopOfTheTree => "lead-career-driver-standings",
+            Self::TopTeam => "lead-career-team-standings",
+            Self::RecordBreaker => "okatama-full-under-90-seconds",
+            Self::SeasonedPro => "win-all-career-event-trophies",
+            Self::CitySlicker => "race-at-every-city-venue",
+            Self::GlobalOneTwo => "finish-team-one-two-at-global-tier",
+            Self::HotLap => "beat-authored-lap-benchmark",
+            Self::TougeKing => "win-touge-on-highest-difficulty",
+            Self::LeMansLegend => "win-le-mans-in-pro-mode",
+            Self::TeamWin => "first-career-team-event-win",
         }
     }
 
     fn unlock_path(self, data: &Path) -> PathBuf {
-        data.join("achievements")
-            .join(format!("{}.unlock", self.id()))
+        unlock_file(data, self.id())
     }
 
     pub(crate) fn title(self) -> &'static str {
@@ -123,8 +192,34 @@ impl Achievement {
             Self::SpeedDemon => "Speed Demon",
             Self::BackToFront => "Back To Front",
             Self::WinningStreak => "Winning Streak",
+            Self::EveryCar => "Gotta Drive 'Em All",
+            Self::DriverForHire => "Driver for Hire",
+            Self::Famous => "When Will I Be Famous?",
+            Self::GlobalLicense => "Global License",
+            Self::FirstWheels => "First Wheels",
+            Self::FullRep => "Full Rep",
+            Self::CorporatePower => "Corporate Power",
+            Self::HeadToHead => "Head 2 Head",
+            Self::HireAndFire => "Hire & Fire",
+            Self::FilthyRich => "Filthy Rich",
+            Self::PowerSeller => "Power Seller",
+            Self::GlobeHopper => "Globe Hopper",
+            Self::TopOfTheTree => "Top of the Tree",
+            Self::TopTeam => "Top of Team Leaderboard",
+            Self::RecordBreaker => "Record Breaker",
+            Self::SeasonedPro => "Seasoned Pro",
+            Self::CitySlicker => "City Slicker",
+            Self::GlobalOneTwo => "1st and 2nd at Global",
+            Self::HotLap => "Hot Lap",
+            Self::TougeKing => "Touge King",
+            Self::LeMansLegend => "Le Mans Legend",
+            Self::TeamWin => "Team Win",
         }
     }
+}
+
+fn unlock_file(data: &Path, id: &str) -> PathBuf {
+    data.join("achievements").join(format!("{id}.unlock"))
 }
 
 pub(crate) fn record_circuit_finish(
@@ -165,6 +260,13 @@ pub(crate) fn record(data: &Path, achievements: &[Achievement], launcher_frame: 
         .collect()
 }
 
+/// The launcher's frame of an unlock outside a race, which has no ticks: the
+/// time since the first one, in 60ths of a second.
+pub(crate) fn frame() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    1 + (START.get_or_init(std::time::Instant::now).elapsed().as_millis() * 60 / 1000) as u64
+}
+
 fn race_unlocks(position: usize, used_flashback: bool) -> &'static [Achievement] {
     use Achievement::{FirstFinish, FirstWin, FlashbackWin};
     match position {
@@ -178,7 +280,13 @@ fn race_unlocks(position: usize, used_flashback: bool) -> &'static [Achievement]
 fn unlock(path: &Path) -> io::Result<bool> {
     fs::create_dir_all(path.parent().expect("achievement folder"))?;
     match fs::File::create_new(path) {
-        Ok(_) => Ok(true),
+        Ok(mut file) => {
+            // Without its time the unlock still counts.
+            if let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+                let _ = io::Write::write_all(&mut file, format!("{}\n", now.as_secs()).as_bytes());
+            }
+            Ok(true)
+        }
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
         Err(error) => Err(error),
     }

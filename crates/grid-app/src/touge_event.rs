@@ -136,6 +136,11 @@ impl TougeEvent {
         }
     }
 
+    /// Both runs are over and their result stands.
+    pub(crate) fn decided(&self) -> bool {
+        self.reported
+    }
+
     /// Both runs' standings in result order.
     pub fn standings(&self) -> Vec<Standing> {
         classify(

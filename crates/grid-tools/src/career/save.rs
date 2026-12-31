@@ -88,6 +88,10 @@ pub fn write(c: &Career) -> Result<String, Error> {
             car.carry.terminal_damage,
             car.carry.deformation.map_or(String::new(), |d| format!(" {}", crate::career::carry::snapshot_hex(&d)))
         ));
+        // Its own line: the car line ends in an optional part.
+        if car.paid != 0 {
+            put(format!("{key}_paid {}", car.paid));
+        }
     }
     if let Some(t) = &c.team_mate {
         put(format!("team_mate {} {}", t.driver_id, t.winnings_percentage));
@@ -293,6 +297,7 @@ pub fn read(text: &str) -> Result<Career, Error> {
                 event_wins: f.next().map_or(Ok(0), |v| num(Some(v), key))?,
                 major_crashes: f.next().map_or(Ok(0), |v| num(Some(v), key))?,
                 odometer_m: f.next().map_or(Ok(0.0), |v| num(Some(v), key))?,
+                paid: 0,
                 carry: crate::career::carry::Carry {
                     wash_m: f.next().map_or(Ok(0.0), |v| num(Some(v), key))?,
                     terminal_damage: f.next().map_or(Ok(0), |v| num(Some(v), key))?,
@@ -303,6 +308,11 @@ pub fn read(text: &str) -> Result<Career, Error> {
                         .transpose()?,
                 },
             }),
+            // The car of the line before.
+            "car_paid" | "parked_car_paid" => {
+                let cars = if key == "car_paid" { &mut c.cars } else { &mut c.parked_cars };
+                cars.last_mut().ok_or_else(|| Error(format!("{key}: no car before it")))?.paid = num(f.next(), key)?;
+            }
             "team_mate" => {
                 c.team_mate = Some(HiredTeamMate {
                     driver_id: num(f.next(), key)?,
@@ -457,6 +467,21 @@ mod tests {
         assert_eq!(read(&text).unwrap(), c);
     }
 
+    /// Each car keeps its price, wherever it stands, and an older save has none.
+    #[test]
+    fn what_a_car_cost_survives_a_save() {
+        let car = |vehicle_id, paid| OwnedCar {
+            vehicle_id, livery: 0, race_wins: 0, event_wins: 0, major_crashes: 0, odometer_m: 0., paid, carry: Default::default(),
+        };
+        let mut c = Career::new();
+        c.cars = vec![car(1, 0), car(2, 28_000), car(3, 0)];
+        c.parked_cars = vec![car(4, 12_000)];
+        let text = write(&c).unwrap();
+        assert!(text.contains("\ncar_paid 28000\ncar 3 ") && text.contains("\nparked_car_paid 12000\n"), "{text}");
+        assert_eq!(read(&text).unwrap(), c);
+        assert!(read(&sealed("grid-career 1\ncar_paid 5\n")).is_err());
+    }
+
     /// A car of the extra content waits outside the garage while it is not sold.
     #[test]
     fn a_car_that_is_not_sold_now_is_kept_aside_and_comes_back() {
@@ -537,6 +562,7 @@ mod tests {
             event_wins: 1,
             major_crashes: 0,
             odometer_m: 1500.0,
+            paid: 0,
             carry: crate::career::carry::Carry { wash_m: 900.25, terminal_damage: 3, deformation: Some([0x88; grid_world::deformation_snapshot::BYTES]) },
         });
         let text = write(&c).unwrap();

@@ -205,6 +205,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2089](log/F2089.md) | 2026-12-29 | One list of all achievements for the coming page |
+| [F2088](log/F2088.md) | 2026-12-30 | Twenty-two more achievements: career, laps, venues and difficulty |
 | [F2087](log/F2087.md) | 2026-12-31 | README's 1440p FPS table measured again with v0.1.5 |
 | [F2086](log/F2086.md) | 2026-12-30 | Career car pages and eBay in the original's look |
 | [F2085](log/F2085.md) | 2026-12-31 | Race Options and Driver Assists with the original's glyphs |
@@ -263,8 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2032](log/F2032.md) | 2026-12-29 | The garage's cars stand on the floor; an offer's car is headed by its maker |
 | [F2031](log/F2031.md) | 2026-12-29 | Phone: today's main drives Donington at 55 FPS where v0.1.4 gave 33; the day freezes come far more often with the raw scenery drawn |
 | [F2030](log/F2030.md) | 2026-12-29 | Row 884 closed: two pass merges measured without a gain |
-| [F2029](log/F2029.md) | 2026-12-29 | The reputation page after a career event no longer stops the game |
-| [F2028](log/F2028.md) | 2026-12-28 | Sponsors and Team Branding stand in the garage |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

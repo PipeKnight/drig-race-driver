@@ -20,7 +20,7 @@
 //! [`Tracker`] is pure logic; [`tick`] feeds it from the running race.
 
 use std::{
-    collections::{BTreeMap, HashSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
     f32::consts::{PI, TAU},
     path::{Path, PathBuf},
 };
@@ -76,6 +76,16 @@ pub(crate) const REVERSE_SPEED: f32 = 0.5;
 /// Driven time (s) between saves of the progress during a race.
 pub(crate) const SAVE_EVERY: f32 = 30.;
 
+/// `lemansCircuitId`: the `track_model` of Record Breaker (0x5C4520), the
+/// Okutama Grand Circuit, and `recordBreaker`: a lap below this many seconds.
+pub(crate) const RECORD_LAYOUT: i32 = 33;
+pub(crate) const RECORD_SECONDS: f64 = 90.;
+/// The cars, venues and city venues that count, for the achievements page.
+/// The race itself counts them in the database ([`Places`]).
+pub(crate) const CARS: u32 = 45;
+pub(crate) const VENUES: u32 = 15;
+pub(crate) const CITIES: u32 = 7;
+
 /// One fixed tick of the player car and the field.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Sample {
@@ -95,6 +105,10 @@ pub(crate) struct Sample {
     pub car_contacts: Vec<(usize, usize)>,
     /// The player's drift combo multiplier and current drift length (s).
     pub drift: Option<(i32, f32)>,
+    /// The race's best completed lap so far (s), as the race HUD shows it.
+    pub best_lap: Option<f64>,
+    /// The touge was just won, its penalties and both runs counted.
+    pub touge_won: bool,
     pub field: Option<Field>,
 }
 
@@ -123,7 +137,65 @@ pub(crate) struct Kind {
     /// A career event's round: event id and zero-based round. `None`: a
     /// single race is its own event (Race Day).
     pub round: Option<(i32, usize)>,
+    /// The `world_record` of the layout and the car's grade (s).
+    pub world_record: Option<f64>,
+    /// The layout of Record Breaker, in its own direction.
+    pub record_layout: bool,
+    /// A touge outside the career: its difficulty, 0 (Basic) to 5 (Ninja).
+    /// One of the career is decided when its event is paid.
+    pub touge: Option<usize>,
 }
+
+/// The game's lists the race counts against: which layout stands at which
+/// venue, and which venues and cars count.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub(crate) struct Places {
+    /// Route folder -> (`track_model.id`, `track.id`).
+    routes: BTreeMap<String, (i32, i32)>,
+    /// `track.count_towards_stats` (0x5CBC30) and `city_track` (0x6091A0).
+    venues: BTreeSet<i32>,
+    cities: BTreeSet<i32>,
+    /// `vehicle.count_towards_achievement` (0x5D5F00), by car stem.
+    cars: BTreeSet<String>,
+}
+
+impl Places {
+    pub(crate) fn read(db: &grid_formats::database::Database) -> Self {
+        let ids = |flag: &str| {
+            let rows = db.table("track").into_iter().flat_map(|t| t.rows());
+            rows.filter(|r| r.int(flag).is_some_and(|v| v != 0)).filter_map(|r| r.int("id")).collect()
+        };
+        let layouts = crate::career_screen::track_routes(db);
+        let models = db.table("track_model").into_iter().flat_map(|t| t.rows());
+        Self {
+            routes: models
+                .filter_map(|r| Some((layouts.get(&r.int("id")?)?.clone(), (r.int("id")?, r.int("track_id")?))))
+                .collect(),
+            venues: ids("count_towards_stats"),
+            cities: ids("city_track"),
+            cars: db
+                .table("vehicle")
+                .into_iter()
+                .flat_map(|t| t.rows())
+                .filter(|r| r.int("count_towards_achievement").is_some_and(|v| v != 0))
+                .filter_map(|r| r.text("file_string").map(str::to_ascii_lowercase))
+                .collect(),
+        }
+    }
+
+    pub(crate) fn load(root: &Path) -> Self {
+        grid_tools::read_database(root).map_or_else(|_| Self::default(), |db| Self::read(&db))
+    }
+
+    /// The layout and the venue of a route folder.
+    fn of(&self, route: &str) -> Option<(i32, i32)> {
+        self.routes.get(&route.replace('\\', "/").to_ascii_lowercase()).copied()
+    }
+}
+
+/// A touge race outside the career, with its difficulty ([`Kind::touge`]).
+#[derive(Resource, Clone, Copy, Debug)]
+pub(crate) struct TougeLevel(pub usize);
 
 /// Long-term progress, saved beside the unlocks.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -139,6 +211,12 @@ pub(crate) struct Progress {
     pub car_m: BTreeMap<String, f64>,
     pub rolls: u32,
     pub event: Option<EventRounds>,
+    /// The venues raced at (`track.id`; the original's list +0x200).
+    pub venues: BTreeSet<i32>,
+    /// How many of the cars, venues and cities that count are done.
+    pub done: [u32; 3],
+    /// The career's figures at its last save.
+    pub career: super::career::Counts,
 }
 
 /// Seconds for a specific course, direction and vehicle, independent of the
@@ -215,6 +293,14 @@ impl Progress {
             "lap_bests": self.lap_bests.0,
             "car_m": self.car_m,
             "rolls": self.rolls,
+            "venues": self.venues,
+            "done": self.done,
+            "career": json!({
+                "regions": self.career.regions,
+                "sponsors": self.career.sponsors,
+                "trophies": self.career.trophies,
+                "money": self.career.money,
+            }),
             "event": self.event.as_ref().map(|e| json!({
                 "id": e.id,
                 "rounds": e.rounds.iter().map(|&(won, contact)| json!({"won": won, "contact": contact})).collect::<Vec<_>>(),
@@ -229,6 +315,7 @@ impl Progress {
                 .filter(|x| x.is_finite() && *x >= 0.)
                 .unwrap_or(0.)
         };
+        let count = |v: &Value| v.as_u64().unwrap_or(0).min(u32::MAX as u64) as u32;
         Self {
             total_m: f(&v["total_m"]),
             total_laps: v["total_laps"].as_u64().unwrap_or_default(),
@@ -243,7 +330,15 @@ impl Progress {
                 .as_object()
                 .map(|cars| cars.iter().map(|(k, m)| (k.clone(), f(m))).collect())
                 .unwrap_or_default(),
-            rolls: v["rolls"].as_u64().unwrap_or(0).min(u32::MAX as u64) as u32,
+            rolls: count(&v["rolls"]),
+            venues: v["venues"].as_array().into_iter().flatten().filter_map(|id| id.as_i64()?.try_into().ok()).collect(),
+            done: [0, 1, 2].map(|i| count(&v["done"][i])),
+            career: super::career::Counts {
+                regions: count(&v["career"]["regions"]),
+                sponsors: count(&v["career"]["sponsors"]),
+                trophies: count(&v["career"]["trophies"]),
+                money: v["career"]["money"].as_i64().unwrap_or(0),
+            },
             event: v["event"].as_object().and_then(|e| {
                 Some(EventRounds {
                     id: e.get("id")?.as_i64()? as i32,
@@ -283,6 +378,27 @@ impl Progress {
         }
         *one += metres;
         out
+    }
+
+    /// Gotta Drive 'Em All, Globe Hopper and City Slicker (0x5D5F00): every
+    /// car, venue or city that counts has been driven. Laps kept from before
+    /// the venues were kept count too.
+    pub(crate) fn history_unlocks(&mut self, places: &Places) -> Vec<Achievement> {
+        let raced = self.lap_bests.0.keys().filter_map(|key| places.of(key.rsplitn(3, ':').nth(2)?));
+        self.venues.extend(raced.map(|(_, venue)| venue));
+        let driven = |car: &&String| self.car_m.iter().any(|(stem, m)| *m > 0. && stem.eq_ignore_ascii_case(car));
+        self.done = [
+            places.cars.iter().filter(driven).count() as u32,
+            places.venues.intersection(&self.venues).count() as u32,
+            places.cities.intersection(&self.venues).count() as u32,
+        ];
+        let all = [places.cars.len(), places.venues.len(), places.cities.len()];
+        [Achievement::EveryCar, Achievement::GlobeHopper, Achievement::CitySlicker]
+            .into_iter()
+            .zip(self.done.into_iter().zip(all))
+            .filter(|&(_, (done, all))| all > 0 && done as usize == all)
+            .map(|(achievement, _)| achievement)
+            .collect()
     }
 
     /// Records a finished career round. A round out of order (a missed or
@@ -387,6 +503,8 @@ pub(crate) struct Tracker {
     /// Grid: (start position, cars), from the first tick with standings.
     grid: Option<(usize, usize)>,
     finished: bool,
+    /// Ticks since the finish.
+    after_finish: u32,
     started: bool,
     /// Already reported this race.
     fired: HashSet<Achievement>,
@@ -477,6 +595,15 @@ impl Tracker {
             out.push(Achievement::CarWreck);
         }
         self.pileup(s, &mut out);
+        // The last lap may reach the timer a tick after the finish; laps of
+        // the cool-down are nobody's.
+        self.after_finish += u32::from(self.finished);
+        if self.after_finish <= 2 {
+            self.lap(s, &mut out);
+        }
+        if s.touge_won && self.kind.touge.is_some_and(|star| star as i32 >= super::career::EXTREME) {
+            out.push(Achievement::TougeKing);
+        }
         if let Some(f) = &s.field {
             self.field(s, f, &mut out);
         }
@@ -632,6 +759,22 @@ impl Tracker {
         }
     }
 
+    /// Hot Lap (0x5C3890): below the original's record for the layout and the
+    /// car's grade, as the HUD's "World record". Record Breaker (0x5C4520):
+    /// the Okutama Grand Circuit in under 90 s, whatever the car; the
+    /// original leaves out laps of a second or less.
+    fn lap(&self, s: &Sample, out: &mut Vec<Achievement>) {
+        let Some(lap) = s.best_lap.filter(|lap| *lap > 1.) else {
+            return;
+        };
+        if self.kind.world_record.is_some_and(|record| lap < record) {
+            out.push(Achievement::HotLap);
+        }
+        if self.kind.record_layout && lap < RECORD_SECONDS {
+            out.push(Achievement::RecordBreaker);
+        }
+    }
+
     fn field(&mut self, s: &Sample, f: &Field, out: &mut Vec<Achievement>) {
         let Some(&player) = f.status.first() else {
             return;
@@ -726,6 +869,7 @@ pub(crate) struct RaceAchievements {
     circuit: bool,
     tracker: Tracker,
     progress: Progress,
+    places: Places,
     last: Option<(u64, u64)>,
     /// The tracker's measures after each processed tick, kept while the
     /// Instant Replay window (the reach of a Flashback) covers it.
@@ -769,6 +913,7 @@ impl RaceAchievements {
             return;
         }
         self.history_segment = Some(driving.segment);
+        self.count_places(driving);
         let laps = trial.state.completed_laps() as u64;
         // Unlike distance, do not persist a transient peak during the race:
         // the player can still rewind or discard this attempt.
@@ -792,6 +937,23 @@ impl RaceAchievements {
             "drive_race_history version=1 segment={} accepted_laps={laps} total_laps={} saved={}",
             driving.segment, self.progress.total_laps, !self.progress_dirty
         );
+    }
+
+    /// The venue of a race the player drove, and what the cars and venues so
+    /// far earn.
+    fn count_places(&mut self, driving: &crate::Driving) {
+        if !self.tracker.started || self.last.is_none_or(|(segment, _)| segment != driving.segment) {
+            return;
+        }
+        let before = (self.progress.venues.len(), self.progress.done);
+        self.progress.venues.extend(self.places.of(driving.runtime.route().path()).map(|(_, venue)| venue));
+        let earned = self.progress.history_unlocks(&self.places);
+        if before != (self.progress.venues.len(), self.progress.done) {
+            self.save_progress(crate::settings::data_dir());
+        }
+        let check = crate::settings::diagnostics().achievements_check;
+        let new = super::record(crate::settings::data_dir(), &earned, (!check).then_some(driving.runtime.ticks));
+        self.earned.extend(new);
     }
 
     /// Newly unlocked achievements of `segment` not yet taken.
@@ -836,6 +998,7 @@ pub(crate) fn tick(
     le_mans: Option<Res<crate::le_mans_event::LeMansEvent>>,
     result_path: Option<Res<crate::career_screen::ResultPath>>,
     replay: Option<Res<crate::replay::Replay>>,
+    (places, world, touge, touge_level): Measures,
 ) {
     let now = (driving.segment, driving.runtime.ticks);
     let state = &mut *state;
@@ -850,11 +1013,19 @@ pub(crate) fn tick(
         if !state.progress_dirty {
             state.progress = Progress::load(data);
         }
+        if let Some(places) = &places {
+            state.places.clone_from(places);
+        }
+        let route = driving.runtime.route();
         state.tracker = Tracker::new(Kind {
             circuit: state.circuit,
             derby: derby.is_some(),
             le_mans: le_mans.as_ref().is_some_and(|l| l.limit.is_some()),
             round: result_path.as_ref().and_then(|r| r.round()),
+            world_record: world.as_ref().and_then(|w| w.0),
+            record_layout: route.subroute() == 0
+                && state.places.of(route.path()).is_some_and(|(layout, _)| layout == RECORD_LAYOUT),
+            touge: touge_level.as_ref().map(|level| level.0),
         });
         state.earned.clear();
         state.shown = 0;
@@ -912,6 +1083,8 @@ pub(crate) fn tick(
             .as_ref()
             .and_then(|d| d.entries.first())
             .map(|e| (e.scorer.combo, e.scorer.drift_duration)),
+        best_lap: runtime.lap.as_ref().and_then(|lap| lap.best_lap),
+        touge_won: touge_level.is_some() && touge_won(touge.as_deref(), field.as_ref()),
         field,
     };
     let finished = state.tracker.finished;
@@ -955,6 +1128,26 @@ pub(crate) fn tick(
     }
 }
 
+/// What a race is measured against: the game's lists, the lap record, and a
+/// touge with its difficulty.
+type Measures<'w> = (
+    Option<Res<'w, Places>>,
+    Option<Res<'w, crate::race_hud::WorldRecord>>,
+    Option<Res<'w, crate::touge_event::TougeEvent>>,
+    Option<Res<'w, TougeLevel>>,
+);
+
+/// The player won the touge: by the total of its two runs, or by the only run
+/// of a midnight one.
+fn touge_won(event: Option<&crate::touge_event::TougeEvent>, field: Option<&Field>) -> bool {
+    match event {
+        Some(event) => {
+            event.decided() && event.standings().first().is_some_and(|first| first.car == 0 && first.total().is_some())
+        }
+        None => field.is_some_and(|f| f.position == 1 && f.status.first() == Some(&Status::Finished)),
+    }
+}
+
 /// This tick's car-to-car contacts of the field.
 fn car_contacts(driving: &crate::Driving) -> Vec<(usize, usize)> {
     use grid_tools::source_vehicle::multi::Contacted;
@@ -980,19 +1173,14 @@ fn car_contacts(driving: &crate::Driving) -> Vec<(usize, usize)> {
     }
 }
 
-/// A career event was paid (career_screen): its event achievements.
-pub(crate) fn event_paid(event: i32, rounds: usize, won: bool) {
+/// A career event was paid (career_screen): its newly unlocked event
+/// achievements.
+pub(crate) fn event_paid(event: i32, rounds: usize, won: bool) -> Vec<Achievement> {
     let data = crate::settings::data_dir();
     let mut progress = Progress::load(data);
     let (earned, tick) = progress.event_paid(event, rounds, won);
     progress.save(data);
-    if !earned.is_empty() {
-        super::record(
-            data,
-            &earned,
-            (!crate::settings::diagnostics().achievements_check).then_some(tick),
-        );
-    }
+    super::record(data, &earned, (!crate::settings::diagnostics().achievements_check).then_some(tick))
 }
 
 #[cfg(test)]
@@ -1629,6 +1817,9 @@ mod tests {
             ..Progress::default()
         };
         p.car_m.insert("ford_gt".into(), 99.);
+        p.venues = [2, 36].into();
+        p.done = [44, 2, 1];
+        p.career = super::super::career::Counts { regions: 3, sponsors: 8, trophies: 51, money: 1_500_000 };
         p.record_round(42, 0, true, false, 900);
         p.record_round(42, 1, false, true, 1800);
         assert_eq!(Progress::from_json(&p.to_json()), p);
@@ -1645,6 +1836,96 @@ mod tests {
             Progress::from_json(&json!({"total_m": -5, "rolls": "x"})),
             Progress::default()
         );
+    }
+
+    fn places() -> Places {
+        let route = |name: &str, layout, venue| (format!("tracks/{name}/route_0"), (layout, venue));
+        Places {
+            routes: [route("japan/okutama", RECORD_LAYOUT, 36), route("usa/detroit", 7, 3), route("test", 1, 1)].into(),
+            venues: [3, 36].into(),
+            cities: [3].into(),
+            cars: ["bmw".to_owned(), "gto".to_owned()].into(),
+        }
+    }
+
+    #[test]
+    fn venues_and_cars_count_from_every_race_and_from_older_laps() {
+        let places = places();
+        let mut p = Progress::default();
+        assert!(p.history_unlocks(&places).is_empty() && p.done == [0; 3]);
+        // The test track counts for nothing; a lap of before does.
+        p.venues.insert(1);
+        p.lap_bests.record("tracks/usa/detroit/route_0", 1, "bmw", 80.);
+        assert_eq!(p.history_unlocks(&places), [Achievement::CitySlicker]);
+        assert_eq!((p.done, p.venues.len()), ([0, 1, 1], 2));
+        p.venues.insert(36);
+        p.drive("BMW", 5.);
+        p.car_m.insert("gto".into(), 0.);
+        assert_eq!(p.history_unlocks(&places), [Achievement::GlobeHopper, Achievement::CitySlicker]);
+        p.drive("gto", 0.1);
+        assert_eq!(p.done, [1, 2, 1]);
+        assert!(p.history_unlocks(&places).contains(&Achievement::EveryCar));
+        // Without the game's lists nothing is complete.
+        assert!(p.history_unlocks(&Places::default()).is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn the_games_lists_have_the_numbers_of_the_page() {
+        let root = PathBuf::from(std::env::var("GRID_GAME_ROOT").unwrap());
+        let places = Places::load(&root);
+        assert_eq!([places.cars.len(), places.venues.len(), places.cities.len()], [CARS, VENUES, CITIES].map(|n| n as usize));
+        assert!(places.cities.is_subset(&places.venues));
+        assert_eq!(places.of("tracks\\Japan/Okutama/Route_0").map(|(layout, _)| layout), Some(RECORD_LAYOUT));
+    }
+
+    #[test]
+    fn a_lap_below_the_record_and_one_below_ninety_seconds() {
+        let lap = |kind: Kind, best_lap: f64| {
+            let mut t = Tracker::new(kind);
+            t.tick(&Sample { best_lap: Some(best_lap), ..driving(20.) }, "car", &mut Progress::default())
+        };
+        let record = Kind { circuit: true, world_record: Some(105.5), ..Kind::default() };
+        assert_eq!(lap(record, 105.4), [Achievement::HotLap]);
+        assert_eq!(lap(record, 105.5), []);
+        assert_eq!(lap(Kind { world_record: None, ..record }, 50.), []);
+        let okutama = Kind { record_layout: true, ..Kind::default() };
+        assert_eq!(lap(okutama, 89.99), [Achievement::RecordBreaker]);
+        assert_eq!(lap(okutama, 90.), []);
+        // A crossing at once is no lap.
+        assert_eq!(lap(Kind { record_layout: true, ..record }, 0.5), []);
+
+        // The finishing lap counts, one of the cool-down does not.
+        for (wait, earned) in [(0, vec![Achievement::RecordBreaker]), (1, vec![Achievement::RecordBreaker]), (200, vec![])] {
+            let (mut t, mut p) = (Tracker::new(okutama), Progress::default());
+            let mut s = Sample { field: Some(racing(3, 2)), ..driving(20.) };
+            t.tick(&s, "car", &mut p);
+            s.field = Some(field(3, &[Status::Finished, Status::Racing], &[2., 1.5]));
+            t.tick(&s, "car", &mut p);
+            for _ in 0..wait {
+                t.tick(&s, "car", &mut p);
+            }
+            s.best_lap = Some(80.);
+            assert_eq!(t.tick(&s, "car", &mut p), earned, "{wait} ticks later");
+        }
+    }
+
+    #[test]
+    fn a_touge_of_race_day_won_on_extreme() {
+        let win = |touge, touge_won| {
+            let mut t = Tracker::new(Kind { touge, ..Kind::default() });
+            t.tick(&Sample { touge_won, ..driving(20.) }, "car", &mut Progress::default())
+        };
+        assert_eq!(win(Some(4), true), [Achievement::TougeKing]);
+        assert_eq!(win(Some(5), true), [Achievement::TougeKing]);
+        for (level, won) in [(Some(3), true), (Some(4), false), (None, true)] {
+            assert_eq!(win(level, won), []);
+        }
+        assert!(touge_won(None, Some(&win_of_two(1))) && !touge_won(None, Some(&win_of_two(2))) && !touge_won(None, None));
+    }
+
+    fn win_of_two(position: usize) -> Field {
+        field(position, &[Status::Finished, Status::Racing], &[1., 0.9])
     }
 
     #[test]

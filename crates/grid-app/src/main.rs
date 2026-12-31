@@ -2505,6 +2505,10 @@ fn scene_app(
                 |rules| rules.flashbacks(),
             );
             flashback::install(&mut app, manager, &root, graphics.postprocess);
+            // Touge King of Race Day; the career decides it with the payout.
+            if touge.is_some() && career_result.is_none() {
+                app.insert_resource(achievements::race::TougeLevel(ai_settings.star_level()));
+            }
             replay_effects::install(&mut app);
         }
     }

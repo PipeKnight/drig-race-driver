@@ -1058,6 +1058,7 @@ mod tests {
             event_wins: 0,
             major_crashes: 0,
             odometer_m: 0.0,
+            paid: 0,
             carry: carry::Carry { wash_m: 12345.5, terminal_damage: 2, deformation: None },
         });
         let text = save::write(&c).unwrap();

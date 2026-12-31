@@ -123,6 +123,7 @@ impl Rules {
 /// The race settings a career result reports: the options and driver aids.
 pub(super) fn race_settings(options: RaceOptions, aids: &grid_tools::source_vehicle::assists::Assists) -> RaceSettings {
     use grid_tools::source_vehicle::assists::{Level, Transmission};
+    use grid_world::mechanical_damage::Damage;
     RaceSettings {
         star_level: options.star_level as i32,
         head_camera_only: options.head_camera,
@@ -131,7 +132,7 @@ pub(super) fn race_settings(options: RaceOptions, aids: &grid_tools::source_vehi
         traction_control: aids.traction_control != Level::OFF,
         steering_assist: aids.stability_control,
         braking_assist: aids.braking_assist != Level::OFF,
-        ..RaceSettings::default()
+        realistic_damage: aids.damage == Damage::Realistic,
     }
 }
 
@@ -1082,6 +1083,7 @@ mod tests {
             event_wins: 0,
             major_crashes: 0,
             odometer_m: 0.0,
+            paid: 0,
             carry: Default::default(),
         });
         let mut s = Screen::new(cat, career, dir.clone(), Labels::default(), root.clone());

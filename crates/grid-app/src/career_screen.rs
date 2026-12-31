@@ -22,6 +22,7 @@
 //!   event in progress `career-event.txt`, the race profile
 //!   `career-race.ini` and the race's result `career-race.result`.
 //! - The `--career` entry is desktop only.
+use crate::achievements::{Achievement, career as achievements};
 use crate::menu_panel::{Key, Kind, Line, Owner, Page as Sheet, Painter, Pointer, Prompt};
 use crate::career_podium::Content;
 use crate::pause_menu::{Labels, Nav, Repeat};
@@ -1040,14 +1041,15 @@ fn classified(token: &str) -> Result<Classified, String> {
 fn settings_text(s: &RaceSettings) -> String {
     let b = |v: bool| u8::from(v);
     format!(
-        "star={} head={} pro={} manual={} tc={} steer={} brake={}",
+        "star={} head={} pro={} manual={} tc={} steer={} brake={} damage={}",
         s.star_level,
         b(s.head_camera_only),
         b(s.pro_mode),
         b(s.manual_gears),
         b(s.traction_control),
         b(s.steering_assist),
-        b(s.braking_assist)
+        b(s.braking_assist),
+        b(s.realistic_damage)
     )
 }
 
@@ -1070,6 +1072,7 @@ fn parse_settings<'a>(items: impl Iterator<Item = &'a str>) -> Result<RaceSettin
             "tc" => s.traction_control = on,
             "steer" => s.steering_assist = on,
             "brake" => s.braking_assist = on,
+            "damage" => s.realistic_damage = on,
             _ => return Err(format!("unknown setting {k}")),
         }
     }
@@ -2093,6 +2096,13 @@ fn auto() -> Option<Auto> {
     }
 }
 
+/// Whether this career unlocks achievements: not one that a script or the
+/// autopilot plays, but in the diagnostics achievements_check run.
+fn counts() -> bool {
+    let d = crate::settings::diagnostics();
+    d.achievements_check || !d.autopilot && auto().is_none() && crate::dev::var("GRID_CAREER_SEED").is_err()
+}
+
 /// What `GRID_CAREER_AUTO` takes: an event id, `o` and a driver offer id,
 /// or `offer` (the first driver offer on show).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2493,6 +2503,10 @@ struct Screen {
     player: String,
     /// The same on the line over the career pages: the original's own default.
     player_name: String,
+    /// This career unlocks achievements ([`counts`]).
+    counts: bool,
+    /// Unlocked since they were last shown.
+    unlocked: Vec<Achievement>,
 }
 
 impl Page {
@@ -2570,6 +2584,8 @@ impl Screen {
             test_layout: 0,
             player: "You".into(),
             player_name: "Player One".into(),
+            counts: false,
+            unlocked: Vec::new(),
         }
     }
 
@@ -4054,6 +4070,9 @@ impl Screen {
     /// The eBay lines of a career event's end (the popups, `ebay_msg_*`).
     fn ebay_lines(&mut self) -> Vec<String> {
         let outcomes = self.career.ebay_after_event(&self.cat);
+        if outcomes.iter().any(|o| o.paid.is_some_and(|sold| achievements::profit(o.bought_for, sold))) {
+            self.earn(&[Achievement::PowerSeller]);
+        }
         outcomes
             .iter()
             .map(|o| {
@@ -4452,8 +4471,24 @@ impl Screen {
         lines
     }
 
-    fn save(&self) -> Result<(), String> {
-        save::store(&self.dir.join(SAVE), &self.career).map_err(|e| e.to_string())
+    fn save(&mut self) -> Result<(), String> {
+        save::store(&self.dir.join(SAVE), &self.career).map_err(|e| e.to_string())?;
+        if self.counts {
+            self.unlocked.extend(achievements::saved(&self.dir, &self.cat, &self.career, true));
+        }
+        Ok(())
+    }
+
+    /// Records what a trade or an event's end earned.
+    fn earn(&mut self, earned: &[Achievement]) {
+        if self.counts {
+            self.unlocked.extend(achievements::record(&self.dir, earned, true));
+        }
+    }
+
+    /// The new unlocks not shown yet, one line each (AUTHORED).
+    fn unlock_lines(&mut self) -> Vec<String> {
+        self.unlocked.drain(..).map(|a| format!("Achievement unlocked: {}", a.title())).collect()
     }
 
     /// Adds a race result waiting from the race, and pays a finished event.
@@ -4495,8 +4530,18 @@ impl Screen {
                 &e.results,
                 &e.settings.unwrap_or_default(),
             )?;
-            let ebay = self.ebay_lines();
+            let ended = achievements::Ended {
+                event_id: e.event_id,
+                offer: true,
+                results: &e.results,
+                settings: e.settings.unwrap_or_default(),
+                position: out.result.position(Entrant::Player),
+                team_first: false,
+            };
+            self.earn(&ended.earned(&self.cat));
+            let mut ebay = self.ebay_lines();
             self.save()?;
+            ebay.extend(self.unlock_lines());
             let _ = std::fs::remove_file(&event_path);
             log_line!(
                 "drive_career version=1 event=offer_paid offer={offer_id} met={met} position={} best_lap={:?} top_mph={:?} wages={} bonus={} flashback={} reputation={} money={} team_founded={}",
@@ -4567,12 +4612,26 @@ impl Screen {
         let payout = pay_event(cat, &mut self.career, &e, retired)?;
         // The event achievements of its recorded rounds (Gentleman Driver,
         // Winning Streak).
-        crate::achievements::race::event_paid(e.event_id, e.results.len(), !retired && payout.position == Some(0));
+        let mut earned =
+            crate::achievements::race::event_paid(e.event_id, e.results.len(), !retired && payout.position == Some(0));
         if let Some(vehicle) = e.vehicle(cat).filter(|_| payout.position == Some(0)) {
             self.career.record_event_win(vehicle.id);
         }
-        let ebay = self.ebay_lines();
+        self.unlocked.append(&mut earned);
+        if !retired {
+            let ended = achievements::Ended {
+                event_id: e.event_id,
+                offer: false,
+                results: &e.results,
+                settings: e.settings.unwrap_or_default(),
+                position: payout.position,
+                team_first: payout.team_win_bonus > 0,
+            };
+            self.earn(&ended.earned(&self.cat));
+        }
+        let mut ebay = self.ebay_lines();
         self.save()?;
+        ebay.extend(self.unlock_lines());
         let _ = std::fs::remove_file(&event_path);
         if retired {
             let _ = std::fs::remove_file(&result_path);
@@ -5504,6 +5563,11 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     screen.player = profile.player_label().to_owned();
     screen.player_name = profile.player_name.clone().unwrap_or_else(|| screen.text("default_player_name", "Player One"));
     screen.extra_liveries = mod_liveries(&screen.cat, &root);
+    screen.counts = counts();
+    if screen.counts {
+        let places = crate::achievements::race::Places::read(&db);
+        achievements::opened(&screen.dir, &screen.cat, &screen.career, &places);
+    }
     screen.collect()?;
     screen.page = screen.landing(screen.page.clone());
     screen.present_team_mates()?;
@@ -6370,12 +6434,16 @@ fn act(
                     s.career.money
                 );
                 s.message = format!("Bought a new {} for {}.", s.car_name(vehicle), s.cat.money(price));
+                if price != 0 {
+                    s.earn(&[Achievement::FirstWheels]);
+                }
                 false
             })
         }
         Action::SellCar(i) => {
             let s = &mut *screen;
             let vehicle = s.career.cars.get(i).map(|c| c.vehicle_id);
+            let paid = s.career.cars.get(i).map_or(0, |c| c.paid);
             s.career.sell_car(&s.cat, i).and_then(|price| s.save().map(|()| price)).map(|price| {
                 let vehicle = vehicle.unwrap_or(0);
                 log_line!(
@@ -6383,6 +6451,9 @@ fn act(
                     s.career.money
                 );
                 s.message = format!("Sold the {} for {}.", s.car_name(vehicle), s.cat.money(price));
+                if achievements::profit(paid, price) {
+                    s.earn(&[Achievement::PowerSeller]);
+                }
                 s.page = Page::Garage;
                 s.cursor = 0;
                 false
@@ -6400,6 +6471,9 @@ fn act(
                         s.career.money
                     );
                     s.message = format!("Bought a used {} for {}.", s.car_name(u.vehicle_id), s.cat.money(u.price));
+                    if u.price != 0 {
+                        s.earn(&[Achievement::FirstWheels]);
+                    }
                     let of = match s.page {
                         Page::Ebay(of) => of,
                         _ => None,
@@ -6591,6 +6665,11 @@ fn act(
     };
     if let Err(error) = screen.present_team_mates() {
         warn!("career: {error}");
+    }
+    let unlocks = screen.unlock_lines();
+    if !unlocks.is_empty() {
+        let message = std::mem::take(&mut screen.message);
+        screen.message = std::iter::once(message).filter(|m| !m.is_empty()).chain(unlocks).collect::<Vec<_>>().join(" ");
     }
     match result {
         Ok(true) => {
@@ -8088,6 +8167,7 @@ speech_wrecked_races = 0
             event_wins: 0,
             major_crashes: 0,
             odometer_m: 0.0,
+            paid: 0,
             carry: Default::default(),
         });
         let car = career.cars.len() - 1;
@@ -8505,6 +8585,88 @@ speech_wrecked_races = 0
         s.cursor = 0;
         s.mate_search = team_mate::first_search();
         (s.career.money, s.career.team_mate_pool, s.career.team_mate, s.career.team_mate_spending) = before;
+    }
+
+    /// The garage's trades and a paid event unlock their achievements once,
+    /// show them, and leave a script's career alone.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn trades_and_a_paid_event_unlock_achievements() {
+        use grid_tools::career::state::HiredTeamMate;
+        let (cat, routes, root) = catalogue();
+        let dir = std::env::temp_dir().join(format!("grid-career-unlocks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut career = new_career(&cat);
+        career.add_money(&cat, cat.start_money);
+        career.money = 900_000;
+        let car = cat.vehicles.values().find(|v| v.purchasable && v.id != cat.initial_vehicle_id).unwrap().clone();
+        let id = |a: Achievement| dir.join("achievements").join(match a {
+            Achievement::FirstWheels => "first-career-car-purchase.unlock",
+            Achievement::PowerSeller => "sell-car-for-profit.unlock",
+            Achievement::HireAndFire => "hire-higher-ranked-teammate.unlock",
+            Achievement::TeamWin => "first-career-team-event-win.unlock",
+            Achievement::FullRep => "max-race-reputation.unlock",
+            _ => unreachable!(),
+        });
+        let lookup = Lookup { routes, root: root.clone() };
+        for counts in [false, true] {
+            let mut s = Screen::new(cat.clone(), career.clone(), dir.clone(), Labels::default(), root.clone());
+            s.counts = counts;
+            let go = |s: &mut Screen, action| act(s, action, &mut crate::transition::Fade::clear(), &mut false, &lookup, &Labels::default());
+            go(&mut s, Action::BuyNew(car.id));
+            let at = s.career.cars.iter().position(|c| c.vehicle_id == car.id).unwrap();
+            assert_eq!(s.career.cars[at].paid, car.purchase_price);
+            assert_eq!(id(Achievement::FirstWheels).exists(), counts);
+            assert_eq!(s.message.ends_with("Achievement unlocked: First Wheels"), counts, "{}", s.message);
+            // Sold to the dealer below its price, then one bought cheaply.
+            go(&mut s, Action::SellCar(at));
+            assert!(!id(Achievement::PowerSeller).exists() && !s.message.contains("Achievement"), "{}", s.message);
+            go(&mut s, Action::BuyNew(car.id));
+            assert!(!s.message.contains("Achievement"), "once only: {}", s.message);
+            let at = s.career.cars.iter().position(|c| c.vehicle_id == car.id).unwrap();
+            s.career.cars[at].paid = car.sale_price - 1;
+            go(&mut s, Action::SellCar(at));
+            assert_eq!(id(Achievement::PowerSeller).exists(), counts);
+
+            // A better ranked team mate for the old one.
+            let ranked = |rank| cat.hireable.iter().find(|h| h.rank_id == rank).unwrap().driver_id;
+            s.career.reputation[Region::Europe as usize] = 97_500;
+            s.career.team_mate = Some(HiredTeamMate { driver_id: ranked(1), winnings_percentage: 10 });
+            s.career.team_mate_pool = vec![ranked(2)];
+            s.hire_mate(ranked(2)).unwrap();
+            assert_eq!(s.career.team_mate.as_ref().map(|t| t.driver_id), Some(ranked(2)));
+            assert_eq!(id(Achievement::HireAndFire).exists(), counts);
+
+            // A won event of the team: on the rewards' last page.
+            let mut event = InProgress::read(
+                "grid-career-event 1\nevent 1\ncar bmw\nfield bmw\nrace tracks/europe/donington/route_0 1 0 0 1\n\
+                 entrant p 0 0 bmw 0 You\nentrant a 43 2 bmw 0 Rival\n",
+            ).unwrap();
+            event.event_id = cat.events.values().find(|e| {
+                e.competition_format_id == 1 && !e.head_to_head && cat.tier(e.tier_id).is_some_and(|t| t.region == Region::Europe && !t.driver_offers)
+            }).unwrap().id;
+            let order = [Entrant::Player, Entrant::Ai { driver: 43, team: 2 }];
+            event.results = vec![RaceResult {
+                order: order.map(|entrant| Classified { entrant, finished: true, undamaged: true }).to_vec(),
+                flashbacks: None,
+            }];
+            // On Extreme with every option that counts, as the race hands it over.
+            let options = grid_tools::career::state::RaceOptions { star_level: 4, pro_mode: true, head_camera: true };
+            let settings = options::race_settings(options, &grid_tools::source_vehicle::assists::Assists::none());
+            event.settings = Some(settings);
+            let handed_over = InProgress::read(&event.write()).unwrap();
+            assert_eq!(handed_over.settings, Some(settings));
+            s.current = Some(handed_over);
+            s.collect().unwrap();
+            assert_eq!(id(Achievement::TeamWin).exists(), counts);
+            assert_eq!(id(Achievement::FullRep).exists(), counts);
+            let Page::Rewards(pages, _) = &s.page else { panic!("{:?}", s.page) };
+            let shown = pages.iter().flat_map(|p| &p.lines).any(|l| l == "Achievement unlocked: Team Win");
+            assert_eq!(shown, counts, "{pages:?}");
+            assert!(s.unlocked.is_empty());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Every career event on the purchased data is offered once its tier

@@ -37,6 +37,7 @@ pub struct RaceSettings {
     pub braking_assist: bool,
     /// Realistic damage. Loaded from `rewards.xml` but never read by the
     /// bonus code, so it earns nothing [V], despite the menu help text.
+    /// The Full Rep achievement needs it (0x5C47B0).
     pub realistic_damage: bool,
 }
 

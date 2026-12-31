@@ -54,6 +54,8 @@ pub(crate) fn install_race_info(
         world_record.0
     );
     app.insert_resource(world_record);
+    // The layouts, venues and cars that count for the achievements.
+    app.insert_resource(achievements::race::Places::load(root));
     // The team-mate's name tag (name_tag.rs): a race with `[game] teammate` (the career
     // field's team-mate) and that opponent in the field.
     if let Some(k) = profile.teammate.filter(|&k| k > 0)

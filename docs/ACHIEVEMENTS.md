@@ -16,7 +16,7 @@ The numbers, titles, descriptions, and original PNGs follow the GameFAQs page. S
 base game (1,000 G); entries 51–54 are from the 8-Ball Pack (100 G).
 
 The DRIG status column is not part of the original description. It tracks implementation
-separately. The 23 implemented events form the [list to publish](recomplauncher-achievements-publish.json) (it supersedes the [three-entry smoke list](recomplauncher-achievements-smoke.json)).
+separately. The 45 implemented events form the [list to publish](recomplauncher-achievements-publish.json) (it supersedes the [three-entry smoke list](recomplauncher-achievements-smoke.json)).
 The [full format-1 list](recomplauncher-achievements-format1.json) rounds Xbox gamerscore to the
 launcher scale without changing the source catalogue. Format 1 displays a standard star instead
 of a custom icon. See the [upload and test guide](RECOMPLAUNCHER_ACHIEVEMENTS.md).
@@ -28,22 +28,22 @@ of a custom icon. See the [upload and test guide](RECOMPLAUNCHER_ACHIEVEMENTS.md
 | [3](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Road%20Block) | Road Block | `multi-car-pileup` | 10 | You were in a pile-up with over 3 cars! | Take part in a multi-car pileup | Implemented. Player in a contact group of more than three cars within 2 s | [PNG](gamefaqs-achievements/icons/03.png) |
 | [4](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Car%20Wreck) | Car Wreck | `severe-car-damage` | 5 | You have caused insane damage to your car | Cause severe damage to the player car | Implemented. Terminal damage this race with lattice deformation above 0.25 | [PNG](gamefaqs-achievements/icons/04.png) |
 | [5](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Combo%20King) | Combo King | `drift-chain-50` | 20 | You achieved a x50 drift multiplier | Reach a 50× drift chain | Implemented. Drift combo reaches 50 | [PNG](gamefaqs-achievements/icons/05.png) |
-| [6](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Gotta%20Drive%20%27Em%20All) | Gotta Drive 'Em All | `drive-base-roster` | 30 | You’ve driven every car in the game! | Drive the full original car roster | Planned. Waits for a confirmed base roster and per-car history across sessions | [PNG](gamefaqs-achievements/icons/06.png) |
-| [7](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Driver%20for%20Hire) | Driver for Hire | `race-for-teams-in-every-region` | 10 | You have raced for a team from every region! | Drive for a team in every region | Planned. Waits for career team offers with region IDs | [PNG](gamefaqs-achievements/icons/07.png) |
-| [8](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=When%20Will%20I%20Be%20Famous%3F) | When Will I Be Famous? | `enter-hall-of-fame` | 20 | You have got onto the Hall of Fame Leaderboard | Enter a Hall of Fame ranking | Planned. Waits for the career Hall of Fame rankings | [PNG](gamefaqs-achievements/icons/08.png) |
-| [9](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Global%20License) | Global License | `unlock-global-license` | 20 | You have just unlocked your Global License | Unlock the license above the regional tiers | Planned. Waits for the career licence tiers | [PNG](gamefaqs-achievements/icons/09.png) |
+| [6](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Gotta%20Drive%20%27Em%20All) | Gotta Drive 'Em All | `drive-base-roster` | 30 | You’ve driven every car in the game! | Drive the full original car roster | Implemented. Saved distance above 0 in each of the 45 cars the database counts | [PNG](gamefaqs-achievements/icons/06.png) |
+| [7](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Driver%20for%20Hire) | Driver for Hire | `race-for-teams-in-every-region` | 10 | You have raced for a team from every region! | Drive for a team in every region | Implemented. Driver offers driven in all three regions | [PNG](gamefaqs-achievements/icons/07.png) |
+| [8](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=When%20Will%20I%20Be%20Famous%3F) | When Will I Be Famous? | `enter-hall-of-fame` | 20 | You have got onto the Hall of Fame Leaderboard | Enter a Hall of Fame ranking | Implemented. A place among the first five of any Hall of Fame | [PNG](gamefaqs-achievements/icons/08.png) |
+| [9](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Global%20License) | Global License | `unlock-global-license` | 20 | You have just unlocked your Global License | Unlock the license above the regional tiers | Implemented. The fourth licence | [PNG](gamefaqs-achievements/icons/09.png) |
 | [10](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=New%20Kid%20on%20the%20Block) | New Kid on the Block | `first-classified-finish` | 5 | You've completed your first race | Finish a first race | Implemented for ordinary circuit races | [PNG](gamefaqs-achievements/icons/10.png) |
-| [11](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=First%20Wheels) | First Wheels | `first-career-car-purchase` | 5 | You have bought your first car! | Purchase a first vehicle | Planned. The career car purchase exists (`CareerState::buy_car`); the achievement hook is not wired | [PNG](gamefaqs-achievements/icons/11.png) |
-| [12](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Full%20Rep) | Full Rep | `max-race-reputation` | 10 | You have earned the full reputation available on EXTREME difficulty | Maximize reputation in a race | Planned. Waits for career reputation payouts and the difficulty setting | [PNG](gamefaqs-achievements/icons/12.png) |
-| [13](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Corporate%20Power) | Corporate Power | `fill-sponsor-slots` | 10 | You filled all livery slots with sponsors! | Fill the sponsorship slots | Planned. Career sponsor slots exist (`SPONSOR_SLOTS`, `CareerState::place_sponsor`); the achievement hook is not wired | [PNG](gamefaqs-achievements/icons/13.png) |
+| [11](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=First%20Wheels) | First Wheels | `first-career-car-purchase` | 5 | You have bought your first car! | Purchase a first vehicle | Implemented. The first car bought for the team | [PNG](gamefaqs-achievements/icons/11.png) |
+| [12](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Full%20Rep) | Full Rep | `max-race-reputation` | 10 | You have earned the full reputation available on EXTREME difficulty | Maximize reputation in a race | Implemented. Every option that raises the reputation, Extreme or above, and a won event | [PNG](gamefaqs-achievements/icons/12.png) |
+| [13](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Corporate%20Power) | Corporate Power | `fill-sponsor-slots` | 10 | You filled all livery slots with sponsors! | Fill the sponsorship slots | Implemented. The major and the seven minor places filled | [PNG](gamefaqs-achievements/icons/13.png) |
 | [14](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Stick%20Shift) | Stick Shift | `win-with-manual-gears` | 10 | You won a race using manual gears! | Win with manual shifting | Implemented. Manual gears for the whole race, then a win | [PNG](gamefaqs-achievements/icons/14.png) |
 | [15](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Gentleman%20Driver) | Gentleman Driver | `win-event-without-rival-contact` | 30 | You won an entire Event having made no contact with other cars | Win a whole event without touching rivals | Implemented. No rival contact in any round of a won event; Race Day counts as one round | [PNG](gamefaqs-achievements/icons/15.png) |
 | [16](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Hard%20Charger) | Hard Charger | `win-from-last-in-twelve-car-grid` | 20 | You won a race starting from the back of the pack! | Win a twelve-car race from the last grid slot | Implemented. Last slot of a grid of more than 11 cars, then a win | [PNG](gamefaqs-achievements/icons/16.png) |
 | [17](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=High%20Mileage) | High Mileage | `drive-750-miles-in-one-car` | 30 | You've driven 1200km/750 miles in a single car | Cover 750 mi in one vehicle | Implemented. Saved per-car odometer | [PNG](gamefaqs-achievements/icons/17.png) |
 | [18](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Short%20Haul) | Short Haul | `drive-500-miles-total` | 30 | You’ve driven 800km/500 miles | Cover 500 mi across vehicles | Implemented. Saved total odometer | [PNG](gamefaqs-achievements/icons/18.png) |
 | [19](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Long%20Haul) | Long Haul | `drive-1000-miles-total` | 40 | You’ve driven 1,600km/1,000 miles | Reach 1,000 mi total | Implemented. Saved total odometer | [PNG](gamefaqs-achievements/icons/19.png) |
-| [20](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Head%202%20Head) | Head 2 Head | `first-career-head-to-head-win` | 30 | You won your first Head 2 Head! | Win the first head-to-head contest | Planned. Career events carry the Head 2 Head flag (`head_to_head` in career/data.rs); the achievement hook is not wired | [PNG](gamefaqs-achievements/icons/20.png) |
-| [21](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Hire%20%26%20Fire) | Hire & Fire | `hire-higher-ranked-teammate` | 10 | You've replaced your teammate with a higher ranked driver | Upgrade to a better-ranked teammate | Planned. Waits for career teammate contracts and rankings | [PNG](gamefaqs-achievements/icons/21.png) |
+| [20](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Head%202%20Head) | Head 2 Head | `first-career-head-to-head-win` | 30 | You won your first Head 2 Head! | Win the first head-to-head contest | Implemented. A won head-to-head event | [PNG](gamefaqs-achievements/icons/20.png) |
+| [21](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Hire%20%26%20Fire) | Hire & Fire | `hire-higher-ranked-teammate` | 10 | You've replaced your teammate with a higher ranked driver | Upgrade to a better-ranked teammate | Implemented. The rank of the new team mate is above that of the old one | [PNG](gamefaqs-achievements/icons/21.png) |
 | [22](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Flashback%20%26%20Win) | Flashback & Win | `flashback-circuit-win` | 5 | You have used the Flashback feature and won the race | Recover with Flashback and go on to win | Implemented for ordinary circuit races | [PNG](gamefaqs-achievements/icons/22.png) |
 | [23](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Keep%20Rolling) | Keep Rolling | `roll-over-20-times` | 10 | You have rolled your car a total of 20 times | Accumulate twenty rollovers | Implemented. Saved count of rolls (rounded half rolls per episode), more than 20 | [PNG](gamefaqs-achievements/icons/23.png) |
 | [24](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Sunday%20Drivers) | Sunday Drivers | `win-a-lap-clear` | 30 | You lapped the entire field | Finish a full lap ahead of the field | Implemented. Finish (win or not) with every other car a lap or more down, more than 11 cars, more than one lap | [PNG](gamefaqs-achievements/icons/24.png) |
@@ -51,23 +51,23 @@ of a custom icon. See the [upload and test guide](RECOMPLAUNCHER_ACHIEVEMENTS.md
 | [26](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Last%20Man%20Standing) | Last Man Standing | `win-demolition-derby` | 20 | You managed to be the sole survivor in a Demolition Derby | Outlast all rivals in the derby | Implemented. Every rival out, the player still running | [PNG](gamefaqs-achievements/icons/26.png) |
 | [27](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Le%20Mans%20Rookie) | Le Mans Rookie | `finish-le-mans-endurance` | 15 | You have completed your first Le Mans 24 hour race | Finish a Le Mans 24-hour event | Implemented. Classified at the end of the time-limited Le Mans race | [PNG](gamefaqs-achievements/icons/27.png) |
 | [28](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Keep%20Drifting) | Keep Drifting | `drift-five-seconds` | 10 | You executed a 5 second drift | Keep a drift going for five seconds | Implemented. One drift lasts 5 s | [PNG](gamefaqs-achievements/icons/28.png) |
-| [29](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Filthy%20Rich) | Filthy Rich | `afford-murcielago-gtr` | 25 | You earned enough money to buy the Lamborghini Murcielago GTR | Afford the Murciélago GTR | Planned. The career bank balance and car prices exist (`CareerState::money`, the catalogue `purchase_price`); the achievement hook is not wired | [PNG](gamefaqs-achievements/icons/29.png) |
-| [30](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Power%20Seller) | Power Seller | `sell-car-for-profit` | 25 | You sold a car for more money than you paid for it | Make a profit on a vehicle sale | Planned. Purchase and sale exist (`buy_car` at the catalogue price, `sell_car` at `sale_price`, eBay sales at the bid); `OwnedCar` does not keep the price paid, and the achievement hook is not wired | [PNG](gamefaqs-achievements/icons/30.png) |
-| [31](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Globe%20Hopper) | Globe Hopper | `race-at-every-venue` | 30 | You have raced at every location in the game | Race at all venues | Planned. Waits for a confirmed venue set and saved race history | [PNG](gamefaqs-achievements/icons/31.png) |
-| [32](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Top%20of%20the%20Tree) | Top of the Tree | `lead-career-driver-standings` | 35 | Congratulations! You climbed to the top of the Driver Leaderboard | Lead the individual career rankings | Planned. The career driver leaderboard exists (career/leaderboard.rs, `Leaderboards::player_place`); the achievement hook is not wired | [PNG](gamefaqs-achievements/icons/32.png) |
-| [33](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Top%20of%20Team%20Leaderboard) | Top of Team Leaderboard | `lead-career-team-standings` | 35 | You climbed to the top of the Team Leaderboard | Lead the team rankings | Planned. The career team leaderboard exists (career/leaderboard.rs, `Leaderboards::player_team`); the achievement hook is not wired | [PNG](gamefaqs-achievements/icons/33.png) |
-| [34](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Record%20Breaker) | Record Breaker | `okatama-full-under-90-seconds` | 10 | You completed a lap of Okatama Grand Circuit in under 90 seconds | Go below 1:30 on the full Okatama layout | Planned. Waits for lap validity rules and a stable layout ID for the full Okatama route | [PNG](gamefaqs-achievements/icons/34.png) |
-| [35](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Seasoned%20Pro) | Seasoned Pro | `win-all-career-event-trophies` | 30 | You've won all the Event Trophies | Win the complete set of event trophies | Planned. Waits for career event trophies | [PNG](gamefaqs-achievements/icons/35.png) |
-| [36](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=City%20Slicker) | City Slicker | `race-at-every-city-venue` | 20 | You’ve raced in every city! | Race at each city venue | Planned. Waits for a confirmed city venue set and saved race history | [PNG](gamefaqs-achievements/icons/36.png) |
-| [37](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=1st%20and%202nd%20at%20Global) | 1st and 2nd at Global | `finish-team-one-two-at-global-tier` | 25 | Congratulations! Your team was placed 2nd and 1st! | Put both teammates in the top two at the global tier | Planned. Waits for the career global tier and teammate results | [PNG](gamefaqs-achievements/icons/37.png) |
-| [38](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Hot%20Lap) | Hot Lap | `beat-authored-lap-benchmark` | 20 | You broke the original lap record! | Beat the benchmark lap | Planned. Waits for the authored benchmark laps and lap validity | [PNG](gamefaqs-achievements/icons/38.png) |
+| [29](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Filthy%20Rich) | Filthy Rich | `afford-murcielago-gtr` | 25 | You earned enough money to buy the Lamborghini Murcielago GTR | Afford the Murciélago GTR | Implemented. A balance above 1,400,000 | [PNG](gamefaqs-achievements/icons/29.png) |
+| [30](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Power%20Seller) | Power Seller | `sell-car-for-profit` | 25 | You sold a car for more money than you paid for it | Make a profit on a vehicle sale | Implemented. The save keeps what each car cost; a car the team was given does not count | [PNG](gamefaqs-achievements/icons/30.png) |
+| [31](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Globe%20Hopper) | Globe Hopper | `race-at-every-venue` | 30 | You have raced at every location in the game | Race at all venues | Implemented. The 15 venues the database counts | [PNG](gamefaqs-achievements/icons/31.png) |
+| [32](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Top%20of%20the%20Tree) | Top of the Tree | `lead-career-driver-standings` | 35 | Congratulations! You climbed to the top of the Driver Leaderboard | Lead the individual career rankings | Implemented. First place while the own team exists | [PNG](gamefaqs-achievements/icons/32.png) |
+| [33](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Top%20of%20Team%20Leaderboard) | Top of Team Leaderboard | `lead-career-team-standings` | 35 | You climbed to the top of the Team Leaderboard | Lead the team rankings | Implemented. First place while the own team exists | [PNG](gamefaqs-achievements/icons/33.png) |
+| [34](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Record%20Breaker) | Record Breaker | `okatama-full-under-90-seconds` | 10 | You completed a lap of Okatama Grand Circuit in under 90 seconds | Go below 1:30 on the full Okatama layout | Implemented. Layout 33, a lap under 90 s in any car | [PNG](gamefaqs-achievements/icons/34.png) |
+| [35](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Seasoned%20Pro) | Seasoned Pro | `win-all-career-event-trophies` | 30 | You've won all the Event Trophies | Win the complete set of event trophies | Implemented. The 51 events with a trophy won | [PNG](gamefaqs-achievements/icons/35.png) |
+| [36](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=City%20Slicker) | City Slicker | `race-at-every-city-venue` | 20 | You’ve raced in every city! | Race at each city venue | Implemented. The 7 venues the database marks as cities | [PNG](gamefaqs-achievements/icons/36.png) |
+| [37](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=1st%20and%202nd%20at%20Global) | 1st and 2nd at Global | `finish-team-one-two-at-global-tier` | 25 | Congratulations! Your team was placed 2nd and 1st! | Put both teammates in the top two at the global tier | Implemented. Player and team mate on the first two places, in either order | [PNG](gamefaqs-achievements/icons/37.png) |
+| [38](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Hot%20Lap) | Hot Lap | `beat-authored-lap-benchmark` | 20 | You broke the original lap record! | Beat the benchmark lap | Implemented. The record that the race display calls the world record | [PNG](gamefaqs-achievements/icons/38.png) |
 | [39](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Speed%20Demon) | Speed Demon | `career-reach-200-mph` | 10 | You topped 200mph | Reach 200 mph in a career race | Implemented. Over 200 mph in any player race | [PNG](gamefaqs-achievements/icons/39.png) |
-| [40](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Touge%20King) | Touge King | `win-touge-on-highest-difficulty` | 20 | You won a Touge Event on EXTREME | Win Touge on the highest difficulty | Planned. Waits for the race to know the difficulty setting | [PNG](gamefaqs-achievements/icons/40.png) |
+| [40](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Touge%20King) | Touge King | `win-touge-on-highest-difficulty` | 20 | You won a Touge Event on EXTREME | Win Touge on the highest difficulty | Implemented. Extreme or above | [PNG](gamefaqs-achievements/icons/40.png) |
 | [41](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Back%20To%20Front) | Back To Front | `win-crossing-line-in-reverse` | 10 | You crossed the finish line in reverse | Take the finish in reverse while leading | Implemented. Reverse gear or moving backwards across the line, then a win | [PNG](gamefaqs-achievements/icons/41.png) |
 | [42](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Winning%20Streak) | Winning Streak | `win-every-event-round` | 15 | You have won all races in an Event! | Win all rounds of a multi-race event | Implemented. Every round of a career event of two or more rounds won | [PNG](gamefaqs-achievements/icons/42.png) |
-| [43](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Le%20Mans%20Legend) | Le Mans Legend | `win-le-mans-in-pro-mode` | 30 | You’re a True Pro! You beat the 24hr Le Mans | Win the Le Mans endurance race in Pro Mode | Blocked on Pro Mode. Le Mans result and Pro Mode support | [PNG](gamefaqs-achievements/icons/43.png) |
+| [43](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Le%20Mans%20Legend) | Le Mans Legend | `win-le-mans-in-pro-mode` | 30 | You’re a True Pro! You beat the 24hr Le Mans | Win the Le Mans endurance race in Pro Mode | Implemented. A won Le Mans event in Pro Mode | [PNG](gamefaqs-achievements/icons/43.png) |
 | [44](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=First%20Win%21) | First Win! | `first-circuit-win` | 10 | You have won a race! | Take a first race victory | Implemented for ordinary circuit races | [PNG](gamefaqs-achievements/icons/44.png) |
-| [45](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Team%20Win) | Team Win | `first-career-team-event-win` | 20 | Your team has won its first Event! | Secure the team's first event victory | Planned. Waits for career team results | [PNG](gamefaqs-achievements/icons/45.png) |
+| [45](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Team%20Win) | Team Win | `first-career-team-event-win` | 20 | Your team has won its first Event! | Secure the team's first event victory | Implemented. The team win of the bank page | [PNG](gamefaqs-achievements/icons/45.png) |
 | [46](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Online%20Elite) | Online Elite | `reach-elite-online-rank` | 30 | You have reached the 'Elite' rank in the Xbox LIVE game mode. | Reach Elite in ranked online racing | Blocked on multiplayer. Requires a DRIG multiplayer ranking equivalent | [PNG](gamefaqs-achievements/icons/46.png) |
 | [47](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Online%20Legend) | Online Legend | `reach-top-online-rank` | 50 | You have reached the highest rank in the Xbox LIVE game mode. | Reach the top rank online | Blocked on multiplayer. Requires a DRIG multiplayer ranking equivalent | [PNG](gamefaqs-achievements/icons/47.png) |
 | [48](https://gamefaqs.gamespot.com/xbox360/939160-grid/achievements#:~:text=Beat%20Codies) | Beat Codies | `beat-marked-online-opponent` | 30 | You beat the developer or someone who has beaten the developer online | Defeat a developer or a player who inherited the marker | Blocked on multiplayer. Requires multiplayer and a new lineage design | [PNG](gamefaqs-achievements/icons/48.png) |
@@ -155,10 +155,70 @@ and Sunday Drivers). Where the original rule was not read, DRIG's rule is an
 interpretation; [re/ACHIEVEMENTS_RE.md](re/ACHIEVEMENTS_RE.md) lists the original addresses,
 the thresholds and each interpretation.
 
-The other rows wait for the systems named in the status column: career transactions,
-standings, licences, teams and history (6-9, 11-13, 20, 21, 29-33, 35-37, 45), lap validity
-and layout identity (34, 38), the difficulty setting in the race (40), Pro Mode (43),
-multiplayer (46-50, 54) and the 8 Ball Pack cars (51-53).
+### Career achievements, laps and collections
+
+Twenty-two more follow the original's rules (docs/re/ACHIEVEMENTS_RE.md, "Career rules"):
+
+- What the saved career proves is looked at whenever GRID World saves
+  (`achievements/career.rs`, `standing`), as the original looks at it all the time.
+- What an event's end earns is decided once, when the event is paid (`Ended`). A driver offer is
+  an event here too.
+- Buying, selling and hiring report themselves. The career save keeps what each car cost.
+- Laps are judged by the race display's best lap: Hot Lap comes with its "World record".
+- The cars driven and the venues raced at are kept in `achievements/progress.json` and count in
+  every mode.
+
+| Xbox reference | DRIG title | DRIG event ID | Decided |
+|---:|---|---|---|
+| 6 | Gotta Drive 'Em All | `drive-base-roster` | after a race |
+| 7 | Driver for Hire | `race-for-teams-in-every-region` | when the career is saved |
+| 8 | When Will I Be Famous? | `enter-hall-of-fame` | when the career is saved |
+| 9 | Global License | `unlock-global-license` | when the career is saved |
+| 11 | First Wheels | `first-career-car-purchase` | at the purchase |
+| 12 | Full Rep | `max-race-reputation` | when an event is paid |
+| 13 | Corporate Power | `fill-sponsor-slots` | when the career is saved |
+| 20 | Head 2 Head | `first-career-head-to-head-win` | when the career is saved |
+| 21 | Hire & Fire | `hire-higher-ranked-teammate` | at the hiring |
+| 29 | Filthy Rich | `afford-murcielago-gtr` | when the career is saved |
+| 30 | Power Seller | `sell-car-for-profit` | at the sale |
+| 31 | Globe Hopper | `race-at-every-venue` | after a race |
+| 32 | Top of the Tree | `lead-career-driver-standings` | when the career is saved |
+| 33 | Top of Team Leaderboard | `lead-career-team-standings` | when the career is saved |
+| 34 | Record Breaker | `okatama-full-under-90-seconds` | during the race |
+| 35 | Seasoned Pro | `win-all-career-event-trophies` | when the career is saved |
+| 36 | City Slicker | `race-at-every-city-venue` | after a race |
+| 37 | 1st and 2nd at Global | `finish-team-one-two-at-global-tier` | when an event is paid |
+| 38 | Hot Lap | `beat-authored-lap-benchmark` | during the race |
+| 40 | Touge King | `win-touge-on-highest-difficulty` | at a Race Day win, or when a career event is paid |
+| 43 | Le Mans Legend | `win-le-mans-in-pro-mode` | when an event is paid |
+| 45 | Team Win | `first-career-team-event-win` | when an event is paid |
+
+GRID World names a new unlock on the page after the event, or in the message of the sale,
+purchase or hiring that earned it.
+
+**An older career.** When GRID World opens a career, it credits what the save proves: the licences,
+places, wins, sponsors, balance and driver offers, a bought car, and the venues of the layouts raced.
+Laps kept from older races prove their venue as well. These count as earned earlier and reach
+RecompLauncher as Casual in the next session. What a save does not tell counts from now on: Power
+Seller, Hire & Fire, Full Rep, Touge King, Le Mans Legend, Team Win, 1st and 2nd at Global, Hot Lap
+and Record Breaker. A career that a script or the autopilot plays unlocks nothing.
+
+The other rows need multiplayer (46-50, 54) or the 8 Ball Pack cars (51-53).
+
+### The list for the page
+
+`achievements::list::overview(data_dir)` gives the achievements page (row 222) all 54 entries in
+the catalogue's order, from files alone, so it works without an open career. The event name is
+the only key: the catalogue and RecompLauncher number the achievements differently.
+
+- Title and description come from [recomplauncher-achievements.json](recomplauncher-achievements.json), built into the program.
+- The date is the time an unlock writes into its file. Files from before that are empty: their own
+  time is given instead and marked as not exact.
+- Progress is given only where something is counted: Short Haul, Long Haul, High Mileage (the car
+  driven farthest), Keep Rolling, whose rule is "more than 20 rolls", so its target is 21, the cars,
+  venues and cities driven, and from the career's last save the regions, sponsors, trophies and money.
+- `Available` says why one cannot be earned: it needs online play, needs extra content, or has no
+  trigger yet.
 
 ## Implementation plan
 
@@ -204,7 +264,7 @@ panel and pauses the page clock. The notice updates independently of table selec
 ### 4. Integrate with RecompLauncher
 
 Use the [Recomp Achievements event format](https://github.com/elripalda/RecompAchievements/blob/main/docs/SPEC.md).
-The 23 implemented events are mapped in the [RecompLauncher publish list](recomplauncher-achievements-publish.json); a test keeps it equal to the events the code emits.
+The 45 implemented events are mapped in the [RecompLauncher publish list](recomplauncher-achievements-publish.json); a test keeps it equal to the events the code emits.
 Confirm the first compatible release in the hub after testing the integration.
 Keep the engine's unlock logic and local save independent of the launcher. Forward eligible
 live events when a launcher session is active, and handle an absent or disconnected launcher

@@ -377,6 +377,8 @@ pub struct Outcome {
     pub listing: Listing,
     /// Money paid for a completed sale (states 2 and 3).
     pub paid: Option<i64>,
+    /// What the team had paid for the sold car ([`super::state::OwnedCar::paid`]).
+    pub bought_for: i64,
 }
 
 impl Ebay {
@@ -656,6 +658,7 @@ impl super::Career {
             event_wins: car.event_wins,
             major_crashes: car.major_crashes,
             odometer_m: car.miles as f64 * 1.609344 * 1000.0,
+            paid: car.price,
             carry: Default::default(),
         });
         self.ebay.spent += car.price;
@@ -734,6 +737,7 @@ impl super::Career {
             step(catalogue, &s, &mut self.ebay.rng.offers, l, team_mate);
         }
         for l in listings {
+            let bought_for = self.cars.iter().find(|c| c.vehicle_id == l.vehicle_id).map_or(0, |c| c.paid);
             let paid = match l.state {
                 ListingState::FixedPriceMet => Some(l.fixed_price),
                 ListingState::Sold => Some(l.bid),
@@ -749,7 +753,7 @@ impl super::Career {
             } else if l.state != ListingState::Unsold {
                 self.ebay.listings.push(l.clone());
             }
-            outcomes.push(Outcome { listing: l, paid });
+            outcomes.push(Outcome { listing: l, paid, bought_for });
         }
         self.ebay.refresh_seeds(catalogue);
         outcomes
