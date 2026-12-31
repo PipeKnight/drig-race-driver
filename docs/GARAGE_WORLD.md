@@ -151,6 +151,27 @@ The podium is the original's Race Events menu: a glass case for every licence, w
 - The car's environment cube (docs/CAR_REFLECTIONS.md) is centred on the car that is driven. In the garage nobody drives, so `install_car_reflections` gives it the parked car's place (`parked`). Without a centre the cube chose no scenery and held only the sky, and every panel facing up reflected white. The packed cube of the race tracks (`packed_far.rs`) draws only their source families, not the garage's surfaces, so the garages sample the working cube. [authored] Nothing the cube shows moves here, so it draws one face a frame and, 240 frames after the start, one face every 30 frames, which still takes in what finishes loading late (`GRID_CAR_REFLECTIONS_STILL=0`: a face every frame).
 - Models other than the player's are spawned at their placed position when nothing is driven (`scene_setup.rs`).
 
+## The free look (AUTHORED)
+
+The original's View Car is a flight of four cameras that nothing but its end or Select stops [D]. The owner asked on 31 December 2026 to be able to turn round the car, go nearer and farther and look at its details. This is an addition of the port. Code: `garage_look.rs` (the camera and its limits), `career_screen/look_input.rs` (the hand), `GarageCamera::steer` and `look_from_here`.
+
+- View Car begins with the original's flight. The first turn, tilt or zoom hands the camera to the player: the view starts as the flight's own picture, and the difference to the player's camera (place, direction, roll, field of view) dies away within 0.9 s, or at 3.5 m/s where the flight's camera is farther off. A takeover during one of the flight's fades clears the picture again.
+- When the flight ends by itself its last picture stays, before it would fade out, and the player can go on from there. The original goes back to the page. Back, Select, a short click or a tap leave the view at any time, through black as `StateGarageSkipablePresentation` does.
+- Without input nothing moves.
+
+| | turn and tilt | zoom | leave |
+|---|---|---|---|
+| mouse | drag | wheel | click, right click |
+| keyboard | arrow keys | Page Up, Page Down (also + and -) | Esc, Enter |
+| gamepad | right stick (also left stick, D-pad) | RT nearer, LT farther | B, A |
+| touch | one finger (also the arrows on the screen) | two fingers | tap, BACK, OK |
+
+- The hints under the picture name the buttons of the device used last, with the pictures of the connected gamepad (`Key::Turn`, `Key::Zoom` of `menu_panel.rs`). A finger that comes down on one of the menus' touch buttons works that button and does not turn the car.
+- **The eye's way.** A rounded box (the fourth-power ellipsoid of the car's proportions) is made just large enough to hold every vertex of the car on show. The eye is 0.3 to 4 m outside it (down to 0.08 m only where a thing of the garage stands nearer). From 2.4 m to 0.4 m the view turns from the car's middle to the panel straight in front, and the field of view narrows from 40 to 28 degrees, so every badge, wheel and window can be seen squarely. Close up a drag moves the eye more slowly.
+- **The limits** hold for any car and garage and come from their geometry, not from a list. `Room` marks the cells (8 cm) round the first slot that hold a triangle of the garage, its things or the team-mate's car, and every cell within three of them. `Around` follows the eye's way outwards in 144 by 40 directions up to the first marked cell; the least of the directions round about, shrinking by at most 5 m a radian, then their mean, gives a limit that changes gently, so the camera glides in front of a column and back again behind it. Where the garage holds the eye nearer than the player wants it, the lens opens instead, up to 62 degrees, so that zooming out still shows more of the car. The eye stays 0.25 m above the floor: farther down the angle is held, not the height, so the eye cannot be lifted into the car. Loading a garage only keeps its triangles round the first slot (`Ground`). The cells and the limits are worked out on a thread of their own when View Car opens (`Limits::ask`), the cells once a garage; until they are ready the flight goes on and the player's hand does nothing. People are not in the cells: a mechanic can walk through the picture.
+- Films: `GRID_LOOK_FINGERS` scripts the hand and `GRID_LOOK_FILM=FPS,DIR` saves every picture as a step of 1/FPS s (`look_input.rs`, `rehearse`), so a slow machine films smoothly.
+- The free view of Sponsors and Team Branding keeps the original's controls and its own way (`career_screen/designers.rs`). It turns the whole picture about the glyph and goes back to it; it has no zoom, and this camera is not shared with it.
+
 ## People (row 692)
 
 - [O] Each garage layout has its own `crowd_standing.bin`, the race tracks' format, with standing people and walkers on closed paths:

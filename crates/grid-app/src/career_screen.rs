@@ -41,6 +41,7 @@ use std::path::{Path, PathBuf};
 
 mod car_pages;
 mod designers;
+mod look_input;
 mod options;
 mod panel_sound;
 mod status_bar;
@@ -6086,12 +6087,15 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     app.configure_sets(Update, crate::front_end::OptionsMenu.after(update));
     crate::menu_panel::install(&mut app, Owner::Page);
     status_bar::install(&mut app, &root);
+    if ["GRID_LOOK_FINGERS", "GRID_LOOK_FILM"].iter().any(|name| crate::dev::var_os(name).is_some()) {
+        app.add_systems(PreUpdate, look_input::rehearse.before(bevy::input::InputSystems));
+    }
     app.insert_resource(screen)
         .insert_resource(Lookup { routes, root })
         .insert_resource(labels)
         .add_systems(PostStartup, spawn)
         .add_systems(Update, voice::speak.after(update))
-        .add_systems(Update, car_pages::press_ends_view.before(update))
+        .add_systems(Update, look_input::look.before(update))
         .add_systems(Update, (update, present_garage, present, livery_carousel)
             .chain().before(crate::garage_world::GarageCameraUpdate));
     Ok(app)
@@ -7509,7 +7513,12 @@ fn present(
         let help = if glyphs && screen.option_page() { screen.option_help() } else { String::new() };
         Sheet { body: note.unwrap_or_default(), help, prompts, foot: true, ..Sheet::default() }
     };
-    let page = (!screen.behind_scene(camera.as_deref())).then(|| if words { foot() } else { screen.sheet() });
+    let page = if screen.behind_scene(camera.as_deref()) {
+        // View Car's picture has hints of its own (AUTHORED).
+        camera.as_ref().is_some_and(|c| c.may_look()).then(|| screen.look_sheet())
+    } else {
+        Some(if words { foot() } else { screen.sheet() })
+    };
     painter.show(Owner::Page, page, device);
 }
 

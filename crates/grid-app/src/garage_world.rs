@@ -6,9 +6,10 @@ use grid_tools::{
     career::{data::Catalogue, state::Career},
     route::Route,
 };
-use std::{collections::{HashMap, VecDeque}, error::Error, path::Path};
+use std::{collections::{HashMap, VecDeque}, error::Error, path::Path, sync::Arc};
 
 use crate::fe_world::{Path3, path};
+use crate::garage_look::{Limits, Look, Steer};
 use crate::transition::{Fade, Speed};
 
 pub(crate) const DATABASE: &str = "frontend/feNonPersistentDatabase.pssg";
@@ -56,11 +57,11 @@ fn route_for_phase(db: &Database, phase: i32) -> Result<Route, Box<dyn Error>> {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Pose {
-    eye: Vec3,
-    target: Vec3,
-    up: Vec3,
-    fov: f32,
+pub(crate) struct Pose {
+    pub(crate) eye: Vec3,
+    pub(crate) target: Vec3,
+    pub(crate) up: Vec3,
+    pub(crate) fov: f32,
 }
 
 impl Pose {
@@ -140,6 +141,32 @@ pub(crate) fn styles(xml: &str) -> Result<HashMap<String, osd::Clock>, Box<dyn E
         styles.insert(id.to_owned(), osd::Clock { duration, tangents });
     }
     Ok(styles)
+}
+
+/// Seconds into `event`, played from `frame`, until its last camera's picture
+/// begins to fade to black; else its end.
+fn last_shot(event: &osd::Event, frame: f32) -> f32 {
+    const STEP: f32 = 1. / 64.;
+    const LONGEST: usize = 64 * 120;
+    let (mut seen, mut out) = (0, None);
+    for i in 0..LONGEST {
+        let at = i as f32 * STEP;
+        let (_, cues, complete) = event.sample(frame, at);
+        for cue in &cues[seen..] {
+            match cue.name.as_str() {
+                "setcamera" => out = None,
+                "overlay" if cue.attribute("fade").is_some_and(|fade| fade.starts_with("fade_to_black")) => {
+                    out = out.or(Some(at - STEP));
+                }
+                _ => {}
+            }
+        }
+        seen = cues.len();
+        if complete {
+            return out.unwrap_or(at - STEP).max(0.);
+        }
+    }
+    f32::INFINITY
 }
 
 struct Blend {
@@ -290,6 +317,15 @@ pub(crate) struct GarageCamera {
     pub(crate) team: Option<crate::garage_cars::Team>,
     /// The designers' free view turns the picture about the car.
     pub(crate) orbit: Option<Mat4>,
+    /// The room round the car on show, for the free look (AUTHORED).
+    pub(crate) limits: Option<Arc<Limits>>,
+    /// View Car runs, whose picture stays until [`Self::skip`] (AUTHORED).
+    stays: bool,
+    /// Seconds into the flight at which its last camera begins to fade out.
+    rest: f32,
+    look: Option<Look>,
+    /// What was shown last.
+    shown: Pose,
 }
 
 impl GarageCamera {
@@ -365,6 +401,11 @@ impl GarageCamera {
             blends: Vec::new(),
             playback: None,
             orbit: None,
+            limits: None,
+            stays: false,
+            rest: f32::INFINITY,
+            look: None,
+            shown: held,
             program: VecDeque::new(),
             presenting: false,
             held_dark: false,
@@ -443,7 +484,37 @@ impl GarageCamera {
     /// [`Self::release`] (`wait_garage_car_load`) [D].
     pub(crate) fn present_held(&mut self, animation: &str) -> bool {
         self.held_dark = self.present(animation);
+        self.stays = self.held_dark && self.limits.is_some();
+        if self.stays && let Some(limits) = &self.limits {
+            limits.ask();
+        }
         self.held_dark
+    }
+
+    /// Whether View Car's picture is there for the player to turn round.
+    pub(crate) fn may_look(&self) -> bool {
+        self.stays && self.presenting && !self.held_dark && !self.skipping && self.program.len() == 1
+    }
+
+    /// The free look: the player's camera takes over where the flight's is.
+    pub(crate) fn steer(&mut self, steer: Steer, delta: f32) {
+        if self.may_look() && (self.look.is_some() || !steer.still()) {
+            self.look_from_here();
+            if let Some(look) = &mut self.look {
+                self.shown = look.step(steer, delta);
+            }
+        }
+    }
+
+    fn look_from_here(&mut self) {
+        if self.look.is_none() && let Some(around) = self.limits.as_ref().and_then(|limits| limits.ready()) {
+            self.look = Some(Look::new(around, self.shown));
+            self.playback = None;
+            if self.fade.alpha() > 0. {
+                self.fade.fade_to_clear(Speed::Quick, "garage_look");
+            }
+            log_line!("garage_camera event=free_look");
+        }
     }
 
     pub(crate) fn release(&mut self) {
@@ -501,6 +572,11 @@ impl GarageCamera {
         }
         let event = self.program.pop_front();
         self.presenting = event.is_some();
+        if !self.program.is_empty() {
+            self.rest = event.as_ref().map_or(f32::INFINITY, |event| last_shot(event, self.frame));
+        } else {
+            (self.look, self.stays) = (None, false);
+        }
         if let Some(event) = event {
             self.playback = Some(Playback { event, from: self.frame, started: self.now, dispatched: 0 });
         }
@@ -553,6 +629,22 @@ impl GarageCamera {
     }
 
     #[cfg(test)]
+    pub(crate) fn bright(&self) -> bool {
+        self.fade.alpha() == 0.
+    }
+
+    /// Whether the player's camera is in use, and the picture on show.
+    #[cfg(test)]
+    pub(crate) fn looks(&self) -> bool {
+        self.look.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn seen(&self) -> Pose {
+        self.shown
+    }
+
+    #[cfg(test)]
     pub(crate) fn step(&mut self, delta: f32) {
         self.advance(delta);
     }
@@ -567,6 +659,14 @@ impl GarageCamera {
                 self.program = VecDeque::from([last]);
                 self.next_event();
             }
+        }
+        // The flight's last picture stays, before it would fade out.
+        if self.may_look() && self.playback.as_ref().is_some_and(|play| self.now - play.started >= self.rest) {
+            self.look_from_here();
+        }
+        if self.look.is_some() {
+            self.fade.advance_exact(delta);
+            return self.shown;
         }
         if self.playback.is_none() && self.presenting && !self.held_dark {
             self.next_event();
@@ -674,6 +774,7 @@ impl GarageCamera {
             // [I] It moves what the camera looks at.
             pose.target += shake.offset(delta) * TRACK_SCALE;
         }
+        self.shown = pose;
         pose
     }
 

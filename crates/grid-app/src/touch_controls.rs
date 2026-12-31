@@ -454,6 +454,11 @@ impl Mobile {
         }))
     }
 
+    /// Whether a menu's touch button is at `at`, in shares of the window.
+    pub fn on_menu_button(&self, at: Vec2) -> bool {
+        !self.off && !self.pad && self.placed.iter().any(|p| p.zone.layer == Layer::Menu && p.zone.button != Button::Pause && p.zone.rect.contains(at.x, at.y))
+    }
+
     /// Bi-axis raw steering (tilt, drag or stick) for the action layer; `None`
     /// before the first tilt reading and while a gamepad has taken over.
     pub fn steer_raw(&self) -> Option<f32> {

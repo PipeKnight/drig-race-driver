@@ -107,7 +107,7 @@ pub const VISIBLE: usize = 12;
 const PROMPTS: usize = 5;
 /// Pictures a line and a prompt can have.
 const LINE_PICS: usize = 6;
-const PROMPT_PICS: usize = 2;
+const PROMPT_PICS: usize = 4;
 
 /// Whose panel: in a race all three exist, one over the other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,9 +227,17 @@ pub enum Key {
     Button3,
     Button4,
     Button6,
+    /// Not buttons but gestures: the free look of View Car (AUTHORED).
+    Turn,
+    Zoom,
 }
 
 impl Key {
+    /// A gesture's hint is not for pressing.
+    fn gesture(self) -> bool {
+        matches!(self, Key::Turn | Key::Zoom)
+    }
+
     /// The button's name on the device used last (row 426).
     pub fn name(self, device: MenuDevice) -> &'static str {
         use MenuDevice::*;
@@ -252,6 +260,13 @@ impl Key {
             (Key::Button4, Gamepad) => "Y",
             (Key::Button6, Keyboard) => "F1",
             (Key::Button6, Gamepad) => "LB",
+            (Key::Turn, Keyboard) => "Arrows",
+            (Key::Turn, Gamepad) => "Right stick",
+            (Key::Turn, Mouse | Touch) => "Drag",
+            (Key::Zoom, Keyboard) => "Page Up/Down",
+            (Key::Zoom, Gamepad) => "LT/RT",
+            (Key::Zoom, Mouse) => "Wheel",
+            (Key::Zoom, Touch) => "Two fingers",
             // The prompt itself is the button.
             (Key::Button3 | Key::Button4 | Key::Button6, Mouse | Touch) => "",
         }
@@ -270,6 +285,8 @@ impl Key {
             Key::Button3 => &[K::ControlLeft],
             Key::Button4 => &[K::ShiftLeft],
             Key::Button6 => &[K::F1],
+            Key::Turn => &[K::ArrowLeft, K::ArrowRight, K::ArrowUp, K::ArrowDown],
+            Key::Zoom => &[K::PageUp, K::PageDown],
         };
         let buttons: &[B] = match self {
             Key::Change => &[B::DPadLeft, B::DPadRight],
@@ -278,8 +295,14 @@ impl Key {
             Key::Button3 => &[B::West],
             Key::Button4 => &[B::North],
             Key::Button6 => &[B::LeftTrigger],
+            Key::Turn => &[],
+            Key::Zoom => &[B::LeftTrigger2, B::RightTrigger2],
         };
         match device {
+            MenuDevice::Gamepad if self == Key::Turn => vec![Bound {
+                source: Source::PadAxis(GamepadAxis::RightStickX),
+                kind: grid_formats::action_map::CalibrationType::UniPositive,
+            }],
             MenuDevice::Keyboard => keys.iter().map(|k| Bound::button(Source::Key(*k))).collect(),
             MenuDevice::Gamepad => buttons.iter().map(|b| Bound::button(Source::PadButton(*b))).collect(),
             MenuDevice::Mouse | MenuDevice::Touch => Vec::new(),
@@ -610,7 +633,7 @@ impl Pointer<'_, '_> {
                     && let Some(prompt) = page.prompts.get(i)
                 {
                     match prompt.key {
-                        Key::Change => {}
+                        Key::Change | Key::Turn | Key::Zoom => {}
                         Key::Select => out.nav.select = true,
                         Key::Back => out.nav.back = true,
                         Key::Button3 => out.nav.button3 = true,
@@ -1059,7 +1082,7 @@ impl Painter<'_, '_> {
         // is left has no other button than the prompt itself.
         let touch = device == MenuDevice::Touch && self.touch.is_some();
         if touch && let Some(page) = &mut page {
-            page.prompts.retain(|p| matches!(p.key, Key::Button3 | Key::Button4 | Key::Button6));
+            page.prompts.retain(|p| p.key.gesture() || matches!(p.key, Key::Button3 | Key::Button4 | Key::Button6));
         }
         let want = if page.is_some() { Visibility::Inherited } else { Visibility::Hidden };
         let mut spawned = false;
@@ -1191,6 +1214,8 @@ impl Painter<'_, '_> {
             Place::Line(at) => lines[at].get(i),
             Place::Prompt(at) => prompts[at].get(i),
         };
+        // Large enough for a finger, on a ground of its own.
+        let button = |i: usize| touch && page.prompts.get(i).is_some_and(|p| !p.key.gesture());
         // The key pictures shrink with the hints they belong to.
         let at = |place: Place| if matches!(place, Place::Prompt(_)) { hints } else { 1. };
         for (piece, mut text, mut colour, mut font, cast) in &mut self.texts {
@@ -1332,7 +1357,7 @@ impl Painter<'_, '_> {
                 What::Popup | What::Strip if page.popup && page.over.is_some() => Some(colour::STRIP_OVER),
                 What::Popup | What::Strip => Some(colour::STRIP),
                 What::Cell(i) => Some(if slider(i).is_some() { Color::BLACK.with_alpha(0.12) } else { Color::NONE }),
-                What::Prompt(_) => Some(if touch { colour::STRIP } else { Color::NONE }),
+                What::Prompt(i) => Some(if button(i) { colour::STRIP } else { Color::NONE }),
                 What::Answer(i) => Some(if page.lines.get(i).is_some_and(|l| l.selected) { colour::ANSWER_CHOSEN } else { colour::ANSWER }),
                 What::Pic(place, i) => Some(match pic(place, i) {
                     Some((Pic::Cap(_), _)) => colour::CAP,
@@ -1493,7 +1518,7 @@ impl Painter<'_, '_> {
                     // As large as the small touch buttons (touch_controls.rs).
                     // One row of words, whose size follows from its length.
                     next.flex_shrink = if touch { 1. } else { 0. };
-                    next.min_width = if touch { Val::Vw(10.) } else { Val::Auto };
+                    next.min_width = if button(i) { Val::Vw(10.) } else { Val::Auto };
                     let (height, bottom) = touch_prompt(page.under, bars.bottom);
                     next.min_height = if touch { Val::Vh(100. * height) } else { Val::Auto };
                     // The strip's items stand on its lower edge.

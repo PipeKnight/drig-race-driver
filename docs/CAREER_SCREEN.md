@@ -407,7 +407,7 @@ The port draws it with `career_cards.rs` (the glyph and its events) and `career_
 - The glow of the plates and arrows swells and fades: `g_level` + `g_variance` × the pulse at `g_rate` ([fe3d.rs](../crates/grid-app/src/fe3d.rs)) [D]. The arrows are nearly all glow (`GlowAmount` 0.9). The maps of dirt and pattern lie in `b_persistent.pssg`; the two databases hold 4 by 4 stand-ins of the same names [O]. With a stand-in a material counts as dirty all over, and what glows stays dark.
 - The words on a card are Sale Value, Discipline (`db_<vehicle_class.type_string_id>`), Top Speed, Acceleration, Grip and Brakes [O].
 - A chosen car is asked for at once (0x53A580) [V]. Race Options has View Car too when a car of one's own enters the event, and not for a driver offer [O].
-- The car on show and View Car: `Screen::rest_car`, `chosen_car`, `view_car`, and `garage_floor.rs` ([GARAGE_WORLD.md](GARAGE_WORLD.md) "The car on show"). A press anywhere ends View Car as Select does, since its picture has no hints to press (AUTHORED).
+- The car on show and View Car: `Screen::rest_car`, `chosen_car`, `view_car`, and `garage_floor.rs` ([GARAGE_WORLD.md](GARAGE_WORLD.md) "The car on show"). In View Car the player may turn round the car: `career_screen/look_input.rs`, [GARAGE_WORLD.md](GARAGE_WORLD.md) "The free look" (AUTHORED).
 - In Select Car, Select enters the event with an owned car. For another car it brings the buttons Buy New and Buy On eBay.
 
 ## The eBay pages

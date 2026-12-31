@@ -240,6 +240,10 @@ pub fn pictures(bound: &Bound, family: Family) -> Vec<Pic> {
                 (true, true) => art("ps_stick", "L"),
                 (true, false) => art("ps_stick", "R"),
             };
+            // The stick as a whole.
+            if !matches!(bound.kind, CalibrationType::BiLower | CalibrationType::BiUpper) {
+                return vec![stick];
+            }
             let low = bound.kind == CalibrationType::BiLower;
             // Raw Y is low with the stick up.
             let way = match (matches!(axis, A::LeftStickX | A::RightStickX), low) {

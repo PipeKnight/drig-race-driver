@@ -165,6 +165,7 @@ mod fe_shadow;
 mod fe_world;
 mod garage_cars;
 mod garage_floor;
+mod garage_look;
 mod garage_repaint;
 mod garage_menu;
 mod metal_letters;
@@ -816,7 +817,7 @@ fn scene_app(
     let root = game_root(root)?;
     println!("game_root path={}", root.display());
     let saved_replay = profile.saved_replay.as_deref().map(replay::file::open).transpose()?;
-    let garage_camera = if let Some((garage_route, camera, _)) = hosted_garage {
+    let mut garage_camera = if let Some((garage_route, camera, _)) = hosted_garage {
         route = garage_route;
         track = true;
         Some(camera)
@@ -2891,7 +2892,11 @@ fn scene_app(
     if let Some(team) = garage_team.as_ref().filter(|_| garage_menu == Some(garage_world::HostedMenu::MainAndCareer)) {
         let kit = garage_floor::Kit {
             root: root.clone(), route: route.clone(), lod: lod.clone(), graphics, planar, layer_drawn, light: car_light,
+            ground: anchor.map(|place| garage_look::Ground::new(&car, place)),
         };
+        if let (Some(place), Some(ground), Some(garage)) = (anchor, &kit.ground, &mut garage_camera) {
+            garage.limits = ground.limits(&car, place);
+        }
         garage_floor::install(&mut app, kit, team.car.stem());
     }
     if let Some(tint) = sun_tint {

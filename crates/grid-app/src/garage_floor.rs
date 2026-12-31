@@ -13,7 +13,7 @@ use std::{
 
 use crate::{
     Car, CarModel, Field, body_occlusion, car_baked_shading, car_load, car_reflection_overlay, car_reflections,
-    garage_cars, garage_repaint, graphics, ground_ao, lamp_materials, livery_borders, mapped_ornament, scene_setup,
+    garage_cars, garage_look, garage_repaint, garage_world::GarageCamera, graphics, ground_ao, lamp_materials, livery_borders, mapped_ornament, scene_setup,
     shadow_layout,
 };
 use grid_tools::route::Route;
@@ -27,6 +27,8 @@ pub(crate) struct Kit {
     pub planar: bool,
     pub layer_drawn: bool,
     pub light: car_baked_shading::Light,
+    /// What stands round the car, for View Car's free look.
+    pub ground: Option<Arc<garage_look::Ground>>,
 }
 
 /// A car as the scene's setup takes it.
@@ -42,6 +44,7 @@ struct Fresh {
     coat: garage_repaint::Coat,
     fit: shadow_layout::VehicleFit,
     contact: Option<ground_ao::Contact>,
+    limits: Option<Arc<garage_look::Limits>>,
 }
 
 impl Kit {
@@ -50,6 +53,7 @@ impl Kit {
         let place = garage_cars::parked(root, &self.route, &model, "slot_00")?;
         let mut car = Car { track: true, ..Car::default() };
         let exterior = car_load::append_car(root, &self.lod, &mut car, place, &model, 0, None)?;
+        let limits = self.ground.as_ref().and_then(|ground| ground.limits(&car, place));
         garage_cars::paint(root, &model, &mut car, 0, &wear)?;
         let field = Field { models: vec![model.clone()], car_model: vec![0] };
         #[cfg(feature = "paint-specular")]
@@ -78,6 +82,7 @@ impl Kit {
             masks,
             tint,
             coat,
+            limits,
             fit: shadow_layout::VehicleFit { exterior: exterior.union, anchor: place },
             contact: ground_ao::Contact::read(root, &model)
                 .inspect_err(|error| warn!("Vehicle AO unavailable for {}: {error}", model.stem()))
@@ -162,7 +167,7 @@ fn work(mut floor: ResMut<Floor>) {
 fn arrive(world: &mut World) {
     let Some(fresh) = world.resource_mut::<Floor>().fresh.take() else { return };
     let start = std::time::Instant::now();
-    let Fresh { wear, car, field, occlusion, masks, tint, coat, fit, contact, .. } = *fresh;
+    let Fresh { wear, car, field, occlusion, masks, tint, coat, fit, contact, limits, .. } = *fresh;
     #[cfg(feature = "paint-specular")]
     world.insert_resource(fresh.specular);
     let old: Vec<Entity> = world.query_filtered::<Entity, With<car_reflections::StationaryVehicle>>().iter(world).collect();
@@ -171,6 +176,9 @@ fn arrive(world: &mut World) {
     }
     let used: HashSet<_> = world.query::<&MeshMaterial3d<StandardMaterial>>().iter(world).map(|m| m.0.id()).collect();
     car_reflection_overlay::forget(world, &used);
+    if let Some(mut camera) = world.get_resource_mut::<GarageCamera>() {
+        camera.limits = limits;
+    }
     world.insert_resource(occlusion);
     world.insert_resource(masks);
     match tint {

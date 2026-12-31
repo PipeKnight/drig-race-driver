@@ -417,23 +417,6 @@ impl Screen {
     }
 }
 
-/// A press anywhere ends View Car, as Select does: its picture has no hints
-/// to press (AUTHORED).
-pub(super) fn press_ends_view(
-    screen: Res<Screen>,
-    camera: Option<ResMut<crate::garage_world::GarageCamera>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    touches: Res<Touches>,
-) {
-    if let Some(mut camera) = camera
-        && screen.showroom.viewing
-        && camera.presenting()
-        && (mouse.just_pressed(MouseButton::Left) || touches.any_just_pressed())
-    {
-        camera.skip();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
