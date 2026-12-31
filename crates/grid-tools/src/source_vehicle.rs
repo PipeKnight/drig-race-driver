@@ -7,7 +7,7 @@ use crate::{
     track::Track,
 };
 use grid_formats::{
-    binxml, car_collision, grid, handling_damage, jpk, pssg, tuning, vehicle, vehicle_properties,
+    binxml, car_collision, grid, handling_damage, jpk, tuning, vehicle, vehicle_properties,
 };
 use grid_world::{
     Error, grouped_physical_frame, impact_frame, rectangle_cull, spawn, suspension_prepare,
@@ -772,9 +772,7 @@ impl Runtime {
             }
         };
         let surfaces = Surfaces::read(&read(root, "surface_materials.xml", 16 * 1024 * 1024)?)?;
-        let grid_bytes = read(root, &route.file("grids.pssg"), 256 * 1024 * 1024)?;
-        let markers = pssg::read_tree(&grid_bytes)?;
-        let marker = grid::read_slot(&markers, slot.as_bytes(), route.subroute())?;
+        let marker = crate::start_grid::StartGrid::read(root, route)?.slot(slot)?;
         let front_extent = shape.bounds.max[2] + f32::from_bits(owner[0x1638 / 4]);
         let mut cache = rectangle_cull::Cache::default();
         let lateral = formation.lateral(&marker, shape.bounds.max[0])?;
@@ -2663,7 +2661,7 @@ mod tests {
         ] {
             let route = Route::new(path).unwrap();
             let bytes = read(root, &route.file("grids.pssg"), 256 << 20).unwrap();
-            let tree = pssg::read_tree(&bytes).unwrap();
+            let tree = grid_formats::pssg::read_tree(&bytes).unwrap();
             let half_width = half(stem);
             let mut formation = Formation::default();
             for slot in 0..8 {

@@ -2004,9 +2004,13 @@ fn scene_app(
             Err(error) => eprintln!("garage team-mate's car skipped: {error}"),
         }
     }
+    let mut driving = driving;
+    if freestyle && profile.reset_to_start && let Some(driving) = &mut driving {
+        driving.reset_tracker =
+            grid_tools::source_vehicle::player_reset::ResetLine::start_place(&root, &route)?;
+    }
     // The owned car's carried dirt starts each run of the race (0x5F87A0 →
     // 0x656F80 when the cars load; docs/CAREER_DAMAGE_CARRY.md).
-    let mut driving = driving;
     if let Some(dirt) = profile.career_dirt.filter(|_| user_livery) {
         for runtime in driving.iter_mut().map(|d| &mut d.runtime).chain(touge_run.iter_mut().map(|r| &mut r.runtime)) {
             runtime.set_start_dirt(dirt);
@@ -2233,9 +2237,14 @@ fn scene_app(
             .with_time_limit(limit)?;
         }
         if freestyle {
-            let seconds = profile.time_limit.unwrap_or(90.);
-            trial.state = trial.state.clone().with_time_limit(seconds)?;
-            println!("drive_freestyle time_limit={seconds} progress=ignored");
+            if profile.no_time_limit {
+                trial.state = trial.state.clone().open_ended();
+                println!("drive_freestyle time_limit=none progress=ignored");
+            } else {
+                let seconds = profile.time_limit.unwrap_or(90.);
+                trial.state = trial.state.clone().with_time_limit(seconds)?;
+                println!("drive_freestyle time_limit={seconds} progress=ignored");
+            }
         }
         app.insert_resource(trial);
     }

@@ -183,7 +183,7 @@ pub(crate) fn install_player_screens(
     post.wreck_rules = (rules.pro_mode(), rules.first_race());
     if field_presentation {
         match post_race::ResultsCamera::load(
-            root, route, driving.runtime.track(), format!("slot_{player_slot:02}").as_bytes(),
+            root, route, driving.runtime.track(), &format!("slot_{player_slot:02}"),
         ) {
             Ok(camera) => { app.insert_resource(camera); }
             Err(error) => warn!("Results camera unavailable for {}: {error}", route.path()),

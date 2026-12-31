@@ -753,6 +753,12 @@ pub struct Settings {
     /// career [D]) or of the Le Mans 24 Hours (`series = le_mans`, 720 in the
     /// career [D], docs/LE_MANS.md).
     pub time_limit: Option<f64>,
+    /// `[drive] time_limit = none`: a Freestyle drift run that the player ends
+    /// from the pause menu.
+    pub no_time_limit: bool,
+    /// `[drive] reset = start`: Reset Vehicle puts the car back on its start
+    /// place (the Custom Race's drift areas).
+    pub reset_to_start: bool,
     /// `[drive] drift_rivals`: the virtual rivals of a Drift GP or a
     /// freestyle drift (the career field's cars, named by
     /// `[game] opponent_names`); without it a Drift GP takes the free-race
@@ -1231,8 +1237,20 @@ impl Settings {
                 }
                 ("drive", "enabled") => self.drive = on(&key, value).map_err(at)?,
                 ("drive", "time_limit") => {
-                    let seconds = value.parse::<f64>().map_err(|_| at(number(&key)))?;
+                    self.no_time_limit = value.eq_ignore_ascii_case("none");
+                    let seconds = if self.no_time_limit {
+                        0.
+                    } else {
+                        value.parse::<f64>().map_err(|_| at(number(&key)))?
+                    };
                     self.time_limit = (seconds > 0.).then_some(seconds);
+                }
+                ("drive", "reset") => {
+                    self.reset_to_start = match value {
+                        "start" => true,
+                        "track" => false,
+                        _ => return Err(at("reset must be start or track".into())),
+                    }
                 }
                 ("drive", "drift_rivals") => {
                     let n = count(value).map_err(at)?;
@@ -1445,7 +1463,7 @@ impl Settings {
                 (
                     "event",
                     "type" | "route" | "car" | "laps" | "opponents" | "time" | "direction" | "difficulty"
-                    | "grid" | "livery",
+                    | "grid" | "livery" | "rivals",
                 ) => {
                     self.event.retain(|(k, _)| *k != key);
                     self.event.push((key.to_string(), value.to_string()));

@@ -1,7 +1,7 @@
 //! Ground-relative world anchor for the generic Results screen (0x583E10).
 use bevy::prelude::*;
 use crate::camera::Shot;
-use grid_formats::{binxml, game_fs::read, grid, pssg, xml_document};
+use grid_formats::{binxml, game_fs::read, grid, xml_document};
 use grid_tools::{route::Route, track::Track};
 use grid_world::rectangle_cull::Cache;
 use std::{error::Error, path::Path};
@@ -17,11 +17,9 @@ impl ResultsCamera {
         root: &Path,
         route: &Route,
         track: &Track,
-        spawn_slot: &[u8],
+        spawn_slot: &str,
     ) -> Result<Self, Box<dyn Error>> {
-        let grid_bytes = read(root.join(route.file("grids.pssg")))?;
-        let tree = pssg::read_tree(&grid_bytes)?;
-        let [first, second] = grid::start_records(&tree, spawn_slot, route.subroute())?;
+        let [first, second] = grid_tools::start_grid::StartGrid::read(root, route)?.records(spawn_slot)?;
         let layout = Layout::load(root, route)?;
         Self::place(&first, &second, layout, track)
     }

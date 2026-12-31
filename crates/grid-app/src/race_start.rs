@@ -663,9 +663,7 @@ pub(crate) fn install_letters(
         let body = if shown.car == 0 { Some(&driving.runtime) } else {
             driving.opponents.as_ref().and_then(|field| field.multi.cars.get(shown.car))
         }.ok_or("the introduced car is missing")?;
-        let bytes = game_fs::read(root.join(route.file("grids.pssg")))?;
-        let slot = format!("slot_{:02}", shown.slot);
-        let marker = grid_formats::grid::read_slot(&pssg::read_tree(&bytes)?, slot.as_bytes(), route.subroute())?;
+        let marker = grid_tools::start_grid::StartGrid::read(root, route)?.slot(&format!("slot_{:02}", shown.slot))?;
         Ok((Mat4::from_cols_array(&body.pose()), marker.corners))
     }).transpose()?;
     let world = app.world();

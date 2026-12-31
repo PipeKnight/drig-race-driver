@@ -159,8 +159,10 @@ fn run(
 /// [D] The original raises one event per crossed split (0x9148F0), not per
 /// route end: the first start crossed runs the timer and later ones change
 /// nothing (0x913BE0 type 0, 0x90D6A0), and any finish crossed after that
-/// completes the lap (type 1, 0x912170). So the first start in travel order
-/// and the first finish beyond it bound the run.
+/// completes the lap (type 1, 0x912170). So the first finish beyond the start
+/// ends the run. AUTHORED: of several starts the last one before that finish
+/// begins it, so route 0 is the same road both ways; the original has no grid
+/// for that direction, and `start_grid` builds one before this gate.
 pub(crate) fn run_ends(
     starts: &[usize],
     finishes: &[usize],
@@ -169,10 +171,12 @@ pub(crate) fn run_ends(
     let first = |gates: &mut dyn Iterator<Item = usize>| {
         if reverse { gates.max() } else { gates.min() }
     };
+    let beyond = |g: usize, from: usize| if reverse { g < from } else { g > from };
     let start = first(&mut starts.iter().copied()).ok_or("point-to-point run has no start gate")?;
-    let ahead = |g: &usize| if reverse { *g < start } else { *g > start };
-    let finish = first(&mut finishes.iter().copied().filter(ahead))
+    let finish = first(&mut finishes.iter().copied().filter(|&g| beyond(g, start)))
         .ok_or("point-to-point run has no finish ahead of its start")?;
+    let last = starts.iter().copied().filter(|&g| beyond(finish, g));
+    let start = if reverse { last.min() } else { last.max() }.unwrap_or(start);
     Ok((start, finish))
 }
 
@@ -339,7 +343,7 @@ mod tests {
     fn a_run_goes_from_its_first_start_to_the_first_finish_beyond_it() {
         // Haruna route 0, both ways.
         assert_eq!(run_ends(&[4], &[90, 238], false), Ok((4, 90)));
-        assert_eq!(run_ends(&[90, 238], &[4], true), Ok((238, 4)));
+        assert_eq!(run_ends(&[90, 238], &[4], true), Ok((90, 4)));
         // A finish behind the start does not count.
         assert_eq!(run_ends(&[10], &[2, 40], false), Ok((10, 40)));
         assert!(run_ends(&[2], &[0], false).is_err());

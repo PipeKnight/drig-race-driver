@@ -1739,6 +1739,12 @@ pub fn update(
             driving.paused = false;
             reset_car(&mut driving);
         }
+        // A run without a limit has no other end: leaving it is its finish,
+        // with the score and the results of a run whose time is up.
+        Command::RetireRace if trial.as_deref_mut().is_some_and(|trial| trial.state.end_run()) => {
+            log("end-run");
+            driving.paused = false;
+        }
         Command::RetireRace => {
             if post.as_ref().is_some_and(|post| post.uses_generic_offline_results() || post.race_day_drift_gp)
                 && let Some(fade) = leave.overlay()
@@ -1816,26 +1822,52 @@ pub fn update(
 /// seconds of real time the menu opens, moves to Restart and opens its
 /// confirmation; 0.5 s later it presses Yes. Pressed through
 /// [`PauseMenu::step`], so it takes the player's path.
+/// `GRID_PAUSE_RETIRE_AT=S` does the same with Retire from Race, and
+/// `GRID_PAUSE_RESET_AT=S` opens the menu, presses Reset Vehicle and confirms; it can
+/// be set together with one of the others.
 #[derive(Default)]
 pub struct RestartScript {
-    at: Option<Option<f32>>,
+    at: Option<Option<(f32, Link, Confirm)>>,
     stage: u8,
+    reset: Option<Option<f32>>,
 }
 
 impl RestartScript {
     fn drive(&mut self, menu: &mut PauseMenu, nav: &mut Nav, now: f32) {
-        let at = *self.at.get_or_insert_with(|| {
-            crate::dev::var("GRID_PAUSE_RESTART_AT").ok().and_then(|v| v.parse().ok())
+        let reset = self.reset.get_or_insert_with(|| {
+            crate::dev::var("GRID_PAUSE_RESET_AT").ok()?.parse().ok()
         });
-        let Some(at) = at.filter(|&at| now >= at) else {
+        if reset.is_some_and(|at| now >= at) {
+            match menu.screen {
+                _ if !menu.open => nav.pause = true,
+                Screen::Main => nav.button3 = true,
+                Screen::Confirm(Confirm::ResetCar) => {
+                    nav.select = true;
+                    *reset = None;
+                }
+                _ => {}
+            }
+            return;
+        }
+        let at = *self.at.get_or_insert_with(|| {
+            [
+                ("GRID_PAUSE_RESTART_AT", Link::Restart, Confirm::Restart),
+                ("GRID_PAUSE_RETIRE_AT", Link::RetireRace, Confirm::RetireRace),
+            ]
+            .into_iter()
+            .find_map(|(name, link, confirm)| {
+                Some((crate::dev::var(name).ok()?.parse().ok()?, link, confirm))
+            })
+        });
+        let Some((at, link, confirm)) = at.filter(|a| now >= a.0) else {
             return;
         };
-        let restart = menu.buttons().iter().position(|b| b.link == Link::Restart);
-        match (self.stage, restart) {
+        let button = menu.buttons().iter().position(|b| b.link == link);
+        match (self.stage, button) {
             (0, _) if !menu.open => nav.pause = true,
             (0, Some(row)) if menu.screen == Screen::Main && menu.main != row => nav.down = true,
             (0, Some(_)) if menu.screen == Screen::Main => nav.select = true,
-            (0, _) if menu.screen == Screen::Confirm(Confirm::Restart) => {
+            (0, _) if menu.screen == Screen::Confirm(confirm) => {
                 self.stage = 1;
                 log_line!("drive_menu version=1 action=script_confirm t={now:.2}");
             }

@@ -48,6 +48,20 @@ impl ResetLine {
         Ok(Self::from_progress(&progress))
     }
 
+    /// AUTHORED, for the Custom Race's drift areas: the reset puts the car
+    /// back on its start place. The arenas' own progress lines are
+    /// placeholders that lead elsewhere in the docks: a reset along them
+    /// places the car up to 300 m from the area's start.
+    pub fn start_place(
+        root: &Path,
+        route: &crate::route::Route,
+    ) -> Result<Option<Self>, Box<dyn std::error::Error>> {
+        let slot = crate::start_grid::StartGrid::read(root, route)?.slot("slot_00")?;
+        let ahead = std::array::from_fn(|k| slot.center[k] + 0.5 * slot.forward[k]);
+        Ok(TrackerLine::new(&[(slot.center, 0.), (ahead, 0.5)], false, false, 0.5)
+            .map(|line| Self { line, finish: None }))
+    }
+
     /// From progress prepared by [`crate::lap_progress`]: a point-to-point
     /// run's single route says whether it goes against the file's order.
     pub fn from_progress(progress: &Progress) -> Option<Self> {

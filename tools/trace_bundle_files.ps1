@@ -75,7 +75,7 @@ if ($Event -eq 'drift-nurburgring' -and (Test-Path -LiteralPath $tsv)) { Copy-It
 # Donington's profile names no event: the menu's own default depends on the tracks
 # it finds, and is a tuned race at Okutama on a full installation.
 if ($Event -eq 'donington') {
-    Add-Content -LiteralPath (Join-Path $data 'event.ini') -Value "`n[event]`ntype = race`nroute = tracks/europe/donington/route_0`ncar = lac`nlaps = 3`nopponents = 11"
+    Add-Content -LiteralPath (Join-Path $data 'event.ini') -Value "`n[event]`ntype = custom_race`nrivals = same`nroute = tracks/europe/donington/route_0`ncar = lac`nlaps = 3`nopponents = 11"
 }
 $settings = ($settings -replace "`r`n", "`n").TrimEnd() + "`n[game]`nroot = $($gridRoot -replace '\\', '/')`n"
 [IO.File]::WriteAllText((Join-Path $data 'settings.ini'), $settings)

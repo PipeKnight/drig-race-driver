@@ -184,7 +184,12 @@ pub(crate) fn start_driving(
             for model in &field[..=n] {
                 if !by_model.contains_key(model) {
                     // A Drift Battle reads the drift_battle AI config (docs/DISCIPLINES.md).
-                    let data = AiData::load_route(
+                    let load = if ai_settings.nearest_class {
+                        AiData::load_route_nearest
+                    } else {
+                        AiData::load_route
+                    };
+                    let data = load(
                         root,
                         route,
                         model,

@@ -51,6 +51,10 @@ pub struct Settings {
     pub choreographer: bool,
     /// Choreographer events (mistakes, tyre blow-outs, engine failures).
     pub mistakes: bool,
+    /// Cars whose class a route does not list drive on the nearest listed
+    /// class's brake lines (AUTHORED, the Custom Race;
+    /// `ai_driver::AiData::load_route_nearest`).
+    pub nearest_class: bool,
 }
 
 /// The Race Day catch-up config of the default difficulty (Normal, star
@@ -91,6 +95,7 @@ impl Default for Settings {
             catch_up: Some(race_day_catch_up(NORMAL_DIFFICULTY, false)),
             choreographer: true,
             mistakes: true,
+            nearest_class: false,
         }
     }
 }
@@ -170,6 +175,7 @@ impl Settings {
                 }
                 "choreographer" => out.choreographer = on()?,
                 "mistakes" => out.mistakes = on()?,
+                "nearest_class" => out.nearest_class = on()?,
                 _ => return Err(format!("unknown AI setting {key}")),
             }
         }
@@ -202,6 +208,9 @@ impl fmt::Display for Settings {
             on(self.choreographer),
             on(self.mistakes)
         )?;
+        if self.nearest_class {
+            f.write_str(",nearest_class=on")?;
+        }
         self.star.map_or(Ok(()), |s| write!(f, ",star={s}"))
     }
 }

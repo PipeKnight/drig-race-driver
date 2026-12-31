@@ -727,6 +727,36 @@ impl Line {
         (arc, lateral, self.at(arc).3, self.track_limits_at(arc))
     }
 
+    /// The way from arc `from` to arc `to` ([`Self::along`]).
+    pub(crate) fn distance_along(&self, from: f32, to: f32) -> f32 {
+        self.along(from, to)
+    }
+
+    /// The point at `share` of the way from the left to the right track limit
+    /// at arc `s`, at least `inside` metres from both, and the road's unit
+    /// direction there. `None` off the ends of an open line.
+    pub(crate) fn across(&self, s: f32, share: f32, inside: f32) -> Option<([f32; 3], [f32; 3])> {
+        if self.open && !(0. ..=self.length).contains(&s) {
+            return None;
+        }
+        let place = |s: f32, share: f32, inside: f32| -> [f32; 3] {
+            let (point, _, lateral, _) = self.at(s);
+            let [left, right] = self.track_limits_at(s);
+            let inside = inside.min((right - left) * 0.5);
+            let offset = (left + (right - left) * share).clamp(left + inside, right - inside);
+            std::array::from_fn(|i| point[i] + lateral[i] * offset)
+        };
+        // The middle of the road, not the racing line, gives the direction.
+        let (back, ahead) = if self.open {
+            ((s - 3.).max(0.), (s + 3.).min(self.length))
+        } else {
+            (s - 3., s + 3.)
+        };
+        let d = sub(place(ahead, 0.5, 0.), place(back, 0.5, 0.));
+        let length = dot2(d, d).sqrt();
+        (length > 1e-3).then(|| (place(s, share, inside), [d[0] / length, 0., d[2] / length]))
+    }
+
     /// Signed distance along the line from arc `from` to arc `to` (0x909340):
     /// clamped to the length on an open line, wrapped into half a lap
     /// either way on a closed one.
@@ -1040,6 +1070,57 @@ fn track_lines(
     Ok((line, brake_lines))
 }
 
+/// The class whose brake lines suit `vehicle` on a route that lists none for
+/// its own class: the class of the raceable car whose brake statistics
+/// (`ai_vehicle_statistics.xml`) are nearest. `None` when the route lists the
+/// class itself, or no class at all.
+pub fn nearest_class(
+    root: &Path,
+    route: &crate::route::Route,
+    db: &grid_formats::database::Database,
+    vehicle: &crate::car::Vehicle,
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let classes = [vehicle.ai_config.as_str(), vehicle.ai_track.as_str()];
+    let bytes = crate::extra_content::ai_vehicle_track(root, route.path(), route.ai_track(), classes)?;
+    let doc = binxml::read(&bytes)?;
+    let listed = ai::class_names_on(&doc, route.ai_track())?;
+    if listed.iter().any(|c| *c == vehicle.ai_config) {
+        return Ok(None);
+    }
+    let own = crate::extra_content::ai_statistics(root, &vehicle.ai_statistics)?;
+    let mut nearest: Option<(f32, String)> = None;
+    for stem in crate::series::RACEABLE {
+        let Ok(other) = crate::car::Car::vehicle_in(db, stem) else { continue };
+        if !listed.iter().any(|c| *c == other.ai_config) {
+            continue;
+        }
+        let Ok(statistics) = crate::extra_content::ai_statistics(root, &other.ai_statistics) else { continue };
+        let distance = brake_distance(&own, &statistics);
+        if nearest.as_ref().is_none_or(|n| distance < n.0) {
+            nearest = Some((distance, other.ai_config));
+        }
+    }
+    Ok(nearest.map(|n| n.1))
+}
+
+/// Root mean square of the relative differences between two cars' braking
+/// distances at the speeds and grips both tables hold.
+fn brake_distance(a: &ai::Statistics, b: &ai::Statistics) -> f32 {
+    let (mut sum, mut count) = (0., 0.);
+    for (a, b) in a.brake.iter().zip(&b.brake) {
+        for (p, q) in a.points.iter().zip(&b.points) {
+            for (x, y) in [(p.0, q.0), (p.1, q.1)] {
+                let size = x.abs().max(y.abs());
+                if size > 0. {
+                    sum += ((x - y) / size).powi(2);
+                    count += 1.;
+                }
+            }
+        }
+    }
+    if count > 0. { (sum / count).sqrt() } else { f32::MAX }
+}
+
 impl AiData {
     /// `route` is the track route folder, e.g. `tracks/europe/donington/route_0`.
     pub fn load(
@@ -1108,6 +1189,32 @@ impl AiData {
         )
     }
 
+    /// [`Self::load_route`] for a car outside the original's own events
+    /// (AUTHORED, the Custom Race): on a route that lists no brake lines for
+    /// the car's class it takes those of the nearest listed class
+    /// ([`nearest_class`]), not the lines' own data. The stock car, which no
+    /// route lists, retired 18 times in 192 starts on eight roads with the
+    /// lines' own data and once with the muscle cars'.
+    pub fn load_route_nearest(
+        root: &Path,
+        route: &crate::route::Route,
+        car: &crate::car::Car,
+        format: Option<&str>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let db = crate::read_database(root)?;
+        let v = crate::car::Car::vehicle_in(&db, car.stem())?;
+        let near = nearest_class(root, route, &db, &v)?;
+        Self::load_lines(
+            root,
+            route.path(),
+            route.ai_track(),
+            (&v.ai_config, &v.ai_track),
+            near.as_deref(),
+            &v.ai_statistics,
+            format,
+        )
+    }
+
     /// `classes` = (`ai_vehicle_config.xml` class, `ai_vehicle_track.xml` class).
     /// The route's class brake lines are looked up under the config class
     /// (the original's key, 0x79ED20); the track class only gates the
@@ -1131,6 +1238,20 @@ impl AiData {
         car: &str,
         format: Option<&str>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::load_lines(root, route, ai_track, classes, None, car, format)
+    }
+
+    /// [`Self::load_named`]; `lines`: the class whose brake lines the car
+    /// takes instead of its own.
+    fn load_lines(
+        root: &Path,
+        route: &str,
+        ai_track: &str,
+        classes: (&str, &str),
+        lines: Option<&str>,
+        car: &str,
+        format: Option<&str>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let (class, track_class) = classes;
         let bytes = read_doc(&root.join(route).join("ai_track.xml"))?;
         let track_doc = binxml::read(&bytes)?;
@@ -1144,7 +1265,7 @@ impl AiData {
         // drift cars' `driftcor` etc. are listed on no route and drive on the
         // lines' own data, muscle cars (`muscle`/`promuscle`) on `muscle`
         // (item 3 of the overtaking series, drift lines matched to captures).
-        let mut class_lines = ai::class_brake_lines_on(&vehicle_doc, ai_track, class)?;
+        let mut class_lines = ai::class_brake_lines_on(&vehicle_doc, ai_track, lines.unwrap_or(class))?;
         // [V] 0x792C80 falls back to the brake line's own data when the class
         // is absent. Haruna lists only streetgt, promuscle, muscle and clubgt,
         // and its own data has lines with all speeds 0, where a touring car
@@ -7914,6 +8035,35 @@ mod tests {
         assert!((air_slip([0., 0., -2., 0.], forward, left) + std::f32::consts::PI).abs() < 1e-6);
         // Vertical only or at rest: no direction.
         assert_eq!(air_slip([0., -9., 0., 0.], forward, left), 0.);
+    }
+
+    /// The brake statistics name the class a car without one borrows from: the
+    /// stock car brakes like a muscle car. A listed class keeps its own.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn the_nearest_class_comes_from_the_brake_statistics() {
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let root = Path::new(&root);
+        let db = crate::read_database(root).unwrap();
+        let route = crate::route::Route::new("tracks/usa/long_beach/route_0").unwrap();
+        let near = |stem: &str| {
+            let v = crate::car::Car::vehicle_in(&db, stem).unwrap();
+            nearest_class(root, &route, &db, &v).unwrap()
+        };
+        assert_eq!(near("stk").as_deref(), Some("muscle"));
+        for stem in ["lac", "911", "r10", "vip"] {
+            assert_eq!(near(stem), None, "{stem}");
+        }
+        for stem in ["cor", "imp", "gto", "soa", "s15", "rx7"] {
+            println!("{stem} -> {:?}", near(stem));
+            assert!(near(stem).is_some(), "{stem}");
+        }
+        let car = crate::car::Car::new("stk").unwrap();
+        let own = AiData::load_route(root, &route, &car, None).unwrap();
+        let near = AiData::load_route_nearest(root, &route, &car, None).unwrap();
+        let speeds = |d: &AiData| d.brake_lines.iter().map(|b| b.1.max_speed).collect::<Vec<_>>();
+        assert_ne!(speeds(&own), speeds(&near));
+        assert_eq!(own.vehicle, near.vehicle, "the driving settings stay the car's own");
     }
 
     #[test]

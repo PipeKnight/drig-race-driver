@@ -77,6 +77,7 @@ pub mod speaker_pan;
 pub mod speech;
 pub mod time_of_day;
 pub mod standard_car;
+pub mod start_grid;
 pub mod start_lights;
 pub mod street_lights;
 mod standard_car_fields;

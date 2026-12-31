@@ -913,11 +913,8 @@ fn grid_basis(
     let (origin, aim) = if let Some([player, rival]) = grid.intro.staged_markers() {
         pair_basis(player, rival)?
     } else {
-        let bytes = read(root.join(grid.route.file("grids.pssg")))?;
-        let tree = pssg::read_tree(&bytes)?;
-        let marker = |slot| {
-            grid::read_slot(&tree, format!("slot_{slot:02}").as_bytes(), grid.route.subroute())
-        };
+        let markers = grid_tools::start_grid::StartGrid::read(root, grid.route)?;
+        let marker = |slot| markers.slot(&format!("slot_{slot:02}"));
         if grid.intro.loaded_pair() {
             pair_basis(&marker(grid.player_slot)?, &marker(1 - grid.player_slot)?)?
         } else {

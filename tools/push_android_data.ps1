@@ -74,7 +74,7 @@ $items = @(
     # body geometry is prepared; without it every race stopped there (F539).
     'database\schema.bin',
     'database\database.bin',
-    # The Viper race at Washington route 0 (event menu `race_viper`, F615): the
+    # The Viper race at Washington route 0 (Custom Race, F615): the
     # car, its engine banks, the track's own files and route 0 (not routes 1-9).
     'cars\vip',
     'audio\eng_vip.WIP',

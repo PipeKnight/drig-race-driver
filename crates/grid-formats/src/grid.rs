@@ -1,6 +1,6 @@
 //! Grid marker rectangles. Full vehicle placement/contact remains separate.
 use crate::{Result, fail, pssg::Tree, scene};
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Marker {
     pub raw_transform: [f32; 16],
     pub corners: [[f32; 3]; 3],
