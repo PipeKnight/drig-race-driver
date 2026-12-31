@@ -320,12 +320,12 @@ people who follow the research. They are measured after every release;
 </picture>
 
 <!-- progress:readme -->
-| Measured on 2026-12-25 | Now | Since v0.1.3, in points |
+| Measured on 2026-12-31 | Now | Since v0.1.4, in points |
 |---|---:|---:|
-| **Original features working**: 168 of 240 work, 41 partly | **78.5%** | +14.5 |
-| Original game code studied | 39.9% | +3.1 |
-| Original game code rewritten in Rust | 22.3% | +2.1 |
-| of which checked against the original | 6.6% | +0.4 |
+| **Original features working**: 184 of 240 work, 34 partly | **83.8%** | +8.4 |
+| Original game code studied | 42.0% | +2.1 |
+| Original game code rewritten in Rust | 24.2% | +2.0 |
+| of which checked against the original | 7.0% | +0.5 |
 | Engine library rebuilt byte for byte | 5.7% | 0 |
 <!-- /progress:readme -->
 
