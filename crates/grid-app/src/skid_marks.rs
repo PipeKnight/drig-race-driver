@@ -1241,7 +1241,7 @@ fn start(
     let material_id = material.id();
     let entity = commands.spawn((
         Name::new("skid marks"), Mesh3d(marks.mesh.clone()), MeshMaterial3d(material),
-        Transform::IDENTITY, bevy::camera::visibility::NoFrustumCulling,
+        Transform::IDENTITY, bevy::camera::visibility::NoFrustumCulling, super::mesh_stream::GroundLayer::Mark,
     )).id();
     marks.entity = entity;
     if pending.mode == OrderMode::Off && ground_pass.is_some() {

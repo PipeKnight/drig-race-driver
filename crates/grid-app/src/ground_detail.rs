@@ -580,6 +580,7 @@ fn start(
             Transform::IDENTITY,
             bevy::camera::visibility::NoFrustumCulling,
             bevy::light::NotShadowCaster,
+            super::mesh_stream::GroundLayer::Grass,
         ))
         .id();
     if !graphics.grass_receive_shadows {

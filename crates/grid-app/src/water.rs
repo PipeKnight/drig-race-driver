@@ -349,6 +349,7 @@ fn spawn(
             Transform::from_matrix(draw.transform),
             bevy::light::NotShadowCaster,
             super::water_probe::WaterSurface,
+            super::mesh_stream::GroundLayer::Water,
         ));
     }
     let probed = handles.keys().filter(|(_, p)| p.is_some()).count();

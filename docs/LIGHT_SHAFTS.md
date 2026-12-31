@@ -94,6 +94,25 @@ AUTHORED:
 - with `GRID_SHAFT_BLEND=linear` the colour is used as linear HDR before the port's tone mapping;
 - the texture's green and blue are re-encoded from the sRGB upload.
 
+### What the haze lies over
+
+[V] The saved material groups say which draws are sorted by distance (`instancesRequireSorting` in
+`shaderpack.pssg`). Sorted: `god_rays*`, `glass_simple*`, `carglass`, `car_light_glass`,
+`interior_windscreen`, `object_laser` and every `pfx_*` (smoke, dust, sparks, flames). Not sorted, so
+in the queue before them ([TYRE_SMOKE_RESEARCH.md](TYRE_SMOKE_RESEARCH.md)): `decal`, `decal_reflective`,
+`decal_catseyes`, `skidmarks`, `water`, `ground_cover_foliage_billboard` and all solid or cut-out
+things. The haze therefore lies over all paint, marks, water and grass.
+
+Bevy sorts every blended mesh by the distance of one point, its centre. A long road decal whose centre
+was nearer than a shaft's came after the shaft and stood out through the haze. The port now
+puts the layers of the ground first (`mesh_stream::GroundLayer`): decals, tyre marks, water, blended
+grass, and then everything else by distance. For what lies on an opaque surface this is exact, because
+whatever passes the depth test there is in front of it. Blended grass writes no depth, so a blade in
+front of a shaft gets its haze too [difference]. `GRID_GROUND_FIRST=0` restores the order by distance,
+`GRID_GROUND_FIRST=road` only the grass's.
+
+Cut-out things (leaves, fences, spectators) write depth and always were right.
+
 ## What they look like (owner's question)
 
 The original's own arithmetic makes them faint: with the card texture's colour black where its

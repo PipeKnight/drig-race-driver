@@ -205,6 +205,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2153](log/F2153.md) | 2026-12-31 | Light shafts blend as in the original |
+| [F2152](log/F2152.md) | 2026-12-31 | Road paint and tyre marks lie under the light rays |
 | [F2151](log/F2151.md) | 2027-01-01 | Correction to F2142: why the staged hit into the rear wheel is harder now |
 | [F2150](log/F2150.md) | 2026-12-30 | A race for two in Race Day: host it or join it by address |
 | [F2149](log/F2149.md) | 2026-12-28 | Two programs drive one race over a network connection |
@@ -263,8 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2096](log/F2096.md) | 2026-12-29 | A barrier post left standing after a break stops cars and stays in the picture (row 520) |
 | [F2095](log/F2095.md) | 2026-12-31 | Rivals crash and recover as in the original |
 | [F2094](log/F2094.md) | 2026-12-31 | Row 751: CPU-written buffers in host memory, measured and rejected for boards with Resizable BAR |
-| [F2093](log/F2093.md) | 2026-12-29 | No career race can be driven again from its results |
-| [F2092](log/F2092.md) | 2026-12-30 | A present that stalls 12 s loses the graphics device on Linux: what is known |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -736,7 +736,7 @@ pub(crate) fn setup(
             if track && let Some(entity) = &mut entity {
                 entity.insert(track_surface::SourcePart(part.material.clone()));
                 if decal_materials.contains(&part.material) {
-                    entity.insert(water_probe::RouteProbeDecal);
+                    entity.insert((water_probe::RouteProbeDecal, mesh_stream::GroundLayer::Decal));
                 }
                 if source_csm_winding && object_reversed_csm_materials.contains(&part.material) {
                     entity.insert(bevy::pbr::ReverseDirectionalShadowCulling);
