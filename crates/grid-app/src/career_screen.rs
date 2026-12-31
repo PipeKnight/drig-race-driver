@@ -1868,7 +1868,7 @@ impl ResultPath {
             .filter(|event| event.offer.is_none() && event.results.len() < event.races.len());
         let round = event.as_ref().map(|event| (event.event_id, event.results.len()));
         let next_round = event
-            .filter(|event| event.lemans.is_none() && event.results.len() + 1 < event.races.len())
+            .filter(|event| event.results.len() + 1 < event.races.len())
             .map(|event| (event.event_id, event.results.len()));
         Self { path, next_round, round, rules }
     }
@@ -2205,7 +2205,7 @@ pub(crate) fn prepare_next_round(dir: &Path, args: &[String]) -> Result<(), Box<
     let root = crate::game_root(profile.root)?;
     let labels = Labels::load(&root);
     let cat = catalogue(&root, &labels)?;
-    if event.offer.is_some() || event.lemans.is_some()
+    if event.offer.is_some()
         || event.results.len() + 1 >= event.races.len()
         || !cat.event(event.event_id).is_some_and(|row| !row.head_to_head)
     {
@@ -4653,7 +4653,10 @@ impl Screen {
         self.current = None;
         let mut text = payout_text(&self.cat, &payout, &self.career);
         text.sponsors = payout.new_sponsor_offers.iter().map(|&id| self.sponsor_row(id)).collect();
-        let pages = reward_pages(|k, f| self.text(k, f), standings, sponsors, None, head_to_head, text, ebay);
+        let mut pages = reward_pages(|k, f| self.text(k, f), standings, sponsors, None, head_to_head, text, ebay);
+        if retired {
+            pages = pages_after_giving_up(pages);
+        }
         self.rewarded = Some(voice::Rewarded {
             event: Some(e.event_id),
             offer: None,
@@ -4924,7 +4927,8 @@ fn write_next_profile(dir: &Path, cat: &Catalogue, labels: &Labels, career: &Car
     // grid reveal (flow.bin `c_pre_prerace_video_delay`) [D].
     let introduced_field = !rules.first_race();
     let ordinary = e.lemans.is_some() || cat.event(e.event_id).is_some_and(|event| !event.head_to_head);
-    let results = if ordinary && e.lemans.is_none() {
+    // The results' buttons; a head-to-head ends in its own scene.
+    let results = if ordinary {
         let more = if e.results.len() + 1 < e.races.len() { "on" } else { "off" };
         format!("career_results_more_races = {more}\n")
     } else {
@@ -5179,9 +5183,6 @@ impl LoadingStandings {
                 standings.push(grid_tools::career::rules::Standing { entrant, points: 0, wins: 0, races: 0, rank });
             }
         }
-        // On equal points the player stands first, the others as they first
-        // came in [D 0x4F9CE0].
-        standings.sort_by_key(|row| (std::cmp::Reverse(row.points), row.entrant != Entrant::Player));
         let mut team_points = Vec::<(i32, i32)>::new();
         for row in standings {
             let field = e.field.iter().find(|f| f.entrant == row.entrant);
@@ -6813,6 +6814,17 @@ fn board_text(board: crate::results_art::LoadingBoard) -> Option<(String, Vec<St
     Some((format!("{} - {}", view.title, view.body), lines.collect()))
 }
 
+/// The title of the page of unlocked cars, the founded team and eBay sales.
+const TEAM_NEWS: &str = "Team News";
+
+/// An event given up from the pause menu leads straight to GRID World: no
+/// standings, reputation or bank page [M]. DRIG's own Team News stays, which
+/// says what the season's step sold.
+fn pages_after_giving_up(mut pages: Vec<RewardPage>) -> Vec<RewardPage> {
+    pages.retain(|page| page.title == TEAM_NEWS);
+    pages
+}
+
 /// The screens after an event in the original's order (drivers', teams'
 /// standings, Hall of Fame, the player's and the team mate's sponsors,
 /// reputation, bank, new sponsor offers; a driver offer's update in place
@@ -6864,7 +6876,7 @@ pub fn reward_pages(
         page(text("bank_rewards_screen_title", "Bank Account"), t.bank, Reward::Bank(t.bank_rows));
     }
     page(text("rewards_sponsors_title", "New Sponsor Offers"), t.sponsors, Reward::Quiet);
-    page("Team News".into(), [t.news, ebay].concat(), Reward::Quiet);
+    page(TEAM_NEWS.into(), [t.news, ebay].concat(), Reward::Quiet);
     // What the loading screen shows before the rewards where it can
     // (`LoadingStandings::pages`).
     for page in &mut pages {
@@ -7877,6 +7889,7 @@ speech_wrecked_races = 0
                 set.apply(&std::fs::read_to_string(dir.join(PROFILE)).unwrap(), Path::new(".")).unwrap();
                 let _ = std::fs::remove_dir_all(&dir);
                 assert_eq!(set.series.as_deref(), Some(series));
+                assert_eq!(set.career_results_more_races, Some(e.races.len() > 1), "event {id}");
                 assert_eq!(set.opponents, Some(field.len() - 1));
                 assert_eq!(set.grid_position, Some(e.races[0].slot + 1));
                 let drivers = set.opponent_drivers.unwrap();
@@ -7987,6 +8000,7 @@ speech_wrecked_races = 0
             ]
         );
         assert_eq!((&event[6].lines[0], &event[7].lines[0]), (&"NOS".to_owned(), &"eBay: sold".to_owned()));
+        assert_eq!(titles(&pages_after_giving_up(event.clone())), ["Team News"]);
         // The loading screen has shown what comes before the bank.
         assert_eq!(event.iter().map(|p| p.on_loading).collect::<Vec<_>>(), [true, true, true, true, true, false, false, false]);
         let offer = reward_pages(text, Vec::new(), Default::default(), Some(true), false, t.clone(), Vec::new());

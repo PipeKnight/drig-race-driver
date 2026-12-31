@@ -432,6 +432,13 @@ pub(crate) enum ResultsMode {
     /// An own event's Pro Touge race: the leg boards of flow.xml `c_post_*`.
     CareerTouge { has_next_race: bool },
     Career { has_next_race: bool, pro_mode: bool },
+    /// A career race with a classification of its own (Le Mans, derby,
+    /// Midnight Touge, a test offer): `Career`'s buttons, as all six results
+    /// classes of the original enter through 0x550E00 [D], without its
+    /// circuit achievements and its zero points for a DNF.
+    CareerField { has_next_race: bool, pro_mode: bool },
+    /// The same for a drift event, whose scoreboard comes first.
+    CareerDrift { has_next_race: bool, pro_mode: bool },
 }
 
 impl ResultsMode {
@@ -444,14 +451,30 @@ impl ResultsMode {
             (Self::RaceDay | Self::RaceDayField | Self::RaceDayDrift | Self::RaceDayTouge, false) => {
                 &[CONTINUE, RESTART]
             }
-            (Self::Career { has_next_race: true, pro_mode: false }, true) => {
-                &[CONTINUE, VIEW_REPLAY, EXIT]
-            }
-            (Self::Career { has_next_race: true, pro_mode: false }, false) => &[CONTINUE, EXIT],
-            // Round 2 links no way out of the event (flow.xml).
-            (Self::Career { .. } | Self::CareerTouge { .. }, true) => &[CONTINUE, VIEW_REPLAY],
-            (Self::Career { .. } | Self::CareerTouge { .. }, false) => &[CONTINUE],
+            (
+                Self::Career { has_next_race: true, pro_mode: false }
+                | Self::CareerField { has_next_race: true, pro_mode: false }
+                | Self::CareerDrift { has_next_race: true, pro_mode: false },
+                replay,
+            ) => if replay { &[CONTINUE, VIEW_REPLAY, EXIT] } else { &[CONTINUE, EXIT] },
+            // Round 2 of a Pro Touge links no way out of the event (flow.xml).
+            (
+                Self::Career { .. } | Self::CareerField { .. } | Self::CareerDrift { .. } | Self::CareerTouge { .. },
+                replay,
+            ) => if replay { &[CONTINUE, VIEW_REPLAY] } else { &[CONTINUE] },
         }
+    }
+
+    /// A race of the career: Exit leaves the event with this race undriven.
+    fn career(self) -> bool {
+        matches!(
+            self,
+            Self::Career { .. } | Self::CareerField { .. } | Self::CareerDrift { .. } | Self::CareerTouge { .. }
+        )
+    }
+
+    fn drift(self) -> bool {
+        matches!(self, Self::RaceDayDrift | Self::CareerDrift { .. })
     }
 
     fn records_circuit_results(self) -> bool {
@@ -688,14 +711,20 @@ impl PostRace {
         self.results_mode.records_circuit_results()
             || matches!(
                 self.results_mode,
-                ResultsMode::RaceDayField | ResultsMode::RaceDayTouge | ResultsMode::CareerTouge { .. }
+                ResultsMode::RaceDayField
+                    | ResultsMode::RaceDayTouge
+                    | ResultsMode::CareerTouge { .. }
+                    | ResultsMode::CareerField { .. }
             )
     }
 
     pub(crate) fn has_next_career_race(&self) -> bool {
         matches!(
             self.results_mode,
-            ResultsMode::Career { has_next_race: true, .. } | ResultsMode::CareerTouge { has_next_race: true }
+            ResultsMode::Career { has_next_race: true, .. }
+                | ResultsMode::CareerField { has_next_race: true, .. }
+                | ResultsMode::CareerDrift { has_next_race: true, .. }
+                | ResultsMode::CareerTouge { has_next_race: true }
         )
     }
 
@@ -764,7 +793,7 @@ impl PostRace {
                 self.results_mode.pills(self.results_replay)
             }
             Stage::Scoreboard | Stage::Confirm(_, Return::Scoreboard)
-                if self.results_mode == ResultsMode::RaceDayDrift =>
+                if self.results_mode.drift() =>
             {
                 if self.race_day_drift_gp {
                     self.results_mode.pills(self.results_replay)
@@ -1460,7 +1489,7 @@ pub fn update(
         }
         Command::Exit
             if post.shows_results()
-                && matches!(post.results_mode, ResultsMode::Career { .. } | ResultsMode::CareerTouge { .. }) =>
+                && post.results_mode.career() =>
         {
             leave.career_save_exit();
         }
@@ -2109,7 +2138,7 @@ impl PostRace {
                 view.title = l("drift_scoreboard_screen_title");
                 // 0x52E160 [D]: the driver, and Race Day or the career event.
                 // The career hands no event name to this screen yet.
-                let event = if matches!(self.results_mode, ResultsMode::Career { .. }) { String::new() } else { l("free_race_menu_screen_title") };
+                let event = if self.results_mode.career() { String::new() } else { l("free_race_menu_screen_title") };
                 view.scoreboard_headings = Some([self.player_name.clone().unwrap_or_else(|| l("default_player_name")), event]);
                 if let Some(b) = board {
                     // [M] "0 mph", "0 ft", "00:00.00" and "0.0" with the degree sign.
@@ -2256,6 +2285,8 @@ impl PostRace {
                         match (row.touge, &row.class, row.points) {
                             (Some(TougeTimes::Total([run, _])), _, _) => run.map_or_else(|| "DNF".into(), crate::race_hud::lap_time),
                             (_, Some(class), _) => labels.get(class).to_owned(),
+                            // Two digits on the drift board, one on the others [M].
+                            (_, None, Some(points)) if row.score.is_some() => format!("{points:02}"),
                             (_, None, Some(points)) if !touge_leg => points.to_string(),
                             (_, None, _) => "--".into(),
                         },
@@ -2430,10 +2461,10 @@ fn present(
     }
     if let Some(p) = &points {
         for row in &mut rows {
-            // Ordinary Career Results writes zero for a DNF, regardless of
-            // its displayed position (0x540452). Special disciplines keep
-            // their own classification, including the Stock Car exception.
-            let points = if matches!(post.results_mode, ResultsMode::Career { .. })
+            // Career Results writes zero for a DNF, regardless of its
+            // displayed position (0x540452), in a drift event too [M]. The
+            // exception is the derby, one of the `CareerField` races.
+            let points = if matches!(post.results_mode, ResultsMode::Career { .. } | ResultsMode::CareerDrift { .. })
                 && matches!(row.time, Cell::Out(..))
             {
                 0
@@ -2502,7 +2533,7 @@ fn present(
     }
     let pill_trace = match post.stage {
         Stage::Results if post.results_mode != ResultsMode::Other => Some("drive_post_race_pills"),
-        Stage::Scoreboard if post.results_mode == ResultsMode::RaceDayDrift => Some("drive_drift_scoreboard_pills"),
+        Stage::Scoreboard if post.results_mode.drift() => Some("drive_drift_scoreboard_pills"),
         _ => None,
     };
     if let Some(trace) = pill_trace {
@@ -2629,6 +2660,11 @@ mod tests {
             (ResultsMode::Career { has_next_race: true, pro_mode: false }, Some(Exit)),
             (ResultsMode::Career { has_next_race: false, pro_mode: false }, None),
             (ResultsMode::Career { has_next_race: true, pro_mode: true }, None),
+            (ResultsMode::CareerField { has_next_race: true, pro_mode: false }, Some(Exit)),
+            (ResultsMode::CareerField { has_next_race: false, pro_mode: false }, None),
+            (ResultsMode::CareerField { has_next_race: true, pro_mode: true }, None),
+            (ResultsMode::CareerDrift { has_next_race: true, pro_mode: false }, Some(Exit)),
+            (ResultsMode::CareerDrift { has_next_race: false, pro_mode: false }, None),
         ] {
             for replay in [false, true] {
                 for retired in [false, true] {
@@ -2738,6 +2774,18 @@ mod tests {
         assert_eq!(post.cursor, 1);
         post.step(press(|nav| nav.left = true));
         assert_eq!(post.step(press(|nav| nav.select = true)), Some(Command::Continue));
+    }
+
+    #[test]
+    fn a_career_drift_leaves_from_its_results_and_not_from_the_scoreboard() {
+        let mut post = PostRace::new(Variant::FreeRace);
+        post.results_mode = ResultsMode::CareerDrift { has_next_race: true, pro_mode: false };
+        post.set_results_replay(true);
+        post.stage = Stage::Scoreboard;
+        assert_eq!(post.pills(), &[CONTINUE, VIEW_REPLAY]);
+        assert_eq!(post.step(press(|nav| nav.select = true)), None);
+        assert_eq!(post.stage, Stage::Results);
+        assert_eq!(post.pills(), &[CONTINUE, VIEW_REPLAY, EXIT]);
     }
 
     #[test]
@@ -3308,6 +3356,12 @@ mod tests {
         assert_eq!(view.table[0][4], "post_race_positions_table_points_column");
         assert_eq!((view.table[1][4].as_str(), view.table[3][4].as_str()), ("20", "16"));
         assert_eq!(view.table[12][4], "0");
+        let mut drift = rows;
+        for row in &mut drift {
+            row.score = Some(100);
+        }
+        let view = post.view(&drift, &Labels::default());
+        assert_eq!((view.table[1][4].as_str(), view.table[12][4].as_str()), ("20", "00"));
     }
 
     #[test]

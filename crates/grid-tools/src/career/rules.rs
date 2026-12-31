@@ -160,16 +160,19 @@ pub struct Standing {
 /// The event standings over the races run so far: per race
 /// `points += points_table[race position]` for ordinary circuit finishers
 /// (0 past the table), sorted by
-/// points. Ties share a dense rank [V]. AUTHORED: equal points keep the
-/// order of first appearance (the original's sort tie order is not traced).
+/// points. Ties share a dense rank [V]. On equal points the player stands
+/// first and the others keep the order of first appearance [D 0x4F9CE0: the
+/// insertion sort of 0x4FDB10, which takes up to 32 lines].
 pub fn standings(points_table: &[i32], races: &[RaceResult]) -> Vec<Standing> {
     fold_standings(points_table, races, false)
 }
 
-/// Career circuit events count only finishes. Retain the existing scoring
-/// for the other competition formats, whose native exceptions differ.
+/// Only a finish counts, except in a demolition derby and in a knockout
+/// (`competition_format.id` 2, and 4, 6 and 7), where a car that is out keeps
+/// the points of its place [V 0x6702A5: the result's +0x11, the competition's
+/// virtual +0x7C (0x6BF990 yes, 0x55F930 no), or format index 1].
 pub fn event_standings(catalogue: &Catalogue, event_id: i32, points: &[i32], races: &[RaceResult]) -> Vec<Standing> {
-    let count_unfinished = catalogue.event(event_id).is_some_and(|event| event.competition_format_id != 1);
+    let count_unfinished = catalogue.event(event_id).is_some_and(|event| matches!(event.competition_format_id, 2 | 4 | 6 | 7));
     fold_standings(points, races, count_unfinished)
 }
 
@@ -199,7 +202,7 @@ fn fold_standings(points_table: &[i32], races: &[RaceResult], count_unfinished: 
             }
         }
     }
-    table.sort_by_key(|s| std::cmp::Reverse(s.points));
+    table.sort_by_key(|s| (std::cmp::Reverse(s.points), s.entrant != Entrant::Player));
     let mut rank = 0;
     for i in 0..table.len() {
         if i > 0 && table[i].points != table[i - 1].points {

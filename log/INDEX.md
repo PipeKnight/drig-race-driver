@@ -8,6 +8,10 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2093](F2093.md) | 2026-12-29 | No career race can be driven again from its results |
+| [F2092](F2092.md) | 2026-12-30 | A present that stalls 12 s loses the graphics device on Linux: what is known |
+| [F2091](F2091.md) | 2026-12-30 | A drift driver who is out scores nothing, and an event given up shows no pages |
+| [F2090](F2090.md) | 2026-12-29 | On equal points the player leads the event standings |
 | [F2089](F2089.md) | 2026-12-29 | One list of all achievements for the coming page |
 | [F2088](F2088.md) | 2026-12-30 | Twenty-two more achievements: career, laps, venues and difficulty |
 | [F2087](F2087.md) | 2026-12-31 | README's 1440p FPS table measured again with v0.1.5 |

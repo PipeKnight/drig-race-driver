@@ -205,6 +205,10 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2093](log/F2093.md) | 2026-12-29 | No career race can be driven again from its results |
+| [F2092](log/F2092.md) | 2026-12-30 | A present that stalls 12 s loses the graphics device on Linux: what is known |
+| [F2091](log/F2091.md) | 2026-12-30 | A drift driver who is out scores nothing, and an event given up shows no pages |
+| [F2090](log/F2090.md) | 2026-12-29 | On equal points the player leads the event standings |
 | [F2089](log/F2089.md) | 2026-12-29 | One list of all achievements for the coming page |
 | [F2088](log/F2088.md) | 2026-12-30 | Twenty-two more achievements: career, laps, venues and difficulty |
 | [F2087](log/F2087.md) | 2026-12-31 | README's 1440p FPS table measured again with v0.1.5 |
@@ -261,10 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2036](log/F2036.md) | 2026-12-29 | Race Licence follows the reputation count after every event |
 | [F2035](log/F2035.md) | 2026-12-29 | The lights of the screens after a race need no change; the loading world casts shadows in the original |
 | [F2034](log/F2034.md) | 2026-12-29 | How the car cards fold: the original's pane control |
-| [F2033](log/F2033.md) | 2026-12-29 | The standings on the loading screen show what the original's show |
-| [F2032](log/F2032.md) | 2026-12-29 | The garage's cars stand on the floor; an offer's car is headed by its maker |
-| [F2031](log/F2031.md) | 2026-12-29 | Phone: today's main drives Donington at 55 FPS where v0.1.4 gave 33; the day freezes come far more often with the raw scenery drawn |
-| [F2030](log/F2030.md) | 2026-12-29 | Row 884 closed: two pass merges measured without a gain |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

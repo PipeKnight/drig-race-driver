@@ -1276,8 +1276,11 @@ and Restart Race surround View Replay when playback is available. In
 ordinary Career, Continue and optional View Replay are followed by Exit
 only when another round remains and Pro Mode is off. Both retirement and
 finish use the same itemflow. The port uses its actual readable replay
-window; the original tests replay enable flags. Special disciplines
-retain their separate rules.
+window; the original tests replay enable flags. The Le Mans, derby, drift
+and touge results enter through the same routine, so every career race
+follows this rule (`ResultsMode::CareerField`, `CareerDrift`; a career
+race never offers Restart). The drift scoreboard before the results has
+Continue and View Replay only.
 
 Career Continue accepts the result and reaches the event-round increment
 at `0x826BE7`. Confirmed Exit takes `StatePostRaceExit`'s `user_exit`
