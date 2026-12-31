@@ -42,16 +42,14 @@ impl Record {
         &mut self.words
     }
 
-    /// Takes `words` for its own; keeps the mark if the rest is the same.
-    pub fn replace(&mut self, words: Vec<u32>) {
-        let same = |part: Range<usize>| self.words.get(part.clone()) == words.get(part);
-        if self.words.len() != words.len()
-            || !same(FRONT.end..STATE.start)
-            || !same(STATE.end..words.len())
-        {
-            self.rest = 0;
+    /// Writes one word; keeps the mark if the rest is the same afterwards.
+    pub fn put(&mut self, at: usize, word: u32) {
+        if self.words[at] != word {
+            if !FRONT.contains(&at) && !STATE.contains(&at) {
+                self.rest = 0;
+            }
+            self.words[at] = word;
         }
-        self.words = words;
     }
 
     /// Marks the rest as it is now, if it has no mark: later copies of this
@@ -197,19 +195,19 @@ mod tests {
     }
 
     #[test]
-    fn a_replacement_keeps_the_mark_only_for_the_same_rest() {
+    fn a_written_word_keeps_the_mark_only_for_the_same_rest() {
         let first = record();
-        let mut words = first.to_vec();
-        words[0xc740 / 4] = 5;
         let mut next = first.clone();
-        next.replace(words.clone());
-        assert!(next.same_rest(&first) && next == words);
-        for at in [0x4880, 0x20ffc] {
-            let mut words = words.clone();
-            words[at / 4] = 6;
+        for at in [0x290, 0xc740, 0xd2fc] {
+            next.put(at / 4, 5);
+            assert_eq!(next[at / 4], 5);
+        }
+        next.put(0x4880 / 4, first[0x4880 / 4]);
+        assert!(next.same_rest(&first) && next != first);
+        for at in [0x2600, 0x4880, 0xc6fc, 0xd300, 0x20ffc] {
             let mut next = first.clone();
-            next.replace(words.clone());
-            assert!(!next.same_rest(&first) && next == words);
+            next.put(at / 4, 6);
+            assert!(!next.same_rest(&first) && next[at / 4] == 6);
         }
     }
 }

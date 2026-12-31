@@ -294,7 +294,7 @@ impl impact_frame::Callbacks for Context {
                 Vec::new()
             };
             let (result, consumed) = bulk::calculate_shared(bulk::Shared {
-                owner: &o.owner,
+                owner: &mut o.owner,
                 physical: &o.physical,
                 contacts: &contacts,
                 roles: &roles,
@@ -307,7 +307,6 @@ impl impact_frame::Callbacks for Context {
                 selected: &selected,
                 pending: if rigid { &[] } else { &pending },
             })?;
-            o.owner.replace(result.owner);
             if rigid {
                 o.physical = kept;
                 if result.handled {

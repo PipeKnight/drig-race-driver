@@ -118,7 +118,7 @@ pub(crate) fn calculate_multi_group(
         return Err(Error("invalid deforming group registrations"));
     }
     let mut owners = Vec::new();
-    for (local, registration) in registrations.iter().enumerate() {
+    for (local, registration) in registrations.iter_mut().enumerate() {
         let Some(registration) = registration else {
             continue;
         };
@@ -129,7 +129,9 @@ pub(crate) fn calculate_multi_group(
         {
             return Err(Error("invalid carried deformation registration"));
         }
-        let mut owner = owner.clone();
+        // Moved, not copied, as in `calculate_group`: after a failure the
+        // callers discard the records with the failed world tick.
+        let mut owner = std::mem::take(&mut registration.owner);
         owner.tick_mut()[0xc7f8 / 4] = 0;
         let mut bulk = registration.bulk.clone();
         if registration.rigid {

@@ -659,7 +659,7 @@ pub struct KnownBoxes<'a> {
 /// Uniform horizontal grid over box bounds: every box overlapping a query's
 /// x/z bounds is in a cell the query covers.
 pub struct BoxIndex {
-    boxes: usize,
+    pub(crate) boxes: usize,
     origin: [f32; 2],
     dimensions: [usize; 2],
     cells: Vec<Vec<u32>>,

@@ -574,6 +574,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(_) => None,
     };
+    // GRID_BREAK_PROPS=PREFIX:PIECES (with GRID_DYNAMIC_PROPS): before the
+    // first tick, breakable props whose template starts with PREFIX break in
+    // catalog order until at least PIECES loose pieces lie on the track.
+    if let Ok(v) = std::env::var("GRID_BREAK_PROPS") {
+        let (prefix, pieces) = v.rsplit_once(':').ok_or("GRID_BREAK_PROPS=PREFIX:PIECES")?;
+        eprintln!("GRID_BREAK_PROPS: {} pieces", multi.break_props(prefix, pieces.parse()?));
+    }
+    // GRID_WORLD_HASH=N: every N ticks a hash of all bodies (cars and loose
+    // pieces) and of the cars' whole records (their dents among them) over all
+    // ticks so far, to compare two programs.
+    let hash_every: Option<u64> = std::env::var("GRID_WORLD_HASH").ok().map(|v| v.parse()).transpose()?;
+    let mut world_hash = std::hash::DefaultHasher::new();
     // GRID_PROP_TARGET=TEMPLATE:INDEX (with GRID_DYNAMIC_PROPS): car 0 runs the
     // authored validation drive into that breakable while the field races.
     let mut prop_target = match (std::env::var("GRID_PROP_TARGET"), multi.dynamic_props()) {
@@ -1217,6 +1229,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         let pairs = multi.contact_pairs();
+        if let Some(every) = hash_every {
+            std::hash::Hash::hash(multi.bodies(), &mut world_hash);
+            for car in &multi.cars {
+                std::hash::Hash::hash(&car.state.car.owner.vehicle[..], &mut world_hash);
+            }
+            if multi.ticks % every.max(1) == 0 {
+                let hash = std::hash::Hasher::finish(&world_hash);
+                println!("world_hash tick={} bodies={} {hash:016x}", multi.ticks, multi.bodies().len());
+            }
+        }
         if let Some((t, whine)) = &mut engine_trace {
             let car = &multi.cars[0];
             let words = &car.state.car.owner.vehicle;

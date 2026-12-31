@@ -90,7 +90,7 @@ impl impact_frame::Callbacks for Context {
         self.physical[0x334 / 4] = 0x1c0;
         let contacts: Vec<_> = selected.iter().map(|&i| self.contacts[i]).collect();
         let result = bulk::calculate(
-            &self.owner,
+            &mut self.owner,
             &self.physical,
             &contacts,
             &self.settings,
@@ -98,7 +98,6 @@ impl impact_frame::Callbacks for Context {
             &self.bulk,
             self.random_seed,
         )?;
-        self.owner.replace(result.owner);
         self.physical = result.physical;
         self.random_seed = result.random_seed;
         self.bulk_invoked = true;

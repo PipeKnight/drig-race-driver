@@ -248,6 +248,21 @@ impl Track {
             None => Ok(Vec::new()),
         }
     }
+    /// Whether the bounds of an enabled route prop box that `which` accepts
+    /// overlap `bounds`.
+    pub fn prop_near(&self, bounds: [[f32; 4]; 2], which: impl Fn(usize) -> bool) -> bool {
+        let Some(props) = &self.props else { return false };
+        let near = |&k: &usize| {
+            let b = &props.boxes[k].bounds;
+            props.enabled[k]
+                && !(0..3).any(|j| bounds[0][j] > b[j + 3] || bounds[1][j] < b[j])
+                && which(k)
+        };
+        match &self.props_index {
+            Some(index) if index.boxes == props.boxes.len() => index.candidates(bounds).iter().any(near),
+            _ => (0..props.boxes.len()).any(|k| near(&k)),
+        }
+    }
     pub fn has_props(&self) -> bool {
         self.props.is_some()
     }

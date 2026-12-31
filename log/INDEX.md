@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2136](F2136.md) | 2026-12-31 | Loose pieces meet only the cars near them |
+| [F2135](F2135.md) | 2026-12-31 | Cars in a shared contact group keep their record |
 | [F2134](F2134.md) | 2026-12-27 | Race replays can be saved and watched later |
 | [F2133](F2133.md) | 2026-12-31 | An off-road past brings the engineer's two unused lines and a sponsor |
 | [F2132](F2132.md) | 2026-12-27 | The same race gives the same result on Windows and Linux |

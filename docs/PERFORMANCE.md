@@ -2474,9 +2474,14 @@ A tick works on a copy of each car, so that a failed step leaves the last one st
   (0x2600..0xC700) and the tables (from 0xD300).
 - Code that writes to a record in every tick uses `front_mut` (below 0x2600) or, only for words in 0xC700..0xD300, `tick_mut`. Any
   other mutable access is correct, but makes the next copy a full one.
+- The contact steps move a car's record in and out instead of copying it, and write single words with `Record::put`
+  (F2135).
 - `GRID_RECORD_AUDIT=1` compares every shortened copy with its source. Run the races of `tools/identity.tsv` with it after a change
   in the tick.
 - Count copies and compare the tick by clock cycles: instructions do not show the wait for memory.
+- `GRID_WORLD_HASH=N` of `grid-opponent-race` prints a hash of all bodies and records over all ticks: equal hashes of two programs
+  mean the same race, dents included. `GRID_BREAK_PROPS=PREFIX:PIECES` puts loose pieces on the track before the start. For the
+  cycles, take the least of several runs for two race lengths and divide the difference: loading the track scatters.
 
 ### Camera lists in one pass (F1842)
 

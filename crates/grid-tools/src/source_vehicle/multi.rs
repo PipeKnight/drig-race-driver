@@ -744,6 +744,22 @@ impl MultiRuntime {
         self.contained.as_ref()
     }
 
+    /// Measurements: break the props whose template starts with `prefix`, in
+    /// catalog order, until at least `pieces` pieces are loose. Returns how
+    /// many the next tick makes.
+    pub fn break_props(&mut self, prefix: &str, pieces: usize) -> usize {
+        let Some(props) = &mut self.props else { return 0 };
+        let mut made = 0;
+        for b in 0..props.catalog.breakables.len() {
+            let entry = &props.catalog.breakables[b];
+            if made < pieces && entry.template.starts_with(prefix) && !entry.pieces.is_empty() {
+                made += entry.pieces.len();
+                props.queue_break(b);
+            }
+        }
+        made
+    }
+
     /// Opt in to breakable route props before the first tick (see
     /// `Runtime::enable_dynamic_props`); every car's track is armed.
     pub fn enable_dynamic_props(&mut self, root: &Path) -> Result<(), Box<dyn std::error::Error>> {
