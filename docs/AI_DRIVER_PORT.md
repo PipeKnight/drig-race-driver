@@ -87,7 +87,10 @@ projected the car's centre on the racing line. These parts now follow the origin
   At most one link step per tick.
 - Look-ahead (0x788410) and brake distance (0x7923F0) walk whole links with the link length at the
   car's lateral offset, `L0 + L1 · offset`. The brake distance starts with the remaining part of
-  the car's own link.
+  the car's own link. The walk uses the offset as the last tick's clamp left it: 0x798E90 calls
+  0x788410 first and merges the offset (0x7878F0) afterwards [V]. Until F2174 the
+  port merged first, and a request of ±1000 m reached the walk before its clamp
+  ([AI_STEERING_CLASS.md](AI_STEERING_CLASS.md) section 5).
 - Speed factor for the offset (0x7A3B30, 0x792C80): the larger of the requested offset and the
   front's distance from the line point.
 - Race offset (0x78A4D0): activation sets offset 0 and an expired timer (0x7766D0). Below slowSpeed

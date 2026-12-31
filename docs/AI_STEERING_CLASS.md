@@ -101,3 +101,52 @@ cars hardly changed, which is why the Lacetti and BMW comparisons never showed t
 
 **What is left.** First corners: FIRST_CORNER_LIVE §25. The six solo losses are all the stock car, which
 spins under full throttle at 28-45 m/s (own backlog row).
+
+## 5. Jerking front wheels (F2174)
+
+31 December 2026, Claude Code. The owner saw an AI car's front wheels jerk in a bend. A **swing** here is a
+steering range above half of the full travel within 0.5 s. All rates are per car minute.
+
+**The order of the look-ahead [V].** 0x798E90 walks the look-ahead (0x788410) with the planned offset as last
+tick's clamp left it (view +0xE0). Only then 0x7878F0 moves the offset toward the request and clamps it. The port
+moved it first. A car that lets another pass asks for ±1000 m (0x77C2C0), and an offset that stands at a limit
+takes such a request at once, so the walk measured links of a bend hundreds of metres long. The aim point fell to a
+tenth of the look-ahead distance, beside the car; the heading error reached 1.6 rad and the driver put on full lock for
+about ten ticks. In the test (Milan, one lap at 25 m/s letting a car past) the aim lies at 0.10 to 2.17
+look-ahead distances in the old order and 0.94 to 1.24 in the original's.
+
+**Against the recordings [O].** Ten Milan and seven San Francisco races of the original, the same number of the
+port with the reference car 160 m behind, about 3.5 minutes each (main 9b050ad23, before F2095):
+
+| | original | before | after |
+|---|---:|---:|---:|
+| Milan: aim point jumps over 0.2 rad, Race | 0.05 | 0.87 | 0.01 |
+| Milan: swings without contact | 1.76 | 2.15 | 1.85 |
+| Milan: swings with contact | 3.49 | 3.09 | 3.37 |
+| San Francisco: aim point jumps over 0.2 rad, Race | 0.18 | 1.06 | 0.01 |
+| San Francisco: swings without contact | 6.36 | 8.46 | 7.57 |
+| San Francisco: swings with contact | 3.01 | 2.43 | 3.20 |
+
+**Races before and after [V port]** on main 33cc7540e, with the lighter rivals of F2095:
+
+| set | races | lost or stalled | out of the race | contacts | mean lap, s |
+|---|---:|---:|---:|---:|---:|
+| first corners, 78 routes, 12 cars, seeds 0-1 | 156 | 42 -> 20 | 1 -> 1 | 67,732 -> 59,748 | - |
+| Milan, 6 routes, 12 cars, 2 laps, seeds 0-11 | 72 | 81 -> 67 | 0 -> 4 | 103,375 -> 98,062 | 70.64 -> 70.41 |
+| San Francisco 1, 12 Pro Tuned cars, 2 laps, seeds 0-134 | 135 | 574 -> 556 | 25 -> 40 | 182,496 -> 208,803 | 100.11 -> 99.86 |
+| Demolition Derby, Detroit route_8, seeds 0-47 | 48 | 53 -> 35 not finished | 20 -> 6 disqualified | median 2,932 -> 2,785 | - |
+
+Alone (Lacetti, 911 and Skyline on 88 routes, on main 9b050ad23) nobody is lost in either version, and the best lap changes
+by -0.01 s on average (-0.65 to +0.35 s).
+
+**More rivals get stuck at San Francisco**, 0.19 a race before and 0.30 after (two-sided p about 0.08). Twenty recorded races
+of the original have 0.30 (6 cars, row 658; twelve Skylines, three laps). 21 retired cars of both versions were traced: none
+was letting another car past in the 4 s before it stopped. Most lose the car in Overtake or Alongside, mostly in the same bends
+in both versions (arc 880, 1,495, 1,770 and 3,498 m), and then stand in Recovery for 20 s. Two of Milan's four are engine failures.
+
+**What is the original's own.** More than half of Milan's swings follow a contact: the reaction 0x789950 asks for ±5 m
+at once. A car alongside another is also pulled back when the track limit ahead moves in, which is what the
+owner's film shows; the original's cars do the same. The drawn front wheels have no lag of their own (0x9FA6E0 turns
+them by the physical wheel's angle), and the port draws them so too.
+
+**What is left.** San Francisco without contact stays a fifth above the original (row 1042).

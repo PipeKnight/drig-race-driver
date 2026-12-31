@@ -5131,6 +5131,11 @@ impl AiDriver {
             request.desired_offset = own_lateral;
             request.merge = f32::MAX;
         }
+        // 0x798E90 walks the look-ahead (0x788410) with the offset as the last
+        // tick's clamp left it, and only then moves the offset (0x7878F0). A
+        // request of +-1000 m (a car let past) is taken whole at a limit until
+        // the clamp below, and a link is that much longer or shorter there.
+        let walk_offset = self.offset;
         // Both planned offsets move toward the request.
         for (offset, at) in [&mut self.offset, &mut self.offset_here].into_iter().zip(self.at_limits) {
             *offset = merge_offset(*offset, request.desired_offset, request.merge, at, dt);
@@ -5148,7 +5153,7 @@ impl AiDriver {
         self.update_look_ahead(speed);
         let ahead = data
             .line
-            .ahead(segment, arc, self.look_ahead, self.offset);
+            .ahead(segment, arc, self.look_ahead, walk_offset);
         self.view_lost = ahead.is_none();
         let arc_ahead = ahead.unwrap_or(self.view_ahead);
         self.view_ahead = arc_ahead;
@@ -6618,6 +6623,61 @@ mod tests {
         let (long, _) = brake_line_fixture(60, false, &[], None);
         assert!(long.ahead(4, 40., 300., 0.).is_some());
         assert!(long.ahead(4, 40., 320., 0.).is_none());
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn a_driver_who_lets_a_car_past_keeps_his_aim_on_the_road_ahead() {
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let data = AiData::load(Path::new(&root), "tracks/europe/milan/route_0", "touring", "lac").unwrap();
+        let mut d = AiDriver::new(Parameters::new(&data, NORMAL_DIFFICULTY, |_| 1.).unwrap(), 7);
+        d.pace.backwards = true;
+        let (extents, speed) = (Extents { half_width: 0.9, front: 2.24, rear: -2.24 }, 25.);
+        // A car on its rails along the line, 1.2 m aside, the other 9 m behind.
+        let place = |s: f32| {
+            let (point, _) = data.line.curve(s.rem_euclid(data.line.length));
+            let (next, _) = data.line.curve((s + 1.).rem_euclid(data.line.length));
+            let f = normalize(horizontal(sub(next, point)));
+            let left = [f[2], 0., -f[0]];
+            let p: [f32; 3] = std::array::from_fn(|k| point[k] + 1.2 * left[k]);
+            let pose = [
+                left[0], 0., left[2], 0., 0., 1., 0., 0., f[0], 0., f[2], 0., p[0], p[1], p[2], 1.,
+            ];
+            (pose, [f[0] * speed, 0., f[2] * speed, 0.])
+        };
+        let (mut nearest, mut farthest, mut let_past) = (f32::MAX, 0_f32, 0);
+        let step = speed * crate::source_vehicle::DELTA;
+        for tick in 0..(data.line.length / step) as usize {
+            let s = 200. + tick as f32 * step;
+            let (pose, velocity) = place(s);
+            let (behind, v) = place(s - 9.);
+            let p = [pose[12], pose[13], pose[14]];
+            let view = View {
+                pose,
+                velocity,
+                angular: [0.; 4],
+                maximum_steering_angle: 0.57,
+                wheels: [p; 4],
+                obstruction: [0.; 3],
+                extents,
+                wheel_speeds: [speed; 4],
+                driven: [true, true, false, false],
+                airborne: false,
+                terminal: false,
+                table_grip: 2.,
+            };
+            d.controls(&data, &view, &[Other::from_pose(1, behind, v, extents)], crate::source_vehicle::DELTA);
+            if d.telemetry.behaviour == Behaviour::Race && d.desired_offset.abs() == LET_PASS_OFFSET {
+                let_past += 1;
+                // The aim point's way along the line, in look-ahead distances.
+                let way = (d.view_ahead - d.telemetry.arc).rem_euclid(data.line.length) / d.telemetry.look_ahead;
+                (nearest, farthest) = (nearest.min(way), farthest.max(way));
+            }
+        }
+        assert!(let_past > 1000, "{let_past}");
+        // The look-ahead is measured before the 1000 m are asked for; the
+        // other way round the aim lay beside the car in every bend (0.1).
+        assert!(nearest > 0.8 && farthest < 1.4, "{nearest} to {farthest}");
     }
 
     #[test]

@@ -196,7 +196,8 @@ driver's characteristic list (+0x30F4).
 3. **Look-ahead point**: 0x788410 walks the link list from the car's current
    link/fraction by the look-ahead distance; link length = `L0 + L1·offset`
    (lateral-offset dependent) — i.e. distance **along the line**, not
-   Euclidean.
+   Euclidean. The offset is last tick's, already clamped: 0x798E90 calls
+   0x788410 before 0x7878F0 (step 4) [V].
 4. **Lateral offset** 0x788030: current offset (+0x1A0) moves toward
    request+0x98 at `dt × request+0x9C` m/s; point = line point (+0x170) +
    lateral dir (+0x180) × offset; clamped by the selected limit lines
