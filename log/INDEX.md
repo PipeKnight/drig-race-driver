@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2074](F2074.md) | 2026-12-31 | Row 940: the lamp replay's share of command recording; projecting marking vertices once saves nothing |
 | [F2073](F2073.md) | 2026-12-30 | Most of the postponed work begins now |
 | [F2072](F2072.md) | 2026-12-30 | Same-layout mesh swaps keep their pipelines: measured without a worthwhile gain; row 933 closed |
 | [F2071](F2071.md) | 2026-12-30 | Contact effects take turns as in the original; where the dark dust ball comes from |

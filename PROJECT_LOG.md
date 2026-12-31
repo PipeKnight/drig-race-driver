@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2074](log/F2074.md) | 2026-12-31 | Row 940: the lamp replay's share of command recording; projecting marking vertices once saves nothing |
 | [F2073](log/F2073.md) | 2026-12-30 | Most of the postponed work begins now |
 | [F2072](log/F2072.md) | 2026-12-30 | Same-layout mesh swaps keep their pipelines: measured without a worthwhile gain; row 933 closed |
 | [F2071](log/F2071.md) | 2026-12-30 | Contact effects take turns as in the original; where the dark dust ball comes from |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2017](log/F2017.md) | 2026-12-27 | Engineer lines the original never plays |
 | [F2016](log/F2016.md) | 2026-12-28 | The voices in the game's own language and the player's name |
 | [F2015](log/F2015.md) | 2026-12-28 | Reputation page after an event with the burst of a new licence |
-| [F2014](log/F2014.md) | 2026-12-28 | Loose boot lids move freely again, without friction |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
