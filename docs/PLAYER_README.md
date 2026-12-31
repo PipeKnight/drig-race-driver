@@ -57,6 +57,59 @@ ones. Attach the log of the run that went wrong to a bug report.
 Earlier test builds kept their data in %APPDATA%\GRID Reassembly. To keep
 it, copy settings.ini and the playtest folder from there into DRIG-data.
 
+## Changes in v0.1.5
+
+- **Downloadable packs.** If you own the files of the 8 Ball Pack, the Prestige Pack or the V8
+  Supercars pack, unpack them into the `mods` folder and start DRIG again: their cars and the
+  Bathurst circuit are then in Race Day and in the career. How to do it, step by step:
+  https://github.com/PipeKnight/drig-race-driver/blob/main/docs/PLAY_WITH_DLC.md. DRIG also adds the
+  Porsche 911 GT3, which the original game holds but never sold, and lines of your race engineer
+  that the original never plays. To play the original game only, choose **Options > PC Settings >
+  System > Extra content > Original game** and start DRIG again. Not on Android yet, and not tried
+  on a Mac yet.
+- **Career.** A new career now starts as in the original: a first race in San Francisco, then driver
+  offers until you can found your own team, with a guide who talks you through the pages. My Team,
+  team mates, sponsors, rankings and licences have the original's look instead of plain lists. Race
+  intros show the race's title and introduce a driver, and Race Options and Test Drive are new.
+- **Menus.** The garages behind the menus have the original's light, parked cars and people at work,
+  and headings and menus have its solid metal letters. The loading screen has the original's light
+  and picture too. Leaving the game asks first.
+- **Picture.** On a computer, more of the track (scenery, water, haze and trees) is lit by the
+  original's formulas, by day and at night. Cockpit gauges and glass are closer to the original.
+  Spectators turn their heads to your car, and those close to the track cast shadows. Brake and
+  reversing lamps light up, and cars wear their race numbers.
+- **Tyre smoke** no longer jumps between white and grey, and a hard start smokes as thickly as in
+  the original.
+- **Replays** show lamps, sparks and scrapes. They no longer stay dark when the game renders below
+  the window's size, as phones do and Macs often do; phones get a Back button there. The track
+  cameras follow the cars smoothly, and grass no longer blinks.
+- **Driving and rivals.** Cars lean less in bends, as in the original. Rivals run wide and free
+  themselves from jams much as in recordings of the original, they no longer keep pushing against a
+  broken barrier rail, and Midnight Touge has oncoming traffic. Open Wheel and Prototype races start
+  on Shibuya's short sprint.
+- **Crashes and damage.** Contacts throw sparks, splinters and dust, which is lighter in the
+  enhanced graphics than in the original, and lights, glass and spoilers leave with the part they
+  sit on. Hanging bumpers ride on the road without trembling, and loose boot lids tremble far less.
+  Radiators steam, a flat tyre throws sparks from its rim, a headwind can lift a loose bonnet and
+  tear it off, and a car keeps its shadow after it has lost a part. A very hard crash ends the race.
+- **Sound.** Each of your tyres sounds from its own wheel; with surround sound or 3D headphones,
+  engine, exhaust and gearbox have their own places too. Scraping parts, steam and burst tyres are
+  heard. Voices follow the game's language and the engineer uses your name; you can choose both in
+  PC Settings > Audio.
+- **Race display.** The drift meter shows only from the bumper and the bonnet, as in the original.
+  **PC Settings > System > Drift meter > All views** brings it back everywhere. The rev counter
+  shows the right revs in every car.
+- **Performance.** On my desktop PC, seven races with the same settings average about 107 instead of
+  92 FPS at 1440p and about 106 instead of 102 FPS at 1080p.
+- **Android (experimental).** At 540 lines on my phone (Adreno 740), Donington by day with 12 cars
+  runs at about 55 instead of 33 FPS. Short freezes are rarer, not gone. Collisions have their
+  sounds again. On slow phones a race keeps its speed when the frame rate drops. The map now stands
+  in the upper left corner and the speedometer in the upper right one, in all views and with every
+  way to steer. Buttons you moved by hand stay where you put them; for the new arrangement choose
+  **Settings > Controls > Edit touch layout > Reset all**, then **Done**. The import accepts a game
+  folder with language patches. **If you update from v0.1.4, DRIG asks once for a few more files of
+  your GRID folder.**
+
 ## Changes in v0.1.4
 
 - **Rivals.** Every rival drives with their own skill at the difficulty the original gives them,
