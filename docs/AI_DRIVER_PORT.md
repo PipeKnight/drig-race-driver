@@ -556,7 +556,8 @@ Live check (F302, [AI_AVOID_RECOVERY_LIVE.md](AI_AVOID_RECOVERY_LIVE.md)):
   - Throttle cap is 1.0 (no throttle_confidence).
 - **recover_tbone**: reverse with no steering while the 1 s timer runs. It is armed by a front
   contact (types 1, 2, 5) at a T-bone (70–110°, relative < 5 m/s), a slow nose-to-tail (< 30°,
-  both slow) or head-on (> 160°).
+  both slow) or head-on (> 160°). Any other car contact ends it at once; the timer holds only
+  while nothing touches the car (0x78B040, 0x78B058).
 - **retire (stuck)**: force brake and no steering.
 - **Request flags**:
   - full/force brake → 1;

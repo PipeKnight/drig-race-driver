@@ -996,6 +996,26 @@ impl AiData {
 /// `(arc length of the brake-line gate, class brake data)` per brake-line id.
 type BrakeLines = Vec<(f32, ai::BrakeData)>;
 
+/// Hold time of a brake line whose data gives none, s (0xCB0BC4).
+const DEFAULT_HOLD_TIME: f32 = 1.5;
+
+/// The data a class drives a brake line on once the track is loaded
+/// (0x793470): a line without a hold time holds 1.5 s, a class entry without
+/// one takes the line's, and every class entry takes the line's drift speed.
+fn linked_brake_data(mut own: ai::BrakeData, class: Option<ai::BrakeData>) -> ai::BrakeData {
+    if own.hold_time < 0. {
+        own.hold_time = DEFAULT_HOLD_TIME;
+    }
+    let Some(mut class) = class else {
+        return own;
+    };
+    if class.hold_time < 0. {
+        class.hold_time = own.hold_time;
+    }
+    class.drift_speed = own.drift_speed;
+    class
+}
+
 /// Racing line and brake lines of `track` (brake-line arcs on that line).
 fn track_lines(
     track: &ai::Track,
@@ -1006,10 +1026,10 @@ fn track_lines(
     for (id, b) in track.brake_lines.iter().enumerate() {
         // [V] 0x78E820 looks the line up in its per-class map and falls back
         // to the line's own data when the class does not list it (F768).
-        let data = class_lines
+        let class = class_lines
             .as_ref()
-            .and_then(|lines| lines.get(id).copied().flatten())
-            .unwrap_or(b.data);
+            .and_then(|lines| lines.get(id).copied().flatten());
+        let data = linked_brake_data(b.data, class);
         brake_lines.push((line.start[line.gate_index[b.gate]], data));
     }
     // `next_brake_line` relies on at least one line; `ai::track_named`
@@ -1486,7 +1506,8 @@ const RACE_START_LANE: f32 = 5.;
 const SPUN_HOLD_SLIP: f32 = 0.1 * std::f32::consts::PI;
 const SPUN_HOLD_HEADING: f32 = std::f32::consts::FRAC_PI_3;
 const SPUN_HOLD_SPEED: f32 = 3.;
-/// recover_tbone hold after the last qualifying contact (0x78ACC0).
+/// recover_tbone timer, set by every qualifying contact; it holds the reverse
+/// only once nothing touches the car (0x78ACC0, 0x78B040).
 const TBONE_TIME: f32 = 1.;
 /// Recovery reverse speed and the stop speed before reversing (0x78EE70).
 const RECOVERY_REVERSE_SPEED: f32 = 5.;
@@ -3079,6 +3100,43 @@ impl Recovery {
     }
 }
 
+/// recovery score (0x78AB20) for `n` reasons to recover. It is 0 while the stop
+/// test fires and once the car is out of the running (test 18, 0x777600): a
+/// derby has no retire test, so such a car falls back to race.
+fn recovery_score(n: usize, stop: bool, out: bool) -> u8 {
+    match n {
+        1.. if !stop && !out => RECOVERY_SCORES[n - 1],
+        _ => 0,
+    }
+}
+
+/// Whether the touching car asks for recover_tbone (0x78ACC0): our front (types
+/// 1, 2 and 5) in a T-bone, slow nose-to-tail or head-on, by the angle between
+/// the headings in degrees, the relative speed and the other car's speed.
+fn tbone_contact(kind: u8, theta: f32, relative: f32, other_speed: f32) -> bool {
+    matches!(kind, 1 | 2 | 5)
+        && ((70. < theta && theta < 110. && relative < 5.)
+            || (theta < 30. && relative < 5. && other_speed < 5.)
+            || theta > 160.)
+}
+
+/// recover_tbone score (0x78ACC0) for the first car that touches us, if any
+/// ([`tbone_contact`]). The timer +0x34 holds the score only once nothing
+/// touches us (0x78B040); a contact that does not ask for it scores 0 at once,
+/// with the timer left as it is (0x78B058). When that contact ends the score is
+/// back, but Activate 0x776A40 clears the timer, so it lasts a single tick.
+fn tbone_score(contact: Option<bool>, timer: &mut f32) -> u8 {
+    match contact {
+        Some(true) => {
+            *timer = TBONE_TIME;
+            RECOVER_TBONE_SCORE
+        }
+        Some(false) => 0,
+        None if *timer > 0. => RECOVER_TBONE_SCORE,
+        None => 0,
+    }
+}
+
 /// race_start object (+0x35 active, +0x38 end speed, +0x3C merge factor,
 /// +0x40 desired offset, +0x44 initial phase, +0x48 timeout, +0x4C side).
 #[derive(Clone, Copy, Debug, Default)]
@@ -4112,35 +4170,21 @@ impl AiDriver {
         let frontal = obstruction && dot3(forward, o_direction) < -0.5;
         // contacted_vehicle (0x784650): first car whose box touches ours.
         let contact = scan.contacts.first().map(|&(i, t)| (others[i], t));
-        // recover_tbone score (0x78ACC0): front contact at a T-bone, head-on or
-        // slow nose-to-tail angle holds the score for 1 s.
-        if let Some((r, kind)) = contact
-            && matches!(kind, 1 | 2 | 5)
-        {
+        let tbone_contact = contact.map(|(r, kind)| {
             let theta = dot3(f, horizontal(r.forward))
                 .clamp(-1., 1.)
                 .acos()
                 .to_degrees();
             let relative: [f32; 3] = std::array::from_fn(|k| v[k] - r.velocity[k]);
-            let relative = dot3(relative, relative).sqrt();
-            if (70. < theta && theta < 110. && relative < 5.)
-                || (theta < 30. && relative < 5. && r.speed() < 5.)
-                || theta > 160.
-            {
-                self.tbone = TBONE_TIME;
-            }
-        }
+            tbone_contact(kind, theta, dot3(relative, relative).sqrt(), r.speed())
+        });
+        let tbone_score = tbone_score(tbone_contact, &mut self.tbone);
         // recovery score (0x78AB20).
         let n = usize::from(self.spun)
             + usize::from(!on_track)
             + usize::from(obstruction && !on_track)
             + usize::from(frontal);
-        // The recovery score is 0 while the stop test fires.
-        let recovery_score = if n == 0 || stop_fired {
-            0
-        } else {
-            RECOVERY_SCORES[n - 1]
-        };
+        let recovery_score = recovery_score(n, stop_fired, view.terminal);
         let faults = self.fault_scores(speed);
         let (retire_behaviour, retire_score) =
             self.retire_test(view.terminal, position, dt, speed, || {
@@ -4262,14 +4306,7 @@ impl AiDriver {
         let overtake_target = pass_vehicle.or(attempt);
         let scores = [
             (retire_behaviour, retire_score),
-            (
-                Behaviour::RecoverTbone,
-                if self.tbone > 0. {
-                    RECOVER_TBONE_SCORE
-                } else {
-                    0
-                },
-            ),
+            (Behaviour::RecoverTbone, tbone_score),
             (Behaviour::LostControl, faults[0]),
             (
                 Behaviour::ControlledStop,
@@ -7153,6 +7190,26 @@ mod tests {
     }
 
     #[test]
+    fn a_brake_line_without_a_hold_time_holds_one_and_a_half_seconds() {
+        let data = |hold_time, drift_speed| ai::BrakeData {
+            min_speed: 11.3,
+            max_speed: 24.,
+            drift_speed,
+            distance_modifier: 1.,
+            hold_time,
+        };
+        // Demolition Derby and Haruna: neither the line nor a class gives one.
+        assert_eq!(linked_brake_data(data(-1., 0.), None).hold_time, 1.5);
+        assert_eq!(linked_brake_data(data(-1., 0.), Some(data(-1., 19.))).hold_time, 1.5);
+        // A time that is given stays, also 0 (Nurburgring).
+        assert_eq!(linked_brake_data(data(-1., 0.), Some(data(3., 19.))).hold_time, 3.);
+        assert_eq!(linked_brake_data(data(-1., 0.), Some(data(0., 19.))).hold_time, 0.);
+        assert_eq!(linked_brake_data(data(2., 0.), Some(data(-1., 19.))).hold_time, 2.);
+        // The class drifts at the line's own drift speed.
+        assert_eq!(linked_brake_data(data(-1., 17.), Some(data(1.5, 19.))).drift_speed, 17.);
+    }
+
+    #[test]
     fn wobble_amplitude_falls_from_forty_to_the_retirement_speed() {
         assert_eq!(wobble_amplitude(15., 15.), 0.);
         assert!((wobble_amplitude(30., 15.) - 1.8).abs() < 1e-5);
@@ -7343,6 +7400,48 @@ mod tests {
             rc.timer = -dt;
         }
         assert_eq!(rc.obstruction_toggle(true, 2., dt), Some(false));
+    }
+
+    /// 0x78AB20: a car that is out, or told to stop, does not try to recover.
+    #[test]
+    fn a_car_out_of_the_running_does_not_recover() {
+        assert_eq!(recovery_score(0, false, false), 0);
+        assert_eq!([1, 2, 3, 4].map(|n| recovery_score(n, false, false)), RECOVERY_SCORES);
+        for n in 0..=4 {
+            assert_eq!(recovery_score(n, false, true), 0);
+            assert_eq!(recovery_score(n, true, false), 0);
+        }
+    }
+
+    /// 0x78ACC0: the timer holds the score only while nothing touches the car.
+    #[test]
+    fn a_contact_that_is_no_tbone_ends_the_reverse_at_once() {
+        // Our front corner in the other car's side, both slow.
+        assert!(tbone_contact(1, 94., 1.4, 9.2));
+        // Too fast, turned away, or touched at our side or rear.
+        assert!(!tbone_contact(1, 74., 5.3, 9.6));
+        assert!(!tbone_contact(2, 65., 3.5, 11.9));
+        assert!(!tbone_contact(7, 91., 2.1, 2.4));
+        // Nose to tail only behind a slow car; head-on at any speed.
+        assert!(tbone_contact(5, 14., 0.5, 1.8));
+        assert!(!tbone_contact(5, 14., 0.5, 6.));
+        assert!(tbone_contact(5, 170., 30., 15.));
+        let mut timer = -1.;
+        assert_eq!(tbone_score(None, &mut timer), 0);
+        assert_eq!(tbone_score(Some(true), &mut timer), RECOVER_TBONE_SCORE);
+        assert_eq!(timer, TBONE_TIME);
+        timer -= 0.016;
+        // Still touching, but no T-bone any more: over, and the timer stays.
+        assert_eq!(tbone_score(Some(false), &mut timer), 0);
+        assert_eq!(timer, TBONE_TIME - 0.016);
+        // Clear of the other car the score is back while the timer runs.
+        assert_eq!(tbone_score(None, &mut timer), RECOVER_TBONE_SCORE);
+        assert_eq!(timer, TBONE_TIME - 0.016);
+        // Activating the behaviour again clears the timer (0x776A40): one tick.
+        timer = -1.;
+        assert_eq!(tbone_score(None, &mut timer), 0);
+        timer = 0.;
+        assert_eq!(tbone_score(None, &mut timer), 0);
     }
 
     #[test]
@@ -7850,7 +7949,8 @@ mod tests {
         let route = "tracks/japan/yokohama_docks/route_0";
         let bytes = read_doc(&root.join(route).join("ai_track.xml")).unwrap();
         let track = ai::track_named(&binxml::read(&bytes).unwrap(), "default", "optimal").unwrap();
-        let own: Vec<_> = track.brake_lines.iter().map(|b| b.data).collect();
+        // A line without a hold time holds 1.5 s once it is loaded.
+        let own: Vec<_> = track.brake_lines.iter().map(|b| linked_brake_data(b.data, None)).collect();
         let data = |classes| AiData::load_classes(root, route, classes, "cor", None).unwrap();
         let lines = |d: AiData| d.brake_lines.iter().map(|b| b.1).collect::<Vec<_>>();
         assert_eq!(lines(data(("driftcor", "drift"))), own);

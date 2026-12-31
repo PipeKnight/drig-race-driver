@@ -127,6 +127,9 @@ pub struct Breakable {
     /// Route prop boxes of the damage state's static (`infMass`) pieces,
     /// switched on at the break.
     pub damaged: Vec<usize>,
+    /// Route prop boxes of each piece that `static_pieces` leaves standing
+    /// (a barrier's post), switched on while it stands.
+    pub standing: Vec<Vec<usize>>,
     pub pieces: Vec<PieceSpec>,
     /// Template rigid-body id of each piece.
     pub bodies: Vec<String>,
@@ -183,6 +186,8 @@ pub struct PropJoint {
     pub a: usize,
     pub b: Option<usize>,
     pub dont_collide_with_any: bool,
+    /// The piece of `breakable` that is B while B is static.
+    pub fixed: Option<usize>,
     /// Byte +0x48 after the last committed step.
     pub broken: bool,
 }
@@ -857,8 +862,11 @@ impl Catalog {
         let types = pssg::read_tree(&types)?;
         let mut boxes: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         let mut damaged: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        let mut standing: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
         for (i, b) in props.boxes.iter().enumerate() {
-            if let Some(e) = b.entity {
+            if let (Some(e), Some(piece)) = (b.entity, b.post) {
+                standing.entry((e, piece)).or_default().push(i);
+            } else if let Some(e) = b.entity {
                 if b.damaged { &mut damaged } else { &mut boxes }
                     .entry(e)
                     .or_default()
@@ -867,18 +875,7 @@ impl Catalog {
         }
         let all = entities::read(&placements, &types)?;
         let ids: BTreeMap<&[u8], usize> = all.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
-        // 0x7BDE30 links each resolved ENS link: the primary gets entity
-        // +0xF4 and every `TEMPLATECONSTRAINTLINK` body template +0x42.
-        let mut primaries = std::collections::BTreeSet::new();
-        let mut targets = std::collections::BTreeSet::new();
-        for e in &all {
-            for l in &e.entity_links {
-                if let Some(&p) = ids.get(l.primary) {
-                    primaries.insert(p);
-                    targets.extend(l.bodies.iter().copied());
-                }
-            }
-        }
+        let targets = crate::entity_geometry::LinkTargets::of(&all);
         let mut catalog = Self::default();
         'entities: for (index, e) in all.iter().enumerate() {
             if !crate::entity_geometry::entity_in_event(route, e.id) {
@@ -952,7 +949,7 @@ impl Catalog {
                         placement,
                         body,
                     )?);
-                    static_pieces.push(primaries.contains(&index) && targets.contains(added.body));
+                    static_pieces.push(targets.is_static(index, added.body));
                     continue;
                 }
                 // A piece kind the port cannot break (static, sphericalised,
@@ -1064,7 +1061,7 @@ impl Catalog {
                     limit: DESCRIPTOR_EC,
                     shapes,
                 });
-                static_pieces.push(primaries.contains(&index) && targets.contains(added.body));
+                static_pieces.push(targets.is_static(index, added.body));
             }
             let mut joints = Vec::new();
             let mut posts = Vec::new();
@@ -1195,6 +1192,9 @@ impl Catalog {
                 threshold,
                 explosion,
                 damaged: damaged.get(&index).cloned().unwrap_or_default(),
+                standing: (0..pieces.len())
+                    .map(|k| standing.get(&(index, k)).cloned().unwrap_or_default())
+                    .collect(),
                 pieces,
                 bodies: behaviour
                     .added
@@ -1546,7 +1546,7 @@ impl PieceShape {
 }
 
 /// [`PropWorld::pressed_down_at_spawn`] for one spec at its spawn pose;
-/// `own` are the intact boxes of the piece's own breakable.
+/// `own` as in [`PropWorld::spec_and_own`].
 fn spawn_pressed(
     spec: &PieceSpec,
     own: &[usize],
@@ -2160,7 +2160,13 @@ struct Make<'a> {
     world: &'a mut grouped_physical_frame::Output,
     shapes: &'a mut Vec<contact_groups::Shape>,
     tick: u64,
-    disabled: &'a mut Vec<usize>,
+    /// The route boxes to switch, in order, and whether they collide then.
+    switched: &'a mut Vec<(usize, bool)>,
+}
+
+/// The route boxes of a piece that may be left standing.
+fn standing_boxes(entry: &Breakable, piece: usize) -> &[usize] {
+    entry.standing.get(piece).map_or(&[], Vec::as_slice)
 }
 
 /// One car body for [`continuous_pairs`]: its geometry and body index,
@@ -2899,6 +2905,12 @@ impl PropWorld {
                     .ok_or(Error("breakable prop box out of range"))?;
                 *on = boxes[k].contacts && self.broken[i];
             }
+            for (piece, k) in b.standing.iter().enumerate().flat_map(|(p, k)| k.iter().map(move |&k| (p, k))) {
+                let on = enabled
+                    .get_mut(k)
+                    .ok_or(Error("breakable prop box out of range"))?;
+                *on = boxes[k].contacts && self.statics.contains(&(i, piece));
+            }
         }
         Ok(())
     }
@@ -3024,7 +3036,15 @@ impl PropWorld {
             } else {
                 Vec::new()
             };
+            let tied = if track_hits.iter().any(|h| h.prop.is_some()) {
+                self.tied_boxes(piece_body)
+            } else {
+                Vec::new()
+            };
             for hit in track_hits {
+                if hit.prop.is_some_and(|k| tied.contains(&k)) {
+                    continue;
+                }
                 let mut c = [0; 32];
                 c[1] = piece_body as u32 + 1;
                 c[0xc / 4] = 0x01000000;
@@ -3345,12 +3365,13 @@ impl PropWorld {
         };
         // One body's hits, `records` taken this step before it; `None` when
         // it does not collide with fixed shapes or is not fast.
-        let sweep = |spec: &PieceSpec, body: &contact_groups::Body, records: usize| -> Result<Swept, Error> {
+        let sweep = |spec: &PieceSpec, index: usize, body: &contact_groups::Body, records: usize| -> Result<Swept, Error> {
             if !swept(spec, body) {
                 return Ok(None);
             }
             let (displacement, previous, start, end) = grid_world::continuous::step(body);
             let mut hits = Vec::new();
+            let tied = self.tied_boxes(index);
             for shape in &spec.shapes {
                 let query = convex_distance::ContactSettings {
                     margin: shape.shell,
@@ -3365,7 +3386,7 @@ impl PropWorld {
                 // AE34B0: the route boxes and round primitives, too (B15B70
                 // pairs a fast body with static shapes when +0x416 is set).
                 let room = grid_world::continuous::MAX_RECORDS - records - hits.len();
-                hits.extend(track.sweep_props(&swept_hull, &query, room)?);
+                hits.extend(track.sweep_props(&swept_hull, &query, room, &tied)?);
                 // AE3F20: the boundary sheet.
                 let room = grid_world::continuous::MAX_RECORDS - records - hits.len();
                 hits.extend(track.sweep_boundary(&swept_hull, &query, room, |code| {
@@ -3393,7 +3414,7 @@ impl PropWorld {
                 let shared: &[contact_groups::Body] = bodies;
                 let results = crate::parallel::map(fast.len(), true, |j| {
                     let (spec, index, _) = parts[fast[j]];
-                    sweep(spec, &shared[index], 0)
+                    sweep(spec, index, &shared[index], 0)
                 });
                 early.resize_with(parts.len(), || None);
                 for (k, result) in fast.into_iter().zip(results) {
@@ -3416,7 +3437,7 @@ impl PropWorld {
                 {
                     swept
                 }
-                _ => sweep(spec, body, records)?,
+                _ => sweep(spec, index, body, records)?,
             };
             let Some((hits, displacement, previous)) = swept else {
                 continue;
@@ -3555,14 +3576,14 @@ impl PropWorld {
     }
 
     /// Apply queued breaks after the step: append the pieces as dynamic bodies
-    /// and return the intact boxes the caller must `disable` in every track.
+    /// and return the boxes the caller must [`Self::switch`] in every track.
     /// On failure the caller discards `world`/`shapes`.
     pub fn apply(
         &mut self,
         world: &mut grouped_physical_frame::Output,
         shapes: &mut Vec<contact_groups::Shape>,
         tick: u64,
-    ) -> Result<Vec<usize>, Error> {
+    ) -> Result<Vec<(usize, bool)>, Error> {
         for j in &mut self.joints {
             let was = j.broken;
             let joint = world.groups.joints.get(j.world);
@@ -3576,7 +3597,7 @@ impl PropWorld {
             return Ok(Vec::new());
         }
         self.base_slots.get_or_insert(world.groups.contacts.len());
-        let mut disabled = Vec::new();
+        let mut switched = Vec::new();
         // 0x7D64B0: each queued entity breaks (0x7D5180), then its ENS links
         // are followed with propagation (0x7D5540).
         for (breakable, explosion, force, speed) in std::mem::take(&mut self.pending) {
@@ -3587,14 +3608,14 @@ impl PropWorld {
                 world: &mut *world,
                 shapes: &mut *shapes,
                 tick,
-                disabled: &mut disabled,
+                switched: &mut switched,
             };
             if self.break_entity(&mut make, breakable, explosion, force, speed)? {
                 self.follow_links(&mut make, breakable, true)?;
             }
         }
         self.reserve(world);
-        Ok(disabled)
+        Ok(switched)
     }
 
     /// The world body of a live dynamic piece.
@@ -3647,10 +3668,12 @@ impl PropWorld {
         if make.world.groups.bodies.len() + room > grid_world::MAX_WORLD_BODIES {
             return Ok(false);
         }
-        make.disabled.extend(entry.intact.iter().chain(&entry.damaged).copied());
+        make.switched.extend(entry.intact.iter().map(|&k| (k, false)));
+        make.switched.extend(entry.damaged.iter().map(|&k| (k, true)));
         for spec_index in 0..entry.pieces.len() {
             if entry.static_pieces[spec_index] {
                 self.statics.insert((breakable, spec_index));
+                make.switched.extend(standing_boxes(entry, spec_index).iter().map(|&k| (k, true)));
             } else {
                 self.spawn(make, breakable, spec_index, explosion)?;
             }
@@ -3744,6 +3767,7 @@ impl PropWorld {
             a,
             b,
             dont_collide_with_any: spec.dont_collide_with_any,
+            fixed: spec.b.filter(|_| b.is_none()),
             broken: false,
         });
         make.world.groups.joints.push(contact_groups::WorldJoint {
@@ -3846,6 +3870,8 @@ impl PropWorld {
                 .ok_or(Error("link target piece missing"));
         }
         let catalog = self.catalog.clone();
+        let boxes = standing_boxes(&catalog.breakables[breakable], piece);
+        make.switched.extend(boxes.iter().map(|&k| (k, false)));
         let specs = &catalog.breakables[breakable].joints;
         let on = |k: usize| specs[k].a == piece || specs[k].b == Some(piece);
         let mut was_broken = BTreeMap::new();
@@ -4366,12 +4392,23 @@ impl PropWorld {
             .collect()
     }
 
-    /// Switch a break's boxes in a track: the intact boxes stop colliding,
-    /// the damage state's static boxes start.
-    pub fn disable(track: &mut Track, boxes: &[usize]) {
+    /// Switch a break's boxes in a track ([`Self::apply`]).
+    pub fn switch(track: &mut Track, boxes: &[(usize, bool)]) {
         if let Some(props) = track.props_mut() {
-            props.disable(boxes);
+            props.switch(boxes);
         }
+    }
+
+    /// The boxes world body `body` does not collide with: those of the posts
+    /// that an unbroken joint ties it to (B38D80 skips a pair whose joint
+    /// holds the other shape's fixed object, joint +0xC and +8).
+    fn tied_boxes(&self, body: usize) -> Vec<usize> {
+        (self.joints.iter())
+            .filter(|j| j.a == body && !j.broken)
+            .filter_map(|j| Some(standing_boxes(&self.catalog.breakables[j.breakable], j.fixed?)))
+            .flatten()
+            .copied()
+            .collect()
     }
 
     /// Restore the intact state in the given tracks (the caller restores its
@@ -4415,19 +4452,25 @@ impl PropWorld {
         surfaces: &Surfaces,
         directions: &convex_distance::ContactSettings,
     ) -> Result<Option<Pressed>, Error> {
-        let (spec, own): (&PieceSpec, &[usize]) =
-            if let Some(p) = self.pieces.iter().find(|p| p.body == body) {
-                let entry = &self.catalog.breakables[p.breakable];
-                (&entry.pieces[p.spec], &entry.intact)
-            } else if let Some(w) = self.wheels.iter().find(|w| w.body == body) {
-                (&w.spec, &[])
-            } else {
-                return Ok(None);
-            };
+        let Some((spec, own)) = self.spec_and_own(body) else {
+            return Ok(None);
+        };
         if !spec.collides() {
             return Ok(None);
         }
-        spawn_pressed(spec, own, track, surfaces, directions)
+        spawn_pressed(spec, &own, track, surfaces, directions)
+    }
+
+    /// The spec of a live piece or lost wheel and the route boxes that do not
+    /// press it: its own intact boxes and the posts it is joined to.
+    fn spec_and_own(&self, body: usize) -> Option<(&PieceSpec, Vec<usize>)> {
+        if let Some(p) = self.pieces.iter().find(|p| p.body == body) {
+            let entry = &self.catalog.breakables[p.breakable];
+            let own = entry.intact.iter().copied().chain(self.tied_boxes(body)).collect();
+            return Some((&entry.pieces[p.spec], own));
+        }
+        let wheel = self.wheels.iter().find(|w| w.body == body)?;
+        Some((&*wheel.spec, Vec::new()))
     }
 
     /// What presses a live piece or lost wheel at its current pose in
@@ -4440,19 +4483,13 @@ impl PropWorld {
         surfaces: &Surfaces,
         directions: &convex_distance::ContactSettings,
     ) -> Result<Option<Pressing>, Error> {
-        let (spec, own): (&PieceSpec, &[usize]) =
-            if let Some(p) = self.pieces.iter().find(|p| p.body == body) {
-                let entry = &self.catalog.breakables[p.breakable];
-                (&entry.pieces[p.spec], &entry.intact)
-            } else if let Some(w) = self.wheels.iter().find(|w| w.body == body) {
-                (&w.spec, &[])
-            } else {
-                return Ok(None);
-            };
+        let Some((spec, own)) = self.spec_and_own(body) else {
+            return Ok(None);
+        };
         let Some(state) = bodies.get(body).filter(|_| spec.collides()) else {
             return Ok(None);
         };
-        pressing_at(spec, body_pose(state), own, track, surfaces, directions).map(Some)
+        pressing_at(spec, body_pose(state), &own, track, surfaces, directions).map(Some)
     }
 
     /// Piece world poses for presentation: (breakable, piece, pose).
@@ -4460,6 +4497,7 @@ impl PropWorld {
         self.pieces
             .iter()
             .filter_map(|p| Some((p.breakable, p.spec, body_pose(bodies.get(p.body)?))))
+            .chain(self.statics.iter().map(|&(b, s)| (b, s, self.catalog.breakables[b].pieces[s].pose)))
             .collect()
     }
 }
@@ -4584,6 +4622,7 @@ pub(crate) fn breakable(template: &str) -> Breakable {
         threshold: 50.,
         explosion: 0.,
         damaged: Vec::new(),
+        standing: Vec::new(),
         pieces: Vec::new(),
         bodies: Vec::new(),
         static_pieces: Vec::new(),
@@ -5273,6 +5312,15 @@ mod tests {
         let statics = armco.iter().filter(|b| b.static_pieces[0]).count();
         eprintln!("armco={} links={links} static posts={statics}", armco.len());
         assert_eq!(armco.len(), 243);
+        // Each static post has its shapes as route boxes, off until the break.
+        for b in &armco {
+            assert_eq!(!b.standing[0].is_empty(), b.static_pieces[0], "{}", b.entity);
+            assert!(b.standing[1..].iter().all(Vec::is_empty));
+            for &k in &b.standing[0] {
+                assert_eq!((props.boxes[k].entity, props.boxes[k].post), (Some(b.entity), Some(0)));
+                assert!(props.boxes[k].contacts && props.boxes[k].damaged && !props.enabled[k]);
+            }
+        }
         let board = &catalog
             .breakables
             .iter()

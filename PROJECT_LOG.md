@@ -205,6 +205,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2096](log/F2096.md) | 2026-12-29 | A barrier post left standing after a break stops cars and stays in the picture (row 520) |
+| [F2095](log/F2095.md) | 2026-12-31 | Rivals crash and recover as in the original |
 | [F2094](log/F2094.md) | 2026-12-31 | Row 751: CPU-written buffers in host memory, measured and rejected for boards with Resizable BAR |
 | [F2093](log/F2093.md) | 2026-12-29 | No career race can be driven again from its results |
 | [F2092](log/F2092.md) | 2026-12-30 | A present that stalls 12 s loses the graphics device on Linux: what is known |
@@ -263,8 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2039](log/F2039.md) | 2026-12-29 | Garages of the menus: warm sky, coloured light shafts, dark chrome |
 | [F2038](log/F2038.md) | 2026-12-29 | Trees fade into the route's haze |
 | [F2037](log/F2037.md) | 2026-12-29 | Camera and sun lists settle most objects from kept bounds, eight at a time |
-| [F2036](log/F2036.md) | 2026-12-29 | Race Licence follows the reputation count after every event |
-| [F2035](log/F2035.md) | 2026-12-29 | The lights of the screens after a race need no change; the loading world casts shadows in the original |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

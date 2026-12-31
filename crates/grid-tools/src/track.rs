@@ -529,15 +529,17 @@ impl Track {
         )
     }
     /// AE34B0: [`Self::sweep_road`] against the route props (entity boxes
-    /// and round primitives), [`crate::entity_geometry::Props::sweep`].
+    /// and round primitives) but those in `skip`,
+    /// [`crate::entity_geometry::Props::sweep`].
     pub fn sweep_props(
         &self,
         swept: &grid_world::continuous::SweptHull<'_>,
         query: &grid_world::convex_distance::ContactSettings,
         capacity: usize,
+        skip: &[usize],
     ) -> Result<Vec<grid_world::continuous::Hit>, grid_world::Error> {
         match &self.props {
-            Some(props) => props.sweep(swept, query, capacity, self.props_index.as_deref()),
+            Some(props) => props.sweep(swept, query, capacity, self.props_index.as_deref(), skip),
             None => Ok(Vec::new()),
         }
     }

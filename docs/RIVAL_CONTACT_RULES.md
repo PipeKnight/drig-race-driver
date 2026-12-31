@@ -2,7 +2,7 @@
 
 The original treats a rival's car differently from the player's in contacts. Both rules were read from the code [D] and
 checked against three recorded San Francisco races of 28 December 2026 (12 cars, the game's computer in the player's
-car) [V]. Neither is in the port's normal path yet.
+car) [V]. Both are in the port since F2095.
 
 ## 1. Rivals are lighter than their cars [D] [V]
 
@@ -32,8 +32,12 @@ With B or D the 0.5 m margin is 0. With D the rival's and the player's speeds (+
 
 The event kind is the competition format of [DISCIPLINES.md](DISCIPLINES.md), 1.1: 1 the Demolition Derby, 5 Pro Touge,
 6 Midnight Touge [I: the same field, compared with 3, singles out the Drift Grand Prix, which is format 3]. Argument 3 is
-an online session [D] ([RACE_HUD.md](RACE_HUD.md), M's writer), which the port does not have. So a circuit race of any car
-class uses the normal set.
+an online session [D] ([RACE_HUD.md](RACE_HUD.md), M's writer). So a circuit race of any car class uses the normal set.
+
+**Online** (set D, `rival_mass::ONLINE`): each game gives the other player's car its scale, so both agree that the car in
+front is the heavy one of a push from behind. The pushed player feels a pusher of half the mass, the pusher runs into a car
+of double mass. Not proven: that the other player's car is never the "player" of this rule, which is the first car with
++0x6C = 0. No online race of the original is recorded. Nothing in the port chooses this set yet.
 
 Recorded: rivals of 1285, 1450 and 1200 kg have bodies of 963.75, 1087.5 and 900 kg, and of 514, 580 and 480 kg while they
 are beside or behind the player. The changes lie at 12.2 to 13.3 m, and all light rivals go back to 0.75 in the moment the
@@ -69,17 +73,21 @@ destroyed engine by the numbers, and kept status 4.
 
 ## Port
 
-- Mass scale: `vehicle_sync` applies +0x1560, but `standard_car` sets it to 1 for every car and nothing changes it.
-- Deformation: every car keeps its callbacks at any distance. The project's rule is that every car shows its dents and loses
-  its parts, near or far, so rule 2 can only be taken over for the mechanical side.
+In the normal path since F2095, by the owner's decision of 28 December 2026
+([OWNER_QUEUE.md](OWNER_QUEUE.md), Q87).
 
-The owner decided on 28 December 2026 to take both rules for the release of 7 January 2027 ([OWNER_QUEUE.md](OWNER_QUEUE.md),
-Q87). A trial version exists: rivals get their mass scale, and a car that is not among the nearest four takes the push as a
-rigid body, keeps its dents and loose parts, and gets no bent wheel from them.
+- **Mass:** `grid_world::rival_mass` writes +0x1560 of every car at the start of a tick, from the poses of the tick before.
+  `Rule::of_event` chooses the set: derby, Touge or head to head, otherwise a race. The set of an online session is there
+  for whoever runs one.
+- **Nearest four:** `grid_world::near_cars` chooses the cars that give way. A car that does not is rigid to the solver, to
+  the cars it meets and to the random stream. Its body is dented afterwards by the same solved contacts, so every car shows
+  what it went through and loses its parts, near or far. These dents bend no wheel and destroy no engine.
+- When a far car comes near, the state of its body at that moment counts as its zero point: old far dents bend no wheel
+  later.
 
-12 cars, San Francisco route 1, 3 laps, the player's car last on the grid; a hit is a loss of speed within 0.35 s:
+The trial that the decision rests on: 12 cars, San Francisco route 1, 3 laps, the player's car last on the grid; a hit is a loss of speed within 0.35 s:
 
-| | Original | Port today | Trial |
+| | Original | Port before | Trial |
 |---|---|---|---|
 | Races | 20 | 18 | 18 |
 | Rivals out right after a hit | 13 | 2 | 10 |
@@ -88,4 +96,4 @@ rigid body, keeps its dents and loose parts, and gets no bent wheel from them.
 | Hits of 18 m/s or more per race | 3.00 | 1.28 | 2.67 |
 | Hits of 25 m/s or more per race | 1.00 | 0.22 | 1.06 |
 
-Open before it lands: other routes and event kinds, the CPU cost and the identity races on Windows.
+Derbies, Touge, the seeds of the identity races and the cost are in [the landing's entry](../log/F2095.md).

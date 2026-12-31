@@ -34,6 +34,11 @@ pub struct PropBox {
     /// A static (`infMass`) shape of the entity's damage state: off until
     /// the entity breaks (`dynamic_props`; the close-drift flag's base).
     pub damaged: bool,
+    /// For a `damaged` shape of a barrier's post: the piece of the damage
+    /// state it belongs to. The post stands only while no neighbour hangs on
+    /// it (`dynamic_props`, 0x7CDCD0 and 0x7D2D90), so the break of the entity
+    /// alone does not decide.
+    pub post: Option<usize>,
     /// The shape's permanent collisionDetection gate, independent of damage.
     pub(crate) contacts: bool,
     /// The shape's physical material (`surface_materials.xml`).
@@ -67,13 +72,20 @@ impl Props {
         }
     }
 
-    /// Switch a break's boxes: the intact boxes stop colliding, the damage
-    /// state's static boxes start.
-    pub fn disable(&mut self, boxes: &[usize]) {
+    /// The boxes but those of the posts a break may leave standing (tests).
+    #[cfg(test)]
+    pub(crate) fn without_posts(&self) -> usize {
+        self.boxes.iter().filter(|b| b.post.is_none()).count()
+    }
+
+    /// Switch a break's boxes, in order: the intact boxes stop colliding, the
+    /// static boxes of the damage state start, and a post's stop again when a
+    /// neighbour pulls it loose.
+    pub fn switch(&mut self, boxes: &[(usize, bool)]) {
         let enabled = std::sync::Arc::make_mut(&mut self.enabled);
-        for &k in boxes {
+        for &(k, collides) in boxes {
             if let (Some(on), Some(b)) = (enabled.get_mut(k), self.boxes.get(k)) {
-                *on = b.contacts && b.damaged;
+                *on = b.contacts && collides;
             }
         }
     }
@@ -132,6 +144,7 @@ impl PropBox {
             entity: None,
             limit: f32::MAX,
             damaged: false,
+            post: None,
             contacts: true,
             material: *b"DEFA",
             shape: Shape::Box(BoxShape {
@@ -252,6 +265,33 @@ fn placement_boxes(
     Ok(())
 }
 
+/// The bodies the entities' links name (0x7BDE30): a linked primary gets
+/// entity +0xF4, and every `TEMPLATECONSTRAINTLINK` body template +0x42.
+pub(crate) struct LinkTargets<'a> {
+    primaries: std::collections::BTreeSet<usize>,
+    bodies: std::collections::BTreeSet<&'a [u8]>,
+}
+
+impl<'a> LinkTargets<'a> {
+    pub(crate) fn of(all: &[entities::Entity<'a>]) -> Self {
+        let ids: std::collections::BTreeMap<&[u8], usize> =
+            all.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
+        let mut targets = Self { primaries: Default::default(), bodies: Default::default() };
+        for l in all.iter().flat_map(|e| &e.entity_links) {
+            if let Some(&p) = ids.get(l.primary) {
+                targets.primaries.insert(p);
+                targets.bodies.extend(l.bodies.iter().copied());
+            }
+        }
+        targets
+    }
+
+    /// Whether the break of `entity` builds `body` static (0x7CDCD0).
+    pub(crate) fn is_static(&self, entity: usize, body: &[u8]) -> bool {
+        self.primaries.contains(&entity) && self.bodies.contains(body)
+    }
+}
+
 impl Props {
     /// The default (Donington) route's props.
     pub fn read(root: &Path) -> Result<Self, Box<dyn std::error::Error>> {
@@ -271,13 +311,17 @@ impl Props {
         let types = pssg::read_tree(&types)?;
         let parameters = crate::dynamic_props::race_properties(root)?;
         let mut boxes = Vec::new();
-        // Kept after every other box, so the active boxes keep their indices.
+        // Kept after every other box, so the active boxes keep their indices;
+        // the posts after these for the same reason.
         let mut damaged = Vec::new();
-        for (index, e) in entities::read(&placements, &types)?.into_iter().enumerate() {
+        let mut posts = Vec::new();
+        let all = entities::read(&placements, &types)?;
+        let targets = LinkTargets::of(&all);
+        for (index, e) in all.iter().enumerate() {
             if !entity_in_event(route, e.id) {
                 continue;
             }
-            placement_boxes(&e, Some(index), &parameters, &mut boxes)?;
+            placement_boxes(e, Some(index), &parameters, &mut boxes)?;
             let template = String::from_utf8_lossy(e.template).into_owned();
             // The static pieces of the damage state, once per behaviour type.
             let mut types = Vec::new();
@@ -287,14 +331,20 @@ impl Props {
                     continue;
                 }
                 types.push(behaviour.behaviour_type);
-                for added in behaviour.added.iter().filter(|a| a.infinite_mass) {
+                for (piece, added) in behaviour.added.iter().enumerate() {
+                    // A breakable breaks into its first behaviour's state.
+                    let post = types.len() == 1 && targets.is_static(index, added.body);
+                    if !added.infinite_mass && !post {
+                        continue;
+                    }
                     for s in added.shapes.iter().filter(|s| !s.phantom) {
                         let mut b = entity_box(template.clone(), &e.transform, s)?;
                         b.contacts = parameters.shape_policy(s.properties)?.contacts;
                         b.material = material(&parameters, s.properties);
                         b.entity = Some(index);
                         b.damaged = true;
-                        damaged.push(b);
+                        b.post = (!added.infinite_mass).then_some(piece);
+                        if added.infinite_mass { &mut damaged } else { &mut posts }.push(b);
                     }
                 }
             }
@@ -309,6 +359,8 @@ impl Props {
         if boxes.is_empty() || boxes.len() > MAX_BOXES {
             return Err(format!("unsupported entity collision box count {}", boxes.len()).into());
         }
+        // Outside the bound: the original makes a post's body at the break.
+        boxes.extend(posts);
         Ok(Self::new(boxes))
     }
 
@@ -472,12 +524,14 @@ impl Props {
     /// its margin-inflated start and end bounds (B212D0's swept candidates
     /// [I], as `Track::sweep_road`), in data order, at most `capacity` hits.
     /// Each pair starts cold (+x), as the prop pieces' ordinary queries do.
+    /// The boxes in `skip` are left out: a joint ties the body to them.
     pub fn sweep(
         &self,
         swept: &grid_world::continuous::SweptHull<'_>,
         query: &grid_world::convex_distance::ContactSettings,
         capacity: usize,
         index: Option<&BoxIndex>,
+        skip: &[usize],
     ) -> Result<Vec<grid_world::continuous::Hit>, Error> {
         let (mesh, start, end) = (swept.hull, swept.start, swept.end);
         let bounds = swept.bounds(query.margin)?;
@@ -492,6 +546,7 @@ impl Props {
             }
             let b = &self.boxes[index];
             if !self.enabled[index]
+                || skip.contains(&index)
                 || (0..3).any(|j| bounds[0][j] > b.bounds[j + 3] || bounds[1][j] < b.bounds[j])
             {
                 continue;
@@ -713,7 +768,7 @@ mod tests {
     }
 
     #[test]
-    fn disable_copies_the_switches_and_shares_the_boxes() {
+    fn a_switch_copies_the_switches_and_shares_the_boxes() {
         use std::sync::Arc;
         let boxes: Vec<PropBox> = (0..6)
             .map(|k| PropBox {
@@ -723,6 +778,7 @@ mod tests {
                 entity: None,
                 limit: f32::MAX,
                 damaged: k % 3 == 2,
+                post: None,
                 contacts: true,
                 material: *b"DEFA",
                 shape: Shape::Box(BoxShape {
@@ -736,14 +792,17 @@ mod tests {
         assert_eq!(*shared.enabled, [true, true, false, true, true, false]);
         // A car's track and a rollback copy share both lists.
         let mut car = shared.clone();
-        car.disable(&[0, 2, 4, 99]);
+        car.switch(&[(0, false), (2, true), (4, false), (99, true)]);
         assert_eq!(*car.enabled, [false, true, true, true, false, false]);
         assert_eq!(*shared.enabled, [true, true, false, true, true, false]);
         assert!(Arc::ptr_eq(&car.boxes, &shared.boxes));
         // An unshared switch list changes in place.
         let before = Arc::as_ptr(&car.enabled);
-        car.disable(&[1]);
+        car.switch(&[(1, false)]);
         assert_eq!(Arc::as_ptr(&car.enabled), before);
+        assert_eq!(*car.enabled, [false, false, true, true, false, false]);
+        // The last switch of a box counts.
+        car.switch(&[(5, true), (5, false)]);
         assert_eq!(*car.enabled, [false, false, true, true, false, false]);
     }
 
@@ -767,6 +826,7 @@ mod tests {
                 entity: None,
                 limit: f32::MAX,
                 damaged: false,
+                post: None,
                 contacts: true,
                 material: *b"DEFA",
                 shape: Shape::Box(BoxShape { matrix: at(k as f32, -0.5), half: [0.1, 0.5, 0.1], margin: 0.02 }),
@@ -815,6 +875,7 @@ mod tests {
                     entity: None,
                     limit: f32::MAX,
                     damaged: false,
+                    post: None,
                     contacts: true,
                     material: *b"DEFA",
                     shape: Shape::Box(BoxShape {
@@ -860,12 +921,15 @@ mod tests {
             "route_props boxes={} templates={templates:?}",
             props.boxes.len()
         );
-        let entity_boxes = props.boxes.iter().filter(|b| b.entity.is_some()).count();
+        let posts = props.boxes.iter().filter(|b| b.post.is_some()).count();
+        let entity_boxes = props.boxes.iter().filter(|b| b.entity.is_some()).count() - posts;
         assert_eq!(entity_boxes, 1021);
         // Basic entities (fences, concrete blocks, walls, ad boards), each
         // shape of its template once per placement.
         assert_eq!(templates.get("concrete_block_long.max"), Some(&264));
-        assert_eq!(props.boxes.len(), 1021 + 972);
+        assert_eq!(props.boxes.len() - posts, 1021 + 972);
+        // The armco posts others link to, off until a break leaves one standing.
+        assert_eq!(posts, 238);
         assert!(
             !templates.contains_key("tyre_wall"),
             "no duplicated entity walls"
@@ -887,7 +951,8 @@ mod tests {
         for path in crate::route::CIRCUITS.iter().copied().chain(okutama.iter().map(String::as_str)) {
             let route = Route::new(path).unwrap();
             let props = Props::read_route(root, &route).unwrap();
-            assert!(props.boxes.len() <= MAX_BOXES, "{path} {}", props.boxes.len());
+            let posts = props.boxes.iter().filter(|b| b.post.is_some()).count();
+            assert!(props.boxes.len() - posts <= MAX_BOXES, "{path} {} posts={posts}", props.boxes.len());
             let basic: Vec<PropBox> =
                 props.boxes.iter().filter(|b| b.entity.is_none()).cloned().collect();
             assert!(basic.len() > 300, "{path} {}", basic.len());
