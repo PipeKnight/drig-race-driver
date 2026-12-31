@@ -146,20 +146,20 @@ Watch the grandstand railings and the roof antenna as the Lacetti turns into Red
 
 ## Anti-aliasing and DLSS performance at 1440p
 
-**Original** updates reflections on the cars as they move. It is the default on this RTX 4070. **Static** captures the sky once when the track loads. Switching from Static to Original reduced average FPS by **5–18%** across these tests. With Original, DLAA and DLSS Quality averaged within 1 FPS of each other in Detroit and Shibuya. At Donington Park DLSS Quality was 8 FPS faster.
+**Original** updates reflections on the cars as they move. It is the default on this RTX 4070. **Static** captures the sky once when the track loads. Switching from Static to Original reduced average FPS by **8–16%** across these tests. With Original, DLAA and DLSS Quality averaged within 4 FPS of each other in every scene.
 
 Each cell shows **average FPS** and **1% low** in parentheses. Higher is better for both.
 
 | Scenario | SMAA<br>Static | SMAA<br>Original | DLAA<br>Static | DLAA<br>Original | DLSS Quality<br>Static | DLSS Quality<br>Original |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Donington Park, two turns | 131.93<br>(90.41 1% low) | 121.42<br>(85.13 1% low) | 141.50<br>(103.40 1% low) | 124.37<br>(85.97 1% low) | 159.27<br>(119.96 1% low) | 132.44<br>(101.91 1% low) |
-| Detroit, fence and smoke | 99.60<br>(69.98 1% low) | 92.87<br>(23.24 1% low) | 145.54<br>(98.59 1% low) | 130.82<br>(91.68 1% low) | 157.54<br>(110.82 1% low) | 131.27<br>(90.04 1% low) |
-| Shibuya, BMW and smoke | 111.42<br>(66.07 1% low) | 105.92<br>(73.11 1% low) | 132.80<br>(95.62 1% low) | 110.80<br>(80.24 1% low) | 133.48<br>(90.85 1% low) | 111.54<br>(82.10 1% low) |
-| Shibuya, BMW and smoke (repeat) | 112.47<br>(74.89 1% low) | 104.67<br>(73.01 1% low) | 135.37<br>(100.39 1% low) | 110.66<br>(79.09 1% low) | 134.22<br>(92.94 1% low) | 111.44<br>(86.24 1% low) |
+| Donington Park, two turns | 156.11<br>(118.53 1% low) | 133.63<br>(102.34 1% low) | 145.94<br>(90.35 1% low) | 129.61<br>(95.85 1% low) | 155.30<br>(118.77 1% low) | 130.45<br>(96.30 1% low) |
+| Detroit, fence and smoke | 127.65<br>(92.84 1% low) | 117.53<br>(82.99 1% low) | 141.09<br>(91.27 1% low) | 125.70<br>(86.58 1% low) | 153.20<br>(110.99 1% low) | 129.18<br>(98.05 1% low) |
+| Shibuya, BMW and smoke | 121.07<br>(81.54 1% low) | 105.42<br>(82.04 1% low) | 132.13<br>(98.69 1% low) | 111.02<br>(75.58 1% low) | 135.32<br>(102.80 1% low) | 113.80<br>(84.26 1% low) |
+| Shibuya, BMW and smoke (repeat) | 122.93<br>(87.42 1% low) | 103.60<br>(73.55 1% low) | 130.52<br>(87.08 1% low) | 111.59<br>(84.03 1% low) | 133.18<br>(94.62 1% low) | 111.89<br>(85.60 1% low) |
 
-I ran each combination twice at 2560×1440 with the Enhanced profile, Vulkan, VSync off and frame pacing off. I compared the same driving intervals and calculated 1% low from the mean frame time of the slowest 1% of frames. Both sets of Shibuya runs used the same motion blur settings. The 23 FPS low in Detroit with SMAA and Original comes from a few frames of 30–70 ms. They appeared in four of the eight runs I made of that combination that day, and I have not found the cause yet.
+I ran each combination twice at 2560×1440 with the Enhanced profile, Vulkan, VSync off and frame pacing off. I compared the same driving intervals and calculated 1% low from the mean frame time of the slowest 1% of frames. Both sets of Shibuya runs used the same motion blur settings. The two runs differed by up to 42% in 1% low, so small differences there mean little.
 
-Tested on 25 December 2026 with an Intel Core i7-12700, GeForce RTX 4070 (12 GB), 32 GB RAM, Windows 11 Pro build 26320, NVIDIA driver 621.47 and DLSS SDK 310.5.3. [Benchmark method, repeat spread and internal resolutions](docs/GRAPHICS_DLSS_QUALITY.md#rtx-4070-at-25601440)
+Tested with v0.1.5 on 31 December 2026 with an Intel Core i7-12700, GeForce RTX 4070 (12 GB), 32 GB RAM, Windows 11 Pro build 26320, NVIDIA driver 621.47 and DLSS SDK 310.5.3. [Benchmark method, repeat spread and internal resolutions](docs/GRAPHICS_DLSS_QUALITY.md#rtx-4070-at-25601440)
 
 ## SMAA and MetalFX performance on Apple M4
 

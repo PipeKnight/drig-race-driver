@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2087](F2087.md) | 2026-12-31 | README's 1440p FPS table measured again with v0.1.5 |
 | [F2086](F2086.md) | 2026-12-30 | Career car pages and eBay in the original's look |
 | [F2085](F2085.md) | 2026-12-31 | Race Options and Driver Assists with the original's glyphs |
 | [F2084](F2084.md) | 2026-12-30 | Help, pale arrows and View Car on the career's car pages |

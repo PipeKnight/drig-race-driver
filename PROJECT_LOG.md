@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2087](log/F2087.md) | 2026-12-31 | README's 1440p FPS table measured again with v0.1.5 |
 | [F2086](log/F2086.md) | 2026-12-30 | Career car pages and eBay in the original's look |
 | [F2085](log/F2085.md) | 2026-12-31 | Race Options and Driver Assists with the original's glyphs |
 | [F2084](log/F2084.md) | 2026-12-30 | Help, pale arrows and View Car on the career's car pages |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2030](log/F2030.md) | 2026-12-29 | Row 884 closed: two pass merges measured without a gain |
 | [F2029](log/F2029.md) | 2026-12-29 | The reputation page after a career event no longer stops the game |
 | [F2028](log/F2028.md) | 2026-12-28 | Sponsors and Team Branding stand in the garage |
-| [F2027](log/F2027.md) | 2026-12-28 | Career pages: the corner's squeezed letters and dark text on gold |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
