@@ -1969,6 +1969,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G542](G0542.md) | 2026-12-31 | Resume paired Metal presentation sooner after a brief overload |
 | [G541](G0541.md) | 2026-12-31 | Skip the unlit side of foliage on Apple silicon |
 | [G540](G0540.md) | 2026-12-31 | Skip zero directional light contributions on Apple silicon |
 | [G539](G0539.md) | 2026-12-31 | Integrate diffuse sky lighting from the frozen mip chain on Apple silicon |

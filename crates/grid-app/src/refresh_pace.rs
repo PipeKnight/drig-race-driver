@@ -269,6 +269,8 @@ pub struct Pacer {
     protect_pair: bool,
     /// Consecutive healthy seconds after a paired clock dropped to vsync.
     pair_recovery: u32,
+    /// Consecutive seconds above the target during the first retry.
+    pair_headroom: u32,
 }
 
 impl Pacer {
@@ -314,12 +316,14 @@ impl Pacer {
         // a quarter of the growing backoff if previous retries failed.
         if pair_fits && n == 1 && !self.open(2) && !self.fits(1, mean_ms / KEEPS_UP) {
             self.pair_recovery += 1;
+            self.pair_headroom = if mean_ms <= 16. { self.pair_headroom + 1 } else { 0 };
             if self.pair_recovery >= UP_SECONDS && self.blocked[2] <= self.block_len[2] * 3 / 4 {
                 self.blocked[2] = 0;
                 self.pair_recovery = 0;
             }
         } else {
             self.pair_recovery = 0;
+            self.pair_headroom = 0;
         }
         let holds = keep_pair || (self.fits(n, mean_ms / KEEPS_UP) && (n == 1 || self.fits(n, work_ms / OVERRUN)));
         if !holds {
@@ -335,7 +339,13 @@ impl Pacer {
                     self.fits(m, work_ms * SLOWER)
                 }
             };
-            let slower = divisors(refresh_hz).find(|&m| m > n && self.open(m) && fits_slower(m));
+            // After a single overload, count the second consecutive fast
+            // second as the first vote. Require the same headroom through
+            // the confirming vote. Never unblock the pair on a failed vote.
+            let first_retry = self.block_len[2] == BACKOFF_SECONDS && self.pair_headroom >= 2;
+            let slower = divisors(refresh_hz).find(|&m| {
+                m > n && (self.open(m) || (m == 2 && first_retry)) && fits_slower(m)
+            });
             // Frames slower than every even pace fall back to plain vsync.
             match slower.or((n > 1).then_some(1)) {
                 Some(m) => {
@@ -343,6 +353,7 @@ impl Pacer {
                     if self.late >= DOWN_SECONDS {
                         self.late = 0;
                         self.block(n);
+                        self.blocked[m as usize] = 0;
                         self.n = m;
                     }
                 }
@@ -974,6 +985,33 @@ mod tests {
             other.protect_pair = true;
             assert_eq!(run(&mut other, 120., 5, 17., 12.), 120.);
             assert_eq!(other.second(120., 17., 12.), 2);
+        }
+    }
+
+    #[test]
+    fn first_pair_retry_needs_three_fast_seconds_including_confirmation() {
+        let mut p = Pacer { refresh_hz: 120., n: 2, protect_pair: true, ..default() };
+        assert_eq!(run(&mut p, 120., 2, 19., 22.), 120.);
+        assert_eq!(p.second(120., 14.7, 9.), 1);
+        assert_eq!(p.second(120., 16., 12.), 1);
+        assert_eq!(p.second(120., 15., 10.), 2);
+        assert_eq!(run(&mut p, 120., 2, 19., 22.), 120.);
+        assert_eq!(run(&mut p, 120., 10, 14., 9.), 120.);
+        assert_eq!(p.second(120., 14., 9.), 2);
+    }
+
+    #[test]
+    fn fast_pair_retry_requires_uninterrupted_headroom() {
+        let mut p = Pacer { refresh_hz: 120., n: 2, protect_pair: true, ..default() };
+        assert_eq!(run(&mut p, 120., 2, 19., 22.), 120.);
+        for (mean, work, protect) in [(16.1, 10., true), (15., 15., true), (15., 10., false), (8., 7., true)] {
+            let mut other = p;
+            assert_eq!(run(&mut other, 120., 2, 14., 10.), 120.);
+            other.protect_pair = protect;
+            assert_eq!(other.second(120., mean, work), 1);
+            other.protect_pair = true;
+            assert_eq!(run(&mut other, 120., 2, 14., 10.), 120.);
+            assert_eq!(other.second(120., 14., 10.), 2);
         }
     }
 
