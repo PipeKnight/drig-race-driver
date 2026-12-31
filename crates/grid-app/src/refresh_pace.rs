@@ -350,7 +350,12 @@ impl Pacer {
             match slower.or((n > 1).then_some(1)) {
                 Some(m) => {
                     self.late += 1;
-                    if self.late >= DOWN_SECONDS {
+                    // On 120 Hz Metal a brief rise in CPU p90 can break a
+                    // working pair for 20 s or more. Give a near-target
+                    // second one last observation. Never extend a third miss.
+                    let grace = self.protect_pair && refresh_hz == 120. && n == 2
+                        && self.late == DOWN_SECONDS && mean_ms <= 17.5 && work_ms <= 20.;
+                    if self.late >= DOWN_SECONDS && !grace {
                         self.late = 0;
                         self.block(n);
                         self.blocked[m as usize] = 0;
@@ -1012,6 +1017,23 @@ mod tests {
             other.protect_pair = true;
             assert_eq!(run(&mut other, 120., 2, 14., 10.), 120.);
             assert_eq!(other.second(120., 14., 10.), 2);
+        }
+    }
+
+    #[test]
+    fn paired_clock_survives_two_marginal_cpu_seconds_but_not_three() {
+        let start = Pacer { refresh_hz: 120., n: 2, protect_pair: true, ..default() };
+        let mut p = start;
+        assert_eq!(run(&mut p, 120., 2, 17.03, 18.49), 60.);
+        assert_eq!(p.second(120., 16.67, 12.), 2);
+        assert!(p.open(2));
+        assert_eq!(run(&mut p, 120., 2, 17.5, 20.), 60.);
+        assert_eq!(p.second(120., 17.03, 18.49), 1);
+        assert_eq!(p.blocked[2], BACKOFF_SECONDS);
+
+        for (protected, mean, work) in [(false, 17.03, 18.49), (true, 17.51, 19.), (true, 17., 20.01)] {
+            let mut other = Pacer { protect_pair: protected, ..start };
+            assert_eq!(run(&mut other, 120., 2, mean, work), 120.);
         }
     }
 

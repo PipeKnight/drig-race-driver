@@ -1995,6 +1995,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G545](G0545.md) | 2026-12-31 | Keep paired Metal presentation through a short CPU overrun |
 | [G543](G0543.md) | 2026-12-31 | Reuse view-independent atmosphere tables on Apple silicon |
 | [G542](G0542.md) | 2026-12-31 | Resume paired Metal presentation sooner after a brief overload |
 | [G541](G0541.md) | 2026-12-31 | Skip the unlit side of foliage on Apple silicon |
