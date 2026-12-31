@@ -4,6 +4,9 @@
 //! finish times, contacts, cars lost.
 //! `grid-midnight-touge ROOT CD01 BP01 ROUTE SUBROUTE FIRST_SEED SEEDS [PLAYER_THROTTLE]`,
 //! with GRID_DEFORMATION_PARAMETERS=private DF01.
+//! GRID_DUEL_CARS=911,911: the two cars (default sky,sky); GRID_DUEL_LEVEL: the
+//! AI's difficulty; GRID_DUEL_LOSS=local/DIR: the last 25 s before every loss of
+//! a car, one line a tick.
 use grid_tools::{
     ai_driver::{AiData, AiDriver, Other, Parameters, RaceView, View},
     ai_pacing,
@@ -35,19 +38,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (first, seeds): (u32, u32) = (args[5].parse()?, args[6].parse()?);
     let throttle: f32 = args.get(7).map_or(Ok(1.), |v| v.parse())?;
 
-    let (racer, civilian) = (Car::new("sky")?, Car::new(MODEL)?);
-    let mut entries = vec![("slot_00", &racer), ("slot_01", &racer)];
+    let cars = std::env::var("GRID_DUEL_CARS").unwrap_or_else(|_| "sky,sky".into());
+    let (first_car, second_car) = cars.split_once(',').ok_or("GRID_DUEL_CARS=A,B")?;
+    let (racers, civilian) = ([Car::new(first_car)?, Car::new(second_car)?], Car::new(MODEL)?);
+    let mut entries = vec![("slot_00", &racers[0]), ("slot_01", &racers[1])];
     entries.extend([("slot_00", &civilian); CARS]);
     let loaded = MultiRuntime::load_with_traffic(
         root, &route, &entries, CARS, &table, Some(events), deformation,
     )?;
-    let data = AiData::load_route(root, &route, &racer, Some("midnight_touge"))?;
+    let own = [0, 1].map(|i| AiData::load_route(root, &route, &racers[i], Some("midnight_touge")));
+    let [first_data, second_data] = own;
+    let own = [first_data?, second_data?];
+    let data = &own[0];
     let progress = grid_tools::lap_progress::load_route(root, &route)?.progress;
     let centre = |g: &grid_formats::progress::Gate| -> [f32; 3] {
         std::array::from_fn(|k| (g.left[k] + g.right[k]) * 0.5)
     };
     let ends = [centre(&progress.gates[0]), centre(progress.gates.last().ok_or("no gates")?)];
-    let settings = ai_pacing::Settings::parse("catchup=touge")?;
+    let mut settings = ai_pacing::Settings::parse("catchup=touge")?;
+    if let Ok(level) = std::env::var("GRID_DUEL_LEVEL") {
+        settings.difficulty = level.parse()?;
+    }
+    let loss_folder = std::env::var("GRID_DUEL_LOSS").ok();
+    if loss_folder.as_ref().is_some_and(|f| !Path::new(f).starts_with("local")) {
+        return Err("GRID_DUEL_LOSS must stay under local/".into());
+    }
     let positions = |m: &MultiRuntime| -> Vec<[f32; 3]> {
         m.cars[..2].iter().map(|c| c.pose()).map(|p| [p[12], p[13], p[14]]).collect()
     };
@@ -56,9 +71,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut fleet = Fleet::load(root, &route, &data.line, ends, settings.difficulty, seed)?;
         let at = positions(&multi);
         fleet.start(&mut multi, at[0], seed)?;
-        let parameters = Parameters::new(&data, settings.difficulty, |_| 1.)?;
+        let parameters = [
+            Parameters::new(&own[0], settings.difficulty, |_| 1.)?,
+            Parameters::new(&own[1], settings.difficulty, |_| 1.)?,
+        ];
         let mut drivers: [AiDriver; 2] =
-            std::array::from_fn(|i| AiDriver::new(parameters.clone(), 0x5eed + i as u32 + 1000 * seed));
+            std::array::from_fn(|i| AiDriver::new(parameters[i].clone(), 0x5eed + i as u32 + 1000 * seed));
+        let mut trace: std::collections::VecDeque<String> = Default::default();
         let mut standings = Standings::new_run(&data.line, ends[0], ends[1], &at);
         if let Some(track) = grid_tools::race::track_line(root, &route, &progress)? {
             standings = standings.with_track(&data.line, &track, &at);
@@ -112,7 +131,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     progress: standings.laps_covered(i) as f32,
                 };
                 let view = View::of(&multi.cars[i], multi.obstruction(i));
-                controls.push(driver.controls(&data, &view, &others, DELTA));
+                controls.push(driver.controls(&own[i], &view, &others, DELTA));
                 let reverse = driver.reverse_request();
                 multi.cars[i].set_ai_packet(reverse);
             }
@@ -120,6 +139,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             controls.extend(civilian);
             multi.tick(&controls)?;
             time += DELTA;
+            // The trace ends with the first loss.
+            if loss_folder.is_some() && lost.iter().all(Option::is_none) {
+                trace.push_back(line(&multi, &drivers, &controls, time));
+                if trace.len() > 1560 {
+                    trace.pop_front();
+                }
+            }
             for (a, b) in multi.contact_pairs() {
                 if a.min(b) < 2 {
                     let k = usize::from(a.max(b) >= 2);
@@ -146,6 +172,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 *lost = Some(format!("{why}@{time:.0}"));
             }
         }
+        if let Some(folder) = loss_folder.as_ref().filter(|_| lost.iter().any(Option::is_some)) {
+            std::fs::create_dir_all(folder)?;
+            let name = format!("{folder}/{}-s{}-{first_car}-{second_car}-{seed}.tsv", args[3].replace('/', "_"), args[4]);
+            std::fs::write(name, trace.make_contiguous().join("\n") + "\n")?;
+        }
         let end = |i: usize| match (standings.finished(i), &lost[i]) {
             (Some(t), _) => format!("{t:.1}"),
             (_, Some(why)) => why.replace(' ', "_"),
@@ -157,4 +188,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     Ok(())
+}
+
+/// One tick: the time, then per racer place, speed, direction, controls and what
+/// its driver plans, then the civilian cars' places and the pairs in contact.
+fn line(
+    multi: &MultiRuntime,
+    drivers: &[AiDriver; 2],
+    controls: &[grid_tools::source_vehicle::Controls],
+    time: f32,
+) -> String {
+    let mut out = format!("{time:.3}");
+    for (i, driver) in drivers.iter().enumerate() {
+        let (car, t, c) = (&multi.cars[i], &driver.telemetry, &controls[i]);
+        let (p, v) = (car.pose(), car.velocity());
+        out += &format!(
+            "\t{:.2} {:.2} {:.2} {:.2} {:.3} {:.3} {:.2} {:.2} {:.2} {:.2} {:.2}\t{:?} o{:.2} e{:.2} lt{:.1} gt{:.1} h{:.3} c{:.4} arc{:.1} la{:.1} slip{:.2} spun{} on{} fr{} ct{} eta{:.1} rec{} rev{} mis{:?} gr{:?} w{} tw{:?} eng{:.2} dq{} mv{:.1}",
+            p[12], p[13], p[14], v.iter().map(|x| x * x).sum::<f32>().sqrt(), p[8], p[10], p[5], car.angular_velocity()[1],
+            c.throttle, c.brake, c.steering, t.behaviour, t.offset, t.line_error, t.line_target.min(999.), t.governor_target.min(999.),
+            t.heading_error, t.curvature, t.arc, t.look_ahead, t.slip, u8::from(t.spun), u8::from(t.on_track), u8::from(t.frontal),
+            t.contact, t.avoid_eta.min(99.), t.recovery_mode, u8::from(t.reverse), driver.mistake(), driver.request_grip(),
+            car.wheels_in_contact().iter().filter(|&&w| w).count(), car.terminal_wheel(), car.engine_damage(),
+            u8::from(car.disqualified()), multi.obstruction(i).iter().map(|x| x * x).sum::<f32>().sqrt(),
+        );
+    }
+    for car in &multi.cars[2..] {
+        let p = car.pose();
+        out += &format!("\t{:.1} {:.1} {:.1}", p[12], p[13], p[14]);
+    }
+    out + &format!("\t{:?}", multi.contact_pairs())
 }

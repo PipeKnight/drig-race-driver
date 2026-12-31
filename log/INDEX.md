@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2083](F2083.md) | 2026-12-31 | Touge drivers see a civilian car that came back to the road |
+| [F2082](F2082.md) | 2026-12-31 | An oncoming car takes the place of the car ahead in a touge driver's overtake |
 | [F2081](F2081.md) | 2026-12-31 | Quitting on Linux ends without the driver's clean-up |
 | [F2080](F2080.md) | 2026-12-30 | Stones, dust, sparks and steam stand where the cars are drawn |
 | [F2079](F2079.md) | 2026-12-31 | Intact cars and standing display animations cost less |
