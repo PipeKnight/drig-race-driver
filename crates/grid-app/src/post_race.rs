@@ -2456,7 +2456,7 @@ fn present_page(
     replay: Option<Res<crate::replay::Replay>>,
     labels: Res<Labels>,
     actions: Option<Res<Actions>>,
-    ready: Option<Res<crate::results_art::Ready>>,
+    (ready, pills): (Option<Res<crate::results_art::Ready>>, Option<Res<crate::results_art::PointedPill>>),
     (tree, saver, driving): (
         Option<Res<crate::career_tree::TreePage>>,
         Option<Res<crate::replay::save::Saver>>,
@@ -2483,6 +2483,7 @@ fn present_page(
             .chain(save.clone().map(|words| crate::menu_panel::Prompt::new(crate::menu_panel::Key::Button3, words)))
             .collect(),
         foot: true,
+        under: pills.as_ref().and_then(|pills| pills.1),
         over: Some(crate::text_layers::TextLayer::Results),
         ..Page::default()
     };
@@ -2490,7 +2491,7 @@ fn present_page(
         Some(tree) => tree.prompts(&labels).map(|prompts| Page { prompts, ..frame("") }),
         None => post.page(&labels),
     };
-    let page = page.filter(|_| !(art && post.stage == Stage::Wreck)).or_else(|| hint.map(&frame));
+    let page = page.filter(|_| !(art && post.stage == Stage::Wreck)).or_else(|| hint.map(frame));
     painter.show(Owner::Page, page, actions.map(|a| a.menu_device()).unwrap_or_default());
 }
 

@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2141](log/F2141.md) | 2027-01-01 | On a phone the results' SAVE REPLAY no longer lies over CONTINUE |
 | [F2140](log/F2140.md) | 2026-12-31 | Why a recorded Midnight Touge may show no civilian car |
 | [F2139](log/F2139.md) | 2027-01-01 | The original's civilian cars, recorded |
 | [F2138](log/F2138.md) | 2026-12-31 | Midnight Touge ignores the grid position |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2084](log/F2084.md) | 2026-12-30 | Help, pale arrows and View Car on the career's car pages |
 | [F2083](log/F2083.md) | 2026-12-31 | Touge drivers see a civilian car that came back to the road |
 | [F2082](log/F2082.md) | 2026-12-31 | An oncoming car takes the place of the car ahead in a touge driver's overtake |
-| [F2081](log/F2081.md) | 2026-12-31 | Quitting on Linux ends without the driver's clean-up |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -543,7 +543,8 @@ and no screen (docs/CUT_CONTENT.md 6.1). Format, folder and limits are AUTHORED.
 
 - **Saving.** S (pad: X, whose Jump In does nothing there) while the whole-race replay plays after
   the race or the results show. The button strip of the results has a second button "Save replay"
-  (pad X, Ctrl, mouse or touch), which then tells how it went with the original's texts. The stream hands over its frames (`Stream::export`); a thread
+  (pad X, Ctrl, mouse or touch), which then tells how it went with the original's texts. Its touch
+  button stands under the results' own buttons, wherever they end (`menu_panel.rs` `touch_prompt`). The stream hands over its frames (`Stream::export`); a thread
   compresses and writes them, so the race flow goes on. Leaving the race waits for the thread. The
   next race may start recording at once: it takes another spool file while the old one is still read.
 - **Where.** `<data dir>/replays/YYYY-MM-DD_HH-MM-SS_<track>.drigreplay` (UTC). The file is written

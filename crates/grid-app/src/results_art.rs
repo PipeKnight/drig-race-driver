@@ -482,9 +482,10 @@ pub struct Shown {
     pub board: Option<Board>,
 }
 
-/// The pill under the mouse or a finger, and whether it was pressed now.
+/// The pill under the mouse or a finger, and whether it was pressed now; and
+/// where the pills end, as a share of the window's height.
 #[derive(Resource, Default)]
-pub struct PointedPill(pub crate::menu_panel::Pointed);
+pub struct PointedPill(pub crate::menu_panel::Pointed, pub Option<f32>);
 
 /// Where the drawn pills lie in the window's shares (left, top, right,
 /// bottom).
@@ -538,10 +539,15 @@ fn point_pills(
     mut out: ResMut<PointedPill>,
 ) {
     use crate::input::MenuDevice;
-    out.0 = Default::default();
+    *out = Default::default();
     let Some(window) = windows.iter().next() else {
         return;
     };
+    let live = live.filter(|live| live.board.is_some());
+    let areas = live.as_ref().and_then(|live| cameras.get(live.camera).ok().map(|(camera, projection)| pill_areas(live, camera, projection)));
+    // In steps, so that the page is not laid out anew for less.
+    let foot = areas.iter().flatten().map(|area| area[3]).filter(|y| y.is_finite()).reduce(f32::max);
+    out.1 = foot.map(|y| (y * 200.).ceil() / 200.);
     let cursor = window.cursor_position();
     // The first place seen is not a movement (menu_panel.rs `Pointer`).
     let moved = cursor.is_some() && last.is_some_and(|last| Some(last) != cursor);
@@ -555,17 +561,11 @@ fn point_pills(
         (None, Some(cursor)) if moved || clicked => (cursor, clicked, MenuDevice::Mouse),
         _ => return,
     };
-    let Some(live) = live.filter(|live| live.board.is_some()) else {
-        return;
-    };
     if replay.is_some_and(|replay| replay.owns_input()) {
         return;
     }
-    let Ok((camera, projection)) = cameras.get(live.camera) else {
-        return;
-    };
     let (at, pressed, device) = point;
-    if let Some(k) = pill_at(&pill_areas(&live, camera, projection), at / window.size()) {
+    if let Some(k) = pill_at(&areas.unwrap_or_default(), at / window.size()) {
         out.0.line = Some(k);
         out.0.nav.select = pressed;
         out.0.device = Some(device);

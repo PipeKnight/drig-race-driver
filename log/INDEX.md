@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2141](F2141.md) | 2027-01-01 | On a phone the results' SAVE REPLAY no longer lies over CONTINUE |
 | [F2140](F2140.md) | 2026-12-31 | Why a recorded Midnight Touge may show no civilian car |
 | [F2139](F2139.md) | 2027-01-01 | The original's civilian cars, recorded |
 | [F2138](F2138.md) | 2026-12-31 | Midnight Touge ignores the grid position |
