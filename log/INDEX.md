@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2116](F2116.md) | 2026-12-31 | The present that loses the graphics device is counted for each device, not each swapchain |
 | [F2115](F2115.md) | 2026-12-31 | Trees lit as in the original, leaves cut at a quarter, sheared scenery upright |
 | [F2114](F2114.md) | 2026-12-31 | A race can stand still at its start on Linux: two cases, no cause yet |
 | [F2113](F2113.md) | 2026-12-31 | A car on another class's brake lines lifts at full lock |
