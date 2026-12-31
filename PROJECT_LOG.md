@@ -205,6 +205,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2112](log/F2112.md) | 2026-12-28 | The player's nationality decides the career's money, flag and units |
+| [F2111](log/F2111.md) | 2026-12-31 | Career Drift GP and touge events are knockouts |
 | [F2110](log/F2110.md) | 2026-12-30 | Custom Race: any car on any track in Race Day |
 | [F2109](log/F2109.md) | 2026-12-31 | A tick copies only what a tick changes in a car |
 | [F2108](log/F2108.md) | 2026-12-29 | A new licence is announced on the reputation page |
@@ -263,8 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2055](log/F2055.md) | 2026-12-29 | Spectators: skinning by matrix rows, seats beyond a body's reach settled at once |
 | [F2054](log/F2054.md) | 2026-12-29 | Grass turns to the camera that a replay draws |
 | [F2053](log/F2053.md) | 2026-12-29 | Row 903: limited cutout coordinates do not make the phone's freezes rarer |
-| [F2052](log/F2052.md) | 2026-12-29 | Phones: Haruna's night routes lose their glow; the original's night light stays off there because it hangs the GPU |
-| [F2051](log/F2051.md) | 2026-12-29 | Tyre smoke fades near the camera, moves between ticks, and its wheel ring stands upright |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

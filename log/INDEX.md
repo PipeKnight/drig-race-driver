@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2112](F2112.md) | 2026-12-28 | The player's nationality decides the career's money, flag and units |
+| [F2111](F2111.md) | 2026-12-31 | Career Drift GP and touge events are knockouts |
 | [F2110](F2110.md) | 2026-12-30 | Custom Race: any car on any track in Race Day |
 | [F2109](F2109.md) | 2026-12-31 | A tick copies only what a tick changes in a car |
 | [F2108](F2108.md) | 2026-12-29 | A new licence is announced on the reputation page |

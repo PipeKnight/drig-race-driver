@@ -34,7 +34,7 @@ pub const TO_BLACK: f32 = 0.8333;
 pub const TO_CLEAR: f32 = 0.;
 
 /// Frame-time cap: a load stall does not skip the fade.
-const MAX_STEP: f32 = 0.05;
+pub(crate) const MAX_STEP: f32 = 0.05;
 
 /// The overlay alpha at an animation frame (the BEZIERFLOAT curve).
 pub fn alpha(frame: f32) -> f32 {
@@ -195,6 +195,12 @@ impl Fade {
     /// Ignore input while the opening screen is still completely obscured.
     pub(crate) fn accepts_menu_input(&self) -> bool {
         self.start.is_none() && !self.leaving() && self.alpha() < 1.
+    }
+
+    /// Whether the picture of a leaving screen goes dark. A page between the
+    /// screen and what follows (`career_tree`) clears it once more.
+    pub(crate) fn closes(&self) -> bool {
+        self.leaving() && self.to != TO_CLEAR
     }
 
     /// Where a running fade out leads (`None` while not leaving).
@@ -363,6 +369,11 @@ impl Borders {
 
     pub fn frame(&self) -> f32 {
         self.from + (self.to - self.from) * (self.elapsed / BORDER_SECONDS).min(1.)
+    }
+
+    /// From the slim bars back to the ones of a page (`border_on`).
+    pub(crate) fn slide_on(&mut self) {
+        (self.from, self.to, self.elapsed) = (self.frame(), 0., 0.);
     }
 
     /// `border_off` (once).
@@ -540,7 +551,7 @@ fn advance(
 /// Black after [`Fade::leave`]: shows the loading overlay, hands off to the
 /// next process when supervised, then exits. In `First`, so the exit is seen
 /// by systems in `Last` of the same frame (`career_screen::write_result`).
-fn finish(
+pub(crate) fn finish(
     time: Res<Time<Real>>,
     mut fade: ResMut<Fade>,
     window: Query<&Window, With<PrimaryWindow>>,

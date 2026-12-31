@@ -1308,8 +1308,8 @@ For eligible own-team points events, a direct next round presents the installed 
 placements using the accepted classification: drivers, then teams, each with a 12-row viewport
 and Select to continue. It then proceeds through facts into the race. Race exit adds the pending
 classification to a read-only standings snapshot before Career consumes it; after the tables it does not repeat the driver list
-in the rewards. Race Day, driver offers and head-to-heads skip the standings. The shipped
-Drift GP/touge stage predicate is not ported (row 575).
+in the rewards. Race Day, driver offers and head-to-heads skip the standings. A
+Drift GP or touge event has them after its final only (CAREER_RESEARCH.md 17.3).
 
 After the two tables follow, on both routes, the pages of §3 ("Loading standings extras"): the Hall of
 Fame when this win ended the event and moved the player in its list, the sponsors' verdict on the last

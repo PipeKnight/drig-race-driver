@@ -1006,6 +1006,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004D71D4	fe_material_dirt_level_read	label	crates/grid-app/src/metal_letters.rs grid-app::metal_letters	docs/PAUSE_MENU.md		[D]		reads `dirt_Level` (0.7) straight into the material constants at +0x1A8
 0x004D73B0	FeMaterialLibrary_SetZone	func	crates/grid-app/src/fe3d.rs grid-app::fe3d::ZoneBlend::start	docs/RACE_HUD.md:1066	F1379	[D]		Starts a zone change: zone 0x4D0930; delay +0x14C (0.25), duration +0x150 (0.5); from +0x140 = old target +0x144 unless duration 0 or instant; elapsed +0x148 = 0
 0x004D75E0		func	not ported	docs/GARAGE_WORLD.md:75				not a function entry in the master analysis; | `pregarage` | 0xCC1D0C | 0x4D75E0 |; the seven mapping lists of fe_shadersetup.xml are registered here (F2023)
+0x004D8B90	knockout_tree_swap_mask	func	crates/grid-tools/src/career/knockout/page.rs	docs/CAREER_RESEARCH.md §17		[D]		returns +0x60 of the event competition: bit m puts the second driver of first-round match m on top of the page
 0x004D8D20	race_discipline_record	func	crates/grid-app/src/race_start/letters.rs grid-app::race_start::letters	docs/FRONT_END_FLOW.md		[D]		Discipline of the race: in Race Day (mode 5) of the chosen kind of race, else of the event.
 0x004D8FB0	event_knock_out_round	func	crates/grid-app/src/race_start/letters.rs grid-app::race_start::letters	docs/FRONT_END_FLOW.md		[D]		Round index of such an event, else -1.
 0x004D99B0		func	not ported	docs/RACE_HUD.md:1232				FUN_004d99b0 holds), `friends` (FUN_004d9a00) or `deactivate`; FUN_00475f70 builds the state
@@ -1247,6 +1248,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00532080	screen_terminal_damage_enter	func	crates/grid-app/src/results_art.rs grid-app::results_art::Screen::Wreck	docs/RACE_HUD.md	F1872	[D]		lighting zone event (dark with use_track_tone_map), then the three rows
 0x00533AA0	career_podium_refresh	func	crates/grid-app/src/career_podium.rs grid-app::career_podium::prepare	docs/GARAGE_WORLD.md		[D]		ScreenCareerPodium fills every box and slate
 0x00534DD0	ebay_sell_fill	func	crates/grid-app/src/career_screen/car_pages.rs ebay_view	docs/CAREER_SCREEN.md	F2086	[V]		fills car_pill.pill of ebay_sell_car
+0x00535AF0	knockout_tree_enter	func	crates/grid-tools/src/career/knockout/page.rs	docs/CAREER_RESEARCH.md §17		[D]		camera to the player's bar, flags of the run; no Continue until it ends
 0x00536150	net_screen_flag_set	func	not ported	docs/RACE_HUD.md	F1678	[D]		ScreenNetBase method; only setter of HUD byte +0x655 (online lobby flag)
 0x00537170	post_race_stats_set_camera_state	func	crates/grid-app/src/results_art.rs grid-app::results_art::AFTER_RACE_CAMERA	docs/RACE_HUD.md:960	F826 ; F1872	[D]		plays chase_close_back from 14:9, else chase_close_back_43; the boards stand at the end of the _43 clip in both shapes [M]
 0x00537270	post_race_stats_fill_position	func	crates/grid-app/src/post_race.rs:1214 grid-app::post_race::StatKind	docs/RACE_HUD.md:965	F826	[D]		dispatches on the stat id: 1 position 0x537270, 6 fastest lap 0x51E0D0,
@@ -1275,6 +1277,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00543640	IBLiveryCombo::refresh	func	crates/grid-app/src/event_menu.rs	docs/EVENT_MENU.md	F1281	[D]		Vtable 0xCD5090+0x84 calls 0x4EA3B0 for the selected vehicle and discipline.
 0x00546ED0	rank_hire	func	crates/grid-app/src/career_screen.rs:1985 grid-app::career_screen::rank_hire ; crates/grid-tools/src/career/state.rs:755 grid-tools::career::state::leaderboard_hire	docs/CAREER_RESEARCH.md:499 ; docs/CAREER_SCREEN.md:203 ; docs/FIDELITY_BACKLOG.md:120	F1134	[V]	leaderboard_hire	not a function entry in the master analysis; Driver Rankings' button4, 0x546ED0): the drivers on show from row
 0x00547050	rejection_line	func	crates/grid-tools/src/career/state.rs:793 grid-tools::career::state::rejection_line	docs/CAREER_RESEARCH.md:503 ; docs/LEFTOVER_AUDIT_2026-12-02.md:85	F1134	[V]		not a function entry in the master analysis; 0x547050) [V]: 1 once every licence is held (0x4DA670: countdown 0),
+0x00547460	knockout_tree_update	func	crates/grid-tools/src/career/knockout/page.rs	docs/CAREER_RESEARCH.md §17		[D]		fills the comp_tree glyph of the knockout tree page
+0x00548A40	knockout_tree_step	func	crates/grid-tools/src/career/knockout/page.rs	docs/CAREER_RESEARCH.md §17		[D]		the ko_tree_* timers: arrows, camera moves, bars turning over, highlight; then Continue and Find My Team Mate; not a function entry in the master analysis
 0x0054C870	ScreenPauseMainMenu::setup_buttons	func	crates/grid-app/src/pause_menu.rs	docs/CAREER_SCREEN.md	F1868	[D]		hides restart and exit_confirm in Pro Mode
 0x0054CFA0	pause_sponsor_list_fill	func	crates/grid-app/src/career_screen.rs sponsor_rows	docs/PAUSE_MENU.md	F1705	[D]		ScreenPauseSponsorObjectives: one row per occupied slot
 0x0054D270	RaceResultsList_FillRows	func	crates/grid-app/src/results_art.rs:725 grid-app::results_art::hold_ends	docs/RACE_HUD.md:842	F1080 F810	[D]	held hold_ends results_art_held	row filler 0x54D270 instancing one row glyph per entry (`list.%d`, with a
@@ -1857,6 +1861,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0062ACC0	entity_ai_driver_id	func	grid_tools::ai_skills::of_driver	docs/AI_DRIVER_PORT.md	F1679	[D]		driver.ai_driver_id of an entity
 0x0062B170		func	crates/grid-app/src/main.rs:3823 grid-app::main (in scene_app) ; crates/grid-app/src/drift_event.rs:39 grid-app::drift_event ; crates/grid-tools/src/drift.rs:974 grid-tools::drift::finish_race	docs/DISCIPLINES.md:480	F386	[V]		The virtual race's driver skill: the player 1.0 (0x62B170 without a | note: merge retained additional port provenance: crates/grid-app/src/main.rs:2962 grid-app::main (in run)
 0x0062B240	livery_number_on_livery	func	crates/grid-app/src/car_numbers.rs	docs/CAR_LIVERY_DECALS.md	F1982	[V]		vehicle_livery.number_on_livery through _atol; negative = none drawn
+0x0062B400	knockout_tree_size	func	crates/grid-tools/src/career/knockout.rs grid-tools::career::knockout	docs/CAREER_RESEARCH.md §17		[D]		rounds the number of entrants up to 2, 4, 8 or 16
 0x0062B490	format_name	func	not ported	docs/AI_MISTAKES_PACING_RESEARCH.md	F1923	[V]		competition format 0..10 to its name, table 0xDB39CC
 0x0062BCD0		func	not ported	docs/VEHICLE_TUNING.md:45		[D]		Sets byte +0x9E8 of the race state (with +4/+8/+0xC) once; enables the civilian traffic drivers of 0x663650.
 0x0062BD60	hero_livery	func	crates/grid-tools/src/career/data.rs:573 grid-tools::career::data::hero_livery	docs/CAREER_RESEARCH.md:692 ; docs/LEFTOVER_AUDIT_2026-12-02.md:86	F1134	[V]		(0x62BD60) [V]: the guest group's livery on that car.
@@ -2166,7 +2171,9 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x006606BF		label	not ported		F1056			inside 0x00660600; Original `prepare_garage_track` (0x660600) finds the `event_track_pool` row whose `order_index` equals phase minus one, then reads `track_model_id`. The phas...
 0x00660BF0	event_build_races	func	not ported	docs/FLASHBACK.md §2.1	F1443	[D]		builds the event races through the format factory registry 0xE6DF50 keyed by the competition format index
 0x00660E90	player_team_position	func	crates/grid-tools/src/career/rules.rs:293 grid-tools::career::rules::player_team_first ; crates/grid-tools/src/career/state.rs:1021 grid-tools::career::state::apply_event_in_classes ; crates/grid-tools/src/career/data.rs:1081 grid-tools::career::data	docs/CAREER_RESEARCH.md:212 ; docs/FIDELITY_BACKLOG.md:120	F793 F771	[V]	player_team_first	(0x660E90); routine A does the same for `use_lemans_selection` events;
+0x00661720	match_virtual_results	func	not ported	docs/CAREER_RESEARCH.md §17		[D]		gives every entrant of a match a virtual result through 0x640D90
 0x00661830		func	not ported	docs/LE_MANS.md:110 ; docs/SPEECH_CAREER_PARAMETERS.md:138	F429 G130	[V]		[V observation, I bug] 0x661830 takes best lap and time of result row i
+0x00661E90	round_losers	func	crates/grid-tools/src/career/knockout.rs grid-tools::career::knockout	docs/CAREER_RESEARCH.md §17		[D]		walks the matches of a round from last to first for the final places
 0x00662850	HiredTeamMate	func	crates/grid-tools/src/career/state.rs:70 grid-tools::career::state::HiredTeamMate ; crates/grid-tools/src/career/data.rs:320 grid-tools::career::data::Hireable ; crates/grid-tools/src/career/mod.rs:970 grid-tools::career (in catalogue_reads_the_career_tables)	docs/CAREER_RESEARCH.md:383 ; docs/CAREER_SCREEN.md:230	F466	[V]	Hireable	The hire pool is `driver.can_be_hired` (345 rows) [D, V 0x662850].
 0x00662AB0	open_team_mates	func	crates/grid-tools/src/career/state.rs open_team_mates	docs/CAREER_RESEARCH.md §16		[V]		moves every hireable driver of a rank and region into the pool (0x699310 one by one)
 0x006630D0	team_mate_pool_filter	func	crates/grid-tools/src/career/team_mates.rs	docs/CAREER_SCREEN.md	F1995	[D]		applies 0x00638A60; widens by 0x0067F140 while nobody fits, then drops the region
@@ -2205,6 +2212,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0066A020	vehicle_pfx_config_parse	func	not ported	docs/TYRE_SMOKE_RESEARCH.md:119 ; docs/DAMAGE_SMOKE.md				`0x66A020` parses `vehiclepfxconfig.xml`; the kickup speed-range **max** attributes go to
 0x0066AD40	vehicle_pfx_bind_car	func	not ported	docs/DAMAGE_SMOKE.md		[D]		copies the damage effect settings +C30..+C60 into the 0x240-byte per-car record
 0x0066B1D0	rank_promotion_check	func	crates/grid-tools/src/career/state.rs:320 grid-tools::career::state::licence_countdown	docs/CAREER_RESEARCH.md:61	F774	[V]	licence_countdown	The licence countdown (+0x1694) [V 0x66B1D0]: 7 at the start, one
+0x0066B410	decide_match_by_virtual_race	func	crates/grid-tools/src/career/knockout.rs grid-tools::career::knockout	docs/CAREER_RESEARCH.md §17		[D]		temporary virtual race for a match without the player
 0x0066BBA0	in_class	func	crates/grid-tools/src/career/rules.rs:249 grid-tools::career::rules::in_class ; crates/grid-app/src/career_screen.rs:3216 grid-app::career_screen (in collect)	docs/CAREER_RESEARCH.md:202	F495	[V]	class_position	driver's livery row, 0x66BBA0). The F424 field has none.
 0x0066BF60	load_tier_events	func	not ported	docs/CAREER_RESEARCH.md §16		[V]		a tier's events or driver offers; kind 1 race_offer*, kind 2 the time trials and speed tests
 0x0066CD80	multi_part_race_new	func	not ported	docs/FLASHBACK.md:287 ; docs/FLASHBACK.md §2.1	F795 F1443	[D]		multi-part race class constructor (base 0x66BA00, then vtable 0xCE93F0) | build multi-part races (constructors 0x641BE0, 0x66CD80, 0x670B20 reached through the
@@ -2230,9 +2238,13 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00670B20		func	not ported	docs/FLASHBACK.md:287 ; docs/FLASHBACK.md §2.1	F795 F1443	[D]		size function that calls 0x66CD80, not a builder | build multi-part races (constructors 0x641BE0, 0x66CD80, 0x670B20 reached through the
 0x00670C50		func	not ported	docs/SPEECH_CAREER_PARAMETERS.md:160		[O]		not a function entry in the master analysis; trial. E+0x50 is built only by 0x670C50, only for kinds 1 and 2, from
 0x00670D00	record_race_results	func	not ported	docs/CAREER_RESEARCH.md	F1868	[D]		from StatePostRace::enter 0x583B00
+0x00671950	round_winners	func	crates/grid-tools/src/career/knockout.rs grid-tools::career::knockout	docs/CAREER_RESEARCH.md §17		[D]		winners in match order; marks the losers as out (driver +0x1A9)
+0x00672240	fill_knockout_round	func	crates/grid-tools/src/career/knockout.rs grid-tools::career::knockout	docs/CAREER_RESEARCH.md §17		[D]		match i takes entrants 2i and 2i+1 in list order
 0x006723E0	race_factory_drift_gp	func	not ported	docs/FLASHBACK.md:288 ; docs/FLASHBACK.md §2.1	F795 F1443	[D]		format key 3 (drift_grand_prix): builds the multi-part race 0x66CD80 around 0x689260 | not a function entry in the master analysis; event-factory 0x6723E0 slots) and whether the first part inherits the previous race's count.
 0x00672470	race_factory_pro_touge	func	not ported	docs/FLASHBACK.md §2.1	F1443	[D]		format key 5: builds the multi-part race 0x66CD80 around 0x6892E0
 0x00672500	race_factory_midnight_touge	func	not ported	docs/FLASHBACK.md §2.1	F1443	[D]		format key 6: builds the multi-part race 0x66CD80 around 0x689340
+0x00672590	next_knockout_round	func	crates/grid-tools/src/career/knockout.rs grid-tools::career::knockout	docs/CAREER_RESEARCH.md §17		[D]		next round when every match is over, else the event ends
+0x00673630	knockout_order	func	crates/grid-tools/src/career/knockout.rs grid-tools::career::knockout	docs/CAREER_RESEARCH.md §17		[D]		final places from the last round back
 0x00673B20	unlocked_offers	func	crates/grid-tools/src/career/rules.rs:227 grid-tools::career::rules::unlocked_offers ; crates/grid-tools/src/career/state.rs:997 grid-tools::career::state::apply_event	docs/CAREER_RESEARCH.md:364		[V]		sponsor offers unlocked by the player's position (0x673B20).
 0x00673F20		func	crates/grid-tools/src/career/field.rs:112 grid-tools::career::field::field	docs/CAREER_RESEARCH.md:679 ; docs/CAREER_SCREEN.md:69	F474	[V]		own-team event (0x673F20): the player and the hired team mate
 0x00674020		func	crates/grid-tools/src/career/field.rs:117 grid-tools::career::field::field	docs/CAREER_SCREEN.md:114 ; docs/CAREER_RESEARCH.md:708	F474	[V]		race offer (0x674020): the player overwrites the lowest-index car of
@@ -6377,6 +6389,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00CEA048		global	not ported	docs/TOUGE.md:57				then, unless `[race+0x23EC]+8 == 2`, selects `subroute_%d` (0xCEA048), with 1 when `[race+0x23EC]+4` is 1 or 2, else 0.
 0x00CEA054		global	not ported	docs/TOUGE.md:56				selects `subroute_0` (string 0xCEA054) through 0x936B50;
 0x00CEA080		vtable	not ported	docs/SERIES.md:553				0x65FCF0, a destructor 0x65CF20 and the vtable 0xCEA080; a scan of the image for other readers of
+0x00CEA128	knockout_round	vtable	not ported	docs/CAREER_RESEARCH.md §17		[D]		vtable of one round, a list of matches
 0x00CEA328		vtable	not ported	docs/TOUGE.md:60				Touge state.** `[race+0x23EC]` is a 0xF0-byte object (vtable 0xCEA328, constructor 0x668930: `+4 = 0`, `+8 = 2`, two 0x50-byte records).
 0x00CEA358		vtable	not ported	docs/TYRE_SMOKE_RESEARCH.md:123				vtable 0xCEA358) parses `tunePfx.xml` into mgr+0x234..+0x24C; constructor defaults
 0x00CEA508		vtable	not ported	docs/CAREER_RESEARCH.md:815	F774	[V]		0xCEA508, built by 0x66F4F0 and 0x668F90), not in the main_career unit (0x6501B0, §9.3). The array

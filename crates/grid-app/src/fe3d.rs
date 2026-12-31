@@ -523,7 +523,8 @@ pub struct Constants {
     /// y: 1 for letters, which see only the corner of the dirt map, -1 for
     /// letters in the race's scene ([`Constants::on_letters_in_the_race`]).
     /// z: how many of the game's units one unit of the drawn world is: the
-    /// scales of dirt and pattern are in the game's (0: one).
+    /// scales of dirt and pattern are in the game's (0: one). Negative for
+    /// brushed metal: only the place along a piece counts, times that much.
     /// w: 2 to blend on display values, as the original does, which never
     /// encodes on write; 1 to do so with one share for all colours
     /// ([`Constants::on_a_clear_picture`]).
@@ -942,6 +943,7 @@ mod tests {
         let cases = [
             ("the results", page.on_a_clear_picture(), [2., 3., 4.]),
             ("the garage and the podium", scaled(page, 100.), [200., 300., 400.]),
+            ("the tree of a knockout", scaled(page, -100.), [200., 0., 0.]),
             ("menu letters in the garage", scaled(page.on_a_clear_picture(), 2.), [4., 6., 8.]),
             ("menu letters in a race", pause, [0.; 3]),
             ("letters in the race's scene", scaled(page.on_letters_in_the_race(), 100.), [500., 600., 400.]),

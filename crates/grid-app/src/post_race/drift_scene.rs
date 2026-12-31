@@ -613,7 +613,7 @@ fn advance(
             if !scene.fading {
                 scene.fading = true;
                 let speed = if scene.clock.left { Speed::Quick } else { Speed::Normal };
-                if post.has_next_career_race() && result_path.as_ref().is_some_and(|path| path.has_next_round()) {
+                if post.has_next_career_race() && result_path.as_ref().is_some_and(|path| path.leads_on()) {
                     leave.career_next_round();
                 } else {
                     leave.event_at(speed, "touge_combined_exit");

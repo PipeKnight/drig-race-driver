@@ -653,6 +653,9 @@ pub(crate) fn mix_mode(
         audio_mix::NORMAL
     } else if paused {
         audio_mix::PAUSED
+    } else if stage == Some(Stage::Tree) {
+        // `c_small_ko_tree_audio_fade`.
+        audio_mix::PAUSED_REPLAY
     } else if matches!(stage, Some(Stage::Stats | Stage::DriftScene)) {
         audio_mix::INTRO
     } else if results {

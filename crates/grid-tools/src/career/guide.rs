@@ -240,7 +240,9 @@ impl Guide {
     /// the Driver Rankings.
     fn near_licence(&self, s: &State, cat: &Catalogue, career: &mut Career, r: Reward) -> Option<String> {
         let region = r.payout.region?;
-        if !matches!(region, Region::International | Region::LeMans) {
+        // [I] A knockout gives no word about the licence.
+        let bracket = r.event.and_then(|e| cat.event(e)).is_some_and(|e| super::knockout::is_knockout(e.competition_format_id));
+        if !bracket && !matches!(region, Region::International | Region::LeMans) {
             let next = career.rank(cat, region) + 1;
             if next < 3
                 && let Some(rank) = cat.ranks.get(next)

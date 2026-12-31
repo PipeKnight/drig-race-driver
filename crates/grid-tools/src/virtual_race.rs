@@ -263,6 +263,15 @@ impl VirtualRace {
         }
     }
 
+    /// The set-up of 0x646320 for a career event: the `base_result_list` of
+    /// its `event_track_pool` row, in seconds or points.
+    pub fn career(base_results: &[i64], difficulty: &Difficulty, seed: u32) -> Self {
+        let mut race = Self::new(None, difficulty, seed);
+        race.base = base_results.iter().map(|&value| micros(value as f64)).sum();
+        race.loaded = !base_results.is_empty();
+        race
+    }
+
     /// 0x67D6C0: a random draw of 1 − skill within half the variance.
     fn draw(&mut self, skill: f32) -> f32 {
         let half = self.performance_variance * 0.5;
@@ -286,6 +295,22 @@ impl VirtualRace {
         let bottom = base * (1. / f64::from(self.base_time_factor));
         let range = (top - bottom).clamp(0., f64::MAX);
         micros(f64::from(1. - s) * range + bottom)
+    }
+
+    /// 0x6850F0 with 0x680B20 (`time_based` = 1): the time of a competitor in
+    /// seconds, between the base times a lower and an upper factor. Both
+    /// shrink with the difficulty's star level and its career rank's place
+    /// (0 rookie .. 3 international) [D].
+    pub fn time(&mut self, performance: f32, difficulty: &Difficulty) -> f64 {
+        if !self.loaded {
+            return 0.;
+        }
+        let s = f64::from(self.draw(performance.clamp(0., 1.)));
+        let n = 8. - f32::from(difficulty.star_level) - f32::from(difficulty.career_rank.saturating_sub(1));
+        let base = seconds(self.base);
+        let low = base * f64::from((1. + n * 0.05).clamp(1., 1.4));
+        let high = base * f64::from((1.15 + n * 0.0625).clamp(1.15, 1.65));
+        seconds(micros(s * (high - low).max(0.) + low))
     }
 
     /// The race end (0x64D940): a car whose shown drift score is still zero
@@ -732,6 +757,48 @@ mod tests {
         let mut lap = LapRecord::new(micros(10.));
         e.estimate(&mut lap, 1., Some(&previous), 0.5, false);
         assert_eq!(lap.total, 20_000_000);
+    }
+
+    #[test]
+    fn a_time_lies_between_the_base_and_its_factors() {
+        // Pro Touge at Haruna route 7: 49 s.
+        for (rank, star, low, high) in [(1, 0, 1.4, 1.65), (2, 1, 1.3, 1.525), (4, 5, 1., 1.15)] {
+            let d = difficulty(rank, star);
+            let mut race = VirtualRace::career(&[49, 0, 0, 0], d, 7);
+            let (mut best, mut worst) = (f64::MAX, 0_f64);
+            for i in 0..300 {
+                let t = race.time((i % 3) as f32 * 0.5, d);
+                (best, worst) = (best.min(t), worst.max(t));
+            }
+            let (low, high) = (49. * low, 49. * high);
+            assert!(best >= low - 1e-4 && worst <= high + 1e-4, "{best} {worst}");
+            assert!(best < low + 0.5 && worst > high - 0.5, "{best} {worst}");
+        }
+        assert_eq!(VirtualRace::career(&[], difficulty(1, 0), 1).time(1., difficulty(1, 0)), 0.);
+        assert_eq!(VirtualRace::career(&[1_500_000, 0], difficulty(1, 0), 1).base, 1_500_000_000_000);
+    }
+
+    /// The pairs without the player in two recorded career knockouts of the
+    /// original (29 December 2026; rookie, one star): the scores of a Drift
+    /// GP, base 2,000,000, and two legs of a Pro Touge, base 49 s.
+    #[test]
+    fn recorded_knockout_results_are_within_the_estimates() {
+        let d = difficulty(1, 1);
+        let range = |values: &mut dyn FnMut() -> f64| {
+            let all: Vec<f64> = (0..4000).map(|_| values()).collect();
+            all.iter().fold((f64::MAX, 0_f64), |(low, high), v| (low.min(*v), high.max(*v)))
+        };
+        let mut scores = VirtualRace::career(&[2_000_000, 0, 0, 0], d, 11);
+        for (skill, recorded) in [(0., [43_376., 42_662.].as_slice()), (0.2, &[56_027., 56_322., 58_909.]), (0.7, &[96_185.])] {
+            let (low, high) = range(&mut || seconds(scores.result(skill)));
+            assert!(recorded.iter().all(|r| low <= *r && *r <= high), "{skill}: {low}..{high}");
+            assert!(high - low < 9_000., "{low}..{high}");
+        }
+        let mut times = VirtualRace::career(&[49, 0, 0, 0], d, 11);
+        for (skill, recorded) in [(0.3, 148.92), (0.05, 154.28)] {
+            let (low, high) = range(&mut || times.time(skill, d) + times.time(skill, d));
+            assert!((low..=high).contains(&recorded), "{skill}: {low}..{high}");
+        }
     }
 
     #[test]

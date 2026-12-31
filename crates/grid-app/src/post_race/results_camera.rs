@@ -20,8 +20,16 @@ impl ResultsCamera {
         spawn_slot: &str,
     ) -> Result<Self, Box<dyn Error>> {
         let [first, second] = grid_tools::start_grid::StartGrid::read(root, route)?.records(spawn_slot)?;
-        let layout = Layout::load(root, route)?;
+        let layout = Layout::load(root, route, "results_screen_camera_instant")?;
         Self::place(&first, &second, layout, track)
+    }
+
+    /// The picture behind the tree of a career knockout: the same state with
+    /// `use_drift_slots`, so from the staged `pair` [D].
+    pub(crate) fn behind_the_tree(
+        root: &Path, route: &Route, track: &Track, [first, second]: &[grid::Marker; 2],
+    ) -> Result<Self, Box<dyn Error>> {
+        Self::place(first, second, Layout::load(root, route, "ko_screen_camera_instant")?, track)
     }
 
     fn place(
@@ -64,12 +72,12 @@ struct Layout {
 }
 
 impl Layout {
-    fn load(root: &Path, route: &Route) -> Result<Self, Box<dyn Error>> {
+    fn load(root: &Path, route: &Route, id: &str) -> Result<Self, Box<dyn Error>> {
         let bytes = read(root.join("system/states.bin"))?;
         let doc = binxml::read(&bytes)?;
         let state = doc.elements.iter().find(|element| {
             element.name == "StatePostRaceMoveCamera"
-                && attr(element, "id") == Some("results_screen_camera_instant")
+                && attr(element, "id") == Some(id)
         }).ok_or("no generic Results camera state")?;
         let offset = |key| centimetres(attr(state, key).ok_or("missing Results camera offset")?);
 

@@ -99,9 +99,13 @@ struct Out {
 // meshes count from their own place. The original's letters all show one point
 // of the map, its corner [M]: docs/PAUSE_MENU.md section 3. Letters in the
 // race's scene count from their own corners, which their mesh brings in the
-// place of texture coordinates.
+// place of texture coordinates. A negative `letters.z` brushes the metal: only
+// the place along the piece counts, that many times over (`career_tree.rs`).
 fn dirt_place(letters: vec4<f32>, position: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
     let own = select(position, vec3(uv, position.z), letters.y < 0.0);
+    if letters.z < 0.0 {
+        return vec3(-letters.z * own.x, 0.0, 0.0);
+    }
     let place = own * select(1.0, letters.z, letters.z > 0.0);
     return select(place, vec3(0.0), letters.y > 0.0);
 }

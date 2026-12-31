@@ -1438,7 +1438,21 @@ pub fn apply_event_in_classes(
     settings: &RaceSettings,
     class_of: &dyn Fn(Entrant) -> Option<i32>,
 ) -> Result<Payout, String> {
-    apply_event_outcome(catalogue, career, event_id, races, settings, class_of, false)
+    apply_event_outcome(catalogue, career, event_id, races, settings, class_of, None, false)
+}
+
+/// [`apply_event`] for a knockout ([`super::knockout`]): `races` are the
+/// player's own, and the places are the final order of the tree (0x673630)
+/// instead of the points' [D].
+pub fn apply_knockout(
+    catalogue: &Catalogue,
+    career: &mut Career,
+    event_id: i32,
+    races: &[RaceResult],
+    settings: &RaceSettings,
+    order: &[Entrant],
+) -> Result<Payout, String> {
+    apply_event_outcome(catalogue, career, event_id, races, settings, &|_| None, Some(order), false)
 }
 
 /// Settles completed rounds after Retire from Event. Native routine A skips
@@ -1451,9 +1465,10 @@ pub fn apply_retired_event(
     races: &[RaceResult],
     settings: &RaceSettings,
 ) -> Result<Payout, String> {
-    apply_event_outcome(catalogue, career, event_id, races, settings, &|_| None, true)
+    apply_event_outcome(catalogue, career, event_id, races, settings, &|_| None, None, true)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_event_outcome(
     catalogue: &Catalogue,
     career: &mut Career,
@@ -1461,6 +1476,7 @@ fn apply_event_outcome(
     races: &[RaceResult],
     settings: &RaceSettings,
     class_of: &dyn Fn(Entrant) -> Option<i32>,
+    order: Option<&[Entrant]>,
     retired: bool,
 ) -> Result<Payout, String> {
     let event = catalogue
@@ -1535,7 +1551,10 @@ fn apply_event_outcome(
         .get(&event.points_id)
         .cloned()
         .unwrap_or_default();
-    let table = rules::event_standings(catalogue, event_id, &points, races);
+    let table = match order {
+        Some(order) => rules::placed(&points, order),
+        None => rules::event_standings(catalogue, event_id, &points, races),
+    };
     let routine_b = tier.region == Region::LeMans;
     let by_class = routine_b || event.use_lemans_selection;
     let rank_of = |who: Entrant| {

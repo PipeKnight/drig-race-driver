@@ -127,6 +127,7 @@ mod career_cards;
 mod career_podium;
 mod career_reputation;
 mod career_screen;
+mod career_tree;
 mod clearcoat_prepass;
 mod reset_fade;
 mod damage_hud;

@@ -61,7 +61,7 @@ const ZONE: &str = "default";
 /// The race's exposure for the letters. [D] The merge's exposure is
 /// `clamp(luminance, luminance_min, luminance_max) / luminance`, so 1 for
 /// every picture between the two (San Francisco: 0.445 to 0.838).
-const EXPOSURE: f32 = 1.;
+pub(crate) const EXPOSURE: f32 = 1.;
 
 /// The size of a garage page's letters in the game's units, times their file's.
 const GARAGE_LETTERS: f32 = 3.;
@@ -619,7 +619,10 @@ fn draw(
         }
     }
     if let Some(mut overlay) = overlay {
-        overlay.set_if_neq(Overlay((any && in_scene).then(|| letters.image.clone())));
+        let picture = (any && in_scene).then(|| letters.image.clone());
+        if overlay.letters != picture {
+            overlay.letters = picture;
+        }
     }
     if let Ok((mut camera, mut projection)) = cameras.get_mut(letters.camera) {
         moved |= letters.size != size;

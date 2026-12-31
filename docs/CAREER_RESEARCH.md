@@ -198,6 +198,8 @@ The differences are listed in §3.4.
 - **Reward position** (0-based): the player's **championship rank** over the event's races, not the
   last race.
   - Standings (0x66FF70): per race, points from table 6 (13th and lower score 0), plus races and wins.
+  - Order (0x4FDB10, 0x4F9CE0) [D]: more points first; at equal points the player first, the others as they
+    came in the event's first race.
   - Rank (0x6478E0): dense, so equal points share a rank.
   - In a multi-class event (routine B, or routine A with the flag at run +0x48) the position within
     the player's vehicle class is used instead (0x66BBA0).
@@ -994,3 +996,110 @@ rules and compares amounts, slots, pool sizes and a digest of both ranking lists
 
 Equal already: every sum of 16.1 except the offer reputation, the shrinking pot, the founding price, the
 season's length and its end after a refused Le Mans, the direct sale price, the eBay price step.
+
+## 17. Knockouts: career Drift GP and touge (29 December 2026)
+
+Eight career events are knockouts: 21 and 37 (Drift GP, 8 drivers), 12, 46 and 59 (Drift GP, 16), 40 and 45 (Pro
+Touge, 8) and 10 (Midnight Touge, 8). Their `num_competitions` is 1. Read from `grid.exe`, `flow.bin`,
+`states.bin` and `database.bin`, and compared with two recorded runs of 29 December (17.4). Port: `career/knockout.rs`.
+
+### 17.1 The tree [D]
+
+- The event's competition (vtable 0xCE93F0, constructor 0x66CD80) is a list of rounds (vtable 0xCEA128), each a list
+  of matches (constructor 0x66BA00).
+- 0x672240 fills a round. The number of entrants goes up to 2, 4, 8 or 16 (0x62B400); match i takes entrants 2i and
+  2i + 1 in list order. No pair is drawn.
+- The first list is the career field, and the player heads it (0x649E90). So the player always drives in the first
+  match, first against the event's first remaining `event_driver`, then against the winner of the neighbouring match.
+- 0x672590 runs when every match of a round is over: 0x671950 collects the winners in match order, marks the losers as
+  out (driver +0x1A9) and the next round is filled. After the last round the event ends.
+- 0x673630 makes the final places, from the last round back: the winner of the final, the loser of the final, then the
+  losers of each earlier round. 0x661E90 walks the matches of a round from the last to the first, so the loser of the
+  first match stands last of that round. A player who loses with 8 drivers is therefore 8th, 4th [V, both recorded]
+  or 2nd [D].
+- The standings give the places their points from the ordinary table, and the event pays by the standings: places
+  without points are equal. Event 46 has 16 drivers and points for 12, so a player beaten in the first round got the
+  prize and the reputation of the 13th place [V, 31 December].
+- The page swaps some pairs of the first round: bit m of a mask that the event draws once (+0x60 of the competition,
+  read by 0x4D8B90) puts the second driver of match m on top. In later rounds the place in the tree decides. This
+  changes only the picture.
+
+### 17.2 The matches without the player [D]
+
+0x66B410 builds a temporary virtual race (DISCIPLINES.md 4.2) and 0x661720 gives every entrant of the match one result
+of it through 0x640D90. A Drift GP takes the score branch. The touges take the time branch of 0x680B20:
+
+- n = 8 − (`star_level` + the career rank's place, counted from 0 [I]);
+- low = 1 + 0.05 n, held within 1 and 1.4; high = 1.15 + 0.0625 n, held within 1.15 and 1.65 (without a difficulty
+  object 1.0 and 1.2);
+- time = base · low + s · (base · high − base · low), with the draw s of 0x67D6C0.
+
+A Pro Touge match has two legs and takes two results, the other two formats one.
+
+### 17.3 The pages [D]
+
+- After a race the player's entry in an unfinished event leads from `post_race_exit` (0x584AF0) through `next_ko_round`
+  to the tree page: `knockout_tree_small` for 8 drivers, `knockout_tree_full` for 16. The guide says
+  `Knock_Out_Player_Won` or `Knock_Out_Player_Lost` there.
+- 0x547460 fills the page (glyph `comp_tree`). Colours: `ko_tree_player`, `ko_tree_unraced_known`, `ko_tree_race_loser`
+  and `ko_tree_winner`. A beaten player or team mate keeps their colour. The arrow behind a bar shows only for a driver
+  who goes on, and only the lines on the player's own way light up.
+- The page opens (0x535AF0) on the player's last match and then runs by itself (0x548A40), with the `ko_tree_*` timers
+  of persistentdatacommon.xml:
+
+  | since the round began | after a win | after a defeat |
+  | --- | --- | --- |
+  | 1.0 s | the arrows of the round fall into place | the arrow of the player's match |
+  | 1.9 s | the camera moves to the player's next match | the camera moves to the next round |
+  | 2.5 s | the player's bar lights up, Continue shows | the bars turn over with names and results; the next round begins, or Continue shows |
+
+- The bars and titles look brushed: fine streaks run across them, the same on every bar of a column. They are the
+  first line of texels of `pattern_map_03.tga` (its opacity), 7.56 texels to a unit along the bar, and nothing across
+  [M: correlation 0.91 to 0.96 on four bars of two columns in my recordings]. The materials say `PatternScale` 80,
+  which is 3.2 texels to a unit both ways, and `feig3d_genericGMPD` in `shaderpack.pssg` has no such stretch [D]. The
+  other pages show the map in two directions with the same program. I have not found the cause; the port takes the
+  measured values for this page (`career_tree.rs`, `BRUSHED`). Where the line starts differs by column, which the
+  port leaves out.
+- The page stands in the race's scene before its final merge, like the pause menu's letters (PAUSE_MENU.md section 3):
+  in the recordings bars and titles are brighter than their own colours and glow softly [M]. The port lays its picture
+  there too (`track_grade::overlay`).
+- Select does nothing before Continue shows. The third button, Find My Team Mate, shows then, but only with a team
+  mate in the field. It moves the camera to their last match and back (Find Me).
+- The next round of a Drift GP restarts on the same track without a loading screen; a touge goes through the loading
+  world.
+- The loading screen shows the standings of drivers and teams only after the final (0x4EC4C0) [D, V].
+- Behind the page stands the race's scene, seen by the state `ko_screen_camera_instant`: the camera of the results
+  page with other offsets, from the staged pair (`use_drift_slots`).
+- Port: `career/knockout/page.rs` (what shows and when) and `career_tree.rs` (the page). It opens when the race that
+  leaves is black, so the closing scenes and results pages know nothing of it. A won match leads straight to the next
+  race (`career_screen::next_match`), Retire Event past the page. AUTHORED: the mask of swapped pairs comes from the
+  drawn results; the guide's line on this page does not count as heard in the career's save.
+
+### 17.4 Two runs of the original [V]
+
+Event 37 (Drift GP) was lost in the first round, event 45 (Pro Touge) won in the first round and given up in the
+semifinal.
+
+- **After a defeat** the tree page plays on: first round, semifinal, final, the empty bars filling with names and
+  results, and Continue once the final stands. All other matches are calculated to the end. Then come the event
+  standings of drivers and teams, the sponsors, the reputation with Race Licence and the bank.
+- **After a win** the page moves on to the next round, where the next pair stands without results. A touge then
+  loads the next race; its loading screen has no standings.
+- **Places** are those of 17.1: the player, out in the first round, was 8th of 8, behind the other three losers from
+  the last match to the first. The standings give each place the points of the ordinary table (20, 18, 16, ...).
+- **Calculated results**: eight of them lie in the ranges of 17.2 (rookie, one star; n = 7).
+- A bar shows the name, the team and the result (`41,670 PTS`, `01:58.47`, `DNF`); the winner's is yellow with a laurel.
+- A touge match shows Time Difference and the results after each leg, a Drift GP its scoreboard; both have a scene with
+  the two cars, the sums and the winner before the tree.
+- Giving up the event in the pause menu leads straight to GRID World, without any page.
+
+- Event 46 (Drift GP, 16 drivers), lost in the first round on 31 December: the page has four rounds, 1st Round, 2nd
+  Round, Semifinal and Final, with the run and the times of the small one. Find My Team Mate moved to the team mate's
+  lost match and then read Find Me.
+- All rounds of an event are driven on the same road. A won final has no tree page: the loading screen with the
+  standings follows.
+
+### 17.5 Open
+
+- Whether the second and later rounds have a race intro.
+- 0x641810 swaps the winner of a Drift GP match when all its entries carry the flag +0x15; the flag is not traced.

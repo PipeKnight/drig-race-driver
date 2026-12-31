@@ -252,6 +252,7 @@ pub(super) fn first_race(
         best_lap: None,
         top_mph: None,
         lemans: None,
+        knockout: None,
     })
 }
 
@@ -758,6 +759,7 @@ impl Screen {
             best_lap: None,
             top_mph: None,
             lemans: None,
+            knockout: None,
         };
         let text = format!(
             "# Written by the career screen (docs/CAREER_SCREEN.md) for a test drive.\n\

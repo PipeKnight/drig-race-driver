@@ -552,6 +552,8 @@ pub enum Stage {
     /// (`post_race_drift_scoreboard` [D]).
     Scoreboard,
     Wreck,
+    /// The tree of a career knockout, on the way out ([`crate::career_tree`]).
+    Tree,
     /// A confirmation and the stage it returns to.
     Confirm(Confirm, Return),
 }
@@ -597,7 +599,9 @@ pub struct PostRace {
     head_to_head: bool,
     /// Continue pressed during the results scene, for [`drift_scene`].
     scene_continue: bool,
-    pub(crate) race_day_drift_gp: bool,
+    /// A Drift GP, on a Race Day or in the career: its scoreboard is the last page
+    /// (`to_results` in flow.xml [D], recording of a career event [V]).
+    pub(crate) drift_gp: bool,
     scene_replay_pending: bool,
     pub(crate) results_mode: ResultsMode,
     /// The career race is in Pro Mode, or the career's first race.
@@ -653,7 +657,7 @@ impl PostRace {
             drift_scene: false,
             head_to_head: false,
             scene_continue: false,
-            race_day_drift_gp: false,
+            drift_gp: false,
             scene_replay_pending: false,
             results_mode: ResultsMode::Other,
             wreck_rules: (false, false),
@@ -773,7 +777,7 @@ impl PostRace {
             touge.record_leg(driving);
             self.touge_round = touge.run;
         }
-        if self.race_day_drift_gp {
+        if self.drift_gp {
             self.cursor = 0;
             if self.drift_scene {
                 self.stage = Stage::DriftScene;
@@ -821,7 +825,7 @@ impl PostRace {
             Stage::Scoreboard | Stage::Confirm(_, Return::Scoreboard)
                 if self.results_mode.drift() =>
             {
-                if self.race_day_drift_gp {
+                if self.drift_gp {
                     self.results_mode.pills(self.results_replay)
                 } else if self.results_replay {
                     &[CONTINUE, VIEW_REPLAY]
@@ -972,7 +976,7 @@ impl PostRace {
     }
 
     pub fn reset(&mut self, segment: u64) {
-        let race_day_drift_gp = self.race_day_drift_gp;
+        let drift_gp = self.drift_gp;
         let (touge_scene, head_to_head) = (self.touge_scene, self.head_to_head);
         let player_name = self.player_name.take();
         let (repeat, drift, finish_replay, drift_scene, results_mode, wreck_restarts) = (
@@ -984,7 +988,7 @@ impl PostRace {
             self.wreck_restarts,
         );
         *self = Self::new(self.variant);
-        self.race_day_drift_gp = race_day_drift_gp;
+        self.drift_gp = drift_gp;
         self.touge_scene = touge_scene;
         self.head_to_head = head_to_head;
         self.player_name = player_name;
@@ -1018,7 +1022,7 @@ impl PostRace {
     fn navigate(&mut self, nav: Nav) -> Option<Command> {
         let n = self.pills().len();
         match self.stage {
-            Stage::Hidden | Stage::FinishReplay => None,
+            Stage::Hidden | Stage::FinishReplay | Stage::Tree => None,
             Stage::DriftScene => {
                 self.scene_continue |= nav.select;
                 None
@@ -1050,7 +1054,7 @@ impl PostRace {
                 let confirm = |c| Stage::Confirm(c, back);
                 match pill {
                     // The scoreboard's Continue opens the drift results.
-                    Pill::Continue if self.stage == Stage::Scoreboard && !self.race_day_drift_gp => {
+                    Pill::Continue if self.stage == Stage::Scoreboard && !self.drift_gp => {
                         self.stage = Stage::Results;
                         self.cursor = 0;
                         return None;
@@ -1572,7 +1576,7 @@ pub fn update(
             if (finished || post.retired_from_race)
                 && matches!(post.stage, Stage::Results)
                 && post.has_next_career_race()
-                && result_path.as_ref().is_some_and(|path| path.has_next_round()) =>
+                && result_path.as_ref().is_some_and(|path| path.leads_on()) =>
         {
             leave.career_next_round();
         }
@@ -2175,7 +2179,7 @@ impl PostRace {
             }
         };
         match self.stage {
-            Stage::Hidden | Stage::FinishReplay | Stage::DriftScene | Stage::Wreck | Stage::Confirm(..) => {}
+            Stage::Hidden | Stage::FinishReplay | Stage::DriftScene | Stage::Wreck | Stage::Tree | Stage::Confirm(..) => {}
             // `post_race_stats_drift_scores`: `stat type="drift_total"` [D].
             Stage::Stats if self.drift => {
                 let board = board.cloned();
@@ -2411,6 +2415,7 @@ fn present_page(
     labels: Res<Labels>,
     actions: Option<Res<Actions>>,
     ready: Option<Res<crate::results_art::Ready>>,
+    tree: Option<Res<crate::career_tree::TreePage>>,
     mut painter: Painter,
 ) {
     // The art draws the wreck page once it is loaded.
@@ -2431,7 +2436,11 @@ fn present_page(
         over: Some(crate::text_layers::TextLayer::Results),
         ..Page::default()
     };
-    let page = post.page(&labels).filter(|_| !(art && post.stage == Stage::Wreck)).or_else(|| hint.map(frame));
+    let page = match tree.filter(|_| post.stage == Stage::Tree) {
+        Some(tree) => tree.prompts(&labels).map(|prompts| Page { prompts, ..frame("") }),
+        None => post.page(&labels),
+    };
+    let page = page.filter(|_| !(art && post.stage == Stage::Wreck)).or_else(|| hint.map(frame));
     painter.show(Owner::Page, page, actions.map(|a| a.menu_device()).unwrap_or_default());
 }
 
@@ -2820,7 +2829,7 @@ mod tests {
         assert_eq!(post.stage, Stage::Results);
         assert_eq!(post.pills(), &[CONTINUE, RESTART]);
 
-        post.race_day_drift_gp = true;
+        post.drift_gp = true;
         post.stage = Stage::Scoreboard;
         assert_eq!(post.pills(), &[CONTINUE, RESTART]);
         post.step(press(|nav| nav.right = true));
@@ -2988,7 +2997,7 @@ mod tests {
         for (race_day, head_to_head) in [(true, false), (false, false), (false, true)] {
             let mut post = PostRace::new(Variant::FreeRace);
             post.drift_scene = true;
-            post.race_day_drift_gp = race_day;
+            post.drift_gp = race_day;
             post.head_to_head = head_to_head;
             post.on_finish();
             assert_eq!(post.stage, Stage::Stats);
@@ -3002,10 +3011,10 @@ mod tests {
     }
 
     #[test]
-    fn race_day_drift_gp_uses_stats_then_exits_from_its_scoreboard() {
+    fn a_drift_gp_uses_stats_then_exits_from_its_scoreboard() {
         let mut post = PostRace::new(Variant::FreeRace);
         post.drift = true;
-        post.race_day_drift_gp = true;
+        post.drift_gp = true;
         post.drift_scene = true;
         post.on_finish();
         assert_eq!(post.stage, Stage::Stats);
@@ -3020,7 +3029,7 @@ mod tests {
             assert_eq!(post.step(press(|n| n.select = true)), Some(Command::Continue));
             assert_eq!(post.stage, Stage::Scoreboard);
             post.reset(segment as u64 + 1);
-            assert!(post.race_day_drift_gp && !post.retired_from_race);
+            assert!(post.drift_gp && !post.retired_from_race);
             assert!(!post.scene_replay_pending);
         }
     }

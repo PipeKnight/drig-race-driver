@@ -1680,7 +1680,7 @@ pub fn update(
             if let Some(post) = post.as_mut() {
                 post.on_race_retirement(&mut driving, touge.as_deref_mut(), drift.as_deref_mut());
             }
-            if !post.as_ref().is_some_and(|post| post.race_day_drift_gp)
+            if !post.as_ref().is_some_and(|post| post.drift_gp)
                 && let Some(fade) = leave.overlay()
             {
                 fade.fade_to_clear(crate::transition::Speed::Normal, "retire_race_results");
@@ -1773,7 +1773,7 @@ pub fn update(
             driving.paused = false;
         }
         Command::RetireRace => {
-            if post.as_ref().is_some_and(|post| post.uses_generic_offline_results() || post.race_day_drift_gp)
+            if post.as_ref().is_some_and(|post| post.uses_generic_offline_results() || post.drift_gp)
                 && let Some(fade) = leave.overlay()
             {
                 // Yes hides the question; keep the pause scene and race held under the darken.

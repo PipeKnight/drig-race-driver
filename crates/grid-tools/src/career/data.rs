@@ -202,6 +202,8 @@ pub struct Driver {
     pub team_id: i32,
     /// The grid key's skill (0x5C2E48) [V].
     pub skill: f32,
+    /// `ai_driver.Virtual_Performance` (0x62B170), 1 without a row [D].
+    pub virtual_performance: f32,
 }
 
 /// An `event_legend` row: a famous winner of the event, for its Hall of
@@ -986,6 +988,10 @@ impl Catalogue {
             .rows()
             .map(|r| Ok((int(&r, "id")?, int(&r, "team_type_id")?)))
             .collect::<Result<BTreeMap<_, _>>>()?;
+        let performance = |id: Option<i32>| {
+            let row = db.table("ai_driver")?.rows().find(|r| r.int("id") == id && id.is_some())?;
+            row.float("Virtual_Performance")
+        };
         let all_drivers = table(db, "driver")?
             .rows()
             .map(|r| {
@@ -997,6 +1003,7 @@ impl Catalogue {
                         surname: text(&r, "surname_string_id")?,
                         team_id: int(&r, "team_id")?,
                         skill: float(&r, "skill")?,
+                        virtual_performance: performance(r.int("ai_driver_id")).unwrap_or(1.).clamp(0., 1.),
                     },
                 ))
             })
