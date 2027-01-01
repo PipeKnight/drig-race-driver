@@ -1,6 +1,6 @@
 //! Fresh cold body/packed contacts for the selected inactive correction bounds.
 use crate::{
-    Error, contact_manifold, convex_distance, packed_candidates,
+    Error, contact_manifold, convex_distance, packed_candidates, plane_gap,
     packed_query, physical_pose::Matrix, spawn::reference_seed,
 };
 type V = [f32; 4];
@@ -356,6 +356,20 @@ fn generate(
     if result.candidates.accepted.is_empty() {
         return Ok(Some(result));
     }
+    // Only these callers leave the last query's direction alone.
+    let clear = match (known, mesh) {
+        (Some(_), convex_distance::Hull::Mesh(mesh)) => plane_gap::Moving::new(mesh, &matrix, &matrix),
+        _ => None,
+    }
+    .is_some_and(|hull| {
+        result.candidates.accepted.iter().all(|&id| {
+            let triangle = track.triangles[id].map(|index| track.vertices[index as usize]);
+            hull.clear(triangle, settings.query.margin + settings.shape_margin)
+        })
+    });
+    if clear && !plane_gap::audit() {
+        return Ok(Some(result));
+    }
     let mut context = convex_distance::Context::new();
     for &id in &result.candidates.accepted {
         let triangle = track.triangles[id].map(|index| {
@@ -370,6 +384,7 @@ fn generate(
         };
         result.direction = direction;
         if let Some(contacts) = contacts {
+            assert!(!clear, "a hull clear of every triangle touches {triangle:?} at {matrix:?}");
             result.contacts = contacts;
             if result.contacts.len() == settings.contact_capacity {
                 break;

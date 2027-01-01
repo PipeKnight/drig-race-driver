@@ -76,6 +76,7 @@ pub mod physical_pose;
 pub mod physical_response;
 pub mod physical_tick;
 pub mod physical_world;
+mod plane_gap;
 pub mod pose;
 pub mod rectangle_cull;
 pub mod reset_lines;

@@ -12,7 +12,7 @@ use crate::{
     box_contacts::Touch,
     contact_manifold,
     convex_distance::{self, ContactSettings},
-    packed_candidates, packed_query,
+    packed_candidates, packed_query, plane_gap,
     physical_pose::Matrix,
 };
 
@@ -291,7 +291,7 @@ pub struct Hit {
 }
 
 /// B7C830: a triangle's first vertex of greatest projection.
-fn triangle_support(triangle: [V; 3]) -> impl Fn(V) -> V {
+pub(crate) fn triangle_support(triangle: [V; 3]) -> impl Fn(V) -> V {
     move |v| {
         let mut t = triangle[0];
         let mut best = dot(t, v);
@@ -312,7 +312,7 @@ fn triangle_support(triangle: [V; 3]) -> impl Fn(V) -> V {
 /// margin; the ray runs from the mesh's start translation `from` to its end
 /// translation `to`. Returns (time, point, normal) or None for a miss. Time 0
 /// means the shapes already touch at the start.
-fn ray_cast(
+pub(crate) fn ray_cast(
     fixed: impl Fn(V) -> V,
     mesh: convex_distance::Hull<'_>,
     rotation: Matrix,
@@ -475,6 +475,20 @@ fn sweep_triangles(
         return Ok(hits);
     }
     let sheet_mask = sheet_mask()?;
+    // The road under a car that does not touch it: no query finds a contact.
+    let clear = match mesh {
+        convex_distance::Hull::Mesh(mesh) => plane_gap::Moving::new(mesh, &start, &end),
+        _ => None,
+    }
+    .is_some_and(|hull| {
+        candidates.accepted.iter().all(|&id| {
+            let triangle = track.triangles[id].map(|index| track.vertices[index as usize]);
+            id < materials.len() && hull.clear(triangle, query.margin + shape_margin)
+        })
+    });
+    if clear && !plane_gap::audit() {
+        return Ok(hits);
+    }
     let mut rotation = start;
     rotation[3] = [0., 0., 0., 1.];
     let mut context = convex_distance::Context::new();
@@ -547,6 +561,7 @@ fn sweep_triangles(
             continue;
         };
         let Some(hit) = hit else { continue };
+        assert!(!clear, "a swept hull clear of every triangle hits {triangle:?} from {start:?} to {end:?}: {hit:?}");
         hits.push(hit);
         if hits.len() == capacity {
             break;

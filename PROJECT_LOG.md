@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2167](log/F2167.md) | 2027-01-01 | No distance queries for road a car's hull stays clear of |
 | [F2166](log/F2166.md) | 2027-01-01 | The car step works on the car's one body, its force solver hardly allocates |
 | [F2165](log/F2165.md) | 2027-01-01 | Seven more parts of the loop for hanging starts, none hung |
 | [F2164](log/F2164.md) | 2027-01-01 | Ground cover takes the original's light by day |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2110](log/F2110.md) | 2026-12-30 | Custom Race: any car on any track in Race Day |
 | [F2109](log/F2109.md) | 2026-12-31 | A tick copies only what a tick changes in a car |
 | [F2108](log/F2108.md) | 2026-12-29 | A new licence is announced on the reputation page |
-| [F2107](log/F2107.md) | 2026-12-30 | The staged results have the original's own picture effect |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -70,8 +70,12 @@ impl Mesh<'_> {
         )? {
             return Ok(None);
         }
+        // The root's check covers the cache; nothing below it can overflow.
+        let tame = (start.iter().chain(&end).chain(&b)).all(|v| v.abs() <= 1e15);
         let mut cursor = Cursor::new(start, direction);
-        let mut stack = vec![(0usize, b, 0usize)];
+        let mut stack = STACK.take();
+        stack.clear();
+        stack.push((0usize, b, 0usize));
         let mut visits = 0usize;
         while let Some((index, bounds, depth)) = stack.pop() {
             if cursor.hit.is_some_and(|h| h.zero_fraction) {
@@ -106,12 +110,12 @@ impl Mesh<'_> {
                 let mut accepted = [false; 4];
                 for (i, q) in quadrants.iter().enumerate() {
                     let center = [(q[0] + q[2]) * 0.5, (q[1] + q[3]) * 0.5];
-                    accepted[i] = cache.intersects(
-                        [start[0], start[2]],
-                        [cursor.delta[0], cursor.delta[2]],
-                        center,
-                        half,
-                    )?;
+                    let (from, along) = ([start[0], start[2]], [cursor.delta[0], cursor.delta[2]]);
+                    accepted[i] = if tame {
+                        cache.crosses(from, along, center, half)
+                    } else {
+                        cache.intersects(from, along, center, half)?
+                    };
                 }
                 for i in (0..4).rev() {
                     if accepted[i] {
@@ -120,8 +124,14 @@ impl Mesh<'_> {
                 }
             }
         }
+        STACK.set(stack);
         Ok(cursor.hit)
     }
+}
+
+thread_local! {
+    /// The node stack, kept between queries.
+    static STACK: std::cell::Cell<Vec<(usize, [f32; 4], usize)>> = const { std::cell::Cell::new(Vec::new()) };
 }
 
 #[cfg(test)]

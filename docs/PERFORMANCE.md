@@ -2478,6 +2478,8 @@ A tick works on a copy of each car, so that a failed step leaves the last one st
   (F2135).
 - `GRID_RECORD_AUDIT=1` compares every shortened copy with its source. Run the races of `tools/identity.tsv` with it after a change
   in the tick.
+- `GRID_GAP_AUDIT=1` asks the distance queries and ray casts that a plane test leaves out for road triangles out of a hull's reach
+  (`plane_gap.rs`), and stops where one of them finds something. The same races, after a change to either query.
 - Count copies and compare the tick by clock cycles: instructions do not show the wait for memory.
 - `GRID_WORLD_HASH=N` of `grid-opponent-race` prints a hash of all bodies and records over all ticks: equal hashes of two programs
   mean the same race, dents included. `GRID_BREAK_PROPS=PREFIX:PIECES` puts loose pieces on the track before the start. For the

@@ -29,6 +29,19 @@ impl Cache {
         if origin.into_iter().any(|v| !v.is_finite()) {
             return Err(Error("rectangle-cull origin overflow"));
         }
+        Ok(self.crosses(start, displacement, center, half_extents))
+    }
+
+    /// [`Self::intersects`] for a caller that knows its input is finite and
+    /// far from overflow: a wheel's ray meets dozens of rectangles.
+    pub(crate) fn crosses(
+        &mut self,
+        start: [f32; 2],
+        displacement: [f32; 2],
+        center: [f32; 2],
+        half_extents: [f32; 2],
+    ) -> bool {
+        let origin: [f32; 2] = std::array::from_fn(|i| start[i] - center[i]);
         let mut near = 0.;
         let mut far = 1.;
         let mut plane = self.plane;
@@ -58,12 +71,12 @@ impl Cache {
             };
             if reject {
                 self.plane = plane;
-                return Ok(false);
+                return false;
             }
             plane = (plane + 1) & 3;
             sign *= -1.;
         }
-        Ok(true)
+        true
     }
 }
 
