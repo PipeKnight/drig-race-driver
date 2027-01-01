@@ -228,6 +228,11 @@ for the debris:
 - A lost wheel or tyre (nodes 0x2A to 0x31) gets a cylinder (9A8BB0) on layer 2 and keeps the default
   group 0, whose row excludes nothing.
 - A part left hanging on the car (state 2) is a box on layer 0x12 with no group.
+- The boundary sheet is on layer 0x18 (5BB0A0). It meets the cars (0x14, 0xF, 0x13) and the lines of hanging parts (9),
+  but none of the layers of props and debris (2, 3, 4, 0x1E, 0x1F) and no hanging part (0x12): see backlog row
+  1094.
+- A prop's shape (7B9390): layer 3 in a template of kind 0, 4 in kind 1, 2 otherwise; 0x1E by a flag of its
+  material, 0x1F by the template's second flag. A fixed entity (7CB440) has kind 0, so layer 3.
 - Layer 2 collides with layer 2, so the debris bodies collide with each other: a caliper and its own
   wheel included. B38D80 does not exclude them either (separate bodies, no joint, no filter callback).
   The port's caliper–wheel collision therefore matches the original's filters.

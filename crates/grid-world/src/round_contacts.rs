@@ -278,6 +278,60 @@ fn cut(origin: V, delta: V, frame: &[V; 3], centre: V, h: f32, r: f32) -> Option
     Some(out)
 }
 
+/// Where a segment enters a solid: the share of its way, 0 when it starts
+/// inside, and the surface's unit normal there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Entry {
+    pub fraction: f32,
+    pub normal: V,
+}
+
+impl RoundShape {
+    /// The segment query's callbacks B46E20 (cylinder) and B4ADA0 (sphere):
+    /// where the segment from `start` by `delta` enters the shape. The shell
+    /// does not count. From inside, the normal is that of the nearest surface.
+    pub fn entry(&self, start: V, delta: V) -> Option<Entry> {
+        let at = |t: f32| -> V { std::array::from_fn(|j| if j == 3 { 1. } else { start[j] + t * delta[j] }) };
+        // A direction without a length gets the axis x, as at 0xB47269.
+        let unit = |v: V, or: V| {
+            let length = dot(v, v).sqrt();
+            if length > 1e-6 { v.map(|x| x / length) } else { or }
+        };
+        match self {
+            Self::Sphere(s) => {
+                let offset = sub(start, s.matrix[3]);
+                let (a, b) = (dot(delta, delta), dot(offset, delta));
+                let disc = b * b - a * (dot(offset, offset) - s.radius * s.radius);
+                if a < 1e-6 || disc < 0. {
+                    return None;
+                }
+                let root = disc.sqrt();
+                let (near, far) = ((-b - root) / a, (root - b) / a);
+                if far < 0. || near > 1. {
+                    return None;
+                }
+                let fraction = near.max(0.);
+                Some(Entry { fraction, normal: unit(sub(at(fraction), s.matrix[3]), s.matrix[0]) })
+            }
+            Self::Cylinder(c) => {
+                let [x, y, z, centre] = c.matrix;
+                let hit = cut(start, delta, &[x, y, z], centre, c.half_height, c.radius)?;
+                let fraction = hit.t[0];
+                let p = local(sub(at(fraction), centre), &[x, y, z]);
+                let cap = y.map(|v| v * f32::copysign(1., p[1]));
+                let side = (p[0] * p[0] + p[2] * p[2]).sqrt();
+                let ended = if fraction > 0. {
+                    hit.code[0] != 1
+                } else {
+                    c.half_height - p[1].abs() < c.radius - side
+                };
+                let out = std::array::from_fn(|j| p[0] * x[j] + p[2] * z[j]);
+                Some(Entry { fraction, normal: if ended { cap } else { unit(out, x) } })
+            }
+        }
+    }
+}
+
 /// Remaining-capacity publication shared by the handlers (AE2710,
 /// AEB8D0). Their records are cylinder-first with the normal `into` the
 /// cylinder; the port publishes the normal pushing the moving body and
@@ -1062,6 +1116,63 @@ mod tests {
             half_height: 0.45,
             margin: 0.02,
         })
+    }
+
+    /// The entry of random segments into turned boxes, cylinders and spheres
+    /// against the first of many points of the segment that lies inside.
+    #[test]
+    fn a_segment_enters_a_solid_where_its_first_inner_point_lies() {
+        const STEPS: usize = 400;
+        let mut seed = 7u32;
+        let mut random = |range: f32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            ((seed >> 8) as f32 / 8_388_608. - 1.) * range
+        };
+        let (mut met, mut inside, mut missed) = (0, 0, 0);
+        for i in 0..3000 {
+            let axis = [random(1.), random(1.), random(1.) + 1.5, 0.];
+            let axis = axis.map(|v| v / dot(axis, axis).sqrt());
+            let mut matrix = crate::pose::rotation(axis, random(3.)).unwrap();
+            matrix[3] = [random(5.), random(5.), random(5.), 1.];
+            let [a, b, c] = [0.; 3].map(|_| 0.7 + random(0.5));
+            let start: V = std::array::from_fn(|j| matrix[3][j] + if j == 3 { 0. } else { random(1.6) });
+            let delta: V = std::array::from_fn(|j| if j == 3 { 0. } else { random(2.) });
+            let entry = match i % 3 {
+                0 => crate::box_contacts::BoxShape { matrix, half: [a, b, c], margin: 0.02 }.entry(start, delta),
+                1 => RoundShape::Cylinder(CylinderShape { matrix, radius: a, half_height: b, margin: 0.02 })
+                    .entry(start, delta),
+                _ => RoundShape::Sphere(SphereShape { matrix, radius: a, margin: 0.02 }).entry(start, delta),
+            };
+            // How far a point lies outside; negative inside.
+            let outside = |t: f32| {
+                let p = local(sub(along(start, t, delta), matrix[3]), &[matrix[0], matrix[1], matrix[2]]);
+                match i % 3 {
+                    0 => (p[0].abs() - a).max(p[1].abs() - b).max(p[2].abs() - c),
+                    1 => ((p[0] * p[0] + p[2] * p[2]).sqrt() - a).max(p[1].abs() - b),
+                    _ => dot(p, p).sqrt() - a,
+                }
+            };
+            let first = (0..=STEPS).map(|k| k as f32 / STEPS as f32).find(|&t| outside(t) < 0.);
+            let Some(entry) = entry else {
+                assert_eq!(first, None, "{i}");
+                missed += 1;
+                continue;
+            };
+            let t = entry.fraction;
+            assert!((dot(entry.normal, entry.normal) - 1.).abs() < 1e-4, "{i}: {entry:?}");
+            if outside(0.) < 0. {
+                assert_eq!(t, 0., "{i}");
+                inside += 1;
+                continue;
+            }
+            assert!(outside(t).abs() < 1e-3, "{i}: {} at {t}", outside(t));
+            assert!(dot(entry.normal, delta) < 1e-3, "{i}: it leaves");
+            if let Some(first) = first {
+                assert!(t <= first + 1e-4 && first - t < 1. / STEPS as f32 + 1e-3, "{i}: {t}, {first}");
+            }
+            met += 1;
+        }
+        assert!(met > 150 && inside > 150 && missed > 150, "{met} {inside} {missed}");
     }
 
     #[test]

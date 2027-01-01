@@ -62,6 +62,41 @@ pub struct BoxShape {
 }
 
 impl BoxShape {
+    /// The segment query's callback B40F50 with its clip ADF0F0: where the
+    /// segment from `start` by `delta` enters the box
+    /// ([`crate::round_contacts::Entry`]). The margin does not count.
+    pub fn entry(&self, start: V, delta: V) -> Option<crate::round_contacts::Entry> {
+        let m = &self.matrix;
+        let along = |v: V, k: usize| (0..3).map(|j| v[j] * m[k][j]).sum::<f32>();
+        let offset: V = std::array::from_fn(|j| start[j] - m[3][j]);
+        let (mut enter, mut leave, mut face) = (0f32, 1f32, None);
+        // From inside: the face nearest to the start.
+        let (mut nearest, mut inner) = (f32::MAX, (0, 1.));
+        for k in 0..3 {
+            let (o, d, half) = (along(offset, k), along(delta, k), self.half[k]);
+            if half - o.abs() < nearest {
+                (nearest, inner) = (half - o.abs(), (k, f32::copysign(1., o)));
+            }
+            if d == 0. {
+                if o.abs() > half {
+                    return None;
+                }
+                continue;
+            }
+            let side = f32::copysign(1., d);
+            let (near, far) = ((-side * half - o) / d, (side * half - o) / d);
+            if near > enter {
+                (enter, face) = (near, Some((k, -side)));
+            }
+            leave = leave.min(far);
+        }
+        if enter > leave {
+            return None;
+        }
+        let (k, side) = face.unwrap_or(inner);
+        Some(crate::round_contacts::Entry { fraction: enter, normal: m[k].map(|v| v * side) })
+    }
+
     /// Corner `i` has local sign bits (x, y, z) = bits 0, 1, 2 of `i`.
     fn corner(&self, sign: [f32; 3]) -> V {
         let m = &self.matrix;

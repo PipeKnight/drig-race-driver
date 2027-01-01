@@ -543,6 +543,38 @@ impl Props {
         Ok(boxes)
     }
 
+    /// Where the segment from `start` to `end` first enters an enabled shape,
+    /// with that shape's material (A71F40 among the route's props: their
+    /// layers 2, 3, 4, 0x1E and 0x1F all meet the lines' layer 9).
+    pub fn meets(
+        &self,
+        start: [f32; 4],
+        end: [f32; 4],
+        index: Option<&BoxIndex>,
+    ) -> Option<(grid_world::round_contacts::Entry, [u8; 4])> {
+        let delta = std::array::from_fn(|j| end[j] - start[j]);
+        let bounds = [std::array::from_fn(|j| start[j].min(end[j])), std::array::from_fn(|j| start[j].max(end[j]))];
+        let candidates = match index {
+            Some(index) if index.boxes == self.boxes.len() => index.candidates(bounds),
+            _ => (0..self.boxes.len()).collect(),
+        };
+        let mut best: Option<(grid_world::round_contacts::Entry, [u8; 4])> = None;
+        for i in candidates {
+            let b = &self.boxes[i];
+            if !self.enabled[i] || (0..3).any(|j| bounds[0][j] > b.bounds[j + 3] || bounds[1][j] < b.bounds[j]) {
+                continue;
+            }
+            let entry = match &b.shape {
+                Shape::Box(shape) => shape.entry(start, delta),
+                Shape::Round(shape) => shape.entry(start, delta),
+            };
+            if let Some(entry) = entry.filter(|e| best.is_none_or(|(b, _)| e.fraction < b.fraction)) {
+                best = Some((entry, b.material));
+            }
+        }
+        best
+    }
+
     /// The continuous stage's AE34B0 for one body swept from `start` to
     /// `end` against every enabled box whose bounds overlap the union of
     /// its margin-inflated start and end bounds (B212D0's swept candidates

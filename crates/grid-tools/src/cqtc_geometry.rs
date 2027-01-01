@@ -98,6 +98,25 @@ impl Geometry {
             settings,
         )
     }
+    /// Where the segment from `start` to `end` first meets the surface, from
+    /// either side (B1EF70), with the material there.
+    pub fn meets(&self, start: [f32; 4], end: [f32; 4]) -> Result<Option<grid_world::packed_shape::Hit>, Error> {
+        let Some(hit) = self.mesh().query(start, end, &mut Default::default())? else {
+            return Ok(None);
+        };
+        // The normal is taken from the one triangle that was met.
+        let one = Mesh {
+            triangles: std::slice::from_ref(&self.triangles[hit.triangle]),
+            ..self.mesh()
+        };
+        let material = self.material_keys.get(usize::from(self.material_indices[hit.triangle]));
+        Ok(Some(grid_world::packed_shape::Hit {
+            triangle: hit.triangle,
+            fraction: hit.fraction,
+            normal: grid_world::packed_shape::normal(&one, 0)?,
+            material: material.copied().unwrap_or_default(),
+        }))
+    }
     /// The material of the triangle nearest to a point on the surface.
     pub fn code_at(&self, point: [f32; 3]) -> Option<[u8; 4]> {
         if let [one] = self.material_keys[..] {
@@ -154,5 +173,73 @@ impl Geometry {
             settings,
             known,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A segment meets the wall sheet where the nearest of all its triangles
+    /// is, from either side.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn a_segment_meets_the_nearest_triangle() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        for route in ["europe/donington/route_0", "usa/detroit/route_9", "usa/san_fran/route_0", "japan/haruna/route_0"] {
+            let path = root.join("tracks").join(route).join("boundarylines.cqtc");
+            let sheet = super::Geometry::read(&grid_formats::game_fs::read(path).unwrap()).unwrap();
+            let mut seed = 1u32;
+            let mut random = |range: f32| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                ((seed >> 8) as f32 / 8_388_608. - 1.) * range
+            };
+            let sub = |a: [f64; 3], b: [f64; 3]| -> [f64; 3] { std::array::from_fn(|k| a[k] - b[k]) };
+            let dot = |a: [f64; 3], b: [f64; 3]| (0..3).map(|k| a[k] * b[k]).sum::<f64>();
+            let cross = |a: [f64; 3], b: [f64; 3]| {
+                [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+            };
+            let (mut met, mut sides) = (0, [0; 2]);
+            for i in 0..1500 {
+                let corners = sheet.triangles[i * 7919 % sheet.triangles.len()].map(|v| sheet.positions[v as usize]);
+                let middle: [f32; 3] = std::array::from_fn(|k| corners.iter().map(|p| p[k]).sum::<f32>() / 3.);
+                let start = [middle[0] + random(1.5), middle[1] + random(0.5), middle[2] + random(1.5), 1.];
+                let end = [middle[0] + random(1.5), middle[1] + random(0.5), middle[2] + random(1.5), 1.];
+                let wide = |p: [f32; 4]| -> [f64; 3] { std::array::from_fn(|k| p[k].into()) };
+                let (from, way) = (wide(start), sub(wide(end), wide(start)));
+                // The nearest of all triangles, and whether the segment passes
+                // so close to an edge or an end that either answer is right.
+                let (mut nearest, mut close) = (None::<f64>, false);
+                for t in &sheet.triangles {
+                    let [a, b, c] = t.map(|v| sheet.positions[v as usize].map(f64::from));
+                    let (ab, ac) = (sub(b, a), sub(c, a));
+                    let p = cross(way, ac);
+                    let det = dot(ab, p);
+                    if det.abs() < 1e-12 {
+                        continue;
+                    }
+                    let s = sub(from, a);
+                    let (u, q) = (dot(s, p) / det, cross(s, ab));
+                    let (v, f) = (dot(way, q) / det, dot(ac, q) / det);
+                    let least = u.min(v).min(1. - u - v).min(f).min(1. - f);
+                    close |= least.abs() < 1e-4 || det.abs() < 1e-4 && least > 0.;
+                    if least >= 0. && nearest.is_none_or(|n| f < n) {
+                        nearest = Some(f);
+                    }
+                }
+                if close {
+                    continue;
+                }
+                let hit = sheet.meets(start, end).unwrap();
+                assert_eq!(hit.is_some(), nearest.is_some(), "{route} {i}");
+                if let (Some(hit), Some(nearest)) = (hit, nearest) {
+                    assert!((f64::from(hit.fraction) - nearest).abs() < 1e-3, "{route} {i}: {} {nearest}", hit.fraction);
+                    assert_ne!(hit.material, [0; 4]);
+                    let normal: [f64; 3] = std::array::from_fn(|k| hit.normal[k].into());
+                    sides[usize::from(dot(normal, way) > 0.)] += 1;
+                    met += 1;
+                }
+            }
+            println!("{route}: {} vertices, {met} met, {sides:?} by side", sheet.positions.len());
+            assert!(met > 200 && sides.iter().all(|&n| n > 50), "{route}: {met} {sides:?}");
+        }
     }
 }

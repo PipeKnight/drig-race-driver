@@ -505,7 +505,7 @@ fn a_hanging_bumper_rides_on_the_road_calmly() {
                 let size = |v: [f32; 3]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
                 let slide = size(ride.velocity);
                 assert_eq!((ride.car, ride.part), (0, "bumper_bm"));
-                assert!(ride.normal[1] > 0.9 && ride.road != [0; 4], "{ride:?}");
+                assert!(ride.normal[1] > 0.9 && ride.on != crate::contact_effects::Surface::Code([0; 4]), "{ride:?}");
                 assert!((slide - speed).abs() < 3. + 0.2 * speed, "{slide} at {speed}");
             }
             if speed > 22. {
@@ -532,6 +532,137 @@ fn a_hanging_bumper_rides_on_the_road_calmly() {
         assert!(beside < 0.06, "it leaves its hinge");
         assert!((0.05..0.35).contains(&mean.abs()), "it does not rest on the road");
         assert!(deep < 0.03, "it is under the road");
+    });
+}
+
+/// A hanging bumper swung out is turned back by the wall sheet, a prop of the
+/// route and a lost wheel in its way, and by nothing else (row 680).
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS"]
+fn a_hanging_part_does_not_pass_through_walls_props_and_debris() {
+    use crate::contact_effects::Surface;
+    use crate::dynamic_props::body_centre;
+    run(|| {
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let root = Path::new(&root);
+        let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
+        let model = Car::new("lac").unwrap();
+        let route = Route::new(crate::route::DONINGTON).unwrap();
+        let mut car = Runtime::load(root, &route, &model, "slot_00", 200679).unwrap();
+        let geometry = car.prepare_body_geometry(root, &table).unwrap();
+        *car.parts.states.get_mut("bumper_bm").unwrap() = State::Loose;
+        car.parts.pending_loose.push("bumper_bm");
+        car.add_loose_wheels([true, false, false, false]).unwrap();
+        // The bodies get their poses in the first steps.
+        for _ in 0..60 {
+            car.tick_with_body_geometry(Controls::default(), &geometry).unwrap();
+        }
+        let props = car.props.as_mut().unwrap();
+        let part = props.hanging(0, "bumper_bm").unwrap();
+        let (part, ground) = (part.body, part.hinge.unwrap().ground.unwrap());
+        let wheel = props.wheels.iter().find(|w| w.hinge.is_none()).unwrap().body;
+        let track = &car.track;
+        let groups = &mut car.state.world.groups;
+        let [from, to] = ground.lines()[0];
+        let at = |m: &[[f32; 4]; 4], p: [f32; 3]| -> [f32; 4] {
+            std::array::from_fn(|c| if c == 3 { 1. } else { (0..3).map(|k| p[k] * m[k][c]).sum::<f32>() + m[3][c] })
+        };
+        let line = |body: &_| (at(&body_centre(body), from), at(&body_centre(body), to));
+        let gap = |a: [f32; 4], b: [f32; 4]| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt();
+        // Swing it 0.9 rad about its hinge end, to the back.
+        let rest = body_centre(&groups.bodies[part]);
+        let home = at(&rest, to);
+        let (end, swung) = [0.9f32, -0.9]
+            .map(|angle| {
+                let turn = grid_world::pose::rotation([0., 1., 0., 0.], angle).unwrap();
+                let hinge = at(&rest, from);
+                let mut pose: [[f32; 4]; 4] = std::array::from_fn(|r| {
+                    std::array::from_fn(|c| (0..3).map(|k| rest[r][k] * turn[k][c]).sum())
+                });
+                pose[3] = [0., 0., 0., 1.];
+                let arm = at(&pose, from);
+                pose[3] = std::array::from_fn(|k| if k == 3 { 1. } else { hinge[k] - arm[k] });
+                let back: f32 = (0..3).map(|k| (at(&pose, to)[k] - home[k]) * body_centre(&groups.bodies[0])[2][k]).sum();
+                (back, pose)
+            })
+            .into_iter()
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .unwrap();
+        assert!(end < -0.5, "it does not reach behind the car: {end}");
+        let away = gap(body_centre(&groups.bodies[0])[3], swung[3]);
+        assert!(away < 4., "the swung bumper lies {away} m from the car");
+        grid_world::phantom_post::place(&mut groups.bodies[part], swung).unwrap();
+        let start = (groups.bodies[0], groups.bodies[part]);
+        let (a, b) = line(&start.1);
+        let middle: [f32; 4] = std::array::from_fn(|k| (a[k] + b[k]) * 0.5);
+        let boundary = crate::cqtc_geometry::Geometry::read(
+            &read(root, &route.file("boundarylines.cqtc"), 1 << 26).unwrap(),
+        )
+        .unwrap();
+        // The middle of the line goes to a place of each kind, high above the
+        // road for the wheel and for nothing at all.
+        let walls: Vec<[f32; 3]> = (boundary.triangles.iter())
+            .map(|t| std::array::from_fn(|k| t.iter().map(|&v| boundary.positions[v as usize][k]).sum::<f32>() / 3.))
+            .collect();
+        let shapes = track.props().unwrap();
+        let boxes: Vec<[f32; 3]> = (shapes.boxes.iter().zip(shapes.enabled.iter()))
+            .filter(|(_, on)| **on)
+            .map(|(b, _)| std::array::from_fn(|k| (b.bounds[k] + b.bounds[k + 3]) * 0.5))
+            .collect();
+        let above: [f32; 3] = std::array::from_fn(|k| middle[k] + if k == 1 { 50. } else { 0. });
+        for (what, places) in [("nothing", vec![above]), ("wheel", vec![above]), ("wall", walls), ("prop", boxes)] {
+            let mut found = 0;
+            for place in places {
+                let mut hung = body_centre(&start.1);
+                for k in 0..3 {
+                    hung[3][k] += place[k] - middle[k];
+                }
+                // Only places where the road is out of reach.
+                if track.cut(at(&hung, from), at(&hung, to)).unwrap().is_some() {
+                    continue;
+                }
+                grid_world::phantom_post::place(&mut groups.bodies[part], hung).unwrap();
+                // The car's two poses, its centre's and its own.
+                for o in [0x1c0, 0x200] {
+                    for k in 0..3 {
+                        let at = f32::from_bits(start.0[o / 4 + k]) + place[k] - middle[k];
+                        groups.bodies[0][o / 4 + k] = at.to_bits();
+                    }
+                }
+                let mut away = body_centre(&groups.bodies[wheel]);
+                away[3] = [place[0], place[1] + if what == "wheel" { 0. } else { 500. }, place[2], 1.];
+                grid_world::phantom_post::place(&mut groups.bodies[wheel], away).unwrap();
+                // Only an awake part that moves reports what it met.
+                groups.bodies[part][0x400 / 4] = 0;
+                groups.bodies[part][0x220 / 4] = 1f32.to_bits();
+                let (_, out) = line(&groups.bodies[part]);
+                props.rest_on_road(&mut groups.bodies, &mut groups.joints, 0, track).unwrap();
+                let (_, now) = line(&groups.bodies[part]);
+                if what == "nothing" {
+                    assert!(props.rides.is_empty() && gap(out, now) < 1e-5, "it met {:?}", props.rides);
+                    found += 1;
+                    continue;
+                }
+                let [ride] = props.rides[..] else {
+                    // A sheet triangle along the line is passed by.
+                    assert_eq!(what, "wall");
+                    continue;
+                };
+                found += 1;
+                let on = ride.on;
+                match what {
+                    "wheel" => assert_eq!(on, Surface::Named("CAR_TYRE")),
+                    _ => assert!(matches!(on, Surface::Code(c) if c != [0; 4]), "{what}: {on:?}"),
+                }
+                let home: [f32; 4] = std::array::from_fn(|k| home[k] + if k == 3 { 0. } else { place[k] - middle[k] });
+                assert!(gap(now, home) < gap(out, home) - 0.1, "{what}: it stays at {} m", gap(now, home));
+                // At most to its place on the car, from which it hung a little
+                // the other way.
+                assert!(gap(now, out) <= gap(out, home) + 0.4, "{what}: it jumps {} m", gap(now, out));
+            }
+            println!("{what}: {found}");
+            assert!(found >= if matches!(what, "nothing" | "wheel") { 1 } else { 20 }, "{what}: {found}");
+        }
     });
 }
 

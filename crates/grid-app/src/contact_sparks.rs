@@ -204,15 +204,16 @@ impl ContactSparks {
     }
 }
 
-/// A hanging part on the road (0x65CDE0): its impulse over its mass is its
-/// speed, and the road has no body.
+/// A hanging part on the road or along a wall or a prop (0x65CDE0): its
+/// impulse over its mass is its speed, and what it met counts as without a
+/// body.
 fn riding(ride: &Ride, tick: u64, materials: &Materials) -> Option<Touch> {
     let own = materials.index(Surface::Named(part_material(Some(ride.part), false)?))?;
     let speed = Vec3::from_array(ride.velocity).length();
     Some(Touch {
         tick,
         car: ride.car.try_into().ok()?,
-        materials: [own, materials.index(Surface::Code(ride.road))?],
+        materials: [own, materials.index(ride.on)?],
         point: ride.point,
         meeting: Meeting {
             normal: ride.normal,
@@ -444,7 +445,7 @@ mod tests {
             point: [0.3 * tick as f32, 2., 0.],
             normal: [0., 1., 0.],
             velocity: [30., 0., 0.],
-            road: *b"TARM",
+            on: Surface::Code(*b"TARM"),
         };
         let mut most = 0;
         for tick in 0..100 {

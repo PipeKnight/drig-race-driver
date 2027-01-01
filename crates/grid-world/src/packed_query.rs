@@ -38,7 +38,7 @@ impl Mesh<'_> {
     ) -> Result<Option<Hit>, Error> {
         if self.nodes.is_empty()
             || self.nodes.len() > 1000000
-            || self.vertices.len() > 1024
+            || self.vertices.len() > 65535
             || self.triangles.len() > 32768
             || self
                 .bounds

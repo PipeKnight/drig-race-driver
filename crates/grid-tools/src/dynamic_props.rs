@@ -369,7 +369,8 @@ pub struct PropWorld {
     pub hits: Vec<PropHit>,
     pub post_hits: Vec<(usize, usize, usize)>,
     pub uproots: Vec<(usize, usize)>,
-    /// The hanging parts that rode on the road in the last step.
+    /// The hanging parts that rode on the road or along a wall or a prop in
+    /// the last step.
     pub rides: Vec<Ride>,
     first_break: usize,
 }
@@ -410,21 +411,57 @@ impl std::hash::Hasher for PairHasher {
     }
 }
 
-/// What 9D7FE0 reports of a hanging part on the road to the effects
-/// ([`crate::contact_effects`]). All values are world values and the mean of
-/// the part's lines that met the road.
+/// What 9D7FE0 reports of a hanging part on the road, a wall or a prop to the
+/// effects ([`crate::contact_effects`]). All values are world values and the
+/// mean of the part's lines that met something.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ride {
     pub car: usize,
     /// Its name ([`LooseWheel::panel`]).
     pub part: &'static str,
     pub point: [f32; 3],
-    /// Away from the road.
+    /// Away from what it met.
     pub normal: [f32; 3],
     /// The part's velocity at the point.
     pub velocity: [f32; 3],
-    /// The road's material (of the last line).
-    pub road: [u8; 4],
+    /// What it met (the last line).
+    pub on: crate::contact_effects::Surface,
+}
+
+/// A loose body's shape in the way of the hanging parts' lines
+/// ([`PropWorld::solids`]).
+struct Solid {
+    primitive: Primitive,
+    /// Its world pose, and how far it reaches from there.
+    matrix: Matrix,
+    reach: f32,
+    surface: crate::contact_effects::Surface,
+}
+
+impl Solid {
+    /// Where the segment from `start` to `end` enters it.
+    fn meets(&self, start: [f32; 4], end: [f32; 4]) -> Option<crate::track::Met> {
+        let delta: [f32; 4] = std::array::from_fn(|k| end[k] - start[k]);
+        let off: [f32; 4] = std::array::from_fn(|k| self.matrix[3][k] - start[k]);
+        let bound = self.reach + dot3(delta, delta).sqrt();
+        if dot3(off, off) > bound * bound {
+            return None;
+        }
+        // The shell does not count here.
+        let (matrix, margin) = (self.matrix, 0.);
+        let entry = match self.primitive {
+            Primitive::Box(d) => BoxShape { matrix, half: d.map(|v| v * 0.5), margin }.entry(start, delta),
+            Primitive::Cylinder { radius, height } => {
+                let half_height = height * 0.5;
+                RoundShape::Cylinder(CylinderShape { matrix, radius, half_height, margin }).entry(start, delta)
+            }
+            Primitive::Sphere { radius } => {
+                RoundShape::Sphere(SphereShape { matrix, radius, margin }).entry(start, delta)
+            }
+        }?;
+        let [x, y, z, _] = entry.normal;
+        Some(crate::track::Met { fraction: entry.fraction, normal: [x, y, z], surface: self.surface })
+    }
 }
 
 /// A piece's road cast (`PropWorld::depths`) is a function of its collider,
@@ -1729,7 +1766,7 @@ fn release_step(clear: f32, touching: bool, dt: f32) -> Option<f32> {
 }
 
 /// A body's centre matrix (+0x190), as the joints and 0xA69740 read it.
-fn body_centre(body: &contact_groups::Body) -> Matrix {
+pub(crate) fn body_centre(body: &contact_groups::Body) -> Matrix {
     std::array::from_fn(|r| std::array::from_fn(|c| f(body, 0x190 + r * 16 + c * 4)))
 }
 
@@ -4207,15 +4244,57 @@ impl PropWorld {
         self.pin(&[part.body], &world.groups.bodies, &mut world.groups.joints);
     }
 
+    /// The shapes of the loose bodies within `near` metres of `centre`: pieces
+    /// of props, lost wheels and debris (layers 2, 3 and 4). A part that hangs
+    /// on a car (layer 0x12) is none, and neither are the cars.
+    fn solids(
+        &self,
+        bodies: &[contact_groups::Body],
+        centre: [f32; 4],
+        near: f32,
+        track: &crate::track::Track,
+    ) -> Vec<Solid> {
+        use crate::contact_effects::Surface;
+        let boxes = track.props().map(|p| &p.boxes);
+        // [I]: a piece has the material of the whole prop.
+        let material = |entity: &Breakable| Some(boxes?.get(*entity.intact.first()?)?.material);
+        let pieces = self.pieces.iter().map(|p| {
+            let entity = &self.catalog.breakables[p.breakable];
+            (&entity.pieces[p.spec], p.body, material(entity).map(Surface::Code))
+        });
+        let parts = self.live_wheels().map(|w| {
+            (&*w.spec, w.body, crate::prop_audio::part_material(w.panel, w.caliper).map(Surface::Named))
+        });
+        let mut out = Vec::new();
+        for (spec, body, surface) in pieces.chain(parts).filter(|p| !self.pinned.contains(&p.1)) {
+            let Some(body) = bodies.get(body) else { continue };
+            let pose = body_pose(body);
+            for shape in &spec.shapes {
+                let matrix = shape.pose(&pose);
+                let off: [f32; 4] = std::array::from_fn(|k| matrix[3][k] - centre[k]);
+                let bound = shape.reach + near;
+                // Also refuses a body without a place.
+                if !matches!(dot3(off, off).partial_cmp(&(bound * bound)), Some(std::cmp::Ordering::Less)) {
+                    continue;
+                }
+                let surface = surface.unwrap_or(Surface::Code([0; 4]));
+                out.push(Solid { primitive: shape.primitive, matrix, reach: shape.reach, surface });
+            }
+        }
+        out
+    }
+
     /// 9D7FE0, once per committed step: the hanging parts of car `car` kept
-    /// above the road. They have no contacts. Each line of a part
-    /// ([`crate::loose_hinge::Ground`]) from its hinge to its free edge is
-    /// cast at the road (`road`: the share of the way at which a segment
-    /// meets it). Where the nearest line is cut at the share t, the part
+    /// above the road and out of walls, props and loose bodies. They have no
+    /// contacts. Each line of a part ([`crate::loose_hinge::Ground`]) from its
+    /// hinge to its free edge is cast at the road and at everything the
+    /// original's layer 9 meets ([`crate::track::Track::meets`],
+    /// [`Self::solids`]); a line that starts inside a solid is cut at once.
+    /// Where the nearest line is cut at the share t, the part
     /// takes the pose t of the way from its rest on the car to its present
     /// one, with the car's velocity at that place and the car's rotation. A
-    /// door the road drives back faster than 1 m/s loses its joint, so
-    /// [`Self::broken_hinges`] takes it off. A part kept up is reported in
+    /// door that is driven back faster than 1 m/s loses its joint, so
+    /// [`Self::broken_hinges`] takes it off. A part kept off is reported in
     /// [`Self::rides`]. The original also leaves mass x speed in the part's
     /// body (+0x240, +0x40C) for the effects it calls at once. It does so
     /// before the step (order 2 in the frame), the step clears every body's
@@ -4227,9 +4306,21 @@ impl PropWorld {
         bodies: &mut [contact_groups::Body],
         joints: &mut [contact_groups::WorldJoint],
         car: usize,
-        mut road: impl FnMut([f32; 4], [f32; 4]) -> Result<Option<grid_world::packed_shape::Hit>, Error>,
+        track: &crate::track::Track,
     ) -> Result<(), Error> {
+        /// No line of a car ends farther from its middle (m).
+        const REACH: f32 = 8.;
         self.rides.retain(|r| r.car != car);
+        if !self.wheels.iter().any(|w| w.car == car && w.hinge.is_some_and(|h| h.ground.is_some())) {
+            return Ok(());
+        }
+        let centre = body_pose(bodies.get(car).ok_or(Error("missing car body"))?)[3];
+        let solids = self.solids(bodies, centre, REACH, track);
+        let meets = |start, end| -> Result<Option<crate::track::Met>, Error> {
+            let loose = solids.iter().filter_map(|s| s.meets(start, end));
+            let first = loose.chain(track.meets(start, end)?);
+            Ok(first.reduce(|a, b| if b.fraction < a.fraction { b } else { a }))
+        };
         let at = |m: &Matrix, p: [f32; 3]| -> [f32; 4] {
             std::array::from_fn(|c| {
                 if c == 3 { 1. } else { (0..3).map(|k| p[k] * m[k][c]).sum::<f32>() + m[3][c] }
@@ -4258,10 +4349,10 @@ impl PropWorld {
             let velocity: [f32; 4] = std::array::from_fn(|k| f(body, 0x220 + 4 * k));
             let mut share: Option<f32> = None;
             let (mut met, mut points, mut normals) = (0., [0f32; 3], [0f32; 3]);
-            let mut material = [0; 4];
+            let mut on = crate::contact_effects::Surface::Code([0; 4]);
             for &[from, to] in ground.lines() {
                 let (start, end) = (at(&now, from), at(&now, to));
-                let Some(hit) = road(start, end)? else { continue };
+                let Some(hit) = meets(start, end)? else { continue };
                 let t = hit.fraction;
                 share = Some(share.map_or(t, |s| s.min(t)));
                 met += 1.;
@@ -4269,7 +4360,7 @@ impl PropWorld {
                     points[k] += start[k] + t * (end[k] - start[k]);
                     normals[k] += hit.normal[k];
                 }
-                material = hit.material;
+                on = hit.surface;
                 let target = at(&rest, std::array::from_fn(|k| to[k] + ground.extra[k]));
                 let way: [f32; 4] = std::array::from_fn(|k| target[k] - end[k]);
                 let length = dot3(way, way).sqrt();
@@ -4294,7 +4385,7 @@ impl PropWorld {
                 && length(sliding) > 0.
                 && f(body, 0x400).to_bits() != contact_groups::ASLEEP
             {
-                rides.push(Ride { car, part, point, normal, velocity: sliding, road: material });
+                rides.push(Ride { car, part, point, normal, velocity: sliding, on });
             }
             let origin: [f32; 3] = std::array::from_fn(|k| ground.node[3][k]);
             let (then, here) = (at(&rest, origin), at(&now, origin));

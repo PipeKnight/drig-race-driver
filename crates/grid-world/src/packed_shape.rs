@@ -25,7 +25,17 @@ pub fn query(
     let Some(hit) = mesh.query(start, end, cache)? else {
         return Ok(None);
     };
-    let [a, b, c] = mesh.triangles[hit.triangle].map(|i| mesh.vertices[i as usize]);
+    Ok(Some(Hit {
+        triangle: hit.triangle,
+        fraction: hit.fraction,
+        normal: normal(mesh, hit.triangle)?,
+        material: triangle_materials[hit.triangle],
+    }))
+}
+
+/// The unit normal of a triangle by its winding.
+pub fn normal(mesh: &Mesh<'_>, triangle: usize) -> Result<[f32; 4], Error> {
+    let [a, b, c] = mesh.triangles[triangle].map(|i| mesh.vertices[i as usize]);
     let ab: [f32; 3] = std::array::from_fn(|i| b[i] - a[i]);
     let ac: [f32; 3] = std::array::from_fn(|i| c[i] - a[i]);
     let cross = [
@@ -45,12 +55,7 @@ pub fn query(
     if normal.into_iter().any(|v| !v.is_finite()) {
         return Err(Error("packed-shape normal is nonfinite"));
     }
-    Ok(Some(Hit {
-        triangle: hit.triangle,
-        fraction: hit.fraction,
-        normal,
-        material: triangle_materials[hit.triangle],
-    }))
+    Ok(normal)
 }
 
 #[cfg(test)]

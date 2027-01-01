@@ -2181,7 +2181,7 @@ impl MultiRuntime {
                 if let Some(props) = &mut self.props {
                     let groups = &mut self.world.groups;
                     let track = &self.cars[i].track;
-                    props.rest_on_road(&mut groups.bodies, &mut groups.joints, i, |a, b| track.cut(a, b))?;
+                    props.rest_on_road(&mut groups.bodies, &mut groups.joints, i, track)?;
                 }
                 let impacts = self.impacts(i);
                 let broken = (self.props.as_ref())

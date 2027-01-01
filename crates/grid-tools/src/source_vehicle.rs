@@ -1706,7 +1706,7 @@ impl Runtime {
         }
         if let Some(props) = &mut self.props {
             let groups = &mut self.state.world.groups;
-            props.rest_on_road(&mut groups.bodies, &mut groups.joints, 0, |a, b| self.track.cut(a, b))?;
+            props.rest_on_road(&mut groups.bodies, &mut groups.joints, 0, &self.track)?;
         }
         let impacts = self.impacts();
         let broken = (self.props.as_ref())

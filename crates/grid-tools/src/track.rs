@@ -39,6 +39,15 @@ impl Chunk {
 /// of the body's own margin (BOX_CONTACTS.md, F351).
 pub const ROAD_MARGIN: f32 = 0.02;
 
+/// What a segment met first ([`Track::meets`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Met {
+    /// The share of the way at which it was met.
+    pub fraction: f32,
+    pub normal: [f32; 3],
+    pub surface: crate::contact_effects::Surface,
+}
+
 /// The boundary sheet's shape margin (+0x220): its loader 5BB0A0 builds the
 /// mesh shape (A73DC0) from a descriptor that 469A80 initialises, which leaves
 /// descriptor +0x68 at 0.02 (0xCB0934); the loader does not override it.
@@ -617,6 +626,26 @@ impl Track {
     ) -> Result<Option<grid_world::packed_shape::Hit>, grid_world::Error> {
         let hit = self.query(start, end, &mut Cache::default())?.hit;
         Ok(hit.map(|h| h.contact))
+    }
+    /// Where `start`→`end` first meets something that stands still: the road
+    /// (96B7F0), the boundary sheet or a route prop (A71F40 on layer 9, which
+    /// meets their layers 0x18 and 2, 3, 4, 0x1E, 0x1F; 7B5200). At the same
+    /// place the road comes last, as in 9D7FE0.
+    pub fn meets(&self, start: [f32; 4], end: [f32; 4]) -> Result<Option<Met>, grid_world::Error> {
+        let met = |fraction: f32, [x, y, z, _]: [f32; 4], code: [u8; 4]| Met {
+            fraction,
+            normal: [x, y, z],
+            surface: crate::contact_effects::Surface::Code(code),
+        };
+        let sheet = match &self.boundary {
+            Some(boundary) => boundary.meets(start, end)?.map(|h| met(h.fraction, h.normal, h.material)),
+            None => None,
+        };
+        let prop = (self.props.as_ref())
+            .and_then(|p| p.meets(start, end, self.props_index.as_deref()))
+            .map(|(e, material)| met(e.fraction, e.normal, material));
+        let road = self.cut(start, end)?.map(|h| met(h.fraction, h.normal, h.material));
+        Ok([sheet, prop, road].into_iter().flatten().reduce(|a, b| if b.fraction < a.fraction { b } else { a }))
     }
     pub fn query(
         &self,

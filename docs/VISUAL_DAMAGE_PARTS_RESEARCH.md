@@ -298,6 +298,12 @@ gives some hanging parts lines in the part node's space, from the hinge to the f
 
 - Each line is cast from its place on the part's present pose (A71F40 on layer 9 and the road query
   96B7F0, the nearer hit). The bonnet's count only while the part's y axis points down.
+- Layer 9 meets layers 2, 3, 4, 0x18 and 0x1D to 0x1F (7B5200). 2, 3, 4, 0x1E and 0x1F are the props and barriers of
+  the route, their pieces, lost wheels and debris (7B9390, 9A87B0, 9A8BB0), 0x18 is the boundary sheet (5BB0A0);
+  0x1D is unknown. Not met: the cars, other hanging parts (0x12) and the road, which 96B7F0 asks.
+- The query B15F20 asks every shape whose collision is on by its kind (table E51FD4). A box (B40F50), a cylinder (B46E20)
+  and a sphere (B4ADA0) give the share at which the line enters them, without their shell, and **0 where it starts
+  inside**: the part then lies in its rest pose. The sheet (B1EF70) and the road give the nearest triangle from either side.
 - With a hit, the part's pose becomes the interpolation from its rest pose on the car (its attached
   matrix, moved by 9A8490's dents) to its present pose, at the smallest hit fraction of its lines: a
   quaternion slerp and a linear interpolation of the node's origin. Its angular velocity becomes the
@@ -331,8 +337,8 @@ middle bumper comes from the tick's zone bits, so a replay repeats it. grid-app 
 its body, and replays record that frame.
 
 - `PropWorld::rest_on_road` (F1801) is 9D7FE0, after each committed step and before the hinge and
-  latch checks; `loose_hinge::Ground` holds the lines. It asks the road only (`Track::cut`): the
-  boundary sheet and the route's props, which layer 9 also meets, are not asked (backlog row 680). It
+  latch checks; `loose_hinge::Ground` holds the lines. It asks the road, the boundary sheet and the route's
+  props (`Track::meets`) and the loose bodies (`PropWorld::solids`), F2202. It
   reports the contact to the effects only and leaves no impulse in the body: the port runs it after the
   step, where the original's sounds find none.
 - AUTHORED (F1797, owner's decision of 24 December 2026): the headwind lifts a loose bonnet whose middle lies ahead of
