@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2159](log/F2159.md) | 2027-01-01 | Tracks of GRID Autosport and GRID 2: what the files share and what the engine lacks |
 | [F2158](log/F2158.md) | 2027-01-01 | Race for two over a real line between two networks, in real time: touches and a bad line |
 | [F2157](log/F2157.md) | 2027-01-01 | Row 469: material census on six tracks after the bindless conversions |
 | [F2156](log/F2156.md) | 2027-01-01 | The replay's touch buttons were tried on a phone |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2102](log/F2102.md) | 2026-12-28 | Replay buttons have the original's sounds |
 | [F2101](log/F2101.md) | 2026-12-30 | Leaving the results darkens the screen in the Transition mix |
 | [F2100](log/F2100.md) | 2026-12-30 | Driver offers, Select Car and the rankings have their own sounds |
-| [F2099](log/F2099.md) | 2026-12-29 | An Instant Replay opens with its rewind on the black screen |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

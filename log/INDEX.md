@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2159](F2159.md) | 2027-01-01 | Tracks of GRID Autosport and GRID 2: what the files share and what the engine lacks |
 | [F2158](F2158.md) | 2027-01-01 | Race for two over a real line between two networks, in real time: touches and a bad line |
 | [F2157](F2157.md) | 2027-01-01 | Row 469: material census on six tracks after the bindless conversions |
 | [F2156](F2156.md) | 2027-01-01 | The replay's touch buttons were tried on a phone |
