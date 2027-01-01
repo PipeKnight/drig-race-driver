@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2157](log/F2157.md) | 2027-01-01 | Row 469: material census on six tracks after the bindless conversions |
 | [F2156](log/F2156.md) | 2027-01-01 | The replay's touch buttons were tried on a phone |
 | [F2155](log/F2155.md) | 2026-12-31 | Replays have touch buttons, and Flashback works from Instant Replay on a phone |
 | [F2154](log/F2154.md) | 2026-12-30 | A part of a race replay can be saved as a small clip |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2100](log/F2100.md) | 2026-12-30 | Driver offers, Select Car and the rankings have their own sounds |
 | [F2099](log/F2099.md) | 2026-12-29 | An Instant Replay opens with its rewind on the black screen |
 | [F2098](log/F2098.md) | 2026-12-29 | A test offer opens on its car, with the target and the line for it |
-| [F2097](log/F2097.md) | 2026-12-30 | Side lamps, badges and letters on car bodies take the original's lamp program |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
