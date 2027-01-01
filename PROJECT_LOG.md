@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2177](log/F2177.md) | 2027-01-01 | A contact's force is an impulse in kg m/s, and what ends a running drift |
 | [F2176](log/F2176.md) | 2027-01-01 | Far cars' wheels look black only without the track colour grade |
 | [F2175](log/F2175.md) | 2026-12-31 | Tyre temperature and brake fade as extras, off by default |
 | [F2174](log/F2174.md) | 2026-12-31 | AI drivers look ahead with the last offset |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2120](log/F2120.md) | 2026-12-31 | The scene behind the results is cut as in the original and sways slowly |
 | [F2119](log/F2119.md) | 2026-12-31 | The letters of the loading screen cast shadows, and its lamp stands where the original's does |
 | [F2118](log/F2118.md) | 2026-12-31 | The boards after a race mirror the track, as in the original |
-| [F2117](log/F2117.md) | 2026-12-31 | The sponsor pages have their dust, shake, sounds and a running total |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

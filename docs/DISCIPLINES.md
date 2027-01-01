@@ -206,7 +206,11 @@ Constructor defaults [V] and `drift.xml` [D]:
   packed track chunks (§4.3, F387), and a non-positive impact): an impact above collisionThreshold (0x62FFE0) zeroes the collision
   clock unless the other object's +8 → +0x230 byte is set or its callback (0xA6A270 → +0xC) is
   0xA01910, the car body-impact dispatcher [V]; **so contact with another car never fails a combo**
-  [I: 0xA01910 serves car bodies]. Touching a `close_drift_flag` entity (0x64D7E0: the other object's
+  [I: 0xA01910 serves car bodies]. The impact is the contact's impulse of one step in kg m/s, so
+  400 is a 40 kg body met at 10 m/s. The byte (0xA6A230) comes from the shape descriptor (0x7B9390):
+  set for a shape property `softMaxImpulse`, which no shape of the game's `physparams.xml` has, and
+  for the shapes of a behaviour named `bPhantom` with the pieces it breaks into (0x7C1660) [D]. Tyre
+  stacks use `bRubber`: **their loose tyres end a running drift in the original too** (F2177). Touching a `close_drift_flag` entity (0x64D7E0: the other object's
   entity in the manager's flag list) zeroes the flag clock (F367).
 - Close drift: each of the 4 wheels against every `close_drift_flag` position (entities whose name
   contains `close_drift_flag`, collected by 0x668670), distance in X/Z, normalised (d − inner) /

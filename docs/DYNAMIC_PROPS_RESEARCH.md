@@ -79,9 +79,11 @@ density x volume (below).
    shape +0x224 (`collision_mesh.rs`), and the verified original mesh-contact
    generator writes the contact limit, `min(shapeA+0x224, shapeB+0x224)` when one side
    has byte 0x228 or the 0x17/0x18 flag pairing, into contact **+0x3C**
-   (`MESH_CONTACT_GENERATION.md`, `tools/validate_mesh_contact.py`). The solver caps a
-   contact's normal impulse at `dt x contact+0x3C` (`contact_rows.rs`), and after the
-   solve stores the solved impulse divided by dt back in +0x3C.
+   (`MESH_CONTACT_GENERATION.md`, `tools/validate_mesh_contact.py`). The solver works in
+   forces: it caps a contact's normal force at `contact+0x3C / dt` (`contact_rows.rs`) and after
+   the solve stores force x dt back in +0x3C (`impact_step.rs`). So the threshold and the
+   stored value are both an impulse of one step in kg m/s (F2177; this note used to say
+   the opposite).
    [D] (F557) Which pairs get the threshold. `B0EE80` takes `min(+0x224)` only when
    `A.0x228 || B.0x228 || (A.0x17 && B.0x18) || (B.0x17 && A.0x18)`, else FLT_MAX.
    Entity shapes (`0x7C6350`): `0x469A80` zeroes descriptor bytes +4/+5/+6 (shape
@@ -124,7 +126,7 @@ density x volume (below).
    docs/JOINTS_RESEARCH.md "Phase 3b").
 
 [I] Consequence: in the break step the car only feels the capped impulse
-(`threshold x dt`: 0.8 N s for a board at 60 Hz, 16.7 N s for a tyre wall), then
+(the threshold: 50 kg m/s for a board or a stack of loose tyres, 1000 for a tyre wall), then
 meets the new pieces as ordinary dynamic bodies.
 
 ## Predictive break (`PredictiveWakeUp`)
