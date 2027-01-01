@@ -169,7 +169,7 @@ Free race flow `f_post` in `system/flow.bin`; screens in `system/states.bin` [D]
     results.
 - Terminal damage: the wreck screen appears after the two 1 s transitions [D], then the delay
   state's wait for the car to rest (at most 2 s) and 1 s more [D, section 6.4], so 3 to 5 s after
-  the damage. The crash replay plays before the page, as in the original; the page itself is in
+  the damage. With opponents the cars drive on until then, and the page ends the race. The crash replay plays before the page, as in the original; the page itself is in
   "Wreck screen" below §6.4.
   - Restart, after its confirmation.
   - Retire / Finish Test Drive, after its confirmation: the player retires and the app closes.

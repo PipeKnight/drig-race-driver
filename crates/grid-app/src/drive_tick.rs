@@ -41,6 +41,7 @@ pub(crate) fn drive_tick(
     warmup: Option<Res<pipeline_warmup::Warmup>>,
     grid_presentation: Option<Res<race_start::Presentation>>,
     mut solo: Option<ResMut<SoloPilot>>,
+    post: Option<Res<crate::post_race::PostRace>>,
 ) {
     let _tick_timer = grid_tools::perf::Timer::start(grid_tools::perf::Stage::DriveTick);
     let _lap = frame_split::Lap::new(frame_split::lap::DRIVE_TICK);
@@ -238,6 +239,7 @@ pub(crate) fn drive_tick(
         *recorded = Some(now);
     }
     let driving = &mut *driving;
+    let was_wrecked = driving.runtime.wrecked();
     let result = if let Some(opponents) = &mut driving.opponents {
         // One common shared-world tick: the player runtime occupies car slot 0.
         use grid_tools::ai_driver::{Other, View};
@@ -529,11 +531,14 @@ pub(crate) fn drive_tick(
             }
         }
         // Trial bookkeeping never stops physics: a refused tick invalidates
-        // the lap and the trial clock runs on.
+        // the lap and the trial clock runs on. A wrecked car that rolls over the
+        // line finishes nothing: the original goes on to the wreck screen, and
+        // both its ways out drop the run (Restart, Retire 0x585E00).
+        let events: &[_] = if was_wrecked { &[] } else { &driving.runtime.lap_events };
         if !held
             && let Some(trial) = trial.as_mut()
             && trial.driving()
-            && let Err(error) = trial.tick(driving.runtime.ticks, &driving.runtime.lap_events)
+            && let Err(error) = trial.tick(driving.runtime.ticks, events)
         {
             log_line!(
                 "drive_trial_event version=1 type=refused tick={} error={:?}",
@@ -579,8 +584,10 @@ pub(crate) fn drive_tick(
             if let grid_tools::time_trial::Phase::Finished(result) = trial.state.phase() {
                 opponents.standings.finish(0, result.seconds);
             }
-            // Terminal damage: the player's race is over (the original's
-            // wrecked screen retires and ends the race [V]). An opponent's
+            // Terminal damage: the player's race is over. The field goes on
+            // until the wreck screen opens, which ends the race (the
+            // original's wrecked screen retires and finalises [V];
+            // `post_race::update`). Without that screen it ends here. An opponent's
             // AI stops on the spot first (retire drive 0x79C6E0) and leaves
             // through its removal request below.
             use grid_tools::race::{Out, Status};
@@ -588,7 +595,9 @@ pub(crate) fn drive_tick(
                 && opponents.standings.status(0) == Status::Racing
             {
                 opponents.standings.retire(0, Out::Wrecked);
-                if !online {
+                if post.as_ref().is_some_and(|post| post.awaits_wreck()) {
+                    opponents.standings.hold_end();
+                } else if !online {
                     let speeds = opponents.speeds(&driving.runtime);
                     opponents.standings.finalize(&speeds, time, &[0]);
                 }

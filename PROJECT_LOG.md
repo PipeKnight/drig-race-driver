@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2201](log/F2201.md) | 2027-01-02 | With opponents the race goes on after the player's wreck until its screen opens |
 | [F2200](log/F2200.md) | 2026-12-30 | The tunnelling protection sweeps the player's slabs |
 | [F2199](log/F2199.md) | 2026-12-29 | Crests: the car and the camera against the original |
 | [F2198](log/F2198.md) | 2027-01-02 | The tests of the catch-up cap no longer depend on a busy machine |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2144](log/F2144.md) | 2026-12-29 | Online race: the other car in its owner's paint and number, and why it retired |
 | [F2143](log/F2143.md) | 2026-12-30 | Online race: bad lines and how even the other car moves |
 | [F2142](log/F2142.md) | 2026-12-31 | Online race: a touch that only one game saw |
-| [F2141](log/F2141.md) | 2027-01-01 | On a phone the results' SAVE REPLAY no longer lies over CONTINUE |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

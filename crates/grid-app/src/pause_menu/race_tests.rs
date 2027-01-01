@@ -303,31 +303,55 @@ pub(crate) fn sounds_stopped(app: &mut App) -> bool {
     app.world_mut().run_system_once(stopped).unwrap()
 }
 
-/// Backlog row 95: terminal damage retires the player (Wrecked), the race
-/// freezes, and its sounds stop with it; until then they held their last
-/// level. The terminal-damage word (vehicle +0xD234, `wrecked`: 3 a wheel,
+/// Terminal damage retires the player (Wrecked), but the cars drive on until
+/// the wreck screen opens. Then the race freezes with the others estimated, and
+/// its sounds stop with it (row 95; until then they held their last level). The terminal-damage word (vehicle +0xD234, `wrecked`: 3 a wheel,
 /// 5 the engine) is set directly.
 #[test]
 #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
-fn a_wreck_freezes_the_race_and_its_sounds() {
+fn a_wreck_freezes_the_race_and_its_sounds_when_its_screen_opens() {
+    use crate::post_race::Stage;
+    use crate::replay::race_tests::frame;
     use grid_tools::race::{Out, Status};
     big_stack(|| {
         for status in [3, 5] {
             let mut app = race_app();
+            app.insert_resource(Time::<Real>::default());
             keys(&mut app).press(KeyCode::KeyW);
-            run_to(&mut app, 400, App::update);
+            run_to(&mut app, 400, frame);
             assert!(!sounds_stopped(&mut app));
             app.world_mut().resource_mut::<Driving>().runtime.state.car.owner.vehicle[0xd234 / 4] = status;
+            let places = |app: &App| {
+                let d = app.world().resource::<Driving>();
+                let cars = d.opponents.as_ref().unwrap().multi.cars.iter().skip(1);
+                std::iter::once(&d.runtime).chain(cars).map(|c| Vec3::from_slice(&c.pose()[12..15])).collect::<Vec<_>>()
+            };
+            let (hit, at) = (ticks(&app), places(&app));
             let mut n = 0;
-            while advance(&mut app) {
+            while post(&app).stage == Stage::Hidden {
+                assert!(!sounds_stopped(&mut app), "frame {n}: the cars still drive (status {status})");
+                frame(&mut app);
                 n += 1;
-                assert!(n < 100, "the race did not freeze (status {status})");
+                assert!(n < 400, "no wreck screen (status {status})");
+                let o = app.world().resource::<Driving>().opponents.as_ref().unwrap();
+                assert_eq!(o.standings.status(0), Status::Out(Out::Wrecked), "status {status}");
+                assert_eq!(o.standings.over(), post(&app).stage == Stage::Wreck);
             }
-            let d = app.world().resource::<Driving>();
-            let o = d.opponents.as_ref().unwrap();
-            assert_eq!(o.standings.status(0), Status::Out(Out::Wrecked), "status {status}");
-            assert!(o.standings.over());
+            // The two transitions and a second at rest, at most two more until then.
+            assert!((170..=310).contains(&n), "{n} frames");
+            let moved: Vec<f32> = places(&app).iter().zip(&at).map(|(a, b)| a.distance(*b)).collect();
+            eprintln!("wreck status={status} frames={n} ticks={} moved={moved:?}", ticks(&app) - hit);
+            assert!(ticks(&app) > hit + 150 && moved.iter().all(|m| *m > 5.), "{moved:?}");
+            let o = app.world().resource::<Driving>().opponents.as_ref().unwrap();
+            for car in 1..o.standings.len() {
+                assert_ne!(o.standings.status(car), Status::Racing, "car {car} is classified");
+            }
             assert!(sounds_stopped(&mut app));
+            let stopped = ticks(&app);
+            for _ in 0..30 {
+                frame(&mut app);
+            }
+            assert_eq!(ticks(&app), stopped, "the race is frozen");
         }
     });
 }

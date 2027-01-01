@@ -345,6 +345,12 @@ entry order; `grid_order` is not read.
 - [D] For the player, the result is a "Race Over" / "WRECKED" screen ("Your car is severely damaged and
   cannot complete the race") with the options Restart Race, Retire, Instant Replay, Spectate and Continue
   to Results.
+- Port: the wreck takes the player out of the standings at once, but the race goes on
+  (`race::Standings::hold_end`) until the wreck screen opens, which finalises it. In the original nothing
+  stops at the wreck either [O: 0x458D00 keeps updating the cars], and only that screen's Retire ends the
+  race; a car that crosses the line meanwhile has finished. A wrecked player that rolls over the line
+  does not finish in the port: 0x912170 has no check of its own, but the flow goes on to the wreck
+  screen, whose two ways out both drop the run ([F2201](../log/F2201.md)).
 - [V] Retiring (0x585E00) sets the player state 3 and finalises the race (section 1), so the unfinished
   human makes every AI car still racing be estimated.
 - [V, docs/AI_AVOID_RECOVERY_RESEARCH.md] AI cars retire through the AI `retire` behaviour:

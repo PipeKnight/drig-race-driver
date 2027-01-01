@@ -1028,8 +1028,8 @@ fn the_finish_replay_keeps_results_hidden_until_exit() {
 /// the car's own handling update then finds the damage terminal (status 4,
 /// 9E65B0). The wreck screen then plays the terminal-damage replay by itself
 /// (flow `terminal_damage_delay` → `instant_race_replay_silent`), from 10 s
-/// before the wreck, and its exit shows the wreck menu with the race still
-/// frozen.
+/// before the wreck until the cars stopped for the wreck screen, and its exit
+/// shows the wreck menu with the race still frozen.
 #[test]
 #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
 fn a_real_wreck_plays_the_crash_replay_by_itself() {
@@ -1062,14 +1062,15 @@ fn a_real_wreck_plays_the_crash_replay_by_itself() {
             frame(&mut app);
             frames += 1;
         }
-        assert_eq!(ticks(&app), wreck, "the wrecked car is frozen");
+        let stopped = ticks(&app);
+        assert!(stopped > wreck + 150, "the cars drive on after the hit: {wreck} {stopped}");
         let before = digest(&app);
         {
             let r = replay(&app);
             let s = r.session.as_ref().unwrap();
             assert_eq!((s.kind, s.origin), (Kind::Instant, Origin::Results));
             assert!(s.terminal, "the terminal-damage replay");
-            assert!(s.player.end >= seconds(wreck) - seconds(3));
+            assert!(s.player.end >= seconds(stopped) - seconds(3), "{} {stopped}", s.player.end);
             let oldest = seconds(r.stream.tick(r.stream.frames().start));
             assert!(
                 (s.player.start - (seconds(wreck) - INSTANT_REWIND).max(oldest)).abs() <= seconds(3),
@@ -1098,7 +1099,8 @@ fn a_real_wreck_plays_the_crash_replay_by_itself() {
         assert!(replay(&app).session.is_none());
         assert_eq!(app.world().resource::<PostRace>().stage, Stage::Wreck);
         assert_eq!(digest(&app), before);
-        eprintln!("crash replay: hits={hits} wreck_tick={wreck} frames_to_replay={frames}");
+        assert_eq!(ticks(&app), stopped, "the race is frozen");
+        eprintln!("crash replay: hits={hits} wreck_tick={wreck} stopped={stopped} frames_to_replay={frames}");
     });
 }
 

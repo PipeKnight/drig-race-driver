@@ -804,7 +804,7 @@ impl Listening<'_, '_> {
         self.menu.as_ref().is_none_or(|m| m.values.extra_damage)
     }
     /// The race is frozen (`drive_tick::race_frozen`): the player finished a
-    /// single-car event, or every car finished or is out, a wreck or Retire
+    /// single-car event, or every car finished or is out, a wreck (once its screen opens) or Retire
     /// from Race included. Until row 95 a field race only counted with the
     /// player's finish, so after a wreck the frozen engine, tyre and scrape
     /// loops held their last level. After the player's finish in a field race the

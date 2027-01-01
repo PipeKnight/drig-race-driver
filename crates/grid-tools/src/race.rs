@@ -85,6 +85,8 @@ pub struct Standings {
     start_arc: f64,
     cars: Vec<Car>,
     finalized: bool,
+    /// [`Self::hold_end`]: the race goes on although nobody may be racing.
+    held: bool,
     /// Real time limit (s) of a time-limited race (race type 3).
     limit: Option<f64>,
     /// The circuit race's lap estimator (0x67FFB0) for cars ended early;
@@ -326,6 +328,7 @@ impl Standings {
             start_arc,
             cars: Vec::new(),
             finalized: false,
+            held: false,
             limit: None,
             estimator: None,
             run_estimate: None,
@@ -348,6 +351,7 @@ impl Standings {
             start_arc,
             cars: Vec::new(),
             finalized: false,
+            held: false,
             limit: None,
             estimator: None,
             run_estimate: None,
@@ -360,6 +364,7 @@ impl Standings {
     /// Restart from grid positions (cars behind the line start below zero).
     pub fn reset(&mut self, line: &Line, positions: &[[f32; 3]]) {
         self.finalized = false;
+        self.held = false;
         if let Some(run) = &mut self.run_estimate {
             run.entries.resize(positions.len(), RunEntry::default());
             run.entries.fill(RunEntry::default());
@@ -435,6 +440,7 @@ impl Standings {
                 })
                 .collect(),
             finalized: false,
+            held: false,
             limit: None,
             estimator: None,
             run_estimate: None,
@@ -708,7 +714,25 @@ impl Standings {
     /// The race is over: ended with [`Self::finalize`], or no car is still
     /// racing (every car finished, or finished or out).
     pub fn over(&self) -> bool {
-        self.finalized || self.cars.iter().all(|c| c.status != Status::Racing)
+        !self.held && (self.finalized || self.cars.iter().all(|c| c.status != Status::Racing))
+    }
+
+    /// Keep the race going ([`Self::over`] is false) until [`Self::release_end`]:
+    /// the player's car is wrecked and the wreck screen has not opened yet. The
+    /// original has no freeze there and ends the race only from that screen
+    /// (0x585E00), so until then its cars drive on and may finish.
+    pub fn hold_end(&mut self) {
+        self.held = true;
+    }
+
+    /// Whether [`Self::hold_end`] holds.
+    pub fn end_held(&self) -> bool {
+        self.held
+    }
+
+    /// Take [`Self::hold_end`] back; whether it held.
+    pub fn release_end(&mut self) -> bool {
+        std::mem::take(&mut self.held)
     }
 
     pub fn status(&self, car: usize) -> Status {
@@ -963,10 +987,34 @@ mod tests {
                 })
                 .collect(),
             finalized: false,
+            held: false,
             limit: None,
             estimator: None,
             run_estimate: None,
             track: None,
+        }
+    }
+
+    /// A wrecked player waits for the wreck screen: the race goes on, a car may
+    /// still finish, and only the release ends it, also when nobody races any more.
+    #[test]
+    fn a_held_end_waits_for_its_release() {
+        for others_finish in [false, true] {
+            let mut s = Standings::on_loop(1, 100., &[0., 0., 0.]);
+            s.retire(0, Out::Wrecked);
+            s.hold_end();
+            s.finish(1, 50.);
+            if others_finish {
+                s.finish(2, 51.);
+            }
+            assert!(s.end_held() && !s.over());
+            assert!(s.release_end() && !s.release_end());
+            assert_eq!(s.over(), others_finish);
+            s.finalize(&[0., 30., 30.], 60., &[0]);
+            assert!(s.over());
+            assert_eq!(s.finished(1), Some(50.));
+            assert_eq!(s.status(0), Status::Out(Out::Wrecked));
+            assert_eq!(s.status(2), if others_finish { Status::Finished } else { Status::Estimated });
         }
     }
 

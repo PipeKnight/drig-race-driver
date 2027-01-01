@@ -193,7 +193,7 @@ From `flow.bin` and `states.bin` [D]:
     repeats. Its end is the moment when the wreck screen opened (`Player::until`): the original's rewind counts
     back from now, right after the wait at the wreck, while the port has the menu in between, and a race of one
     car is recorded on under it. After about two minutes there the crash is read from the spool file. In a race with opponents the
-    port stops at the tick of the wreck, so nothing after the hit is recorded (row 1081). Any playback control pauses it and gives the ordinary crash replay with its whole window;
+    cars drive on and are recorded until that screen opens, then the race ends ([F2201](../log/F2201.md)). Any playback control pauses it and gives the ordinary crash replay with its whole window;
     a change of camera does not (AUTHORED). `flashback::wreck_grade` draws the effect.
 
 ### 2.6 Replay cameras

@@ -943,6 +943,12 @@ impl PostRace {
         }
     }
 
+    /// A wreck now leads to the wreck screen ([`Self::on_wreck`]); the field
+    /// drives on until it opens.
+    pub(crate) fn awaits_wreck(&self) -> bool {
+        self.stage == Stage::Hidden
+    }
+
     /// Terminal damage this frame (`dt` real seconds, `rest` the car's
     /// [`at_rest`]): the two transitions, the rest wait (at most
     /// [`WRECK_REST_LIMIT`]), then [`WRECK_AFTER_REST`] and the wreck screen.
@@ -1410,6 +1416,11 @@ pub fn update(
             driving.runtime.ticks
         );
     }
+    // The field drove on until here (`drive_tick`); a page that opened some
+    // other way ends the race too.
+    if post.stage != Stage::Hidden && driving.opponents.as_ref().is_some_and(|o| o.standings.end_held()) {
+        finalize_standings(&mut driving, trial.as_deref(), None);
+    }
     // The shipped flow plays the crash replay by itself after
     // `terminal_damage_delay` (`instant_race_replay_silent`, terminal) and
     // shows the wreck menu on its exit [O: flow.bin]; the menu's Instant
@@ -1666,7 +1677,7 @@ pub(crate) fn finalize_standings(
     player_out: Option<Out>,
 ) {
     if let Some(opponents) = &mut driving.opponents
-        && !opponents.standings.over()
+        && (opponents.standings.release_end() || !opponents.standings.over())
     {
         // Mark the player before timed classification can award a finish,
         // but after the guard: this may be the last car still racing.
