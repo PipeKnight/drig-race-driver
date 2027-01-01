@@ -16,7 +16,9 @@
 //! and no crowd coverage replay (F928, F972; owner 2026-11-25: the phone may show less detail and a worse
 //! picture), and the screen's or the setting's words add to it; the word
 //! `full` starts from [`Switches::NORMAL`] instead, and `main_multi` and
-//! `render_multi` drop the executor switches, for A/B runs. The desktop base is NORMAL, so the desktop picture is unchanged.
+//! `render_multi` drop the executor switches, for A/B runs. On an Adreno GPU
+//! the base also draws directly ([`PerfTest::follow_adapter`]; the word
+//! `indirect` keeps the GPU-built draws). The desktop base is NORMAL, so the desktop picture is unchanged.
 //! The mobile preset's upload-time mip skip follows the same rule
 //! (`texture_upload::MipSkip::resolve`; `mipskip0` turns it off).
 use bevy::camera::primitives::Aabb;
@@ -26,6 +28,8 @@ use bevy::light::{
     GeneratedEnvironmentMapLight, NotShadowCaster, ShadowFilteringMethod,
 };
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
+use bevy::render::get_adreno_model;
+use bevy::render::renderer::RenderAdapterInfo;
 use bevy::render::view::NoIndirectDrawing;
 use bevy::ecs::schedule::{
     InternedScheduleLabel, MultiThreadedExecutor, ScheduleLabel, SingleThreadedExecutor,
@@ -348,6 +352,8 @@ pub fn base_for(mobile: bool) -> Switches {
 pub struct PerfTest {
     /// The platform's render profile ([`base_for`]); `full` resets it.
     pub base: Switches,
+    /// The base takes `no_indirect` once the GPU turns out to be an Adreno.
+    pub direct_on_adreno: bool,
     /// The screen's, the setting's or the Auto cycle's switches, added to `base`.
     pub switches: Switches,
     pub auto: bool,
@@ -368,6 +374,17 @@ impl PerfTest {
         s.add(self.switches);
         s
     }
+
+    /// Row 912: the phone's 3D camera draws directly on an Adreno GPU. On the
+    /// Adreno 740 that saves 0.6 to 0.7 ms of GPU time a frame; other phone
+    /// GPUs keep the GPU-built indirect draws, because nobody has measured them.
+    fn follow_adapter(&mut self, adreno: bool) {
+        self.base.no_indirect |= self.direct_on_adreno && adreno;
+    }
+}
+
+fn follow_adapter(mut test: ResMut<PerfTest>, info: Option<Res<RenderAdapterInfo>>) {
+    test.follow_adapter(info.is_some_and(|info| get_adreno_model(&info).is_some()));
 }
 
 /// ` perf_test=...` for `frame_stats`, empty while everything is normal.
@@ -387,7 +404,8 @@ pub fn quiet_samples() -> bool {
 pub fn install(app: &mut App) {
     crate::hide_materials::install(app);
     crate::slow_stretch::install(app);
-    let mut test = PerfTest { base: base_for(crate::mobile::enabled()), ..default() };
+    let mobile = crate::mobile::enabled();
+    let mut test = PerfTest { base: base_for(mobile), direct_on_adreno: mobile, ..default() };
     // Diagnostics `perf_test` (settings) or GRID_PERF_TEST: auto, or the
     // parts to turn off, e.g. shadows,foliage (names as in the label). The
     // phone has no environment, so tools/android_bench.ps1 uses the setting.
@@ -416,6 +434,7 @@ pub fn install(app: &mut App) {
         });
     }
     app.insert_resource(test)
+        .add_systems(Startup, follow_adapter)
         .add_systems(Last, (cycle, apply, main_executors).chain())
         .add_systems(Last, (churn, material_churn));
     // Routes without mapped ornaments never add their material plugin.
@@ -432,12 +451,14 @@ pub fn apply_words(test: &mut PerfTest, value: &str) {
         let s = &mut test.switches;
         match part {
             "auto" => test.auto = true,
-            "full" => test.base = Switches::NORMAL,
+            "full" => (test.base, test.direct_on_adreno) = (Switches::NORMAL, false),
             // The off arms of the mobile base's executor switches (F972).
             "main_multi" => test.base.main_single = false,
             "render_multi" => test.base.render_single = false,
             // The mobile base's crowd coverage replay back on (phone A/B).
             "crowd_pairs" => test.base.no_crowd_pairs = false,
+            // The GPU-built indirect draws back on an Adreno phone (row 912).
+            "indirect" => test.direct_on_adreno = false,
             "shadows" => s.shadows = true,
             "foliage" => s.foliage = true,
             "ground" => s.ground = true,
@@ -1422,6 +1443,25 @@ mod tests {
         assert!(!desktop.active().no_crowd_pairs);
         apply_words(&mut desktop, "no_crowd_pairs");
         assert!(desktop.active().no_crowd_pairs);
+    }
+
+    /// Row 912: the mobile base draws directly on an Adreno GPU only; `indirect`
+    /// and `full` keep the GPU-built draws, and the desktop never changes.
+    #[test]
+    fn only_an_adreno_phone_draws_directly() {
+        let direct = |mobile: bool, words: &str, adreno: bool| {
+            let mut test = PerfTest { base: base_for(mobile), direct_on_adreno: mobile, ..default() };
+            apply_words(&mut test, words);
+            test.follow_adapter(adreno);
+            test.active().no_indirect
+        };
+        assert!(direct(true, "", true));
+        assert!(direct(true, "hud", true));
+        assert!(!direct(true, "", false));
+        assert!(!direct(true, "indirect", true));
+        assert!(!direct(true, "full", true));
+        assert!(!direct(false, "", true));
+        assert!(direct(false, "no_indirect", false));
     }
 
     /// `cullNNN` keeps the stronger (smaller) factor and names it.

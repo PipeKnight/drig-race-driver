@@ -417,14 +417,18 @@ fn fragment(
         output.color = vec4(0.125, 0.375, 0.875, receiver.material.base_color.a);
         return mapped_output(output);
     }
+#ifdef GRID_RAW_DECALS
     apply_decals(&receiver);
+#endif
 #ifdef GRID_SOURCE_ORNAMENT_LIGHT
+#ifndef GRID_AUTHORED_ONLY
     let weight = terms.direction.w;
     if weight <= 0. {
         output.color = main_pass_post_lighting_processing(receiver, apply_pbr_lighting(receiver));
         output.color = compose_colour(input, output.color, opacity);
         return mapped_output(output);
     }
+#endif
 #ifdef GRID_ANIMATED_ATLAS
     let normal = receiver.world_normal;
     let screen_light = source_screen_light(receiver);
@@ -545,12 +549,17 @@ fn fragment(
     let range = length(receiver.world_position.xyz - view.world_position.xyz);
     let fog = saturate((range - 30.) * terms.controls.x) * terms.fog.w;
     let source = vec4(to_linear(mix(colour, terms.fog.rgb, fog)), receiver.material.base_color.a);
+#ifdef GRID_AUTHORED_ONLY
+    receiver.material.flags &= ~STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
+    output.color = main_pass_post_lighting_processing(receiver, source);
+#else
     var ordinary = vec4(0.);
     if weight < 1. {
         ordinary = main_pass_post_lighting_processing(receiver, apply_pbr_lighting(receiver));
     }
     receiver.material.flags &= ~STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT;
     output.color = mix(ordinary, main_pass_post_lighting_processing(receiver, source), weight);
+#endif
 #else
     output.color = main_pass_post_lighting_processing(receiver, apply_pbr_lighting(receiver));
 #endif

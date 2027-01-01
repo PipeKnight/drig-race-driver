@@ -259,7 +259,7 @@ fn follow(
             track_surface::set_infield_light(&mut materials, &mut buffers, shared_infield.as_deref_mut(), light);
             if light.weight > 0. || previous_infield.is_some_and(|old| old.weight > 0.) {
                 if let (Some(ornaments), Some(shared)) = (ornaments.as_deref_mut(), shared.as_deref_mut()) {
-                    crate::mapped_ornament::apply_timeline(ornaments, &mut buffers, shared, light);
+                    crate::mapped_ornament::apply_timeline(ornaments, &mut buffers, shared, light, source_night.is_some());
                 }
                 if let Some(meshes) = meshes.as_deref_mut() {
                     let shared = shared.as_deref().is_some_and(crate::mapped_ornament::SharedTimeline::supported);

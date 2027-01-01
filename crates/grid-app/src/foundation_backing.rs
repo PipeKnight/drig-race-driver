@@ -186,9 +186,10 @@ impl MaterialExtension for RawPass {
 }
 /// Row 903: at full authored weight the engine's lighting is not compiled in (`GRID_AUTHORED_ONLY`); only
 /// skipping it at run time did not stop the Adreno 740's freezes. No scene spawns a clustered decal
-/// (scene_setup.rs refuses them), so the loop over them is left out too. `GRID_RAW_SHADER` (developer
-/// switch) brings them back for comparisons: `twice` the engine's lighting, `decals` the loop.
-fn lighting_defs(defs: &mut Vec<ShaderDefVal>, full_weight: bool, words: &str) {
+/// (scene_setup.rs refuses them), so the loop over them is left out too. `GRID_RAW_SHADER` and, for the
+/// mapped ornaments (row 985), `GRID_ORNAMENT_SHADER` (developer switches) bring them back for comparisons:
+/// `twice` the engine's lighting, `decals` the loop.
+pub(crate) fn lighting_defs(defs: &mut Vec<ShaderDefVal>, full_weight: bool, words: &str) {
     let has = |word| words.split(',').any(|w| w.trim() == word);
     if full_weight && has_def(defs, "VERTEX_UVS_A") && !has("twice") {
         defs.push("GRID_AUTHORED_ONLY".into());
