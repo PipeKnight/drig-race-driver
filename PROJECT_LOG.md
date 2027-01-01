@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2172](log/F2172.md) | 2027-01-01 | A test that hangs while closing runs once more |
 | [F2171](log/F2171.md) | 2026-12-31 | View Car lets the player turn round the car and zoom |
 | [F2170](log/F2170.md) | 2027-01-01 | eBay lots give a car's distance in the unit of the option |
 | [F2169](log/F2169.md) | 2027-01-01 | An abandoned event counts for the season, a won head-to-head is silent |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2115](log/F2115.md) | 2026-12-31 | Trees lit as in the original, leaves cut at a quarter, sheared scenery upright |
 | [F2114](log/F2114.md) | 2026-12-31 | A race can stand still at its start on Linux: two cases, no cause yet |
 | [F2113](log/F2113.md) | 2026-12-31 | A car on another class's brake lines lifts at full lock |
-| [F2112](log/F2112.md) | 2026-12-28 | The player's nationality decides the career's money, flag and units |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -200,6 +200,8 @@ fix). Linux tests run only on CI; `cargo t` in WSL takes about 7 min.
 
 **A program that does not start is named as such.** `0xC0000142` (exit code -1073741502) means that Windows could not start a process; on 28 December 2026 it came when the session held over 560 processes, and cargo, `rust-lld` and `git fetch` failed alike. A step whose log holds only this error still fails, but its status and push_main's last line say so (`tools/start_failures.ps1`): run push_main again, the code needs no change. With another error in the same log the step reads as an ordinary failure.
 
+**A test that passed but whose process does not end runs once more.** Since 1 January 2027 a process on the PC sometimes waits for ever in its own exit, about one in 2,700 to 6,000 (row 1062), and a full gate starts about 3,600. When a test step failed only for that reason, each such test had printed its "ok" and there are at most three in the gate, it runs exactly these again, each in its own process (`tools/hang_rerun.ps1`). Each must pass and end. The step's status names them (quote it in the log entry), and every case is a line in `C:\cargo-build\build-lock\hung-tests.log`, which shows whether it gets more frequent. A failed test, or one that was still at work when it was stopped, fails the gate as before.
+
 **One large compiler at a time when memory is short.** With less than 24 GiB of free commit, the gate and the precheck build the grid-app binary before its test program instead of both at once (`tools/build_order.ps1`, about 7.5 GB each); the step's status says which way was taken.
 
 **Clippy only in CI (F1462).** The owner preferred a short push_main to catching every Clippy

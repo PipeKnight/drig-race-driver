@@ -129,6 +129,11 @@ Programs that do not start: a step that fails only because Windows could not sta
 (0xC0000142, too many processes in the session) says so in its status instead of looking like a
 build error (tools\start_failures.ps1). It still fails; run the gate again.
 
+Tests that do not end: when a nextest step failed only because processes did not end after their test
+had printed "ok" (at most 3 in a gate, tools\hang_rerun.ps1), exactly these tests run once more, alone.
+The step passes when each of them passes and ends; its status names them, and every case is a line in
+C:\cargo-build\build-lock\hung-tests.log. Anything else keeps the failure.
+
 Linux Clippy (F1461): the GitHub CI's Linux job runs `cargo clippy --release --workspace
 --all-targets -- -D warnings` on ubuntu-24.04. Desktop Clippy on Windows compiles away
 `cfg(windows)` code, so an item that only Windows code uses (row 198's DX12_LOSS static) is dead
@@ -221,6 +226,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'crate_warnings.ps1')
 . (Join-Path $PSScriptRoot 'build_order.ps1')
 . (Join-Path $PSScriptRoot 'start_failures.ps1')
+. (Join-Path $PSScriptRoot 'hang_rerun.ps1')
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH" }
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 Set-Location -LiteralPath $repo
@@ -933,6 +939,7 @@ $results = New-Object System.Collections.Generic.List[object]
 $started = Get-Date
 $cargo = (Get-Command cargo).Source
 $failedAny = $false
+$hungTests = 0
 $n = 0
 $gateLock = $null
 $gpuPlace = $null
@@ -982,7 +989,7 @@ foreach ($s in $steps) {
     if ($failedAny -and -not $KeepGoing) { $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = 'skipped'; Seconds = 0; Waited = 0; Lock = $s.Lock }); continue }
     if ($s.Kind -eq 'linux' -and $env:GRID_PREPUSH_LINUX -eq '0') { Write-Host "prepush: $($s.Name) skipped (GRID_PREPUSH_LINUX=0)"; $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = 'skipped (GRID_PREPUSH_LINUX=0)'; Seconds = 0; Waited = 0; Lock = $s.Lock }); continue }
     if ($s.Kind -eq 'android' -and $androidSkip) { Write-Host "prepush: $($s.Name) $androidSkip"; $results.Add([pscustomobject]@{ Name = $s.Name; Command = $s.Command; Status = $androidSkip; Seconds = 0; Waited = 0; Lock = $s.Lock }); continue }
-    $t0 = Get-Date; $waited = 0; $code = 1; $linuxSkip = $false; $orderNote = ''
+    $t0 = Get-Date; $waited = 0; $code = 1; $linuxSkip = $false; $orderNote = ''; $hangNote = ''
     # One hold per run of steps of the same lock kind; a different kind (or none) gives it back first.
     if ($gateLock -and $gateLock.Kind -ne $s.Lock) { Exit-BuildLock $gateLock -Outcome $(if ($failedAny) { 'failed' } else { 'ok' }); $gateLock = $null }
     if ($helper -and $s.Kind -ne 'sanity' -and -not $helperRun) { $helperRun = Start-HelperRun; $helperDeadline = (Get-Date).AddMinutes($HelperMinutes) }
@@ -1022,6 +1029,12 @@ foreach ($s in $steps) {
                 $code = Invoke-Logged $log $cargo $AppBinaryCommand
                 if ($code -eq 0) { $code = Invoke-CmdLine "`"$cargo`" $($s.Command) >> `"$log`" 2>&1" }
             } else { $code = Invoke-Logged $log $cargo $s.Command }
+            # Only hung at their end, after their "ok" ("Tests that do not end" above): once more, alone.
+            if ($code -ne 0 -and -not $stepTimedOut -and $s.Command -like 'nextest run *') {
+                $again = Invoke-HungTestRerun $log $s.Command ($HungTestMost - $hungTests) { param($c, $l) Invoke-Logged $l $cargo $c } (Join-Path $script:BuildLockRoot 'hung-tests.log') "$repo $head $($s.Name)"
+                $hungTests += $again.Count; $hangNote = $again.Note
+                if ($again.Passed -and -not $stepTimedOut) { $code = 0 }
+            }
         }
         'identity' { $code = Invoke-Identity $log }
         'render' { $code = Invoke-RenderSmoke $log }
@@ -1090,6 +1103,7 @@ foreach ($s in $steps) {
         }
     }
     if ($orderNote) { $status += " ($orderNote)" }
+    if ($hangNote) { $status += $hangNote }
     # What the helper wants said about a step (a result it judged by its own rule), never silent.
     if ($s.Lock -eq 'helper' -and (Test-Path -LiteralPath $log)) { foreach ($l in @(Get-Content -LiteralPath $log | Where-Object { $_ -like 'helper: *' })) { $status += " [$l]" } }
     if ($s.Kind -eq 'soak' -and (Test-Path -LiteralPath $log)) {

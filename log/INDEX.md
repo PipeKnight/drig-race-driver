@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2172](F2172.md) | 2027-01-01 | A test that hangs while closing runs once more |
 | [F2171](F2171.md) | 2026-12-31 | View Car lets the player turn round the car and zoom |
 | [F2170](F2170.md) | 2027-01-01 | eBay lots give a car's distance in the unit of the option |
 | [F2169](F2169.md) | 2027-01-01 | An abandoned event counts for the season, a won head-to-head is silent |
