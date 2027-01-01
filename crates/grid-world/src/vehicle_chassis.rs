@@ -64,8 +64,17 @@ pub fn rows(normal: [f32; 4]) -> Result<[[f32; 4]; 3], Error> {
 /// Execute the whole selected chassis-motion path on a copy, then commit.
 /// Phase 60 is intentionally retained: the original subtracts only above 60
 /// and its first index may therefore read the adjacent owned word.
-#[allow(clippy::assign_op_pattern)] // Preserve original operand order.
 pub fn apply(body: &mut [u32; BODY_WORDS], delta: f32) -> Result<(), Error> {
+    let mut next = *body;
+    apply_in(&mut next, delta)?;
+    *body = next;
+    Ok(())
+}
+
+/// [`apply`] in place, for a caller that drops `body` on an error, which
+/// may leave it partly written (F1575).
+#[allow(clippy::assign_op_pattern)] // Preserve original operand order.
+pub(crate) fn apply_in(body: &mut [u32; BODY_WORDS], delta: f32) -> Result<(), Error> {
     if !delta.is_finite() || delta <= 0. || delta > 0.1 || !(1. / delta).is_finite() {
         return Err(Error("invalid chassis delta"));
     }
@@ -103,8 +112,7 @@ pub fn apply(body: &mut [u32; BODY_WORDS], delta: f32) -> Result<(), Error> {
             return Err(Error("chassis phase exceeds table bound"));
         }
     }
-    let mut next = *body;
-    let b = &mut next;
+    let b = body;
     let side = v(b, 0x15e0);
     let forward = v(b, 0x1600);
     let inverse = 1. / delta;
@@ -200,7 +208,6 @@ pub fn apply(body: &mut [u32; BODY_WORDS], delta: f32) -> Result<(), Error> {
     if (0x10..0x68).step_by(4).any(|o| !f(b, o).is_finite()) {
         return Err(Error("nonfinite chassis output"));
     }
-    *body = next;
     Ok(())
 }
 

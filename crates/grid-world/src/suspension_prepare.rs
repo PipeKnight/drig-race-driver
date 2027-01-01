@@ -1,6 +1,7 @@
 //! Whole four-wheel suspension preparation with an owned world-query callback.
 //! Extra tyre axes and preselected dynamic-shape lists are outside this adapter.
 use crate::{Error, contact_material, contact_ray, dynamics, pose, wheel_coupling, wheel_frame};
+use std::borrow::BorrowMut;
 
 pub const WORDS: usize = 0x2600 / 4;
 const CONTEXT: usize = 0x3d0;
@@ -8,9 +9,12 @@ const CONTEXT: usize = 0x3d0;
 /// Bounded diagnostic state. Address-looking words are opaque, never dereferenced.
 /// Contact identities are caller-owned tokens; zero denotes an absent contact.
 #[derive(Clone, Debug)]
-pub struct State {
-    pub words: [u32; WORDS],
+pub struct State<W = [u32; WORDS]> {
+    pub words: W,
 }
+/// A [`State`] over the words of its owner: the vehicle step works on the
+/// car's one copy.
+pub type StateIn<'a> = State<&'a mut [u32; WORDS]>;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Contact {
@@ -21,12 +25,12 @@ pub struct Contact {
     pub tokens: [u32; 3],
 }
 
-impl State {
+impl<W: BorrowMut<[u32; WORDS]>> State<W> {
     pub fn f(&self, offset: usize) -> f32 {
-        f32::from_bits(self.words[offset / 4])
+        f32::from_bits(self.words.borrow()[offset / 4])
     }
     pub fn set(&mut self, offset: usize, value: f32) {
-        self.words[offset / 4] = value.to_bits();
+        self.words.borrow_mut()[offset / 4] = value.to_bits();
     }
     pub fn vector(&self, offset: usize) -> [f32; 4] {
         std::array::from_fn(|i| self.f(offset + i * 4))
@@ -86,15 +90,28 @@ fn dot(a: [f32; 4], b: [f32; 4]) -> f32 {
 pub fn apply(
     state: &mut State,
     delta: f32,
+    query: impl FnMut(usize, contact_ray::Ray) -> Result<Option<Contact>, Error>,
+) -> Result<(), Error> {
+    let mut next = state.words;
+    apply_in(&mut State { words: &mut next }, delta, query)?;
+    state.words = next;
+    Ok(())
+}
+
+/// [`apply`] in place, for a caller that drops `s` on an error, which
+/// may leave it partly written (F1575).
+pub(crate) fn apply_in(
+    s: &mut StateIn<'_>,
+    delta: f32,
     mut query: impl FnMut(usize, contact_ray::Ray) -> Result<Option<Contact>, Error>,
 ) -> Result<(), Error> {
     if !delta.is_finite()
         || delta <= 0.
         || delta > 0.1
         || !(1. / delta).is_finite()
-        || state.words[(CONTEXT + 0x5d8) / 4] != 4
-        || state.words[(CONTEXT + 0x70c) / 4] & 255 != 0
-        || state.words[(CONTEXT + 0x604) / 4] != 0
+        || s.words[(CONTEXT + 0x5d8) / 4] != 4
+        || s.words[(CONTEXT + 0x70c) / 4] & 255 != 0
+        || s.words[(CONTEXT + 0x604) / 4] != 0
     {
         return Err(Error("unsupported suspension preparation state"));
     }
@@ -109,7 +126,7 @@ pub fn apply(
         (0x1648, 1),
         (0x12ac, 1),
     ] {
-        if (0..count).any(|i| !state.f(offset + i * 4).is_finite()) {
+        if (0..count).any(|i| !s.f(offset + i * 4).is_finite()) {
             return Err(Error("nonfinite suspension preparation input"));
         }
     }
@@ -120,17 +137,16 @@ pub fn apply(
             0, 4, 8, 12, 0x3c, 0x40, 0x48, 0x4c, 0x5c, 0xe0, 0x110, 0x140,
         ]
         .into_iter()
-        .any(|o| !state.f(w + o).is_finite())
+        .any(|o| !s.f(w + o).is_finite())
             || [0x50, 0x54, 0x58, 0x5c, 0x6c, 0x7c, 0x80]
                 .into_iter()
-                .any(|o| !state.f(c + o).is_finite())
-            || state.f(w + 0xe0) <= 0.
-            || state.f(w + 0x48) > state.f(w + 0x4c)
+                .any(|o| !s.f(c + o).is_finite())
+            || s.f(w + 0xe0) <= 0.
+            || s.f(w + 0x48) > s.f(w + 0x4c)
         {
             return Err(Error("invalid suspension preparation wheel"));
         }
     }
-    let mut s = state.clone();
     if s.words[(CONTEXT + 0x5d0) / 4] & 255 != 0 {
         let old_basis = s.basis(0xb40);
         let basis = s.basis(0x15e0);
@@ -322,7 +338,6 @@ pub fn apply(
         };
         s.set(c + 0x78, speed);
     }
-    *state = s;
     Ok(())
 }
 

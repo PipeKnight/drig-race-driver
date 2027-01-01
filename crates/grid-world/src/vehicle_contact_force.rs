@@ -49,15 +49,13 @@ pub(crate) fn apply_in(
     }
     let next = frame;
     let owner = next.body[0];
-    let mut state = State { words: next.body };
-    state.words[0] = 0;
+    next.body[0] = 0;
     let mut view = [0; vehicle_grip::VIEW_WORDS];
     view[..next.view.len()].copy_from_slice(&next.view);
     view[next.view.len()..].copy_from_slice(&next.solver[..0x50 / 4]);
-    vehicle_grip::apply(&mut state, &mut view, delta, query, |token| {
+    vehicle_grip::apply_in(&mut State { words: &mut next.body }, &mut view, delta, query, |token| {
         Ok(material(token)?.map(|m| m.history))
     })?;
-    next.body = state.words;
     next.body[0] = owner;
     let n = next.view.len();
     next.view.copy_from_slice(&view[..n]);

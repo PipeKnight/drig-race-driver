@@ -1643,8 +1643,17 @@ impl MultiRuntime {
             // the one at this point: only j's own build or j's own pairs,
             // which come later, can change it.
             const PAIR: usize = grid_world::MAX_CONTACTS_PER_COLLISION;
+            // Cars whose reaches are apart have no contact: most of the field
+            // needs neither a hull in the world nor its bounds. A car whose
+            // pose is no good is near everyone and fails as before.
+            // Every shape a car meets others with belongs in its reach.
+            let reaches: Vec<_> = (0..n).map(|i| geometry[i].reach(&bodies[i])).collect();
+            let near = |i: usize, j: usize| match (&reaches[i], &reaches[j]) {
+                (Some(a), Some(b)) => (0..3).all(|k| a[0][k] <= b[1][k] && b[0][k] <= a[1][k]),
+                _ => true,
+            };
             let built = crate::parallel::map(n, parallel, |j| {
-                (j > 0 && contact_failed[j].is_none()).then(|| {
+                (contact_failed[j].is_none() && (0..j).any(|i| near(i, j))).then(|| {
                     geometry[j]
                         .hull_world_triangles(&bodies[j])
                         .map(|triangles| crate::body_geometry::WorldHull::car(&triangles))
@@ -1657,7 +1666,7 @@ impl MultiRuntime {
                         let placed = std::cell::OnceCell::new();
                         (0..n)
                             .map(|j| match &built[j] {
-                                Some(Ok(hull)) if j > i && !ghost[i] && !ghost[j] => {
+                                Some(Ok(hull)) if j > i && !ghost[i] && !ghost[j] && near(i, j) => {
                                     Some(geometry[i].car_contacts_hull_with(&bodies[i], &placed, hull, PAIR))
                                 }
                                 _ => None,
@@ -1676,7 +1685,7 @@ impl MultiRuntime {
                     if out.len() >= remaining || contact_failed[i].is_some() {
                         break;
                     }
-                    if contact_failed[j].is_some() {
+                    if contact_failed[j].is_some() || !near(i, j) {
                         continue;
                     }
                     if !needed[j] {

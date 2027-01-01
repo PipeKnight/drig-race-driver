@@ -157,17 +157,17 @@ pub fn calculate_owned(mut next: State, delta: f32) -> Result<State, Error> {
     {
         return Err(Error("invalid published deformation grid"));
     }
-    let positions: Vec<_> = (0..dimensions.iter().product::<usize>())
-        .map(|i| vector(b, 0x4880 + i * 80))
-        .collect();
+    // The lattice stays in the record: a few points read eight nodes each.
+    let nodes = b[0x4880 / 4..].as_chunks::<{ 80 / 4 }>().0.iter().take(dimensions.iter().product());
+    if !nodes.flat_map(|node| &node[..4]).fold(true, |ok, &w| ok & f32::from_bits(w).is_finite()) {
+        return Err(Error("invalid deformation grid input"));
+    }
     let grid = deformation_grid::Grid {
         dimensions,
         spacing: f(b, 0xc720),
         minimum: vector(b, 0xc730),
-        positions: &positions,
+        positions: &[],
     };
-    // The four wheels always sample: one check of the lattice serves every point.
-    let grid = grid.prepare()?;
     for i in 0..LAMP_CLUSTERS {
         let at = lamp_record(i);
         if b[at / 4] == 0 {
@@ -176,7 +176,7 @@ pub fn calculate_owned(mut next: State, delta: f32) -> Result<State, Error> {
         let original = vector(b, at + 16);
         let mut point = original;
         point[3] = 0.;
-        let sampled = grid.sample(point)?;
+        let sampled = grid.sample_nodes(point, |n| vector(b, 0x4880 + n * 80))?;
         let local = std::array::from_fn(|a| sampled[a] - f(b, 0xc740 + a * 4));
         if squared(original, local) > f(b, 0xee40) * f(b, 0xee40) {
             b[at / 4] = 2;
@@ -186,7 +186,7 @@ pub fn calculate_owned(mut next: State, delta: f32) -> Result<State, Error> {
         let original = vector(b, 0xcda0 + i * 16);
         let mut point = original;
         point[3] = 0.;
-        let sampled = grid.sample(point)?;
+        let sampled = grid.sample_nodes(point, |n| vector(b, 0x4880 + n * 80))?;
         let square = squared(sampled, original);
         let root = if square == 0. {
             0.

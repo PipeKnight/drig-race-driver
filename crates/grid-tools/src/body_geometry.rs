@@ -445,6 +445,31 @@ impl BodyGeometry {
             .collect())
     }
 
+    /// A box in the world that holds the hull and its shape margins at the
+    /// body's pose, wider by [`Self::REACH_SPARE`] than any bounds the car
+    /// pairs compare: two cars whose reaches are apart have no contact.
+    /// None where the pose is no good, so that the pair's own query says so.
+    pub fn reach(&self, body: &contact_groups::Body) -> Option<[[f32; 3]; 2]> {
+        let m = self.pose(body).ok()?;
+        if m.iter().flatten().any(|v| !v.is_finite() || v.abs() > 1e5) {
+            return None;
+        }
+        let [low, high] = self.shape.mesh().extent();
+        let (mut from, mut to) = ([0.; 3], [0.; 3]);
+        for j in 0..3 {
+            let (mut centre, mut half) = (m[3][j], HULL_MARGIN + self.query.margin + Self::REACH_SPARE);
+            for k in 0..3 {
+                centre += 0.5 * (low[k] + high[k]) * m[k][j];
+                half += 0.5 * (high[k] - low[k]) * m[k][j].abs();
+            }
+            (from[j], to[j]) = (centre - half, centre + half);
+        }
+        from.iter().chain(&to).all(|v| v.is_finite()).then_some([from, to])
+    }
+
+    /// Metres, for the rounding of world coordinates.
+    const REACH_SPARE: f32 = 0.05;
+
     /// Current collision hull triangles in world coordinates (source triangle
     /// order over the mesh points), for another body's car-to-car queries.
     pub fn hull_world_triangles(

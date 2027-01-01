@@ -124,20 +124,16 @@ impl Frame {
     }
     fn torque_row(&mut self, system: &mut System, i: usize) -> Result<(), Error> {
         let w = wheel(i);
-        let mut terms = vec![(self.id(0x128, i), f(&self.body, w + 0x100))];
-        let driven = self.driven.contains(&i);
-        if driven {
-            terms.push((self.id(0x168, 0), -0. - f(&self.view, 0x7c + 4 * i)));
+        let spin = (self.id(0x128, i), f(&self.body, w + 0x100));
+        let long = (self.id(0x118, i), f(&self.body, w + 0xe0));
+        let brake = (self.id(0x108, i), 1.);
+        if self.driven.contains(&i) {
+            let torque = (self.id(0x168, 0), -0. - f(&self.view, 0x7c + 4 * i));
+            let rhs = f(&self.view, 0x2a8);
+            self.row(system, 0xa0, i, &[spin, torque, long, brake], rhs)
+        } else {
+            self.row(system, 0xa0, i, &[spin, long, brake], 0.)
         }
-        terms.push((self.id(0x118, i), f(&self.body, w + 0xe0)));
-        terms.push((self.id(0x108, i), 1.));
-        self.row(
-            system,
-            0xa0,
-            i,
-            &terms,
-            if driven { f(&self.view, 0x2a8) } else { 0. },
-        )
     }
     fn build(&mut self, delta: f32) -> Result<System, Error> {
         let mut system = System::reset_storage(self.solver);
@@ -495,11 +491,11 @@ impl Frame {
     fn run(&mut self, delta: f32) -> Result<(), Error> {
         self.initialize();
         let extra = f(&self.view, 0x294) / self.driven.len() as f32;
-        let saved: Vec<_> = self
-            .driven
-            .iter()
-            .map(|i| f(&self.body, wheel(*i) + 0x100))
-            .collect();
+        // As many as the driven wheels, at most four.
+        let mut saved = [0.; 4];
+        for (slot, &i) in saved.iter_mut().zip(&self.driven) {
+            *slot = f(&self.body, wheel(i) + 0x100);
+        }
         if u(&self.body, 0x1598) == 1 {
             for (&i, &old) in self.driven.iter().zip(&saved) {
                 set(&mut self.body, wheel(i) + 0x100, extra + old);

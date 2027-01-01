@@ -109,7 +109,7 @@ pub(crate) fn apply_with_post_force_in(
 ) -> Result<[Option<Material>; 4], Error> {
     let next = frame;
     let materials = apply_in(next, pair, delta, query, material)?;
-    crate::vehicle_post_force::apply(&mut next.body, delta)?;
+    crate::vehicle_post_force::apply_in(&mut next.body, delta)?;
     Ok(materials)
 }
 
@@ -140,7 +140,7 @@ pub(crate) fn apply_with_chassis_in(
 ) -> Result<[Option<Material>; 4], Error> {
     let next = frame;
     let materials = apply_with_post_force_in(next, pair, delta, query, material)?;
-    crate::vehicle_chassis::apply(&mut next.body, delta)?;
+    crate::vehicle_chassis::apply_in(&mut next.body, delta)?;
     Ok(materials)
 }
 

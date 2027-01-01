@@ -8,29 +8,25 @@ pub const CAPACITY: usize = 40;
 pub const MAX_TERMS: usize = 8;
 pub const SNAPSHOT_WORDS: usize = 884;
 
-#[derive(Clone, Copy, Debug, Default)]
-struct Variable {
-    value: f32,
-    fixed: bool,
-    solved: bool,
-}
+/// Where the layout keeps its variables (value, then the fixed and solved
+/// bytes), its rows and the physical row of each logical one.
+const VARIABLES: usize = 4;
+const ROWS: usize = 84;
+const ROW: usize = 19;
+const MAPPING: usize = 844;
+/// Inside a row: the count, the coefficients, their variables, the right
+/// side and the selected byte.
+const COEFFICIENTS: usize = 1;
+const TERMS: usize = 9;
+const RHS: usize = 17;
+const SELECTED: usize = 18;
 
-#[derive(Clone, Debug, Default)]
-struct Row {
-    count: usize,
-    coefficients: [f32; MAX_TERMS],
-    variables: [usize; MAX_TERMS],
-    rhs: f32,
-    selected: bool,
-}
-
+/// The equations live in the bounded reference layout itself: a solve
+/// allocates nothing, and the vehicle step keeps the words as its solver
+/// storage.
 #[derive(Clone, Debug)]
 pub struct System {
-    variables: Vec<Variable>,
-    rows: Vec<Row>,
-    storage: [u32; SNAPSHOT_WORDS],
-    mapping: [u32; CAPACITY],
-    logical_count: usize,
+    words: [u32; SNAPSHOT_WORDS],
 }
 
 impl System {
@@ -38,13 +34,9 @@ impl System {
         if variables > CAPACITY {
             return Err(Error("too many force variables"));
         }
-        Ok(Self {
-            variables: vec![Variable::default(); variables],
-            rows: Vec::new(),
-            storage: [0; SNAPSHOT_WORDS],
-            mapping: [0; CAPACITY],
-            logical_count: 0,
-        })
+        let mut words = [0; SNAPSHOT_WORDS];
+        words[2] = variables as u32;
+        Ok(Self { words })
     }
 
     /// Start a vehicle solve over retained storage. Entry counts may be stale;
@@ -54,41 +46,63 @@ impl System {
         storage[1] = (storage[1] & !255) | 1;
         storage[2] = 0;
         storage[3] = 0;
-        let mapping = std::array::from_fn(|i| storage[844 + i]);
-        Self {
-            variables: Vec::new(),
-            rows: Vec::new(),
-            storage,
-            mapping,
-            logical_count: 0,
+        Self { words: storage }
+    }
+
+    fn variables(&self) -> usize {
+        self.words[2] as usize
+    }
+
+    fn rows(&self) -> usize {
+        self.words[3] as usize
+    }
+
+    /// The word of a variable's value; the fixed and solved bytes follow it.
+    fn variable(&self, id: usize) -> Result<usize, Error> {
+        if id >= self.variables() {
+            return Err(Error("invalid force variable"));
         }
+        Ok(VARIABLES + id * 2)
+    }
+
+    fn fixed(&self, id: usize) -> bool {
+        self.words[VARIABLES + id * 2 + 1] & 0xff != 0
+    }
+
+    fn solved(&self, id: usize) -> bool {
+        self.words[VARIABLES + id * 2 + 1] & 0xff00 != 0
+    }
+
+    fn row(&self, physical: usize) -> &[u32; ROW] {
+        self.words[ROWS + physical * ROW..][..ROW].try_into().expect("a row")
+    }
+
+    fn row_mut(&mut self, physical: usize) -> &mut [u32; ROW] {
+        (&mut self.words[ROWS + physical * ROW..][..ROW]).try_into().expect("a row")
     }
 
     pub fn allocate_variable(&mut self) -> Result<usize, Error> {
-        let id = self.variables.len();
+        let id = self.variables();
         if id == CAPACITY {
             return Err(Error("too many force variables"));
         }
-        self.variables.push(Variable::default());
+        self.words[VARIABLES + id * 2] = 0;
+        self.words[VARIABLES + id * 2 + 1] &= 0xffff0000;
+        self.words[2] += 1;
         Ok(id)
     }
 
     pub fn logical_count(&self) -> usize {
-        self.logical_count
+        self.words[0] as usize
     }
 
     pub fn is_fixed(&self, id: usize) -> Result<bool, Error> {
-        self.variables
-            .get(id)
-            .map(|v| v.fixed)
-            .ok_or(Error("invalid force variable"))
+        self.variable(id).map(|_| self.fixed(id))
     }
 
     pub fn unfix(&mut self, id: usize) -> Result<(), Error> {
-        self.variables
-            .get_mut(id)
-            .ok_or(Error("invalid force variable"))?
-            .fixed = false;
+        let at = self.variable(id)?;
+        self.words[at + 1] &= !0xff;
         Ok(())
     }
 
@@ -96,25 +110,22 @@ impl System {
         if !value.is_finite() {
             return Err(Error("nonfinite force value"));
         }
-        self.variables
-            .get_mut(id)
-            .ok_or(Error("invalid force variable"))?
-            .value = value;
+        let at = self.variable(id)?;
+        self.words[at] = value.to_bits();
         Ok(())
     }
 
     /// Remove by logical identity, move the last physical row and retain its tail.
     pub fn remove(&mut self, logical: usize) -> Result<(), Error> {
-        if logical >= self.logical_count {
+        if logical >= self.logical_count() {
             return Err(Error("invalid logical force row"));
         }
-        let physical = self.mapping[logical] as usize;
-        if physical >= self.rows.len() {
+        let physical = self.words[MAPPING + logical] as usize;
+        if physical >= self.rows() {
             return Err(Error("removed force row"));
         }
-        let last = self.rows.len() - 1;
-        self.storage = self.snapshot();
-        for id in &mut self.mapping {
+        let last = self.rows() - 1;
+        for id in &mut self.words[MAPPING..] {
             if *id == physical as u32 {
                 *id = u32::MAX;
             }
@@ -122,107 +133,116 @@ impl System {
                 *id = physical as u32;
             }
         }
-        let tail = 84 + last * 19;
-        let target = 84 + physical * 19;
-        self.storage.copy_within(tail..tail + 19, target);
-        self.rows.swap_remove(physical);
+        *self.row_mut(physical) = *self.row(last);
+        self.words[3] -= 1;
         Ok(())
     }
 
     /// Append in input order; fixed terms reduce RHS even if their coefficient is zero.
     pub fn add(&mut self, terms: &[(usize, f32)], rhs: f32) -> Result<(), Error> {
-        if self.rows.len() == CAPACITY
-            || self.logical_count == CAPACITY
+        let (physical, logical) = (self.rows(), self.logical_count());
+        if physical == CAPACITY
+            || logical == CAPACITY
             || terms.len() > MAX_TERMS
             || !rhs.is_finite()
             || terms
                 .iter()
-                .any(|(id, c)| *id >= self.variables.len() || !c.is_finite())
+                .any(|(id, c)| *id >= self.variables() || !c.is_finite())
         {
             return Err(Error("invalid force equation"));
         }
-        let mut row = Row {
-            rhs,
-            ..Row::default()
-        };
-        let offset = 84 + self.rows.len() * 19;
-        for j in 0..MAX_TERMS {
-            row.coefficients[j] = f32::from_bits(self.storage[offset + 1 + j]);
-            row.variables[j] = self.storage[offset + 9 + j] as usize;
-        }
+        // The terms behind the count keep what an earlier row left there.
+        let (mut count, mut rhs) = (0, rhs);
         for &(id, coefficient) in terms {
-            let variable = self.variables[id];
-            if variable.fixed {
-                row.rhs -= variable.value * coefficient;
+            if self.fixed(id) {
+                rhs -= f32::from_bits(self.words[VARIABLES + id * 2]) * coefficient;
             } else if coefficient != 0. {
-                row.coefficients[row.count] = coefficient;
-                row.variables[row.count] = id;
-                row.count += 1;
+                let row = self.row_mut(physical);
+                row[COEFFICIENTS + count] = coefficient.to_bits();
+                row[TERMS + count] = id as u32;
+                count += 1;
             }
         }
-        self.mapping[self.logical_count] = self.rows.len() as u32;
-        self.logical_count += 1;
-        self.rows.push(row);
+        let row = self.row_mut(physical);
+        row[0] = count as u32;
+        row[RHS] = rhs.to_bits();
+        row[SELECTED] &= !255;
+        self.words[MAPPING + logical] = physical as u32;
+        self.words[0] += 1;
+        self.words[3] += 1;
         Ok(())
     }
 
     /// Substitute the first occurrence in each row; swap-last removal retains tail storage.
     pub fn fix(&mut self, id: usize, value: f32) -> Result<(), Error> {
-        if id >= self.variables.len() || !value.is_finite() {
+        if id >= self.variables() || !value.is_finite() {
             return Err(Error("invalid fixed force variable"));
         }
-        for row in &mut self.rows {
-            if let Some(index) = row.variables[..row.count].iter().position(|v| *v == id) {
-                row.rhs -= row.coefficients[index] * value;
-                row.coefficients[index] = row.coefficients[row.count - 1];
-                row.variables[index] = row.variables[row.count - 1];
-                row.count -= 1;
+        for physical in 0..self.rows() {
+            let row = self.row_mut(physical);
+            let count = row[0] as usize;
+            if let Some(index) = row[TERMS..][..count].iter().position(|v| *v == id as u32) {
+                let coefficient = f32::from_bits(row[COEFFICIENTS + index]);
+                row[RHS] = (f32::from_bits(row[RHS]) - coefficient * value).to_bits();
+                row[COEFFICIENTS + index] = row[COEFFICIENTS + count - 1];
+                row[TERMS + index] = row[TERMS + count - 1];
+                row[0] -= 1;
             }
         }
-        self.variables[id].value = value;
-        self.variables[id].fixed = true;
+        let at = VARIABLES + id * 2;
+        self.words[at] = value.to_bits();
+        self.words[at + 1] = (self.words[at + 1] & !0xff) | 1;
         Ok(())
     }
 
     /// Solve a nonempty square closed group. Failure still marks its selected rows.
     pub fn select(&mut self, rows: &[usize], variables: &[usize]) -> Result<bool, Error> {
-        let physical: Result<Vec<_>, _> = rows
-            .iter()
-            .map(|id| {
-                if *id >= self.logical_count {
-                    Err(Error("invalid logical force row"))
-                } else {
-                    Ok(self.mapping[*id] as usize)
-                }
-            })
-            .collect();
-        self.select_physical(&physical?, variables)
+        if rows.iter().any(|&id| id >= self.logical_count()) {
+            return Err(Error("invalid logical force row"));
+        }
+        if rows.len() > CAPACITY {
+            return Err(Error("invalid or unclosed force selection"));
+        }
+        let mut physical = [0; CAPACITY];
+        for (slot, &id) in physical.iter_mut().zip(rows) {
+            *slot = self.words[MAPPING + id] as usize;
+        }
+        self.select_physical(&physical[..rows.len()], variables)
     }
 
     fn select_physical(&mut self, rows: &[usize], variables: &[usize]) -> Result<bool, Error> {
         self.validate_selection(rows, variables)?;
         let n = variables.len();
-        let mut matrix = vec![0.; n * n];
-        let mut rhs = Vec::with_capacity(n);
+        // The wheels' groups have at most three unknowns.
+        let (mut small, mut large) = ([0.; 16], Vec::new());
+        let matrix = if n <= 4 {
+            &mut small[..n * n]
+        } else {
+            large.resize(n * n, 0.);
+            &mut large[..]
+        };
+        let mut rhs = [0.; CAPACITY];
         for (i, &id) in rows.iter().enumerate() {
-            let row = &mut self.rows[id];
-            for j in 0..row.count {
+            let row = self.row_mut(id);
+            for j in 0..row[0] as usize {
                 let column = variables
                     .iter()
-                    .position(|v| *v == row.variables[j])
+                    .position(|v| *v == row[TERMS + j] as usize)
                     .expect("closed group");
                 // The original assigns, rather than sums, duplicate variable terms.
-                matrix[i * n + column] = row.coefficients[j];
+                matrix[i * n + column] = f32::from_bits(row[COEFFICIENTS + j]);
             }
-            rhs.push(row.rhs);
-            row.selected = true;
+            rhs[i] = f32::from_bits(row[RHS]);
+            row[SELECTED] = (row[SELECTED] & !255) | 1;
         }
-        let Some(values) = eliminate(&mut matrix, &mut rhs) else {
+        let mut values = [0.; CAPACITY];
+        if !eliminate(matrix, &mut rhs[..n], &mut values[..n]) {
             return Ok(false);
-        };
+        }
         for (&id, value) in variables.iter().zip(values) {
-            self.variables[id].value = value;
-            self.variables[id].solved = true;
+            let at = VARIABLES + id * 2;
+            self.words[at] = value.to_bits();
+            self.words[at + 1] = (self.words[at + 1] & !0xff00) | 0x100;
         }
         Ok(true)
     }
@@ -231,8 +251,8 @@ impl System {
         if variables.is_empty()
             || variables.len() > CAPACITY
             || rows.len() != variables.len()
-            || rows.iter().any(|id| *id >= self.rows.len())
-            || variables.iter().any(|id| *id >= self.variables.len())
+            || rows.iter().any(|id| *id >= self.rows())
+            || variables.iter().any(|id| *id >= self.variables())
             || variables
                 .iter()
                 .enumerate()
@@ -241,10 +261,11 @@ impl System {
                 .iter()
                 .enumerate()
                 .any(|(i, id)| rows[..i].contains(id))
-            || rows.iter().any(|id| {
-                self.rows[*id].variables[..self.rows[*id].count]
+            || rows.iter().any(|&id| {
+                let row = self.row(id);
+                row[TERMS..][..row[0] as usize]
                     .iter()
-                    .any(|id| !variables.contains(id))
+                    .any(|&id| !variables.contains(&(id as usize)))
             })
         {
             return Err(Error("invalid or unclosed force selection"));
@@ -255,71 +276,51 @@ impl System {
     /// Select the first N remaining rows for N unknowns, then clear temporary marks.
     /// An unsafe underdetermined/unclosed boundary is rejected before mutation.
     pub fn remaining(&mut self) -> Result<bool, Error> {
-        let variables: Vec<_> = self
-            .variables
-            .iter()
-            .enumerate()
-            .filter_map(|(i, v)| (!v.fixed && !v.solved).then_some(i))
-            .collect();
-        let rows: Vec<_> = self
-            .rows
-            .iter()
-            .enumerate()
-            .filter_map(|(i, r)| (!r.selected && r.count != 0).then_some(i))
-            .take(variables.len())
-            .collect();
-        let success = if variables.is_empty() {
+        let (mut variables, mut unknowns) = ([0; CAPACITY], 0);
+        for id in (0..self.variables()).filter(|&id| !self.fixed(id) && !self.solved(id)) {
+            variables[unknowns] = id;
+            unknowns += 1;
+        }
+        let (mut rows, mut found) = ([0; CAPACITY], 0);
+        for id in (0..self.rows())
+            .filter(|&id| self.row(id)[SELECTED] & 255 == 0 && self.row(id)[0] != 0)
+            .take(unknowns)
+        {
+            rows[found] = id;
+            found += 1;
+        }
+        let success = if unknowns == 0 {
             true
         } else {
-            self.select_physical(&rows, &variables)?
+            self.select_physical(&rows[..found], &variables[..unknowns])?
         };
-        for row in &mut self.rows {
-            row.selected = false;
+        for id in 0..self.rows() {
+            self.row_mut(id)[SELECTED] &= !255;
         }
-        for variable in &mut self.variables {
-            variable.solved = false;
+        for id in 0..self.variables() {
+            self.words[VARIABLES + id * 2 + 1] &= !0xff00;
         }
         Ok(success)
     }
 
     pub fn value(&self, id: usize) -> Option<f32> {
-        self.variables.get(id).map(|v| v.value)
+        self.variable(id).ok().map(|at| f32::from_bits(self.words[at]))
     }
 
     /// Canonical bounded reference layout, including inactive slots and stale row tails.
     pub fn snapshot(&self) -> [u32; SNAPSHOT_WORDS] {
-        let mut out = self.storage;
-        out[0] = self.logical_count as u32;
-        out[2] = self.variables.len() as u32;
-        out[3] = self.rows.len() as u32;
-        for (i, variable) in self.variables.iter().enumerate() {
-            out[4 + i * 2] = variable.value.to_bits();
-            out[5 + i * 2] = (out[5 + i * 2] & 0xffff0000)
-                | u32::from(variable.fixed)
-                | (u32::from(variable.solved) << 8);
-        }
-        for (i, row) in self.rows.iter().enumerate() {
-            let offset = 84 + i * 19;
-            out[offset] = row.count as u32;
-            for j in 0..MAX_TERMS {
-                out[offset + 1 + j] = row.coefficients[j].to_bits();
-                out[offset + 9 + j] = row.variables[j] as u32;
-            }
-            out[offset + 17] = row.rhs.to_bits();
-            out[offset + 18] = (out[offset + 18] & !255) | u32::from(row.selected);
-        }
-        out[844..884].copy_from_slice(&self.mapping);
-        out
+        self.words
     }
 }
 
+/// Solves for `values`; false at a zero pivot before the last column.
 #[allow(clippy::assign_op_pattern)] // Preserve the observed SSE operand order.
-fn eliminate(matrix: &mut [f32], rhs: &mut [f32]) -> Option<Vec<f32>> {
+fn eliminate(matrix: &mut [f32], rhs: &mut [f32], values: &mut [f32]) -> bool {
     let n = rhs.len();
-    let mut norms: Vec<_> = matrix
-        .chunks(n)
-        .map(|row| row.iter().fold(0., |sum, v| v * v + sum))
-        .collect();
+    let mut norms = [0.; CAPACITY];
+    for (norm, row) in norms.iter_mut().zip(matrix.chunks(n)) {
+        *norm = row.iter().fold(0., |sum, v| v * v + sum);
+    }
     for column in 0..n - 1 {
         let mut pivot = column;
         for row in column + 1..n {
@@ -337,7 +338,7 @@ fn eliminate(matrix: &mut [f32], rhs: &mut [f32]) -> Option<Vec<f32>> {
             norms.swap(column, pivot);
         }
         if matrix[column * n + column] == 0. {
-            return None;
+            return false;
         }
         for row in column + 1..n {
             let factor = (-1. / matrix[column * n + column]) * matrix[row * n + column];
@@ -351,7 +352,6 @@ fn eliminate(matrix: &mut [f32], rhs: &mut [f32]) -> Option<Vec<f32>> {
             rhs[row] = factor * rhs[column] + rhs[row];
         }
     }
-    let mut values = vec![0.; n];
     for row in (0..n).rev() {
         let mut value = rhs[row];
         for j in row + 1..n {
@@ -360,7 +360,7 @@ fn eliminate(matrix: &mut [f32], rhs: &mut [f32]) -> Option<Vec<f32>> {
         // Deliberately retain the original unchecked last pivot division.
         values[row] = value / matrix[row * n + row];
     }
-    Some(values)
+    true
 }
 
 #[cfg(test)]

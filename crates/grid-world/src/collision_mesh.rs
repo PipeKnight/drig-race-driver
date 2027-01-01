@@ -15,6 +15,8 @@ pub struct Mesh {
 /// of them. The last group repeats point 0 (w is 1 for every point).
 #[derive(Clone)]
 struct Lanes {
+    /// The least and the greatest of each coordinate over all points.
+    extent: [[f32; 3]; 2],
     all: Vec<[[f32; 8]; 3]>,
     /// The points on a face in point order, and their indices.
     surface: Vec<[[f32; 8]; 3]>,
@@ -42,6 +44,10 @@ impl Mesh {
     /// without a face; it is no part of the surface and has no neighbours.
     pub fn on_a_face(&self, i: usize) -> bool {
         i < self.points && word(&self.bytes, 0x60 + i * 32 + 0x14) != 0
+    }
+    /// The mesh's own box: the least and the greatest of each coordinate.
+    pub fn extent(&self) -> [[f32; 3]; 2] {
+        self.lanes.extent
     }
     pub fn point_count(&self) -> usize {
         self.points
@@ -1009,6 +1015,9 @@ pub fn build(points: &[[f32; 4]], triangles: &[[u32; 3]], fill: u8) -> Result<Me
     let surface: Vec<u8> = (0..p).filter(|&i| !incident[i].is_empty()).map(|i| i as u8).collect();
     Ok(Mesh {
         lanes: Lanes {
+            extent: points.iter().fold([[f32::MAX; 3], [f32::MIN; 3]], |[low, high], p| {
+                [std::array::from_fn(|k| low[k].min(p[k])), std::array::from_fn(|k| high[k].max(p[k]))]
+            }),
             all: lanes(points.iter().copied(), points[0]),
             surface: lanes(
                 surface.iter().map(|&i| points[usize::from(i)]),

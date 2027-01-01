@@ -2,13 +2,16 @@
 //! The source-selected extra tyre-axis branch is disabled; later forces are separate.
 use crate::{
     Error, dynamics, finalize, suspension,
-    suspension_prepare::{self, Contact, State},
+    suspension_prepare::{self, Contact, State, StateIn, WORDS},
     wheel_step,
 };
 const C: usize = 0x3d0;
 
 #[allow(clippy::assign_op_pattern)] // Retain the observed multiplication operand order.
-pub(crate) fn alternate_inertia(s: &State, incoming: [f32; 3]) -> Result<[f32; 3], Error> {
+pub(crate) fn alternate_inertia<W: std::borrow::BorrowMut<[u32; WORDS]>>(
+    s: &State<W>,
+    incoming: [f32; 3],
+) -> Result<[f32; 3], Error> {
     let low = s.f(0x21b4);
     let high = s.f(0x21b8);
     let top = s.f(0x21bc);
@@ -53,9 +56,21 @@ pub(crate) fn alternate_inertia(s: &State, incoming: [f32; 3]) -> Result<[f32; 3
 pub fn apply(
     state: &mut State,
     delta: f32,
+    query: impl FnMut(usize, crate::contact_ray::Ray) -> Result<Option<Contact>, Error>,
+) -> Result<[f32; 3], Error> {
+    let mut next = state.words;
+    let incoming = apply_in(&mut State { words: &mut next }, delta, query)?;
+    state.words = next;
+    Ok(incoming)
+}
+
+/// [`apply`] in place, for a caller that drops `s` on an error, which
+/// may leave it partly written (F1575).
+pub(crate) fn apply_in(
+    s: &mut StateIn<'_>,
+    delta: f32,
     mut query: impl FnMut(usize, crate::contact_ray::Ray) -> Result<Option<Contact>, Error>,
 ) -> Result<[f32; 3], Error> {
-    let mut s = state.clone();
     if !delta.is_finite()
         || delta <= 0.
         || delta > 0.1
@@ -78,19 +93,19 @@ pub fn apply(
     // Body +2278..+227B: wheels detached by the loose-part rule (9EC9B0),
     // copied from car +22E4 by 9BD7F0. Only the substep 9C1F60 reads them.
     let detached: [bool; 4] =
-        std::array::from_fn(|i| (state.words[0x2278 / 4] >> (i * 8)) & 255 != 0);
+        std::array::from_fn(|i| (s.words[0x2278 / 4] >> (i * 8)) & 255 != 0);
     let incoming: [f32; 3] = std::array::from_fn(|i| s.f(0x15a8 + i * 4));
     if incoming.iter().any(|v| !v.is_finite() || *v <= 0.) {
         return Err(Error("invalid vehicle inertia"));
     }
     s.set(C + 0x708, (1. - s.f(0x185c)) * s.f(0x11e8) + s.f(0x185c));
-    let alternate = alternate_inertia(&s, incoming)?;
+    let alternate = alternate_inertia(s, incoming)?;
     for i in 0..3 {
         s.set(C + 0x6f0 + i * 4, incoming[i]);
         s.set(C + 0x6fc + i * 4, alternate[i]);
     }
     let mut contacts = [None; 4];
-    suspension_prepare::apply(&mut s, delta, |i, ray| {
+    suspension_prepare::apply_in(s, delta, |i, ray| {
         let hit = query(i, ray)?;
         contacts[i] = hit;
         Ok(hit)
@@ -245,7 +260,6 @@ pub fn apply(
     s.put(C + 0x6d0, physical.linear);
     s.put(C + 0x6e0, physical.angular);
     s.words[(C + 0x5d0) / 4] = (s.words[(C + 0x5d0) / 4] & !255) | 1;
-    *state = s;
     Ok(incoming)
 }
 

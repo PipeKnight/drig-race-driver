@@ -205,6 +205,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2166](log/F2166.md) | 2027-01-01 | The car step works on the car's one body, its force solver hardly allocates |
+| [F2165](log/F2165.md) | 2027-01-01 | Seven more parts of the loop for hanging starts, none hung |
 | [F2164](log/F2164.md) | 2027-01-01 | Ground cover takes the original's light by day |
 | [F2163](log/F2163.md) | 2027-01-01 | Phone render thread: where the Mali-G68's render thread goes; a per-frame mesh uniform cache is slower |
 | [F2162](log/F2162.md) | 2027-01-01 | Two scripted runs of one race line up the same cars |
@@ -263,8 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2109](log/F2109.md) | 2026-12-31 | A tick copies only what a tick changes in a car |
 | [F2108](log/F2108.md) | 2026-12-29 | A new licence is announced on the reputation page |
 | [F2107](log/F2107.md) | 2026-12-30 | The staged results have the original's own picture effect |
-| [F2106](log/F2106.md) | 2026-12-30 | The results camera turns to the two cars, and the bars stay on |
-| [F2105](log/F2105.md) | 2026-12-30 | The original's music in menus, races and replays |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

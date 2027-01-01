@@ -108,7 +108,7 @@ pub(crate) fn apply_in(
     s.solver[2] = 0;
     s.solver[3] = 0;
     let incoming = std::array::from_fn(|i| f(&s.body, 0x15a8 + i * 4));
-    let alternate = suspension_vehicle::alternate_inertia(&State { words: s.body }, incoming)?;
+    let alternate = suspension_vehicle::alternate_inertia(&State { words: &mut s.body }, incoming)?;
     for i in 0..3 {
         set(&mut s.view, 0x48 + i * 4, incoming[i]);
         set(&mut s.body, 0x15a8 + i * 4, alternate[i]);

@@ -27,6 +27,15 @@ fn dot(a: [f32; 4], b: [f32; 4]) -> f32 {
 /// Constants are those of the identified reference image, including its selected
 /// orientation and wheel-response globals; no arbitrary captured pointer is followed.
 pub fn apply(body: &mut [u32; BODY_WORDS], delta: f32) -> Result<(), Error> {
+    let mut next = *body;
+    apply_in(&mut next, delta)?;
+    *body = next;
+    Ok(())
+}
+
+/// [`apply`] in place, for a caller that drops `body` on an error, which
+/// may leave it partly written (F1575).
+pub(crate) fn apply_in(body: &mut [u32; BODY_WORDS], delta: f32) -> Result<(), Error> {
     if !delta.is_finite() || delta <= 0. || delta > 0.1 || body[0x1620 / 4] != 4 {
         return Err(Error("invalid post-force delta"));
     }
@@ -50,8 +59,7 @@ pub fn apply(body: &mut [u32; BODY_WORDS], delta: f32) -> Result<(), Error> {
             }
         }
     }
-    let mut next = *body;
-    let b = &mut next;
+    let b = body;
     let velocity = v(b, 0x15c0);
     let square = dot(velocity, velocity);
     if !square.is_finite() {
@@ -159,7 +167,6 @@ pub fn apply(body: &mut [u32; BODY_WORDS], delta: f32) -> Result<(), Error> {
     {
         return Err(Error("nonfinite post-force result"));
     }
-    *body = next;
     Ok(())
 }
 

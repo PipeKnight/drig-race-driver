@@ -3,7 +3,7 @@
 use grid_math::SimMath;
 use crate::{
     Error, contact_ray, grip_history,
-    suspension_prepare::{Contact, State},
+    suspension_prepare::{Contact, State, StateIn},
     suspension_vehicle, wheel_history,
 };
 
@@ -42,19 +42,33 @@ fn low_speed_amount(upper: f32, lower: f32, speed: f32) -> f32 {
 
 /// The material callback resolves source tokens, including retained history
 /// identities. Both buffers commit only after every stage succeeds.
-#[allow(
-    clippy::assign_op_pattern,
-    reason = "Preserve observed multiplier-first arithmetic"
-)]
 pub fn apply(
     state: &mut State,
     view: &mut [u32; VIEW_WORDS],
     delta: f32,
     query: impl FnMut(usize, contact_ray::Ray) -> Result<Option<Contact>, Error>,
+    material: impl FnMut(u32) -> Result<Option<wheel_history::Material>, Error>,
+) -> Result<(), Error> {
+    let (mut words, mut next) = (state.words, *view);
+    apply_in(&mut State { words: &mut words }, &mut next, delta, query, material)?;
+    state.words = words;
+    *view = next;
+    Ok(())
+}
+
+/// [`apply`] in place, for a caller that drops both buffers on an error,
+/// which may leave them partly written (F1575).
+#[allow(
+    clippy::assign_op_pattern,
+    reason = "Preserve observed multiplier-first arithmetic"
+)]
+pub(crate) fn apply_in(
+    s: &mut StateIn<'_>,
+    v: &mut [u32; VIEW_WORDS],
+    delta: f32,
+    query: impl FnMut(usize, contact_ray::Ray) -> Result<Option<Contact>, Error>,
     mut material: impl FnMut(u32) -> Result<Option<wheel_history::Material>, Error>,
 ) -> Result<(), Error> {
-    let mut s = state.clone();
-    let mut v = *view;
     let scalars = [
         0xfcc, 0xfe4, 0xe1c, 0xe20, 0xe74, 0x1160, 0x1164, 0x1168, 0x116c, 0x1170, 0x1174, 0x11f4,
         0x12a8, 0x1354, 0x137c, 0x187c, 0x1efc, 0x1f10, 0x1f20, 0x1f24, 0x1f3c, 0x1f64, 0x1f8c,
@@ -89,8 +103,8 @@ pub fn apply(
         || (0..4).any(|i| {
             [0x190, 0x1d0, 0x210]
                 .into_iter()
-                .any(|o| vector(&v, o + i * 16).iter().any(|x| !x.is_finite()))
-                || !f(&v, 0x298 + i * 4).is_finite()
+                .any(|o| vector(v, o + i * 16).iter().any(|x| !x.is_finite()))
+                || !f(v, 0x298 + i * 4).is_finite()
         })
     {
         return Err(Error("invalid selected suspension/grip wrapper input"));
@@ -103,17 +117,18 @@ pub fn apply(
     }
     // The isolated reference's uninitialized gravity global is zero in this
     // boundary fixture. Suspension has its separate verified constant gravity.
-    let inertia = suspension_vehicle::apply(&mut s, delta, query)?;
+    let before: [f32; 4] = std::array::from_fn(|i| s.f(0x1990 + i * 0x150 + 0x40));
+    let inertia = suspension_vehicle::apply_in(s, delta, query)?;
     for (i, x) in inertia.into_iter().enumerate() {
-        set(&mut v, 0x48 + i * 4, x);
+        set(v, 0x48 + i * 4, x);
     }
     let mut notification = false;
     s.words[0x2204 / 4] &= !255;
-    for i in 0..4 {
+    for (i, before) in before.into_iter().enumerate() {
         let w = 0x1990 + i * 0x150;
         // Optional collision-shape publication; DB8 entries are presence flags.
         if s.words[(0xdb8 + i * 4) / 4] != 0 {
-            let height = state.f(w + 0x40).max(s.f(w + 0x40)) + s.f(w + 0xe0) * 0.5;
+            let height = before.max(s.f(w + 0x40)) + s.f(w + 0xe0) * 0.5;
             let anchor = s.vector(w);
             let local = s.vector(0x1650 + i * 16);
             let axis = s.vector(0x420 + i * 0x170);
@@ -130,7 +145,7 @@ pub fn apply(
         // A00E10 (A0129B): a detached wheel (body +2278 + i) skips the tyre
         // history 9BA490 and every grip modifier; its grip is zero.
         if (s.words[0x2278 / 4] >> (i * 8)) & 255 != 0 {
-            set(&mut v, 0x5c + i * 4, 0.);
+            set(v, 0x5c + i * 4, 0.);
             s.set(w + 0x78, 0.);
             continue;
         }
@@ -168,9 +183,9 @@ pub fn apply(
                     history_material: s.words[(w + 0x128) / 4],
                 },
                 material: m,
-                velocity: vector(&v, 0x190 + i * 16),
-                lateral_axis: vector(&v, 0x210 + i * 16),
-                longitudinal_axis: vector(&v, 0x1d0 + i * 16),
+                velocity: vector(v, 0x190 + i * 16),
+                lateral_axis: vector(v, 0x210 + i * 16),
+                longitudinal_axis: vector(v, 0x1d0 + i * 16),
                 normal: s.vector(w + 0xd0),
                 delta,
                 scalar_argument_10: 0.,
@@ -232,7 +247,7 @@ pub fn apply(
             let factor = traction.map_or(factor, |p| p * factor);
             grip = (1. - factor) * grip;
         }
-        grip = f(&v, 0x298 + i * 4) * grip;
+        grip = f(v, 0x298 + i * 4) * grip;
         let t = s.f(0x1648) * f32::from_bits(0x3db2_1643);
         let mut index = t as usize;
         let mut blend = t - index as f32;
@@ -243,7 +258,7 @@ pub fn apply(
         let table = if s.f(w + 8) > 0. { 0x11fc } else { 0x1210 };
         grip =
             ((1. - blend) * s.f(table + index * 4) + s.f(table + (index + 1) * 4) * blend) * grip;
-        set(&mut v, 0x6c + i * 4, 1.);
+        set(v, 0x6c + i * 4, 1.);
         if s.f(w + 0x10c) > 0. {
             let velocity = s.vector(0x15c0);
             let squared = dot(velocity, velocity);
@@ -257,7 +272,7 @@ pub fn apply(
             }
             let input = s.f(0xe1c) as f64;
             set(
-                &mut v,
+                v,
                 0x6c + i * 4,
                 (1. - (1. - alignment as f64) * (input * s.f(0xfe4) as f64)) as f32,
             );
@@ -301,10 +316,10 @@ pub fn apply(
         } else {
             s.words[0x2204 / 4] &= !255;
         }
-        if !grip.is_finite() || !f(&v, 0x6c + i * 4).is_finite() {
+        if !grip.is_finite() || !f(v, 0x6c + i * 4).is_finite() {
             return Err(Error("suspension/grip wrapper exceeds finite range"));
         }
-        set(&mut v, 0x5c + i * 4, grip);
+        set(v, 0x5c + i * 4, grip);
         s.set(w + 0x78, grip);
     }
     for i in 0..4 {
@@ -319,8 +334,6 @@ pub fn apply(
         s.words[0x21dc / 4 + count] = 3;
         s.words[0x21ec / 4] += 1;
     }
-    *state = s;
-    *view = v;
     Ok(())
 }
 
