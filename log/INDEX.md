@@ -8,6 +8,9 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2193](F2193.md) | 2026-12-28 | The original's films play: opening, career introduction, disciplines and credits |
+| [F2192](F2192.md) | 2026-12-29 | A recorded career 24 Hours of Le Mans: what the port does not do yet |
+| [F2191](F2191.md) | 2026-12-30 | A race on the phone starts with the original's camera flight |
 | [F2190](F2190.md) | 2027-01-01 | The slow crash replay has the original's sounds |
 | [F2189](F2189.md) | 2027-01-01 | The slow crash replay ends where the wreck screen opened |
 | [F2188](F2188.md) | 2026-12-31 | Row 940: Queue::submit sizes its encoders-in-flight list up front |

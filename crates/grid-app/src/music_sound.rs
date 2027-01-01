@@ -33,6 +33,7 @@ enum Message {
     Level([[f32; 2]; CHANNELS]),
     Menu(Arc<[i16]>),
     MenuLevel(f32),
+    MenuRewind,
 }
 
 #[derive(Asset, TypePath)]
@@ -63,6 +64,11 @@ impl Decoder {
                 Message::MenuLevel(gain) => {
                     if let Some(menu) = &mut self.menu {
                         menu.target = gain;
+                    }
+                }
+                Message::MenuRewind => {
+                    if let Some(menu) = &mut self.menu {
+                        menu.rewind();
                     }
                 }
             }
@@ -331,6 +337,8 @@ struct MenuMusic {
     group_db: f32,
     volume: u8,
     fade: MenuFade,
+    /// A film is on: it stops the song, which starts again after it (0x57FA20, 0x59B6A0).
+    film: bool,
 }
 
 /// The song of the hosted garage behind a front-end screen, `femusic` without one.
@@ -362,6 +370,7 @@ pub(crate) fn install_menu(app: &mut App, root: &Path, volume: u8) {
         group_db: menu_db(&table),
         volume,
         fade: MenuFade::default(),
+        film: false,
     })
     .add_systems(Update, play_menu);
     println!("music version=1 event=queued file={} garage={garage}", music::menu_song(garage));
@@ -376,6 +385,7 @@ fn play_menu(
     time: Res<Time<Real>>,
     fade: Option<Res<crate::transition::Fade>>,
     front: Option<Res<crate::front_end::FrontEnd>>,
+    film: Option<Res<crate::film::HoldsInput>>,
 ) {
     let sound = &mut *sound;
     if let Some(loading) = &sound.loading {
@@ -393,6 +403,15 @@ fn play_menu(
     }
     if let Some(front) = front {
         sound.volume = front.options.music;
+    }
+    if film.is_some() {
+        sound.film = true;
+        let _ = sound.messages.send(Message::MenuLevel(0.));
+        return;
+    }
+    if std::mem::take(&mut sound.film) {
+        sound.fade = MenuFade::default();
+        let _ = sound.messages.send(Message::MenuRewind);
     }
     let leaving = fade.is_some_and(|f| f.leaving());
     let gain = sound.fade.tick(time.delta_secs(), leaving).map_or(0., |db| {
@@ -427,6 +446,7 @@ mod tests {
                 group_db: -6.,
                 volume: 100,
                 fade: MenuFade::default(),
+                film: false,
             })
             .add_systems(Update, play_menu);
         let mut step = |app: &mut App, frames: usize| {
@@ -444,6 +464,13 @@ mod tests {
         app.world_mut().resource_mut::<MenuMusic>().volume = 50;
         let half = step(&mut app, 5);
         assert!((half / full - 10f32.powf(-12. / 20.)).abs() < 0.02, "{half} {full}");
+        // Silent while a film plays, then as at the start.
+        app.insert_resource(crate::film::HoldsInput);
+        assert!(step(&mut app, 3) < 1e-4);
+        app.world_mut().remove_resource::<crate::film::HoldsInput>();
+        let again = step(&mut app, 3);
+        assert!(again > 0. && again < half * 0.2, "{again} {half}");
+        assert!((step(&mut app, 90) / half - 1.).abs() < 0.02);
         let mut fade = crate::transition::Fade::clear();
         fade.leave(crate::transition::Next::Close, crate::transition::Speed::Normal, "test");
         app.insert_resource(fade);

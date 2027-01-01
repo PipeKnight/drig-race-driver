@@ -220,9 +220,14 @@ impl GuideVoice {
     }
 }
 
-fn play(mut voice: ResMut<GuideVoice>, time: Res<Time>, fade: Option<Res<crate::transition::Fade>>) {
-    // The screen ends: so does its voice [I].
-    if fade.is_some_and(|f| f.closes()) {
+fn play(
+    mut voice: ResMut<GuideVoice>,
+    time: Res<Time>,
+    fade: Option<Res<crate::transition::Fade>>,
+    film: Option<Res<crate::film::HoldsInput>>,
+) {
+    // The screen ends: so does its voice [I]. A film has its own sound.
+    if film.is_some() || fade.is_some_and(|f| f.closes()) {
         if voice.playing > 0. || voice.manager.busy() {
             voice.silence();
         }

@@ -170,6 +170,24 @@ OSD's remaining-time element (+0x570, update 0x6B4110) in the lap-time
 stacker, titled `osd_time` above the best-lap row, in hours:minutes rounded
 up (0x69DF40) (RACE_HUD.md §6.4, F814).
 
+The Le Mans race has a screen of its own, vtable 0xCD16C8 [D, O 29 December
+2026, a career 24 Hours]. Its titles (0x51CA40) are Pos, Name, Team, Class,
+Vehicle, Distance (`post_race_positions_table_distance_diff_header`) and, not
+seen in the recording, Points. Its row fill 0x5409F0 writes a distance, no time:
+
+- The first row has the leader's distance (0x4F2640), every other row a minus
+  and the gap to the leader (0x4E1A90). A car without a finish has `DNF`.
+- The distances are the list of 0x4EC820, so they hold the class adjustment of
+  an estimated car. The format is `%.2f` and the unit, miles or kilometres by
+  the player's setting (0x4C8430).
+- In the recording the player retired after 334.6 s. The leading Panoz (GT2)
+  stood at 41,524.7 m, `25.80 miles`: 3.05 laps of 13.63 km. Without the GT2
+  factor 0.84 that is 3.63 laps, which fits its best lap of 201.1 s; 3.05 laps
+  would be 236 s a lap.
+- The result rows in memory pair row 2 with the player's time (334.6 s) and
+  row 2's own distance, as the [I] on 0x661830 above says. The screen shows no
+  time, so the player never sees it.
+
 In the app, both the timed event and the lap-based Series bind the class
 table to the ranked field. The `le_mans_leaderboard` row uses a class image
 where an ordinary row has a flag. The last column's header is named

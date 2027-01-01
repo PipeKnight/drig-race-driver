@@ -574,6 +574,10 @@ impl MenuPlayer {
     pub fn new(song: Arc<[i16]>) -> Self {
         Self { song, frame: 0, gain: 0., target: 0., up: Upsampler::default() }
     }
+    /// The song from its beginning.
+    pub fn rewind(&mut self) {
+        self.frame = 0;
+    }
     pub fn frame(&mut self) -> [f32; 2] {
         let Self { song, frame, gain, target, up } = self;
         up.next(|| {

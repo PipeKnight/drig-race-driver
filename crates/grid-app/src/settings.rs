@@ -667,6 +667,8 @@ pub struct Settings {
     /// `[game] extra_content = off|packs|on`: the player's downloadable packs, and
     /// with `on` what the original holds without offering it (docs/DLC_PACKS.md).
     pub extra_content: Option<Content>,
+    /// `[game] opening_film = on|off`: the original's film at the start (docs/FILMS.md). None: on.
+    pub opening_film: Option<bool>,
     pub route: Option<String>,
     /// `[game] subroute`: a point-to-point route's direction, 0 (the
     /// `forwards` progress route) or 1 (`reverse`; docs/TOUGE.md).
@@ -1180,6 +1182,7 @@ impl Settings {
                     let content = Content::parse(value).ok_or("[game] extra_content must be off, packs or on")?;
                     self.extra_content = Some(content);
                 }
+                ("game", "opening_film") => self.opening_film = Some(on(&key, value).map_err(at)?),
                 ("game", "route") => self.route = Some(value.into()),
                 ("game", "subroute") => {
                     self.subroute = Some(

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CRATES = ("grid-math", "grid-world", "grid-formats", "grid-tools")
 # Sound, smoke, flames, animation and pictures: nothing here goes back into a race.
 PRESENTATION = {
-    "crates/grid-formats/src/": "anim_packet etc2 neanim track_lighting",
+    "crates/grid-formats/src/": "anim_packet bink/audio etc2 neanim track_lighting",
     "crates/grid-tools/src/": "ambience_audio audio_mix binaural collision_audio crowd_audio damage_audio "
     "engine_audio engine_audio_continuous engine_audio_control engine_audio_gain engine_audio_shift "
     "engine_audio_whine exhaust_flame extra_damage_audio garage_audio hud_audio mech_audio music replay_audio reverb "

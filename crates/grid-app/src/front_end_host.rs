@@ -430,6 +430,7 @@ mod host {
         screen: Screen,
         args: Vec<String>,
         loading: Option<crate::loading_screen::CareerLoad>,
+        film: Option<crate::film::Film>,
     ) -> Receiver<Result<Built, String>> {
         let (tx, rx) = mpsc::channel();
         let spawned = std::thread::Builder::new()
@@ -442,7 +443,7 @@ mod host {
                         Screen::Menu => event_menu::screen_app(&args, true)?,
                         #[cfg(not(target_os = "android"))]
                         Screen::Career => crate::career_screen::screen_app(&args, true)?,
-                        Screen::Loading => crate::loading_screen::app(&args, loading)?,
+                        Screen::Loading => crate::loading_screen::app(&args, loading, film)?,
                         Screen::Race => crate::race_app(args, true)?
                             .ok_or("the race arguments start no race")?,
                     };
@@ -521,6 +522,8 @@ mod host {
         /// Built, waiting to be attached.
         ready: Vec<(Screen, App)>,
         cloth_wind: Option<crate::route_cloth_live::SceneWind>,
+        /// Plays on the next loading screen (film.rs).
+        film: Option<crate::film::Film>,
         /// When the loading screen was attached.
         loading_since: Option<Instant>,
         /// The logical size the host last gave the window.
@@ -737,6 +740,7 @@ mod host {
             building: Vec::new(),
             ready: Vec::new(),
             cloth_wind: None,
+            film: None,
             loading_since: None,
             adopted: size,
             fixed,
@@ -753,6 +757,10 @@ mod host {
         // Race Day under the career screen's main menu: Back returns to it.
         #[cfg(not(target_os = "android"))]
         event_menu::UNDER_MAIN_MENU.store(home == Screen::Career, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(not(target_os = "android"))]
+        if race.is_none() && first == Screen::Career {
+            host.film = crate::settings::load(args).ok().and_then(|profile| crate::film::opening(&profile));
+        }
         match race {
             Some(args) => host.build_screen(Screen::Race, args, None),
             // Diagnostics `GRID_CAREER_RETURN`: open as after the race whose
@@ -807,6 +815,8 @@ mod host {
         fn start_career_race(&mut self, direct_next_round: bool) {
             self.race_return = Screen::Career;
             let args = crate::career_screen::race_args(&self.dir, self.flags.clone());
+            let first_race = crate::settings::load(&args).ok().and_then(|p| p.career_speech).is_some_and(|s| s.intro_race);
+            self.film = (first_race && crate::film::wanted()).then_some(crate::film::FIRST_RACE);
             // Only Results → next round keeps the race-to-race loading phase.
             // Garage entry, including Resume, uses the facts page.
             let standings = direct_next_round
@@ -866,8 +876,8 @@ mod host {
             // The loading screen and the screen behind it build at the same
             // time; the loading screen is small and attaches first.
             self.building
-                .push((Screen::Loading, build(Screen::Loading, self.flags.clone(), loading)));
-            self.building.push((screen, build(screen, args, None)));
+                .push((Screen::Loading, build(Screen::Loading, self.flags.clone(), loading, self.film.take())));
+            self.building.push((screen, build(screen, args, None, None)));
         }
 
         /// Finished builds into `ready`. A failed loading screen is skipped
@@ -901,7 +911,7 @@ mod host {
                     #[cfg(not(target_os = "android"))]
                     Err(error) if screen == Screen::Race && crate::online::in_trouble() => {
                         eprintln!("grid-app: {error}");
-                        self.building.push((Screen::Menu, build(Screen::Menu, self.flags.clone(), None)));
+                        self.building.push((Screen::Menu, build(Screen::Menu, self.flags.clone(), None, None)));
                     }
                     Err(error) => return Err(format!("the {screen:?} build failed: {error}")),
                 }

@@ -221,10 +221,11 @@ fn play(
     mut sound: ResMut<GarageSound>,
     time: Res<Time>,
     fade: Option<Res<crate::transition::Fade>>,
+    film: Option<Res<crate::film::HoldsInput>>,
     camera: Query<&Transform, With<crate::ViewerCamera>>,
 ) {
-    // The original stops the voices as the garage is left (0x4200F0).
-    if fade.is_some_and(|f| f.leaving()) {
+    // The original stops the voices as the garage is left (0x4200F0); a film has its own sound.
+    if film.is_some() || fade.is_some_and(|f| f.leaving()) {
         if !sound.hushed {
             sound.hushed = true;
             let _ = sound.messages.send(Message::Hush);

@@ -149,7 +149,7 @@ impl Progress {
 /// The host can build in parallel, but it may not skip a career page or
 /// switch away immediately after entering the loading-facts state.
 pub(crate) fn ready(app: &App, facts_min: f32) -> bool {
-    app.world().get_resource::<Progress>().is_none_or(|p| {
+    !crate::film::playing(app) && app.world().get_resource::<Progress>().is_none_or(|p| {
         p.board().is_none() && (p.exit || p.boards.is_empty() || p.elapsed >= facts_min)
     })
 }
@@ -362,7 +362,12 @@ pub(crate) fn showing_facts(progress: Option<Res<Progress>>) -> bool {
 }
 
 /// The loading screen app, built but not run, for the front end host.
-pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Box<dyn std::error::Error>> {
+/// `film` plays first; the host waits for its end ([`ready`]).
+pub(crate) fn app(
+    args: &[String],
+    career: Option<CareerLoad>,
+    film: Option<crate::film::Film>,
+) -> Result<App, Box<dyn std::error::Error>> {
     let profile = crate::settings::load(args)?;
     let root = crate::game_root(profile.root.clone())?;
     let labels = Labels::load(&root);
@@ -399,13 +404,18 @@ pub(crate) fn app(args: &[String], career: Option<CareerLoad>) -> Result<App, Bo
         crate::texture_upload::ui_device(plugins),
         crate::front_end_host::Gpu::Ui,
     ));
-    crate::hud_sound::install_loading_screen(&mut app, &root, crate::pause_menu::initial_options(&profile, None).effects);
+    let effects = crate::pause_menu::initial_options(&profile, None).effects;
+    crate::hud_sound::install_loading_screen(&mut app, &root, effects);
     // A licence won is announced over its burst.
     if gain.as_ref().is_some_and(|g| g.won.is_some())
         && let Some(standings) = career.as_ref().and_then(|c| c.standings.as_ref())
     {
         let level = crate::pause_menu::initial_options(&profile, None).speech;
         crate::guide_voice::install(&mut app, &root, level, crate::speech_sound::Voice::of(&profile, &root), standings.career());
+    }
+    if let Some(film) = film {
+        crate::film::install(&mut app, &root, effects);
+        crate::film::queue(&mut app, film);
     }
     crate::ui_font::install(&mut app);
     if boards.is_empty() && gain.is_none() {
@@ -661,7 +671,7 @@ fn spawn(mut commands: Commands, text: Res<Text2Show>, world: Res<WorldCamera>, 
             ..default()
         },
         BackgroundColor(Color::BLACK),
-        GlobalZIndex(i32::MAX),
+        GlobalZIndex(i32::MAX - 1),
         UiTargetCamera(camera),
         Fade,
     ));

@@ -296,6 +296,9 @@ pub struct Mobile {
     /// Hidden, for the editor or a gamepad.
     off: bool,
     replay: ReplayButtons,
+    /// The race intro hides the race HUD, so no button is drawn. A finger
+    /// that is already on the throttle counts from the green light on.
+    intro: bool,
     pub layer: Layer,
     pub manual: bool,
     pub held: Held,
@@ -322,6 +325,7 @@ impl Mobile {
             editing: false,
             off: false,
             replay: ReplayButtons::default(),
+            intro: false,
             layer: Layer::Drive,
             manual: false,
             held: Held::default(),
@@ -341,6 +345,7 @@ impl Mobile {
 
     fn shown(&self, zone: &Zone) -> bool {
         !self.off
+            && !self.intro
             && shown(zone, self.layer, self.manual)
             && (zone.layer != Layer::Replay || self.replay.shows(zone.button))
     }
@@ -496,7 +501,7 @@ fn update(
     covered: Option<Res<crate::text_layers::Covered>>,
     safe: Option<Res<crate::safe_area::SafeArea>>,
     viewer: Query<&Camera, With<crate::ViewerCamera>>,
-    saver: Option<Res<crate::replay::save::Saver>>,
+    (saver, start): (Option<Res<crate::replay::save::Saver>>, Option<Res<crate::race_start::Presentation>>),
     mut driven: Local<f32>,
 ) {
     // Bevy keeps a touch that ends while another app is in front.
@@ -526,6 +531,7 @@ fn update(
         (_, true) => Layer::Menu,
         _ => Layer::Drive,
     };
+    mobile.intro = layer == Layer::Drive && start.is_some_and(|start| start.hud_hidden());
     let window = window.iter().next();
     let size = window.map(|w| Vec2::new(w.width(), w.height())).filter(|s| s.min_element() > 0.);
     // A --render capture has no window: there the picture's shape counts.
@@ -773,7 +779,8 @@ fn present(
 ) {
     let Some(mut arts) = arts else { return };
     let visible = |show: bool| if show { Visibility::Inherited } else { Visibility::Hidden };
-    let drag = mobile.fingers.drag().filter(|_| !mobile.off);
+    let off = mobile.off || mobile.intro;
+    let drag = mobile.fingers.drag().filter(|_| !off);
     let bars = button_z(borders.is_some_and(|b| !b.off()));
     for (node, mut visibility, mut z) in &mut zones {
         // The old zones of this frame may outlast a shorter new layout.
@@ -797,7 +804,7 @@ fn present(
         touch_art::show(&mut arts, &picture.0, ButtonArt::new(mobile.replay.icon(button), value, glow, opacity));
     }
     for (picture, mut visibility) in &mut bar {
-        visibility.set_if_neq(visible(!mobile.off && mobile.layer != Layer::Replay));
+        visibility.set_if_neq(visible(!off && mobile.layer != Layer::Replay));
         touch_art::show(&mut arts, &picture.0, ButtonArt::new(Icon::Tilt, mobile.steer_shown(), 1., 1.));
     }
     for (picture, mut visibility, mut node) in &mut slider {
@@ -1007,6 +1014,17 @@ mod tests {
         assert!(at(ReplayBack).distance(at(MenuBack)) < 0.06);
         // The camera button is the race's.
         assert!(at(ReplayView).distance(at(ChangeView)) < 1e-4);
+    }
+
+    /// The camera flight before a race start hides every button.
+    #[test]
+    fn a_race_intro_has_no_buttons() {
+        let mut m = Mobile::new(ALL[0].into());
+        m.layer = Layer::Drive;
+        let seen = |m: &Mobile| m.placed.iter().filter(|p| m.shown(&p.zone)).count();
+        assert!(seen(&m) > 1);
+        m.intro = true;
+        assert_eq!(seen(&m), 0);
     }
 
     #[test]

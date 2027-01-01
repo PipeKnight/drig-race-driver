@@ -959,6 +959,7 @@ Contents: [Project process, tooling and builds](#project-process-tooling-and-bui
 - [EGO_MODDING_TOOLS.md](EGO_MODDING_TOOLS.md) EGO engine modding tools (community index) — Recorded 27 November 2026 (F970) at the owner's request: a pointer to the community's list of EGO engine modding tools …
 - [EGO_TRACKS_STUDY.md](EGO_TRACKS_STUDY.md) Tracks of GRID Autosport and GRID 2: what their files share with GRID's — Recorded 1 January 2027 from the owner's own installations: GRID Autosport (Steam app 255220, build 4011980) and GRID 2 …
 - [EXTRA_SPEECH.md](EXTRA_SPEECH.md) Engineer lines the original never plays — 27 December 2026, Claude Code (audio-prop-sounds).
+- [FILMS.md](FILMS.md) The original's films — The films in the install's `video/` folder and how the port plays them (backlog row 741).
 - [FLOATING_AUDIT.md](FLOATING_AUDIT.md) Floating and untextured track pieces: the all-route audit (row 102) — Owner's request (F657): on Washington some pieces hang in the air and part of a kerb seems slightly above the road.
 - [FRONT_END_FLOW.md](FRONT_END_FLOW.md) Front-end flow: menu, loading, race, results — 9 November 2026, Claude Code.
 - [gamefaqs-achievements/achievements.csv](gamefaqs-achievements/achievements.csv) achievements.csv — data file

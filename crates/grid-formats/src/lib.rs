@@ -6,6 +6,7 @@ pub mod ai;
 pub mod anim_packet;
 pub mod audio_car_setup;
 pub mod audio_dictionary;
+pub mod bink;
 pub mod binxml;
 pub mod car_collision;
 pub mod car_decals;

@@ -163,6 +163,7 @@ mod camera_spring;
 mod fe_graft;
 mod fe_shadow;
 mod fe_world;
+mod film;
 mod garage_cars;
 mod garage_floor;
 mod garage_look;
@@ -2428,7 +2429,7 @@ fn scene_app(
             profile: &profile,
         });
         // A race for two has no scenes before it: both start by one clock.
-        let offline_grid = windowed && !cfg!(target_os = "android") && (career_result.is_some() || from_menu) && !online_race
+        let offline_grid = windowed && (career_result.is_some() || from_menu) && !online_race
             && trial_laps.is_some() && driving.opponents.is_some();
         let standard_grid = offline_grid && drift_format.is_none() && touge.is_none() && !demolition;
         // Race Day Battle and Derby bypass the reveal and rejoin the ordinary
@@ -2463,7 +2464,7 @@ fn scene_app(
         };
         // A driver's test offer: the player alone, on the ordinary grid slot.
         let test_offer = profile.career_test_offer.filter(|_| {
-            windowed && !cfg!(target_os = "android") && career_result.is_some() && trial_laps.is_some() && driving.opponents.is_none()
+            windowed && career_result.is_some() && trial_laps.is_some() && driving.opponents.is_none()
         });
         let test_slot = test_offer.filter(|_| profile.career_grid_reveal).and_then(|target| {
             race_start::drift_stage::slot(&root, &route, player_slot)
@@ -2501,8 +2502,10 @@ fn scene_app(
                         },
                     }
                 }));
+            let loading = std::time::Instant::now();
             match race_start::install(&mut app, &root, reveal) {
                 Ok(()) => {
+                    log_line!("race_start_presentation event=loaded ms={}", loading.elapsed().as_millis());
                     if let Some(mut trial) = app.world_mut().get_resource_mut::<time_trial::Trial>() {
                         trial.state = trial.state.clone().with_hold(start_lights::LIGHTS_SECONDS)?;
                     }

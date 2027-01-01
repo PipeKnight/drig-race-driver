@@ -234,6 +234,9 @@ pub struct Career {
     pub head_to_heads: BTreeSet<i32>,
     /// The final (International) head-to-head was won (profile +0x89) [V].
     pub game_completed: bool,
+    /// The disciplines (`discipline.name_string_id`) whose film the player has seen (the
+    /// original's `Videos` list, 0x631610) [V].
+    pub films_seen: BTreeSet<String>,
     pub races_won: i32,
     pub races_lost: i32,
     /// Races the player ended with a wrecked car (race history +0x54, 0x60F950): earlier
@@ -408,6 +411,7 @@ impl Career {
             head_to_heads: BTreeSet::new(),
             car_won: None,
             game_completed: false,
+            films_seen: BTreeSet::new(),
             races_won: 0,
             races_lost: 0,
             wrecked_races: 0,

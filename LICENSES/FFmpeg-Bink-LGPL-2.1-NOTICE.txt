@@ -1,0 +1,26 @@
+Bink 1 film decoder
+===================
+
+crates/grid-formats/src/bink.rs and crates/grid-formats/src/bink/ are a Rust
+port of the Bink demuxer, video decoder and audio decoder of FFmpeg
+(https://ffmpeg.org, commit af0e760de077e781286603f4da79b59923933ac2 of
+28 December 2026), files libavformat/bink.c, libavcodec/bink.c, binkdata.h,
+binkdsp.c, binkaudio.c and wma_freqs.c.
+
+  Copyright (c) 2009 Konstantin Shishkov
+  Copyright (C) 2011 Peter Ross <pross@xvid.org>
+  Copyright (c) 2007-2011, 2008-2010 Peter Ross (pross@xvid.org)
+  Copyright (c) 2009 Daniel Verkamp (daniel@drv.nu)
+
+FFmpeg is free software; you can redistribute it and/or modify it under the
+terms of the GNU Lesser General Public License as published by the Free
+Software Foundation; either version 2.1 of the License, or (at your option)
+any later version. It is distributed in the hope that it will be useful, but
+WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE.
+
+As section 3 of that licence permits, this port is distributed under the
+GNU General Public License, version 3 or later, like the rest of DRIG.
+
+Changed in 2026 for DRIG: rewritten in Rust; every read and copy is checked;
+no Bink version b, no Bink 2, no Fourier variant of the sound.

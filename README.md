@@ -451,6 +451,7 @@ New versions of DRIG are distributed under the [GNU General Public License, vers
 Third-party code and assets keep their original licenses. Upstream Bevy material is available under
 the [MIT](LICENSES/Bevy-MIT.txt) or [Apache 2.0](LICENSES/Apache-2.0.txt) terms. Fira Mono is distributed
 under the [SIL Open Font License 1.1](crates/grid-app/assets/fonts/FiraMono-LICENSE).
+Films are decoded by a Rust port of the Bink decoder from [FFmpeg](https://ffmpeg.org) (Konstantin Shishkov, Peter Ross, Daniel Verkamp; LGPL-2.1-or-later). It comes from `libavformat/bink.c` and, in `libavcodec`, `bink.c`, `binkdata.h`, `binkdsp.c`, `binkaudio.c` and `wma_freqs.c` at commit `af0e760d`. Changed for DRIG: rewritten in Rust, every read and copy checked; Bink version b, Bink 2 and the Fourier variant of the sound left out. See the [notice](LICENSES/FFmpeg-Bink-LGPL-2.1-NOTICE.txt).
 Original GRID game files are supplied separately by the player.
 
 When publishing binaries under GPLv3, provide the corresponding source for that exact build, including

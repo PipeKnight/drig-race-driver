@@ -161,6 +161,9 @@ pub fn write(c: &Career) -> Result<String, Error> {
         put(format!("car_won {car}"));
     }
     put(format!("game_completed {}", c.game_completed as u8));
+    for name in &c.films_seen {
+        put(format!("film_seen {name}"));
+    }
     for (layout, n) in &c.layout_races {
         put(format!("layout_races {layout} {n}"));
     }
@@ -401,6 +404,9 @@ pub fn read(text: &str) -> Result<Career, Error> {
             }
             "car_won" => c.car_won = Some(num(f.next(), key)?),
             "game_completed" => c.game_completed = flag(f.next(), key)?,
+            "film_seen" => {
+                c.films_seen.insert(f.next().ok_or_else(|| Error("film_seen: no name".into()))?.to_owned());
+            }
             "layout_races" => {
                 let layout = num(f.next(), key)?;
                 c.layout_races.insert(layout, num(f.next(), key)?);
@@ -468,6 +474,15 @@ pub fn load(path: &std::path::Path) -> Result<Career, Box<dyn std::error::Error>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seen_films_round_trip_and_older_saves_have_none() {
+        let mut c = Career::new();
+        let without = write(&c).unwrap();
+        assert!(!without.contains("film_seen") && read(&without).unwrap().films_seen.is_empty());
+        c.films_seen.extend(["Drift_GP".to_owned(), "Stock_Car".to_owned()]);
+        assert_eq!(read(&write(&c).unwrap()).unwrap().films_seen, c.films_seen);
+    }
 
     #[test]
     fn event_wins_round_trip_and_older_saves_have_none() {

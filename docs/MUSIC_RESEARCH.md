@@ -151,7 +151,7 @@ exists (§4), the default mode is not silent, and `+0x60`, `+0x5C` and `+0x68` a
 - An installation without the songs, as a phone's: no voice starts and nothing is read. The race menu's Sound Setup
   has no Race Music row; PC Settings greys it, and Music Volume too when the menu's songs are also missing, and says why.
 - Differences [AUTHORED]: gains move over 10 ms instead of in steps; the pause holds the layers.
-- Not ported: the online lobby's rule. The port plays no films in the garage.
+- Not ported: the online lobby's rule. While a film plays in the garage the song is silent, and it starts again from its beginning with its fade after it.
 
 ## 7. Evidence and what is open
 

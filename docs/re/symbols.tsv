@@ -262,6 +262,8 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00420280		func	crates/grid-tools/src/crowd_audio.rs:492 grid-tools::crowd_audio (in tick)	docs/AUDIO_RESEARCH.md:2057	F673	[O]		C+0x15A0: set by 0x420280 when the race intro hands over to the in-game cameras
 0x00420AB0	menu_music_choose	func	crates/grid-tools/src/music.rs grid-tools::music	docs/MUSIC_RESEARCH.md		[O]		femusic by the garage
 0x00420BD0	music_stop	func	crates/grid-tools/src/music.rs grid-tools::music	docs/MUSIC_RESEARCH.md:56		[I]		Stop (0x420BD0).** It stops all 8 voices. It has no fade of its own [I]; the group-mode
+0x00420C20	menu_music_stop	func	crates/grid-app/src/music_sound.rs grid-app::music_sound::play_menu	docs/FILMS.md	F2193	[O]		+0x2C = 1: the menu song fades out
+0x00420C70	menu_music_start	func	crates/grid-app/src/music_sound.rs grid-app::music_sound::play_menu	docs/FILMS.md	F2193	[O]		+0x2E = 1: the menu song starts again
 0x00420CC0	music_start_replay	func	crates/grid-tools/src/music.rs grid-tools::music	docs/MUSIC_RESEARCH.md		[O]		
 0x00420D20	music_stop_replay	func	crates/grid-tools/src/music.rs grid-tools::music	docs/MUSIC_RESEARCH.md:49				the end of a replay (0x420D20) sets it again.
 0x00420D90	music_start_le_mans	func	crates/grid-tools/src/music.rs grid-tools::music	docs/MUSIC_RESEARCH.md:74				raceend.WIM** is started only by `startLemansMusic` (0x420D90), called from 0x434440 on a time
@@ -924,6 +926,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004C9960	load_estimate_b	func	not ported	docs/FRONT_END_FLOW.md	F821	[D]		load estimate getter used to fit the stat timers (not ported: no estimate)
 0x004C9A70	param_read_vector	func	crates/grid-app/src/fe_world.rs:244 grid-app::fe_world::group_vector	docs/FRONT_END_FLOW.md:148	F819 F813	[D]	group_vector	reader 0x4C9A70 stores them in that order, whatever the file's comment
 0x004C9C70	FeRender_MaterialLibrary	func	not ported	docs/RACE_HUD.md:1066	F1379	[D]		Material library by index: 0 picks +0x2278/+0x227C/+0x2280 by mode +0x229C; 1..4 return +0x2284..+0x2290
+0x004C9D50		func	not ported	docs/FILMS.md:3	F2193	[V]		binds the film picture shader inputs _videoY/_videoCr/_videoCb
 0x004CA6A0	can_show_loading_standings	func	crates/grid-app/src/career_screen.rs:3528 grid-app::career_screen::points	docs/FRONT_END_FLOW.md:521		[V]	points	Original `can_show_loading_standings` (0x4CA6A0). Bracket events
 0x004CA6D0	event_reputation_pot_share	func	crates/grid-tools/src/career/guide.rs	docs/CAREER_GUIDE_SPEECH.md		[V]		pot left / full pot, clamped to 1
 0x004CAA30	touge_current_leg_penalty	func	crates/grid-app/src/post_race.rs:1903	docs/TOUGE.md	F1610	[D]		Gets penalty duration for the active leg through 0x631280 and passes it to the Points glyph formatter.
@@ -1049,6 +1052,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004E0EB0	active_track_route_string	func	not ported	docs/RACE_HUD.md:1065		[D]		and `route_string` (0x4E0D80, 0x4E0EB0), applies it to the target y component in the
 0x004E1030	race_car_by_grid_index	func	not ported	docs/FRONT_END_FLOW.md:481	F1063	[D]		`0x4E1030` and `0xA69630`, separately from the opening target node.
 0x004E1930		func	not ported	docs/FRONT_END_FLOW.md:641		[D]		the result is not finished (`0x4E1930` reads the row's `+0x11`) and
+0x004E1A90	lemans_distance_gap	func	not ported	docs/LE_MANS.md §2.4	F2192	[D]		leader minus row, metres, two decimals
 0x004E1B50		func	not ported	docs/CAREER_RESEARCH.md:235				shows wages (0x4E1B50) and objectives (0x652270) in the first two rows. Total is the rows' sum;
 0x004E1BC0	driver_hireable_by_rank	func	crates/grid-tools/src/career/state.rs:764 grid-tools::career::state::leaderboard_hire	docs/CAREER_RESEARCH.md:502 ; docs/LEFTOVER_AUDIT_2026-12-02.md:85	F1134	[V]		the player's rank in his region is at least his rank (0x4E1BC0);
 0x004E1F80	sponsor_reward_text	func	crates/grid-app/src/career_screen.rs sponsor_rows	docs/PAUSE_MENU.md	F1705	[D]		event_sponsor_offer.money_reward as money, not doubled
@@ -1075,6 +1079,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004E7200	owned_car_length	func	crates/grid-app/src/career_screen/car_pages.rs length	docs/CAREER_SCREEN.md		[D]		the distance of an owned car from its history, metres, no decimals
 0x004E77A0	tier_four_of_six_events_done	func	crates/grid-tools/src/career/guide.rs	docs/CAREER_GUIDE_SPEECH.md		[V]		a tier of six events with at least four results
 0x004E86D0	reset_loading_event	func	not ported	docs/FRONT_END_FLOW.md	F1442	[D]		clears the loading-event record at game+0xA0 (+0xC = 7, +0x10 teammate flag)
+0x004E8A15	film_sound_track_by_language	label	crates/grid-app/src/film.rs grid-app::film::decode	docs/FILMS.md:21	F2193	[V]		inside 0x4E89E0, jump table 0x4E8AF4: English 0, French 1, German 2, Italian 3, Spanish 4, else English
 0x004E9950	race_day_discipline_list	func	not ported	docs/EVENT_MENU.md		[V]		free_race_discipline rows by sort_order
 0x004E9B80	race_day_car_list	func	not ported	docs/EVENT_MENU.md		[V]		free_race_restrictions rows of a discipline, gated by 0x4D50B0 and count_towards_achievement
 0x004EA3B0	race_day_player_liveries	func	crates/grid-app/src/event_menu.rs	docs/EVENT_MENU.md	F1281	[D]		Builds the player combo in resident vehicle_livery order, with vehicle/discipline and custom-team gates.
@@ -1102,6 +1107,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x004F23E0		func	not ported	docs/TEAM_LIVERY.md:24	F798	[V]		[V] The number is `livery_number.number_string` (0x5E9160 → 0x4F23E0);
 0x004F2440		func	not ported	docs/TEAM_LIVERY.md:25	F798	[V]		the pattern is `livery_pattern.livery_image_name` (0x5E9060 → 0x4F2440,
 0x004F25D0	speed_text_value	func	crates/grid-app/src/post_race.rs grid-app::post_race::PostRace::wreck_view	docs/RACE_HUD.md	F1872	[D]		float and "%.2f" text for 0x4C8360
+0x004F2640	distance_text_new	func	not ported	docs/LE_MANS.md §2.4	F2192	[D]		object with a distance in metres and its decimals; 0x4C8430 writes it
 0x004F41D0	fe_register_trigger	func	not ported	docs/RACE_HUD.md:1066	F1379	[D]		Registers a front-end trigger name with its handler (name, this, fn); 0x4E2750 registers cameraspring, noisedampen, material, camera_shake
 0x004F4510	random_shuffle_facts	func	crates/grid-app/src/loading_stats.rs:180 grid-app::loading_stats::shuffle	docs/FRONT_END_FLOW.md:301	F821	[D]	random_shuffle shuffle	shuffled once with MSVC `random_shuffle` ([`Rand`], 0x4F4510) and shown
 0x004F8230	sort_team_standings_insertion	func	crates/grid-app/src/career_screen.rs grid-app::career_screen::boards	docs/FRONT_END_FLOW.md	F2033	[D]		insertion sort of the team rows: points, then the player's team first, else stable
@@ -1142,6 +1148,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00507EA0	post_race_stats_looper_link	func	not ported	docs/RACE_HUD.md:1026	F1067	[D]		not a function entry in the master analysis; `replay_enabled_check`. The looper's transition handler (0x507EA0) can return `loop` instead of
 0x00507F10	set_grid_position_index	func	not ported	docs/TOUGE.md	F1366	[D]		Maps the Race Options widget index to a setup option, then writes through 0x4CF000.
 0x00508060	state_event_options_speech_condition	func	crates/grid-tools/src/career/guide.rs	docs/CAREER_GUIDE_SPEECH.md		[V]		the last three results against the star level
+0x00508440	title_screen_idle	func	not ported	docs/FILMS.md:22	F2193	[V]		30.0 s without input, then attract_loop
 0x005088D0	rep_reward_parse	func	not ported	docs/AUDIO_RESEARCH.md §55	F1741	[D]		reads ScreenReputationReward from states.bin: pauses, count lengths, slow motion
 0x00508A36	postrace_slowmo_bullet	label	not ported	docs/REPLAY_DIRECTOR_RESEARCH.md:207				inside 0x005088D0; `postrace_slowmo_tick` / `postrace_slowmo_bullet` (0x508A36) belong to the post-race front-end
 0x00508C00	rep_reward_least_speed	func	crates/grid-tools/src/career/reputation.rs Count::step	docs/FRONT_END_FLOW.md "The reputation page after an event"	F2015	[D]		min_time_step x 400 below 1,000 points, x 80 below 10,000, x 1 above
@@ -1320,6 +1327,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005791A0	start_race	func	crates/grid-tools/src/audio_mix.rs:203 grid-tools::audio_mix::ModeMix	docs/AUDIO_RESEARCH.md:708	F493	[O]		`StateAudioSetState`, 5791A0/579210) sets persistent modes: StartLine
 0x00579210	StateAudioSetState_enter	func	not ported	docs/AUDIO_RESEARCH.md §33		[O]		Sets the mode; the class has no leave of its own
 0x005792F0	state_sponsor_designer_undo_enter	func	not ported	docs/CAREER_SCREEN.md:240	F808	[V]	StateSponsorDesignerUndo	not a function entry in the master analysis; Remove** (0x522940 → 0x522490, link `empty_slot`): the `s_d_clear_confirm` Yes/No popup (`sponsor_empty_slot_confirm_title` / `_subtitle`, `overlay_on` / `ov...
+0x005798F0	discipline_film_seen	func	crates/grid-app/src/career_screen/films.rs grid-app::career_screen::films	docs/FILMS.md:23	F2193	[V]		asks 0x631610 whether the profile has seen the discipline film; only an unseen or asked-for one gives a film state
 0x00579D70	StateFlashbackTransition_enter	func	crates/grid-app/src/replay.rs:272 grid-app::replay::FlashCamera	docs/FLASHBACK.md:139	F775	[D]	FlashCamera	not a function entry in the master analysis; The camera a Flashback transition state selects [D 0x579D70]; flash 1's
 0x00579F70	StateFlashbackTransition_exit	func	not ported	docs/FLASHBACK.md:147	F775	[D]		Exit 0x579F70: 0xE6E004 = 0; `selectOnCarCamera` selects the saved camera again; time scale 1.
 0x00579FE0	StateFlashbackTransition_load	func	crates/grid-app/src/flashback.rs:479 grid-app::flashback::Effects	docs/FLASHBACK.md:131 ; docs/REPLAY_DIRECTOR_RESEARCH.md:205	F775	[D]	Effects	read by StateFlashbackTransition 0x579FE0): each flash starts at
@@ -1381,8 +1389,11 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0057F630	state_terminal_damage_replay_link	func	crates/grid-app/src/replay/player.rs grid-app::replay::player::Player::step	docs/REPLAY.md 2.5	F778	[D]		terminal_damage_menu (0x20), jump_in (0x1C), loop at the end, interact when the controller is in mode 2
 0x0057F770	state_terminal_damage_replay_update	func	crates/grid-app/src/replay/player.rs grid-app::replay::player::Player::crash	docs/REPLAY.md 2.5		[D]		with slowmo: time scale 0.1 until 1 s before the end of the window, then 1
 0x0057F7E0	state_terminal_damage_replay_load	func	not ported	docs/REPLAY.md 2.5		[D]		reads slowmo into +0x2C
+0x0057F880	state_video_params	func	crates/grid-app/src/film.rs grid-app::film::Film	docs/FILMS.md:19	F2193	[V]		StateVideoBase: filename, filename_us (language id 0), skippable, volume
+0x0057FA20	state_video_enter	func	crates/grid-app/src/music_sound.rs grid-app::music_sound::play_menu	docs/FILMS.md	F2193	[O]		stops the menu song (0x420C20) and sets the Paused mix (0x412420)
 0x0057FC60	tick_garage_zone_transition	func	not ported	docs/GARAGE_WORLD.md:49		[V]		not a function entry in the master analysis; [V] `enter_garage_zone_state` (0x586CF0) attaches a garage listener, reads the previous zone, writes the destination immediately, clears the pending flag and...
 0x0057FF90	race_difficulty_level	func	crates/grid-app/src/career_screen/options.rs	docs/CAREER_SCREEN.md	F1868	[D]		star level of the race; mode 6 uses level 1
+0x005801E0	discipline_film	func	crates/grid-app/src/film.rs grid-app::film::discipline	docs/FILMS.md:23	F2193	[V]		discipline to film
 0x00580670	StateEnumerateDLC	func	not ported	docs/DLC_PACKS.md		[D]		looks for *.id in the game folder and only then goes on
 0x00580760	dlc_content_name	func	not ported	docs/DLC_PACKS.md		[D]		passes the name win_dlc to the content system
 0x00580D00	save_garage_zone	func	crates/grid-app/src/garage_world.rs present	docs/GARAGE_WORLD.md:60		[V]		[V] `save_garage_zone` (0x580D00) copies the current zone into the state at +0x98. `restore_garage_zone` (0x580E20) restores a nonnegative saved zone when +0...
@@ -1495,6 +1506,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0059B040	state_restart_leg_enter	func	crates/grid-app/src/next_match.rs	docs/TOUGE.md:73	F1366	[D]		Posts the race reset message with byte 1, preserving the Touge round and penalty counters.
 0x0059B1B0	state_restart_race_enter	func	crates/grid-app/src/flashback.rs:666 grid-app::flashback (in capture) ; crates/grid-app/src/flashback/race_tests.rs:351 grid-app::flashback::race_tests (in four_flashbacks_at_normal_then_none)	docs/FLASHBACK.md:277	F794	[D]		not a function entry in the master analysis; Restart Race: `StateRestartRace` (enter 0x59B1B0) posts the race reset
 0x0059B3B0	driver_leaderboard_speech	func	crates/grid-app/src/career_screen.rs:1970 grid-app::career_screen::driver_leaderboard_speech ; crates/grid-tools/src/career/leaderboard.rs:333 grid-tools::career::leaderboard::driver_speech	docs/CAREER_RESEARCH.md:505 ; docs/CAREER_SCREEN.md:204 ; docs/FIDELITY_BACKLOG.md:120	F1134	[V]	driver_speech	Rankings (StateDriverLeaderboardSpeech, 0x59B3B0): the line chosen
+0x0059B6A0	state_video_exit	func	crates/grid-app/src/music_sound.rs grid-app::music_sound::play_menu	docs/FILMS.md	F2193	[O]		starts the menu song (0x420C70) and restores the mix
 0x0059BCC0	race_intro_update	func	crates/grid-app/src/race_start.rs grid-app::race_start::Presentation::start_state	docs/FIRST_CORNER_LIVE.md	F1421	[V]		StateRaceIntro update (slot 6); skip action 0x25 sets S = 1 for every car (0x59BDCD)
 0x0059BE60	receive_race_intro_cue	func	crates/grid-app/src/race_start.rs grid-app::race_start::Presentation::start_state	docs/FRONT_END_FLOW.md:439 ; docs/FIRST_CORNER_LIVE.md	F1421	[O]		cue handler (slot 13): start_look_at S = 3 for the looked-at car (0x59C33A); end S = 1 for every car (0x59C52B) | `0x59BE60` handles reveal/trigger-distance events and route overrides. The pan clip and
 0x0059C550	place_generic_race_intro	func	crates/grid-app/src/race_start/reveal.rs:361 grid-app::race_start::reveal::grid_basis	docs/FRONT_END_FLOW.md:469 ; docs/GARAGE_WORLD.md:80	F1063	[V]	grid_basis	0x59C550 places the generic scene ahead of the field and looks back along
@@ -1564,6 +1576,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x005B8230	achievement_config_load	func		docs/re/ACHIEVEMENTS_RE.md:15		[D]		Reads the achievement thresholds from the game configuration (the tabl
 0x005B8440	achievement_counter_add	func		docs/re/ACHIEVEMENTS_RE.md:24		[D]		Adds to a saved progress counter.
 0x005B8470	achievement_counter_get	func		docs/re/ACHIEVEMENTS_RE.md:25		[D]		Reads one.
+0x005B8510	language_id	func	not ported	docs/FILMS.md:20	F2193	[V]		returns the language id; 0 is American English
 0x005B9680		func	not ported	docs/AUTOSAVE_INPUT.md:29				At `0x005b9680` and `0x005b9750`, disassembly confirms a call through IAT `0x00c8936c` with folder argument **5 (Documents)**. Referenced path components app...
 0x005B9750		func	not ported	docs/AUTOSAVE_INPUT.md:29				At `0x005b9680` and `0x005b9750`, disassembly confirms a call through IAT `0x00c8936c` with folder argument **5 (Documents)**. Referenced path components app...
 0x005BA1D0	csm_bind_depth_and_mask_resources	func	not ported	docs/SUN_SHADOWS.md:23	F652	[D]		`hardware_settings_read_graphics` reads `shadows size` into renderer +0xF48 and clamps it to 128..8192 (0x602137..0x602154); a missing key gives 0x400. (The ...
@@ -1934,6 +1947,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00631210	contact	func	crates/grid-tools/src/touge.rs:93 grid-tools::touge::contact	docs/TOUGE.md:227	F412 G130	[V]		`ignoreCollisionTime` when none is open (0x631210 minor, 0x631240
 0x00631240		func	crates/grid-tools/src/touge.rs:13 grid-tools::touge	docs/TOUGE.md:227	F412 G130	[V]		`ignoreCollisionTime` when none is open (0x631210 minor, 0x631240
 0x006314F0		func	not ported	docs/FLASHBACK.md:109	F366	[D]		not a function entry in the master analysis; object** (0x6314F0 copies the read values into the live touge state and clears its flags).
+0x00631610	profile_videos_seen	func	crates/grid-tools/src/career/state.rs grid-tools::career::state	docs/FILMS.md:23	F2193	[V]		the profile's Videos list
 0x00631B60	sale_value	func	crates/grid-tools/src/career/ebay.rs:522 grid-tools::career::ebay::sale_value	docs/CAREER_RESEARCH.md:768	F487	[D]		The car's value (0x631B60), redrawn each event.
 0x00631E60	Settings	func	crates/grid-tools/src/career/ebay.rs:19 grid-tools::career::ebay::Settings	docs/CAREER_RESEARCH.md:729		[D]		`gameconfig/ebay.xml` (`EbaySettings`, parser 0x631E60) [D values].
 0x00632240	Listing	func	crates/grid-tools/src/career/ebay.rs:248 grid-tools::career::ebay::Listing					One of the player's cars on sale (0x34-byte listing, 0x632240).

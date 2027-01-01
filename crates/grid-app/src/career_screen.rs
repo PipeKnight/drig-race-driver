@@ -41,6 +41,7 @@ use std::path::{Path, PathBuf};
 
 mod car_pages;
 mod designers;
+mod films;
 mod look_input;
 mod options;
 mod panel_sound;
@@ -2935,6 +2936,7 @@ impl Screen {
         if matches!(self.page, Page::Options(_)) {
             prompts.extend(self.view_prompt());
         }
+        prompts.extend(self.film_prompt());
         Sheet {
             title: self.title(),
             body: text.join("\n"),
@@ -5933,7 +5935,11 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
         let places = crate::achievements::race::Places::read(&db);
         achievements::opened(&screen.dir, &screen.cat, &screen.career, &places);
     }
+    let completed = screen.career.game_completed;
     screen.collect()?;
+    // The International final won: the credits, then the garage (flow.bin
+    // `race_w_ebay_game_complete_video`) [D].
+    let credits = !completed && screen.career.game_completed && crate::film::wanted();
     screen.page = screen.landing(screen.page.clone());
     screen.present_team_mates()?;
     if let Some(stem) = &test_drive
@@ -6090,11 +6096,15 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
     if ["GRID_LOOK_FINGERS", "GRID_LOOK_FILM"].iter().any(|name| crate::dev::var_os(name).is_some()) {
         app.add_systems(PreUpdate, look_input::rehearse.before(bevy::input::InputSystems));
     }
+    crate::film::install(&mut app, &root, crate::pause_menu::initial_options(&profile, None).effects);
+    if credits {
+        crate::film::queue(&mut app, crate::film::CREDITS);
+    }
     app.insert_resource(screen)
         .insert_resource(Lookup { routes, root })
         .insert_resource(labels)
         .add_systems(PostStartup, spawn)
-        .add_systems(Update, voice::speak.after(update))
+        .add_systems(Update, voice::speak.after(update).run_if(crate::film::none))
         .add_systems(Update, look_input::look.before(update))
         .add_systems(Update, (update, present_garage, present, livery_carousel)
             .chain().before(crate::garage_world::GarageCameraUpdate));
@@ -6138,6 +6148,7 @@ fn auto_action(s: &Screen, target: Auto) -> Action {
     let first = || s.actions().into_iter().next().map_or(Action::Quit, |r| r.1);
     match (&s.page, target) {
         (Page::Home, Auto::FirstRace) if !s.career.first_race_done => Action::FirstRace,
+        (Page::OffRoadAsk, _) => first(),
         (Page::SeasonStart | Page::SeasonEnd | Page::Rankings { season_end: true, .. } | Page::TeamName(_), _) => {
             first()
         }
@@ -6255,7 +6266,12 @@ fn update(
     mut screen: ResMut<Screen>,
     lookup: Res<Lookup>,
     labels: Res<Labels>,
-    (mut actions, mut pointer): (ResMut<crate::input::Actions>, Pointer),
+    (mut actions, mut pointer, mut commands, film): (
+        ResMut<crate::input::Actions>,
+        Pointer,
+        Commands,
+        Option<Res<crate::film::HoldsInput>>,
+    ),
     main_clicks: Query<(&Interaction, &crate::garage_menu::GarageHit), Changed<Interaction>>,
     time: Res<Time<Real>>,
     mut fade: ResMut<crate::transition::Fade>,
@@ -6626,6 +6642,9 @@ fn update(
     if nav.select && pointed.line.is_none() && matches!(chosen, Some(Action::CycleRegion | Action::CycleFee | Action::CycleShare)) {
         chosen = Some(Action::FindMates);
     }
+    if nav.button3 && crate::film::wanted() && let Some(film) = screen.explain_discipline(true) {
+        commands.insert_resource(crate::film::Queued(film));
+    }
     if nav.button3 && screen.page == Page::TeamMate && matches!(rows.first(), Some((_, Action::OpenMateSearch))) {
         chosen = Some(Action::OpenMateSearch);
     }
@@ -6645,6 +6664,7 @@ fn update(
     // Diagnostics GRID_CAREER_AUTO: each page acts by itself after 3 s (time
     // for a screenshot).
     if chosen.is_none()
+        && film.is_none()
         && let Some(target) = auto()
     {
         *auto_wait += time.delta_secs();
@@ -6668,6 +6688,13 @@ fn update(
     let pressed = action.clone();
     if let (Action::UpdateAnswer(yes), Some(config)) = (&action, updates.as_deref()) {
         crate::update::answer(*yes, config);
+    }
+    // The next page waits under the film.
+    if matches!(action, Action::Go(Page::Cars(_) | Page::Options(_)))
+        && crate::film::wanted()
+        && let Some(film) = screen.explain_discipline(false)
+    {
+        commands.insert_resource(crate::film::Queued(film));
     }
     act(&mut screen, action, &mut fade, &mut done, &lookup, &labels);
     if popup_before && pressed == Action::Abandon && screen.current.is_none()
@@ -7483,6 +7510,7 @@ fn present(
         prompts.extend(screen.view_prompt().filter(|_| cards && !main && !options));
         if matches!(screen.page, Page::OfferDetails(_)) {
             prompts[0].text = screen.text("enter_event_text", "Enter");
+            prompts.extend(screen.film_prompt());
         } else if designing {
             let there = camera.as_ref().is_some_and(|c| c.zone() == crate::garage_menu::designer::ZONE && !c.moving());
             prompts = if there { screen.design_prompts() } else { Vec::new() };

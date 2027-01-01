@@ -1136,10 +1136,16 @@ pub fn sample(
     mobile: Option<Res<crate::touch_controls::Mobile>>,
     real: Option<Res<Time<Real>>>,
     script: Option<Res<crate::frame_pacing::ScriptClock>>,
+    film: Option<Res<crate::film::HoldsInput>>,
     mut actions: ResMut<Actions>,
     mut queue: ResMut<ShiftQueue>,
     #[cfg(windows)] mut traced: Local<Option<crate::force_feedback::windows::WheelState>>,
 ) {
+    // A film over the page takes the input (film.rs).
+    if film.is_some() {
+        actions.update_with(|_| None, false);
+        return;
+    }
     // One player device: the first accepted connected pad.
     let pad = pads.iter().min_by_key(|(e, _)| *e).map(|(_, p)| p);
     #[cfg(windows)]
