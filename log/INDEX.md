@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2178](F2178.md) | 2027-01-01 | Lost graphics device on Linux: no cure found, what the driver does during the stall |
 | [F2177](F2177.md) | 2027-01-01 | A contact's force is an impulse in kg m/s, and what ends a running drift |
 | [F2176](F2176.md) | 2027-01-01 | Far cars' wheels look black only without the track colour grade |
 | [F2175](F2175.md) | 2026-12-31 | Tyre temperature and brake fade as extras, off by default |
