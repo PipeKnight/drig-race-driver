@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2158](F2158.md) | 2027-01-01 | Race for two over a real line between two networks, in real time: touches and a bad line |
 | [F2157](F2157.md) | 2027-01-01 | Row 469: material census on six tracks after the bindless conversions |
 | [F2156](F2156.md) | 2027-01-01 | The replay's touch buttons were tried on a phone |
 | [F2155](F2155.md) | 2026-12-31 | Replays have touch buttons, and Flashback works from Instant Replay on a phone |
