@@ -22,6 +22,7 @@ impl FileTime {
 unsafe extern "system" {
     pub fn GetCurrentProcess() -> isize;
     pub fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
+    fn LoadLibraryW(name: *const u16) -> *mut c_void;
     fn GetProcessTimes(
         process: isize,
         creation: *mut FileTime,
@@ -29,6 +30,20 @@ unsafe extern "system" {
         kernel: *mut FileTime,
         user: *mut FileTime,
     ) -> i32;
+}
+
+/// A function of a system DLL that is loaded now and never unloaded; nothing when it is missing.
+pub fn late_export(dll: &str, name: &core::ffi::CStr) -> Option<*mut c_void> {
+    let dll: Vec<u16> = dll.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: two strings that end with a zero; the module stays loaded.
+    let found = unsafe {
+        let module = LoadLibraryW(dll.as_ptr());
+        if module.is_null() {
+            return None;
+        }
+        GetProcAddress(module, name.as_ptr())
+    };
+    (!found.is_null()).then_some(found)
 }
 
 /// Processor time of this process so far, kernel and user, in 100 ns units.

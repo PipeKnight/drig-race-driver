@@ -291,6 +291,12 @@ Differences from the original:
 - `rand()` for the sample sets is the MSVC generator seeded with 1 [A]; the original shares the
   CRT generator with the rest of the game.
 
+`dinput8.dll` and `xinput1_4.dll` are not linked but loaded at their first use (`win32::late_export`,
+F2173): each starts a thread of Windows' input host as soon as it is in a process, and a
+program that ends within milliseconds could hang on it (row 1062). The search order is the one of a
+linked library, so a replacement `dinput8.dll` beside the program still works. Not yet tried with a
+real wheel or a real pad.
+
 ### 7.1 Settings (`[input]`)
 
 PC Settings > Controls sets `force_feedback` and the three strengths in the game, live while a race

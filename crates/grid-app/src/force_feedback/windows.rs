@@ -3,12 +3,15 @@
 //! motors, driven by the FFB task on its own thread every 10 ms like the original's `7ED380`.
 //!
 //! A thin hand-written binding: the COM interfaces are called through their vtables, the DLLs are
-//! linked with `raw-dylib`, and the structures and constants follow Microsoft's `dinput.h` and
+//! loaded at their first use (`late_export`), and the structures and constants follow Microsoft's
+//! `dinput.h` and
 //! `xinput.h` (DirectInput 8, XInput 1.4). No crate is added. Which wheel is opened is [A]: the
 //! first attached driving device, else the first force-feedback controller that is not a gamepad.
 
 // FFI structures keep every field of the Windows layout, read or not.
 #![allow(non_snake_case, clippy::upper_case_acronyms, dead_code)]
+
+use crate::win32::late_export;
 
 use super::{Damping, Ffb, Output, motors};
 use std::ffi::c_void;
@@ -201,21 +204,38 @@ struct MSG {
     lPrivate: u32,
 }
 
-#[link(name = "dinput8", kind = "raw-dylib")]
-unsafe extern "system" {
-    fn DirectInput8Create(
-        hinst: isize,
-        version: u32,
-        riid: *const GUID,
-        out: *mut *mut c_void,
-        outer: *mut c_void,
-    ) -> i32;
+// `dinput8.dll` and `xinput1_4.dll` are loaded at their first use, not linked: each starts a thread
+// of Windows' input host as soon as it is in a process. A program that ends within milliseconds,
+// like a test, can end that thread in the middle of a COM initialisation, and the clean-up of
+// `combase.dll` then waits for it for ever (row 1062).
+type DirectInput8Create = unsafe extern "system" fn(isize, u32, *const GUID, *mut *mut c_void, *mut c_void) -> i32;
+type XInputGetState = unsafe extern "system" fn(u32, *mut XINPUT_STATE) -> u32;
+type XInputSetState = unsafe extern "system" fn(u32, *const XINPUT_VIBRATION) -> u32;
+
+fn direct_input8_create() -> Option<DirectInput8Create> {
+    static CREATE: OnceLock<Option<DirectInput8Create>> = OnceLock::new();
+    *CREATE.get_or_init(|| {
+        let create = late_export("dinput8.dll", c"DirectInput8Create")?;
+        // SAFETY: the export's documented signature.
+        Some(unsafe { std::mem::transmute::<*mut c_void, DirectInput8Create>(create) })
+    })
 }
-#[link(name = "xinput1_4", kind = "raw-dylib")]
-unsafe extern "system" {
-    fn XInputGetState(user: u32, state: *mut XINPUT_STATE) -> u32;
-    fn XInputSetState(user: u32, vibration: *const XINPUT_VIBRATION) -> u32;
+
+fn xinput() -> Option<(XInputGetState, XInputSetState)> {
+    static XINPUT: OnceLock<Option<(XInputGetState, XInputSetState)>> = OnceLock::new();
+    *XINPUT.get_or_init(|| {
+        let get = late_export("xinput1_4.dll", c"XInputGetState")?;
+        let set = late_export("xinput1_4.dll", c"XInputSetState")?;
+        // SAFETY: the exports' documented signatures.
+        Some(unsafe {
+            (
+                std::mem::transmute::<*mut c_void, XInputGetState>(get),
+                std::mem::transmute::<*mut c_void, XInputSetState>(set),
+            )
+        })
+    })
 }
+
 #[link(name = "kernel32", kind = "raw-dylib")]
 unsafe extern "system" {
     fn GetModuleHandleW(name: *const u16) -> isize;
@@ -367,9 +387,10 @@ unsafe extern "system" fn collect(instance: *const DIDEVICEINSTANCEW, list: *mut
 impl DiWheel {
     /// Enumerate and open the wheel; `window` is a top-level window of this process.
     fn open(window: isize) -> Result<Option<Self>, String> {
+        let create = direct_input8_create().ok_or("dinput8.dll is not available")?;
         let hinst = unsafe { GetModuleHandleW(std::ptr::null()) };
         let mut di = std::ptr::null_mut();
-        let hr = unsafe { DirectInput8Create(hinst, DIRECTINPUT_VERSION, &IID_IDIRECTINPUT8W, &mut di, std::ptr::null_mut()) };
+        let hr = unsafe { create(hinst, DIRECTINPUT_VERSION, &IID_IDIRECTINPUT8W, &mut di, std::ptr::null_mut()) };
         if hr < 0 || di.is_null() {
             return Err(format!("DirectInput8Create {hr:#x}"));
         }
@@ -635,18 +656,19 @@ struct Pad {
 
 impl Pad {
     fn set(&mut self, now: Instant, motors: (u16, u16)) {
+        let Some((get, set)) = xinput() else { return };
         if self.checked.is_none_or(|t| now - t > Duration::from_secs(1)) {
             self.checked = Some(now);
             self.user = (0..4).find(|&u| {
                 let mut state = XINPUT_STATE::default();
-                unsafe { XInputGetState(u, &mut state) == 0 }
+                unsafe { get(u, &mut state) == 0 }
             });
         }
         if let Some(user) = self.user
             && motors != self.last
         {
             let v = XINPUT_VIBRATION { wLeftMotorSpeed: motors.0, wRightMotorSpeed: motors.1 };
-            if unsafe { XInputSetState(user, &v) } != 0 {
+            if unsafe { set(user, &v) } != 0 {
                 self.checked = None;
             }
             self.last = motors;

@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2173](log/F2173.md) | 2027-01-01 | Wheel and pad libraries load at their first use |
 | [F2172](log/F2172.md) | 2027-01-01 | A test that hangs while closing runs once more |
 | [F2171](log/F2171.md) | 2026-12-31 | View Car lets the player turn round the car and zoom |
 | [F2170](log/F2170.md) | 2027-01-01 | eBay lots give a car's distance in the unit of the option |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2116](log/F2116.md) | 2026-12-31 | The present that loses the graphics device is counted for each device, not each swapchain |
 | [F2115](log/F2115.md) | 2026-12-31 | Trees lit as in the original, leaves cut at a quarter, sheared scenery upright |
 | [F2114](log/F2114.md) | 2026-12-31 | A race can stand still at its start on Linux: two cases, no cause yet |
-| [F2113](log/F2113.md) | 2026-12-31 | A car on another class's brake lines lifts at full lock |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
