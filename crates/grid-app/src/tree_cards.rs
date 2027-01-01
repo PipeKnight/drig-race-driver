@@ -12,7 +12,7 @@ use bevy::{
     render::render_resource::{AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError},
     shader::ShaderRef,
 };
-use crate::tree_fog::Terms;
+use crate::tree_fog::{Light, SourceLight, Terms};
 use grid_formats::track_lighting::Fog;
 use std::collections::BTreeMap;
 
@@ -20,7 +20,7 @@ const SHADER: Handle<Shader> = uuid_handle!("6b1d2f0e-6a39-4c55-9f4e-1c8a2e7d5b3
 pub(crate) type CardMaterial = ExtendedMaterial<StandardMaterial, CardLight>;
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-#[bind_group_data(Lighting)]
+#[bind_group_data(CardKey)]
 pub struct CardLight {
     #[texture(100)]
     #[sampler(101)]
@@ -35,27 +35,47 @@ pub struct CardLight {
     fog: Vec4,
     #[uniform(102)]
     fog_range: Vec4,
+    // The route's light, on display values.
+    #[uniform(102)]
+    light: Light,
     shader: Lighting,
+    source: SourceLight,
 }
 
-/// The fog of a route whose light follows the time of day (Le Mans).
-pub(crate) fn apply_fog(materials: &mut Assets<CardMaterial>, fog: Fog) {
-    let now = Terms::from(Some(fog));
+/// The light and fog of a route that follows the time of day (Le Mans).
+pub(crate) fn follow(materials: &mut Assets<CardMaterial>, light: Light, fog: Option<Fog>) {
+    let now = fog.map(|fog| Terms::from(Some(fog)));
     let stale: Vec<_> = materials
         .iter()
-        .filter(|(_, card)| Terms { fog: card.extension.fog, range: card.extension.fog_range }.stale(now))
+        .filter(|(_, card)| {
+            let own = &card.extension;
+            (own.source != SourceLight::Engine && own.light.stale(light))
+                || now.is_some_and(|now| Terms { fog: own.fog, range: own.fog_range }.stale(now))
+        })
         .map(|(id, _)| id)
         .collect();
     for id in stale {
         if let Some(mut card) = materials.get_mut(id) {
-            card.extension.fog = now.fog;
-            card.extension.fog_range = now.range;
+            card.extension.light = light;
+            if let Some(now) = now && card.extension.fog_range != Vec4::ZERO {
+                card.extension.fog = now.fog;
+                card.extension.fog_range = now.range;
+            }
         }
     }
 }
 
-impl From<&CardLight> for Lighting {
-    fn from(card: &CardLight) -> Self { card.shader }
+/// What picks a card's shader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CardKey {
+    shader: Lighting,
+    source: SourceLight,
+}
+
+impl From<&CardLight> for CardKey {
+    fn from(card: &CardLight) -> Self {
+        Self { shader: card.shader, source: card.source }
+    }
 }
 
 /// How the shader lights a card (row 845). The picture is the same.
@@ -132,7 +152,8 @@ impl MaterialExtension for CardLight {
         if let Some(fragment) = &mut descriptor.fragment {
             crate::track_grade::clear_main_colour_alpha(key.mesh_key, fragment);
             if fragment.shader == SHADER {
-                let lighting = key.bind_group_data;
+                let CardKey { shader: lighting, source } = key.bind_group_data;
+                fragment.shader_defs.extend(source.defs().iter().map(|&def| def.into()));
                 fragment.shader_defs.extend(lighting.defs().iter().map(|&def| def.into()));
                 if lighting.loops {
                     fragment.shader_defs.retain(|def| *def != "NO_CLUSTERED_LIGHTS".into());
@@ -155,6 +176,11 @@ pub struct Cards {
     pub normals: BTreeMap<String, Vec<u8>>,
     /// The route's saved fog, for every tree ([`crate::tree_fog`]).
     pub fog: Option<Fog>,
+    /// The route's saved light, for every tree.
+    pub(crate) light: Option<Light>,
+    /// Part name of every full tree and sheet: how its program lights it.
+    pub(crate) trees: BTreeMap<String, crate::tree_fog::Tree>,
+    pub(crate) shade: crate::tree_fog::Shade,
 }
 
 /// The atlas's tangent-space X runs along `A x up`, with `A` level towards
@@ -162,8 +188,12 @@ pub struct Cards {
 /// sun's side, as the full trees are; the other sign lights the far side].
 const FRAME_SIGN: f32 = 1.;
 
-pub fn install(app: &mut App, cards: Cards) {
-    crate::tree_fog::install(app, cards.fog);
+/// The alpha the cascades' program keeps
+/// (`csm_depth_opaque.psh.mainLowAlphaTested`).
+const SHADOW_CUTOFF: f32 = 0.1;
+
+pub fn install(app: &mut App, mut cards: Cards, enhanced: bool, night: grid_tools::time_of_day::Mode) {
+    crate::tree_fog::install(app, &mut cards, enhanced, night);
     // GRID_CARD_LIGHTING=0 keeps the cards on the plain material (F718), for review.
     if cards.parts.is_empty() || crate::dev::var("GRID_CARD_LIGHTING").is_ok_and(|v| v == "0") {
         return;
@@ -181,11 +211,11 @@ pub fn install(app: &mut App, cards: Cards) {
 fn attach(
     mut commands: Commands,
     cards: Res<Cards>,
-    fog: Res<crate::tree_fog::TreeFog>,
+    route: Res<crate::tree_fog::TreeFog>,
     settings: Res<super::graphics::Settings>,
     adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
-    query: Query<(Entity, &Name, &MeshMaterial3d<StandardMaterial>)>,
-    standard: Res<Assets<StandardMaterial>>,
+    query: Query<(Entity, &Name, &MeshMaterial3d<StandardMaterial>, Option<&crate::ornament_lod::OrnamentLevel>)>,
+    mut standard: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<CardMaterial>>,
 ) {
@@ -201,10 +231,11 @@ fn attach(
     let alpha = CardAlpha::from_env(crate::dev::var("GRID_CARD_ALPHA").ok().as_deref());
     let shader = Lighting::for_vendor(adapter.as_ref().map_or(0, |info| info.vendor))
         .choose(crate::dev::var("GRID_TREE_CARD").ok().as_deref());
-    let Terms { fog, range: fog_range } = fog.0.into();
+    let Terms { fog, range: fog_range } = route.fog.into();
     let mut handles = BTreeMap::new();
+    let mut casters = BTreeMap::new();
     let mut attached = 0;
-    for (entity, name, base) in &query {
+    for (entity, name, base, level) in &query {
         let Some((key, wrap, density)) = cards.parts.get(name.as_str()) else {
             continue;
         };
@@ -221,7 +252,9 @@ fn attach(
                         lighting: Vec4::new(*wrap, *density, FRAME_SIGN, alpha.sharpen()),
                         fog,
                         fog_range,
+                        light: route.light,
                         shader,
+                        source: route.source,
                     },
                 })
             })
@@ -230,27 +263,38 @@ fn attach(
             .entity(entity)
             .remove::<MeshMaterial3d<StandardMaterial>>()
             .insert(MeshMaterial3d(handle));
+        if let Some(tag) = cards.shade.tag(level) {
+            commands.entity(entity).insert(tag);
+        }
+        if crate::source_trees::card_shadows() {
+            // The shadow pass draws one view with a cut of its own.
+            let caster = casters.entry(base.0.id()).or_insert_with(|| {
+                let mut plain = standard.get(&base.0).expect("card base material ready").clone();
+                plain.alpha_mode = AlphaMode::Mask(SHADOW_CUTOFF);
+                standard.add(plain)
+            });
+            commands.entity(entity).insert(crate::mapped_ornament::ShadowBase(caster.clone()));
+        }
         attached += 1;
     }
     println!(
-        "tree_cards attached={attached} parts={} materials={} normal_atlases={} lighting=source-lowlod alpha={} fog={fog:?} fog_range={} shader={shader:?}",
+        "tree_cards attached={attached} parts={} materials={} normal_atlases={} lighting=source-lowlod alpha={} fog={fog:?} fog_range={} shader={shader:?} light={:?}",
         cards.parts.len(),
         handles.len(),
         normals.len(),
         alpha.name(),
-        fog_range.x
+        fog_range.x,
+        route.source
     );
 }
 
-/// How a card turns its blended atlas alpha into drawn texels (row 282).
-/// The original's state is alpha to coverage over every texel with alpha > 0
-/// (`tree_lowlod`, docs/SOURCE_VEGETATION.md "Card alpha"); its depth pass
-/// cuts at 0.35. The default is `sharp`, which filled the 0.5 mask's holes in
-/// the row 282 crops. `GRID_CARD_ALPHA` picks another for review: `mask50` (the port
-/// before row 282), `mask35`, `sharp` (coverage sharpened around 0.35, an edge
-/// about one pixel wide) or `raw` (the original's unsharpened coverage, which
-/// dithers mid-distance crowns under 4x MSAA, L40). Views without MSAA and
-/// every prepass cut the coverage modes at 0.35 (Bevy's MAY_DISCARD fallback).
+/// How a card turns its blended atlas alpha into drawn texels (rows 282, 310).
+/// The original covers twice the alpha of the samples (docs/SOURCE_VEGETATION.md
+/// "Card alpha"), half of them at 0.25. The default `sharp` covers sharpened around
+/// that value, an edge about one pixel wide. `GRID_CARD_ALPHA` picks another for
+/// review: `mask50` (a plain mask, the cut in hundredths) or `raw` (the alpha
+/// itself). Views without MSAA and every prepass cut the coverage modes at 0.25
+/// (Bevy's MAY_DISCARD fallback).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum CardAlpha {
     Mask(f32),
@@ -263,8 +307,10 @@ impl CardAlpha {
 
     fn from_env(value: Option<&str>) -> Self {
         match value {
-            Some("mask50") => Self::Mask(0.5),
-            Some("mask35") => Self::Mask(0.35),
+            // `mask25` and so on: the cut in hundredths.
+            Some(mask) if mask.starts_with("mask") => {
+                mask[4..].parse::<u8>().map_or(Self::DEFAULT, |cut| Self::Mask(f32::from(cut) / 100.))
+            }
             Some("sharp") => Self::Sharp,
             Some("raw") => Self::Raw,
             _ => Self::DEFAULT,
@@ -314,8 +360,9 @@ mod tests {
     #[test]
     fn a_card_fades_in_every_lighting_path() {
         let shader = include_str!("tree_cards.wgsl");
-        assert_eq!(shader.matches("faded(out.color, range, card.fog, card.fog_range.x)").count(), 3);
-        assert_eq!(shader.matches("main_pass_post_lighting_processing(pbr,").count(), 3);
+        assert_eq!(shader.matches("faded(vec4(mix(out.color.rgb, day.rgb, day.w), out.color.a), range, card.fog, card.fog_range.x)").count(), 3);
+        assert_eq!(shader.matches("main_pass_post_lighting_processing(pbr,").count(), 4);
+        assert_eq!(shader.matches("faded(vec4(day.rgb, colour_alpha), range, card.fog, card.fog_range.x)").count(), 1);
     }
 
     #[test]
@@ -330,7 +377,7 @@ mod tests {
         assert_eq!(CardAlpha::Sharp.sharpen(), 1.0);
         assert_eq!(CardAlpha::Raw.sharpen(), 0.0);
         let shader = include_str!("tree_cards.wgsl");
-        assert!(shader.contains("const NO_SAMPLES_CUTOFF: f32 = 0.35;"));
+        assert!(shader.contains("const NO_SAMPLES_CUTOFF: f32 = 0.25;"));
         assert!(shader.contains("card_alpha(pbr.material, colour, fwidth(colour.a))"));
         // The colour passes sample one mip sharper, the depth pass does not.
         assert!(shader.contains("const ATLAS_BIAS: f32 = -1.0;"));

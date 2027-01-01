@@ -84,13 +84,12 @@ The standings and sponsor lines are computed before the event is paid (`apply_ev
 | 4 Drift GP | `discipline = drift_grand_prix`; the field becomes virtual rivals (`drift_rivals` = field size, names from `[game] opponent_names`); no opponents, grid or teammate |
 | 5 drift freestyle | as the Drift GP with `discipline = drift_freestyle`, and `time_limit` = the race's `time_limit_seconds` in place of laps |
 | 6 pro touge | `discipline = pro_touge`, 1 lap, 1 opponent (the first field car), `grid_position = front` (the player is entrant 0 and has slot 0 [D]), `[ai] catchup = touge` |
-| 7 midnight touge | as the pro touge without the discipline, plus `[game] subroute` 0 or 1 |
+| 7 midnight touge | as the pro touge with `discipline = midnight_touge`, plus `[game] subroute` 0 or 1 |
 
 - `drift_base_result` is the sum of the race's `base_results` (database `event_race`), the base of the virtual race's estimates (DISCIPLINES §4.2). A Drift GP or freestyle with no positive sum falls back to the route's free-race pool.
 - The results are written back through the shared post-race classification (`post_race::classification`): drift totals, touge points and Le Mans order. Before this change, the write-back read only the race standings.
 - AUTHORED:
   - the midnight touge's direction, from the clock's sub-second nanoseconds. The original draws it from its own random source [not traced].
-  - Midnight touge traffic is not ported.
 - Tests:
   - `every_career_event_is_offered_with_its_discipline` (ignored, needs the game) opens every career event (the Le Mans 24 tiers with Le Mans pending), checks each event's applied profile, and requires that every event not offered has fewer runnable pool layouts than races. The six events of no career tier (garage, skipfe, network, testdrive, freerace, first_race_event) are the front end's other modes.
   - `competition_formats_set_up_the_discipline` checks the per-format profile on a synthetic race.
@@ -179,7 +178,8 @@ unpacked executable.
   (`h2h_event_options`, without the reputation figure) and Le Mans entry (`event_options_lm`), after
   the car is chosen. It does not open again between the races of one event.
 - Rows on show: Difficulty, Pro Mode, Locked to Head Camera, Driver Assists, Go To Race (the default).
-  Grid Position and Realistic Damage exist on the page but are hidden (`visible=false`).
+  Grid Position and Realistic Damage exist on the page but are hidden (`visible=false`). With extra
+  content on, DRIG shows Realistic Damage ([CUT_CONTENT.md](CUT_CONTENT.md) section 6.6).
 - The choices are profile values (`difficulty`, `pro_mode`, `head_camera`), so the next event opens
   with the last ones.
 - Difficulty: Basic to Extreme, and Ninja once the final head-to-head is won. `ai_ratio` comes from the
@@ -341,17 +341,17 @@ The model is `grid_tools::career::leaderboard` (CAREER_RESEARCH §7): the lists 
 
 - Winning a head-to-head of the International region (event 78, the final) runs `Career::unlock_all_cars` (0x674810 → 0x65AD90). Every purchasable vehicle not yet owned joins the garage with a fresh record. Livery 0 is AUTHORED; the original sets none. The payout page says how many cars joined ("Every car is unlocked: N join your garage.", AUTHORED text; the original shows no popup).
 - Not ported: the bonus unlocks of 0x65ABE0 (`bonus_vehicle_unlock`).
-- There is no per-head-to-head reward car: the original never reads `head_to_head_rewards` (CAREER_RESEARCH §3.3).
+- The original gives no car for a single head-to-head: it never reads `head_to_head_rewards` (CAREER_RESEARCH §3.3). With extra content on, DRIG does ([CUT_CONTENT.md](CUT_CONTENT.md) section 4.1).
 - Events 73, 75 and 77 are offered since F520 (car-series made their layouts race; checked from the career side in F522): 73 Viper on Washington route_0, 75 350Z on Haruna route 9, 77 787B on Haruna route 4, each a single race against one AI car.
   - Payout as the original: `prize_money_for_first` (1,000,000, 500,000 and 2,500,000) on every win, nothing on a loss, no reputation, and no car unlock outside the International region. Test `head_to_heads_73_75_77_pay_their_prize_and_78_unlocks_every_car` covers this on the shipped data.
-  - 75 is a `Midnight_Touge` event: the original runs a single head-to-head run with traffic (docs/DISCIPLINES.md, touge [I]). The port has no touge traffic, so it runs as a one-lap point-to-point race; the first car home wins (AUTHORED).
+  - 75 is a `Midnight_Touge` event: one run with civilian traffic (TOUGE.md §8), in the port too; the first car home wins.
 
 ## Head-to-heads (F478)
 
 - **Offered** once `Career::event_open` opens them: after every other event of the tier is won (0x656D40) [V; I "won"]. The label reads "Head-to-head: <event>". On the purchased data the port can run 69, 70, 71, 72, 78 (the International final) and 79. 73, 75 and 77 drop out because their layout or car cannot be raced in the port. 76 is a drift battle (`competition_format` 3).
 - **Field** [V 0x66D1C0]: the event's `event_driver` rows, one rival in every shipped head-to-head, plus the player. Nobody's car is taken over and the hired team mate does not race (`field::field`). The grid uses the usual `field::grid`, so the race is a 2-car race with `opponents = 1`. No `points` key is written.
 - **Payout** [V 0x6788D0]: a win pays `prize_money_for_first` and no reputation; the International head-to-head completes the game (`game_completed`). No reward page follows the closing scene (docs/DISCIPLINES.md section 7): GRID World opens [V recorded 27 December 2026].
-- Not ported: the `head_to_head_rewards` car or its `alt_reward_amount` (the branch through 0x65AD90 was not traced), and the completion video.
+- Not ported: the completion video.
 
 ## Team mate and sponsors (F466)
 

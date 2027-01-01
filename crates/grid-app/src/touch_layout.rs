@@ -196,6 +196,7 @@ pub fn placed(steering: Steering, changes: &Changes, mirrored: bool, frame: Fram
     if !before {
         zones.extend(menu_zones(frame, zones.iter().find(|zone| zone.button == Button::Pause).map(|zone| zone.rect)));
     }
+    zones.extend(frame.replay());
     if before && mirrored {
         for zone in zones.iter_mut().filter(|zone| zone.layer == Layer::Drive) {
             (zone.rect.x0, zone.rect.x1) = (1. - zone.rect.x1, 1. - zone.rect.x0);
@@ -210,7 +211,7 @@ pub fn placed(steering: Steering, changes: &Changes, mirrored: bool, frame: Fram
         .into_iter()
         .map(|mut zone| {
             let home = middle(&zone.rect);
-            if zone.layer == Layer::Menu {
+            if zone.layer != Layer::Drive {
                 return Placed { zone, opacity: 1., name: "", home };
             }
             let mut name = name(zone.button);
@@ -409,7 +410,8 @@ mod tests {
     #[test]
     fn without_changes_the_layout_is_the_standard_one() {
         for steering in ALL {
-            let placed = placed(steering, &Changes::default(), false);
+            let mut placed = placed(steering, &Changes::default(), false);
+            placed.retain(|p| p.zone.layer != Layer::Replay);
             let standard = layout(steering);
             assert_eq!(placed.len(), standard.len());
             for zone in standard {

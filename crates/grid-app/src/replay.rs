@@ -22,13 +22,19 @@
 //! While a replay plays the simulation is held (`Driving::paused`), the live
 //! presentation keeps computing and the replay overwrites it last, so
 //! leaving the replay shows the live race again unchanged.
+pub mod clip;
 pub mod director;
+pub mod file;
 pub(crate) mod flag_demand;
 pub(crate) mod flag_phase;
 pub(crate) mod flags;
 pub mod frame;
+pub(crate) mod opening;
 pub mod player;
+pub mod save;
+pub mod scene;
 pub mod stream;
+pub mod theatre;
 #[cfg(test)]
 pub(crate) mod race_tests;
 
@@ -75,6 +81,8 @@ pub enum Origin {
     Race,
     PauseMenu,
     Results,
+    /// A saved race (file.rs): leaving it leaves the program's race.
+    Saved,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +102,20 @@ enum FinishFade {
     Exit,
 }
 
+impl Session {
+    /// Paused, scrubbed or in slow motion (the controller's modes 2, 0xB and 5), as the player
+    /// left it, or standing at its end before it rewinds: the mix mode PausedReplay.
+    pub(crate) fn wound(&self) -> bool {
+        self.opening == Some(opening::Opening::Cover)
+            || !self.held && (self.player.mode != player::Mode::Play || self.player.slow)
+    }
+
+    /// The race's replay ends: the screen darkens (`c_post_post_replay_hide_transition_noise`).
+    pub(crate) fn leaving(&self) -> bool {
+        self.finish_fade == Some(FinishFade::Exit)
+    }
+}
+
 pub struct Session {
     pub kind: Kind,
     pub origin: Origin,
@@ -108,6 +130,9 @@ pub struct Session {
     /// while one plays).
     pub(crate) resume_paused: bool,
     finish_fade: Option<FinishFade>,
+    /// The rewind on the black screen (`opening`), and whether the end leads to it again.
+    pub(crate) opening: Option<opening::Opening>,
+    rewinds: bool,
     pub cameras: Vec<Choice>,
     pub camera: usize,
     /// The state shown this frame.
@@ -120,6 +145,8 @@ pub struct Session {
     activation: Option<(director::Activation, u64)>,
     shots: Option<Shots>,
     history: crate::camera::History,
+    /// The car view `history` belongs to.
+    view: Option<usize>,
     last_time: Option<f64>,
     hidden: Vec<(Entity, Visibility)>,
     idle: f32,
@@ -129,13 +156,17 @@ pub struct Session {
     pub heard: Vec<frame::Shot>,
     /// The recorded contacts of the ticks of `advanced`, for `contact_sparks`.
     pub touched: Vec<frame::Touch>,
-    /// Replay ticks crossed forward this frame, at most [`MAX_ADVANCED`]:
-    /// the tyre and whine models run once per crossed tick.
+    /// Replay ticks crossed forward this frame, at most [`MAX_ADVANCED`].
     pub advanced: u32,
+    /// The ticks crossed this frame in either direction, at most [`MAX_ADVANCED`]: the tyre and
+    /// whine models, which the original also runs in a rewind.
+    pub sounded: u32,
     /// The player did not step this frame: a flashback freeze, a finish
-    /// replay's fade or its first-sample preparation. The shown frame is held,
+    /// replay's fade or its first-sample preparation, an opening rewind. The shown frame is held,
     /// so its sounds take the paused replay level (row 95).
     pub held: bool,
+    /// The part to save as a clip (save.rs).
+    pub marks: clip::Marks,
     /// Each shown car's words with its replayed state written in, for the
     /// tyre and whine models (`ReplayedWords`); car 0 is the player.
     pub words: Vec<ReplayedWords>,
@@ -143,6 +174,14 @@ pub struct Session {
     /// director trackside shot is DetachedMultiCar, a car view its rig's class. `None` until
     /// the first shot is placed; the listeners then use the live view.
     pub audio_camera: Option<grid_tools::audio_mix::Camera>,
+}
+
+impl Session {
+    /// A whole race is on show, after it or from its file: the replays a part
+    /// can be saved of.
+    pub(crate) fn can_mark(&self) -> bool {
+        self.kind == Kind::Full && matches!(self.origin, Origin::Results | Origin::Saved)
+    }
 }
 
 /// The most replay ticks the tyre and whine models run in one frame (fast
@@ -198,7 +237,7 @@ pub struct ReplayedWords {
 impl ReplayedWords {
     pub fn of(runtime: &Runtime) -> Self {
         Self {
-            vehicle: runtime.state.car.owner.vehicle.clone(),
+            vehicle: runtime.state.car.owner.vehicle.to_vec(),
             physical: runtime.state.car.owner.physical.to_vec(),
         }
     }
@@ -311,6 +350,24 @@ pub struct Replay {
     /// The requested session is the terminal-damage replay, anchored at the
     /// crash time (simulation seconds) when known.
     terminal_request: Option<Option<f64>>,
+    /// The screen is fading to black for `request`; whether the race was paused before.
+    covered: Option<bool>,
+    /// That session plays the crash in slow motion ([`player::Player::crash`]).
+    crash_slow_request: bool,
+    /// The recording is a saved race: nothing is recorded, and [`Self::left`]
+    /// asks to leave once its replay ended.
+    saved: bool,
+    left: bool,
+    /// The file the recording came from.
+    played: Option<Box<Played>>,
+}
+
+/// What a clip of a saved race takes over from its file.
+struct Played {
+    path: std::path::PathBuf,
+    meta: file::Meta,
+    go: Option<u64>,
+    crashes: Vec<(u64, [f32; 3])>,
 }
 
 /// The camera a Flashback transition state selects [D 0x579D70]; flash 1's
@@ -359,7 +416,80 @@ impl Replay {
             frozen: false,
             flash_camera: None,
             terminal_request: None,
+            covered: None,
+            crash_slow_request: false,
+            saved: false,
+            left: false,
+            played: None,
         }
+    }
+
+    /// Plays a saved race in place of the one just built, which never runs.
+    pub fn play(&mut self, saved: file::Saved) {
+        self.clear();
+        let file::Saved { path, meta, side, stream } = saved;
+        self.stream = stream;
+        self.laps = side.laps;
+        let zones = self.director.as_ref().map_or(0, |d| d.zones.len() as u64);
+        self.entries = side.entries.into_iter().filter(|e| e.1 < zones).map(|(t, z)| (t, z as usize)).collect();
+        self.flag_cues = flags::Lane::load(&side.cues);
+        self.flag_demand = flag_demand::History::load(&side.demand, meta.ticks.1);
+        self.played = Some(Box::new(Played { path, meta, go: side.go, crashes: side.crashes }));
+        self.saved = true;
+        self.request(Kind::Full, Origin::Saved);
+    }
+
+    /// The replay came from a file: the race behind it never runs.
+    pub fn is_saved(&self) -> bool {
+        self.saved
+    }
+
+    #[cfg(test)]
+    pub fn saved_for_test() -> Self {
+        let mut replay = Self::new(stream::Stream::new(Default::default(), None), None);
+        replay.saved = true;
+        replay
+    }
+
+    /// The whole recording for a saved replay, with its first and last tick;
+    /// `None` without one, or when it came from a file itself.
+    pub fn save(&self) -> Option<(file::Side, stream::Export, (u64, u64))> {
+        let race = (!self.saved).then(|| self.stream.export()).flatten()?;
+        let frames = self.stream.frames();
+        Some((self.side(), race, (self.stream.tick(frames.start), self.stream.tick(frames.end - 1))))
+    }
+
+    /// Start and crashes are the race's own; the saver adds them.
+    fn side(&self) -> file::Side {
+        file::Side {
+            laps: self.laps.clone(),
+            entries: self.entries.iter().map(|&(t, z)| (t, z as u64)).collect(),
+            cues: self.flag_cues.save(),
+            demand: self.flag_demand.save(),
+            go: self.played.as_ref().and_then(|p| p.go),
+            crashes: self.played.as_ref().map(|p| p.crashes.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// The marked part of the shown replay for a clip: where its frames are
+    /// read, which ones, and what playback needs beside them.
+    fn clip(&self) -> Option<(clip::Source, clip::Part, file::Side)> {
+        let session = self.session.as_ref()?;
+        let (start, end) = session.marks.part((session.player.start, session.player.end))?;
+        let near = |time: f64| (time / f64::from(DELTA)).round() as u64;
+        let part = clip::part(&self.stream, (near(start), near(end)), |t| self.activation_at(t).map(|a| a.1))?;
+        let source = match &self.played {
+            Some(played) => clip::Source::File(played.path.clone()),
+            None => clip::Source::Race(self.stream.export()?),
+        };
+        let side = self.side().until(part.ticks.1);
+        Some((source, part, side))
+    }
+
+    /// The first tick shown when frames before it are only there to compute
+    /// the first picture (a clip).
+    pub fn begins(&self) -> Option<u64> {
+        self.played.as_ref().filter(|p| p.meta.clip).map(|p| p.meta.ticks.0)
     }
 
     /// Diagnostics `replay_capture`: the offscreen capture waits for the
@@ -370,7 +500,7 @@ impl Replay {
         };
         self.session
             .as_ref()
-            .is_none_or(|s| s.player.time - s.player.loop_from < seconds && !s.player.at_end())
+            .is_none_or(|s| s.player.time - s.player.loop_from < seconds - 1e-6 && !s.player.at_end())
     }
 
     /// Flashback jump-in at `tick`, a recorded sample in memory: the later
@@ -436,6 +566,31 @@ impl Replay {
         Some(session.origin)
     }
 
+    /// What the touch controls show of the replay on the screen; `saves` when
+    /// the program can save one ([`save::Saver`]).
+    pub(crate) fn touch_buttons(&self, saves: bool) -> crate::touch_controls::ReplayButtons {
+        let Some(session) = self.session.as_ref().filter(|_| !self.frozen) else { return Default::default() };
+        let marks = (saves && session.can_mark()).then(|| (session.marks.start.is_some(), session.marks.end.is_some()));
+        let paused = session.player.mode != player::Mode::Play;
+        crate::touch_controls::ReplayButtons {
+            awake: paused || session.idle < INTERFACE_TIMEOUT,
+            laps: session.kind == Kind::Full,
+            flashback: session.kind == Kind::Instant && self.flashback.is_some_and(|f| f.possible),
+            marks,
+            // A race from a file is saved already, a part of it is not.
+            save: marks.is_some() && (session.marks.any() || session.origin == Origin::Results),
+            paused,
+            slow: session.player.slow,
+        }
+    }
+
+    /// A finger is on the screen.
+    pub(crate) fn touched(&mut self) {
+        if let Some(session) = &mut self.session {
+            session.idle = 0.;
+        }
+    }
+
     /// The menus leave the input alone while this is true.
     pub fn owns_input(&self) -> bool {
         self.session.is_some() || self.exited || self.request.is_some()
@@ -444,6 +599,7 @@ impl Replay {
     pub fn request(&mut self, kind: Kind, origin: Origin) {
         self.request = Some((kind, origin));
         self.terminal_request = None;
+        self.crash_slow_request = false;
     }
 
     /// The wreck screen's Replay: the terminal-damage replay of the
@@ -457,9 +613,29 @@ impl Replay {
     pub fn request_terminal(&mut self, wreck: Option<f64>) {
         self.request = Some((Kind::Instant, Origin::Results));
         self.terminal_request = Some(wreck);
+        self.crash_slow_request = false;
+    }
+
+    /// The wreck screen's Slow Motion, an extra: the same replay, begun with
+    /// the crash in slow motion ([`player::Player::crash`]).
+    pub fn request_crash_slow(&mut self, wreck: Option<f64>) {
+        self.request_terminal(wreck);
+        self.crash_slow_request = true;
+    }
+
+    /// A replay is on the screen.
+    pub(crate) fn playing(&self) -> bool {
+        self.session.is_some()
+    }
+
+    /// The final crash plays in slow motion, with the picture effect of
+    /// `StateTerminalDamageReplay`.
+    pub(crate) fn crash_slow(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| s.player.crash_slow_until.is_some())
     }
 
     fn clear(&mut self) {
+        self.covered = None;
         self.stream.clear();
         self.encoder = Encoder::default();
         self.decoder = Decoder::default();
@@ -735,16 +911,7 @@ impl Replay {
             }
         }
         self.last_target = Some(target);
-        let number = self.stream.next();
-        let mut bytes = self.encoder.encode(&snapshot, number);
-        if self.stream.opens_chunk(bytes.len()) {
-            // A chunk starts with a frame that refers to no earlier one, so a
-            // memory-only stream stays readable when it drops older chunks.
-            self.encoder = Encoder::default();
-            bytes = self.encoder.encode(&snapshot, number);
-        }
-        self.stream.push(tick, &bytes);
-        self.encoder.forget_before(self.stream.frames().start as u32);
+        self.stream.record(&mut self.encoder, &snapshot);
         self.recorded = Some((segment, tick));
     }
 
@@ -941,7 +1108,7 @@ impl Replay {
         }
         let first = match kind {
             Kind::Instant => self.stream.memory_start().min(frames.end - 1),
-            Kind::Full => frames.start,
+            Kind::Full => self.begins().and_then(|t| self.stream.at_or_before(t)).unwrap_or(frames.start),
         };
         Some((
             seconds(self.stream.tick(first)),
@@ -953,6 +1120,7 @@ impl Replay {
     pub fn start(&mut self, kind: Kind, origin: Origin, paused: bool, views: &crate::camera::Views) -> bool {
         let terminal_request = self.terminal_request.take();
         let terminal = terminal_request.is_some();
+        let crash_slow = std::mem::take(&mut self.crash_slow_request);
         let Some((mut start, end)) = self.window(kind) else {
             return false;
         };
@@ -964,6 +1132,10 @@ impl Replay {
             }
             (Kind::Instant, _) => end - INSTANT_REWIND,
             (Kind::Full, _) => start,
+        };
+        let player = match terminal_request {
+            Some(Some(wreck)) if crash_slow => player::Player::crash(start, end, wreck),
+            _ => player::Player { loops: !terminal, ..player::Player::new(start, end, from) },
         };
         let mut cameras = Vec::new();
         if self.director.is_some() {
@@ -990,9 +1162,11 @@ impl Replay {
             kind,
             origin,
             terminal,
-            player: player::Player { loops: !terminal, ..player::Player::new(start, end, from) },
+            player,
             resume_paused: paused,
             finish_fade: None,
+            opening: None,
+            rewinds: false,
             cameras,
             camera: 0,
             shown: None,
@@ -1001,6 +1175,7 @@ impl Replay {
             activation: None,
             shots: None,
             history: Default::default(),
+            view: None,
             last_time: None,
             hidden: Vec::new(),
             idle: 0.,
@@ -1008,7 +1183,9 @@ impl Replay {
             heard: Vec::new(),
             touched: Vec::new(),
             advanced: 0,
+            sounded: 0,
             held: true,
+            marks: Default::default(),
             words: Vec::new(),
             audio_camera: None,
         });
@@ -1040,7 +1217,7 @@ fn car(runtime: &Runtime, lost: impl Fn(usize) -> Option<Mat4>, parts: Vec<frame
         velocity: Vec3::new(v[0], v[1], v[2]),
         wheels: std::array::from_fn(|k| Wheel {
             displacement: wheels[k].displacement,
-            steering: wheels[k].steering,
+            steering: runtime.drawn_steering(k),
             phase: wheels[k].phase,
             spin: crate::wheel_presentation::angular_speed(runtime, k),
             road: road[k],
@@ -1184,6 +1361,7 @@ pub fn install(
     let mut replay = Replay::new(stream, director);
     replay.director_subroute = route.subroute();
     replay.other_director = other_route.and_then(load);
+    save::install(app);
     app.insert_resource(replay)
         .init_resource::<PendingShots>()
         .init_resource::<PendingTouches>()
@@ -1202,11 +1380,24 @@ pub fn install(
                 .after(crate::shown_alpha)
                 .in_set(RunFixedMainLoopSystems::AfterFixedMainLoop),
         )
+        .add_systems(Update, leave_saved)
         .add_systems(Update, frame_camera.in_set(crate::engine_sound::PlaceView).after(crate::drive_present).after(control))
         .add_systems(
             PostUpdate,
             present.before(bevy::transform::TransformSystems::Propagate),
         );
+}
+
+/// Back to the list of saved races once the replay of one ended.
+fn leave_saved(
+    mut replay: ResMut<Replay>,
+    from_menu: Option<Res<crate::event_menu::FromMenu>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if replay.left && replay.saved {
+        replay.saved = false;
+        crate::event_menu::leave(&mut exit, from_menu.is_some());
+    }
 }
 
 fn crowd_flag_zone(driving: &crate::Driving) -> InZone {
@@ -1229,6 +1420,9 @@ pub fn record(
     (pending, touches): (Option<ResMut<PendingShots>>, Option<ResMut<PendingTouches>>),
     grid_presentation: Option<Res<crate::race_start::Presentation>>,
 ) {
+    if replay.saved {
+        return;
+    }
     if grid_presentation.is_some_and(|p| !p.lights()) {
         if let Some(mut pending) = pending {
             pending.0.clear();
@@ -1292,6 +1486,18 @@ fn input(actions: &Actions) -> player::Input {
     }
 }
 
+/// A saved replay starts when a race would: once the scene behind the loading
+/// cover can be drawn. Before that the player saw the replay's clock run over
+/// an empty picture.
+fn not_yet(
+    request: Option<(Kind, Origin)>,
+    fade: Option<&crate::transition::Fade>,
+    warmup: Option<&crate::pipeline_warmup::Warmup>,
+) -> bool {
+    matches!(request, Some((_, Origin::Saved)))
+        && (fade.is_some_and(|f| f.starting()) || warmup.is_some_and(|w| !w.ready()))
+}
+
 /// Starts requested replays, runs the playing one and ends it on Replay Exit.
 #[allow(clippy::too_many_arguments)]
 pub fn control(
@@ -1304,10 +1510,14 @@ pub fn control(
     cameras: Option<Res<crate::camera::Cameras>>,
     time: Option<Res<Time<Real>>>,
     mut fade: Option<ResMut<crate::transition::Fade>>,
+    warmup: Option<Res<crate::pipeline_warmup::Warmup>>,
 ) {
     use crate::transition::Speed;
     let replay = &mut *replay;
     replay.exited = false;
+    if not_yet(replay.request, fade.as_deref(), warmup.as_deref()) {
+        return;
+    }
     let dt = time.map_or(0., |t| t.delta_secs()).min(0.1);
     // Diagnostics replay_capture: an Instant Replay once the script ended.
     if crate::settings::diagnostics().replay_capture.is_some()
@@ -1318,7 +1528,14 @@ pub fn control(
         && !driving.paused
     {
         if crate::settings::diagnostics().replay_terminal {
-            replay.request_terminal(None);
+            let wreck = post.as_ref().and_then(|p| p.wreck_tick).map(seconds);
+            if crate::settings::diagnostics().replay_slow {
+                replay.request_crash_slow(wreck);
+            } else {
+                replay.request_terminal(wreck);
+            }
+        } else if crate::settings::diagnostics().replay_full {
+            replay.request(Kind::Full, Origin::Results);
         } else {
             replay.request(Kind::Instant, Origin::Race);
         }
@@ -1335,16 +1552,26 @@ pub fn control(
         replay.request(Kind::Instant, Origin::Race);
     }
     let exit = actions.pressed(Action::ReplayExit);
+    if let Some(fade) = fade.as_deref_mut()
+        && !replay.cover(&mut driving, fade, exit)
+    {
+        return;
+    }
     if let Some((kind, origin)) = replay.request.take() {
+        let covered = replay.covered.take();
         let fallback = crate::camera::Views::fallback();
         let views = cameras.as_ref().map_or(&fallback, |c| &c.views);
-        if replay.start(kind, origin, driving.paused, views) {
+        if replay.start(kind, origin, covered.unwrap_or(driving.paused), views) {
             driving.paused = true;
             let s = replay.session.as_mut().unwrap();
-            s.player.slow = crate::settings::diagnostics().replay_slow;
-            if kind == Kind::Full && origin == Origin::Results
-                && post.as_ref().is_some_and(|p| p.stage == crate::post_race::Stage::FinishReplay)
+            if covered.is_some() {
+                s.open();
+            }
+            s.player.slow = crate::settings::diagnostics().replay_slow && s.player.crash_slow_until.is_none();
+            if kind == Kind::Full && matches!(origin, Origin::Results | Origin::Saved)
                 && let Some(fade) = fade.as_mut()
+                // By itself after the statistics, or chosen on a board, which has darkened.
+                && (origin == Origin::Saved || fade.is_black() || post.as_ref().is_some_and(|p| p.stage == crate::post_race::Stage::FinishReplay))
             {
                 fade.cover();
                 s.finish_fade = Some(FinishFade::Prepare);
@@ -1379,7 +1606,7 @@ pub fn control(
     };
     session.heard.clear();
     session.touched.clear();
-    session.advanced = 0;
+    (session.advanced, session.sounded) = (0, 0);
     session.held = true;
     *shifts = crate::input::ShiftQueue::default();
     if replay.frozen {
@@ -1420,15 +1647,33 @@ pub fn control(
     let preparing = session.finish_fade == Some(FinishFade::Prepare);
     if session.finish_fade == Some(FinishFade::Exit) || exit {
         let origin = session.origin;
+        if origin == Origin::Saved {
+            // The race behind it was never driven: stay black and leave.
+            if !replay.left {
+                log_line!("drive_race_replay version=1 event=exit origin={origin:?} time={:.3}", session.player.time);
+            }
+            replay.left = true;
+            return;
+        }
         driving.paused = session.resume_paused;
         log_line!(
             "drive_race_replay version=1 event=exit origin={origin:?} time={:.3}",
             session.player.time
         );
+        if session.opening.is_some() && let Some(fade) = fade.as_mut() {
+            fade.fade_to_clear(Speed::Normal, "instant_replay_exit");
+        } else if session.leaving()
+            && post.as_ref().is_some_and(|p| p.stage != crate::post_race::Stage::FinishReplay)
+            && let Some(fade) = fade.as_mut()
+        {
+            // Back on the board it was chosen on.
+            fade.fade_to_clear(Speed::Normal, "post_race_results");
+        }
         // `present` restores the live view and HUD this frame.
         replay.finish();
         return;
     }
+    let preparing = session.wind(dt, fade.as_deref_mut()) || preparing;
     let step = if preparing { player::Input::default() } else { input(&actions) };
     let n = session.cameras.len().max(1);
     if !preparing && actions.pressed(Action::ReplayNextCamera) {
@@ -1446,6 +1691,14 @@ pub fn control(
     session.held = preparing;
     let event = if preparing { None } else { session.player.step(step, f64::from(dt), &laps) };
     session.laps = laps;
+    // Diagnostics: the capture shows one exact moment, for comparisons.
+    if let Some(seconds) = crate::settings::diagnostics().replay_capture.filter(|_| crate::settings::diagnostics().replay_full) {
+        let at = session.player.loop_from + seconds;
+        if session.player.time >= at {
+            session.player.time = at;
+            session.player.mode = player::Mode::Pause;
+        }
+    }
     if busy && !preparing {
         let p = &session.player;
         trace!(
@@ -1460,6 +1713,8 @@ pub fn control(
             session.player.time = session.player.end;
             session.finish_fade = Some(FinishFade::Loop);
             fade.fade_to_black(Speed::Normal, "post_race_replay_loop");
+        } else if session.rewinds && let Some(fade) = fade.as_mut() {
+            session.close(fade);
         }
     }
     if event == Some(player::Event::End) {
@@ -1491,7 +1746,7 @@ pub fn control(
     let activation = shown.as_ref().and_then(|s| replay.activation_at(s.tick));
     let session = replay.session.as_mut().unwrap();
     session.shown = shown;
-    if preparing && let Some(fade) = fade.as_mut() {
+    if session.finish_fade == Some(FinishFade::Prepare) && let Some(fade) = fade.as_mut() {
         session.finish_fade = Some(FinishFade::Reveal);
         fade.fade_to_clear(Speed::Normal, "post_race_replay");
     }
@@ -1500,6 +1755,7 @@ pub fn control(
         session.deformation = deformation;
     }
     session.advanced = advanced;
+    session.sounded = if event == Some(player::Event::Loop) { 0 } else { to.abs_diff(from).min(u64::from(MAX_ADVANCED)) as u32 };
     session.heard = heard;
     session.touched = touched;
     if let Some(shown) = &session.shown {
@@ -1595,11 +1851,21 @@ pub fn frame_camera(
             };
             session.audio_camera = Some(crate::camera::rig_audio_camera(&views.0[index].rig));
             let sample = crate::camera::Sample::moving(car.drawn_pose(), car.velocity, shown.tick, 0);
-            let shot = crate::camera::shot(&views.0[index].rig, &mut session.history, &sample, dt, crate::camera::Look::default(), |o| o);
+            // A cut to another view starts it anew.
+            if session.view.replace(index) != Some(index) {
+                session.history = Default::default();
+            }
+            let shot = crate::camera::replay_shot(&views.0[index].rig, &mut session.history, &sample, dt);
             let fov = cameras.as_ref().map_or(shot.fov, |c| c.fov.apply(views.fov_group(index), shot.fov));
             (shot.eye, shot.rotation, fov, shot.near, None)
         }
     };
+    // Row 835's measurement: the car's place on the screen, in half heights.
+    trace!("replay_shot time={time:.5} tick={} car={:?} eye={eye:?} view={:?} fov={fov:.5} place={:?}",
+        shown.tick, car.drawn_pose().w_axis.truncate(), rotation * Vec3::NEG_Z, {
+            let p = rotation.inverse() * (car.drawn_pose().w_axis.truncate() - eye);
+            p.truncate() / (-p.z * (fov * 0.5).tan())
+        });
     let (transform, projection) = &mut *camera;
     **transform = Transform::from_translation(eye).with_rotation(rotation);
     if let Some(Projection::Perspective(p)) = projection.as_deref_mut() {
@@ -1734,12 +2000,12 @@ pub fn present(
         (Entity, &mut Visibility),
         (With<Node>, Without<ChildOf>, Without<Panel>, Without<StaysInReplay>, Without<crate::transition::Overlay>, Without<crate::dynamic_props::IntactProp>, Without<crate::dynamic_props::PropPiece>),
     >,
-    mut panel: Query<(&mut Text, &mut Visibility), (With<Panel>, Without<crate::dynamic_props::IntactProp>, Without<crate::dynamic_props::PropPiece>)>,
+    mut panel: Query<(&mut Text, &mut Visibility, &mut Node), (With<Panel>, Without<crate::dynamic_props::IntactProp>, Without<crate::dynamic_props::PropPiece>)>,
     viewer: Query<Entity, With<crate::ViewerCamera>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut presentation: ResMut<crate::DeformationPresentation>,
     labels: Option<Res<crate::pause_menu::Labels>>,
-    damage: Option<Res<crate::damage_parts::DamageParts>>,
+    (damage, saver): (Option<Res<crate::damage_parts::DamageParts>>, Option<Res<save::Saver>>),
     touch: Option<Res<crate::touch_controls::Mobile>>,
 ) {
     let replay = &mut *replay;
@@ -1750,7 +2016,7 @@ pub fn present(
                 *v = visibility;
             }
         }
-        for (_, mut v) in &mut panel {
+        for (_, mut v, _) in &mut panel {
             *v = Visibility::Hidden;
         }
         // Live dents are projected again by drive_present.
@@ -1808,8 +2074,20 @@ pub fn present(
         clock(p.time - p.start),
         clock(p.end - p.start)
     );
-    if session.idle < INTERFACE_TIMEOUT && !touch.is_some_and(|t| t.shows()) {
+    let touch = touch.filter(|t| t.shows());
+    if session.idle < INTERFACE_TIMEOUT && touch.is_none() {
         text.push_str("\nF1 pause   F2/F3 seek   F4/F5 lap   F6 slow   ,/. step   F7/F8 camera   Esc exit");
+        if let Some(saver) = saver.as_ref().filter(|_| session.can_mark()) {
+            let fallback = crate::pause_menu::Labels::default();
+            text.push_str(&saver.hint(session, driving.segment, labels.as_deref().unwrap_or(&fallback)));
+        }
+    }
+    // Buttons have no names of keys, but what was marked and saved is told.
+    if touch.is_some() && let Some(saver) = saver.filter(|_| session.can_mark()) {
+        let fallback = crate::pause_menu::Labels::default();
+        if let Some(status) = saver.status(session, driving.segment, labels.as_deref().unwrap_or(&fallback)) {
+            text.push_str(&format!("\n{status}"));
+        }
     }
     // The Flashback icon and count show while a jump-in is possible.
     if let Some(f) = replay.flashback
@@ -1819,13 +2097,25 @@ pub fn present(
         let label = labels
             .as_ref()
             .map_or("FLASHBACKS AVAILABLE:", |l| l.get("flashbacks_available"));
-        text.push_str(&format!("\nF12 flashback   {label} {}", f.remaining));
+        let key = if touch.is_some() { "" } else { "F12 flashback   " };
+        text.push_str(&format!("\n{key}{label} {}", f.remaining));
     }
-    for (mut t, mut v) in &mut panel {
+    // Touch buttons have the lower corners: the text stands in the upper left
+    // one then, and comes and goes with them.
+    let place = touch.map(|t| t.replay_text());
+    for (mut t, mut v, mut node) in &mut panel {
         if t.0 != text {
             t.0.clone_from(&text);
         }
-        v.set_if_neq(Visibility::Inherited);
+        v.set_if_neq(if place == Some(None) { Visibility::Hidden } else { Visibility::Inherited });
+        let (left, top, bottom) = match place.flatten() {
+            Some((left, top)) => (percent(left), percent(top), Val::Auto),
+            None if place.is_some() => (node.left, node.top, node.bottom),
+            None => (px(24.), Val::Auto, px(24.)),
+        };
+        if (node.left, node.top, node.bottom) != (left, top, bottom) {
+            (node.left, node.top, node.bottom) = (left, top, bottom);
+        }
     }
     let Some(shown) = session.shown.clone() else {
         return;

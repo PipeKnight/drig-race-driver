@@ -36,7 +36,8 @@ New code:
   original's free-race field), `Mt` (the original's MT19937), `Event` (prepared race).
 - grid-app: `[game] series = NAME` / `--series NAME`; launchers `launchers/Play GRID Series Pro Tuned.cmd`
   (settings/series-pro-tuned.ini, Donington National) and `launchers/Play GRID Series Touring.cmd`
-  (settings/series-touring.ini, Istanbul Park route_3). `GRID_SERIES_SEED=N` fixes the field seed.
+  (settings/series-touring.ini, Istanbul Park route_3). `GRID_SERIES_SEED=N` fixes the field seed;
+  a scripted run (`--drive-ticks`) or a set `ai_seed` fixes it too, from the drivers' base.
 - Reader fixes: the mesh reader accepts a declared `maximumIndex` above the used maximum (one DBR9
   mesh); `source_deformation::load` no longer allows only `lac`/`bmw`.
 - Deformation impact fix (`grid_world::deformation_impact`): the packed edge list pads its last group

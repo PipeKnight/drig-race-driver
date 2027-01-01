@@ -86,6 +86,14 @@ impl Trial {
             tick.saturating_sub(base) as f64 * f64::from(grid_tools::source_vehicle::DELTA)
         })
     }
+    /// The tick of GO, which [`Self::race_time`] counts from. A saved replay
+    /// brings that of its race, which does not run again.
+    pub fn go(&self) -> Option<u64> {
+        self.base
+    }
+    pub fn set_go(&mut self, tick: Option<u64>) {
+        self.base = tick;
+    }
     pub fn reset(&mut self) {
         self.state.reset();
         self.base = None;

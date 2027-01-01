@@ -100,6 +100,8 @@ pub(crate) struct SceneArgs {
     pub(crate) ai_characteristics: Option<PathBuf>,
     pub(crate) scripted: grid_tools::source_vehicle::Controls,
     pub(crate) handbrake_from: Option<u64>,
+    /// A race with another program (`crate::online`).
+    pub(crate) online: Option<grid_tools::net_session::Side>,
 }
 
 /// The settings file's scene options with the command line `args` over them;
@@ -242,6 +244,10 @@ pub(crate) fn parse(
     let mut ai_characteristics = profile.ai_characteristics.clone().filter(|p| p.is_file());
     let mut scripted = grid_tools::source_vehicle::Controls::default();
     let mut handbrake_from = None;
+    let mut online = match &profile.online {
+        Some((host, address)) => Some(grid_tools::net_session::Side::parse(*host, address)?),
+        None => None,
+    };
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         native_smoke_script_flags.note_arg(&arg);
@@ -249,11 +255,24 @@ pub(crate) fn parse(
         match arg.as_str() {
             // Already read by settings::load.
             // Already read by settings::load (player.rs overrides).
+            // The settings have both too; a capture reads only these.
+            "--light-shafts" => {
+                graphics.light_shafts = args.next().as_deref().and_then(picture::Shafts::parse)
+                    .ok_or("--light-shafts needs original, 0.25, 0.5 or 1")?;
+            }
+            "--mist" => {
+                graphics.mist = args.next().as_deref().and_then(picture::Shafts::parse)
+                    .ok_or("--mist needs original, 0.25, 0.5 or 1")?;
+            }
             "--render-height" | "--quality" => {
                 args.next();
             }
             // The window mode (a supervised front end's race, row 147).
             "--fullscreen" | "--windowed" => {}
+            // Read before the scene (settings::load_race).
+            replay::file::FLAG => {
+                args.next().ok_or("--saved-replay needs a file")?;
+            }
             "--settings" | "--data-dir" => {
                 if arg == "--data-dir" { native_smoke_data_dir_explicit = true; }
                 args.next();
@@ -379,6 +398,10 @@ pub(crate) fn parse(
                     args.next()
                         .ok_or("--ai-characteristics needs a private TSV path")?,
                 ))
+            }
+            "--online-host" | "--online-join" => {
+                let address = args.next().ok_or("--online-host and --online-join need ADDRESS:PORT")?;
+                online = Some(grid_tools::net_session::Side::parse(arg == "--online-host", &address)?);
             }
             "--grid-position" => {
                 grid_position = Some(
@@ -1171,6 +1194,7 @@ pub(crate) fn parse(
         ai_characteristics,
         scripted,
         handbrake_from,
+        online,
     }))
 }
 

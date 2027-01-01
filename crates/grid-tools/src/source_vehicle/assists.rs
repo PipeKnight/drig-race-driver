@@ -2,6 +2,7 @@
 //! The options only set player-car bytes; the recovered force pipeline already
 //! consumes every one of them. Defaults reproduce the earlier fixed prototype
 //! configuration bit for bit: every aid on, automatic, keyboard steering.
+use grid_math::SimMath;
 use super::{Runtime, byte};
 /// The damage option and HUD indicators, for the app (which has no direct
 /// grid-world dependency).
@@ -355,7 +356,7 @@ pub fn front_heading(b: &[u32]) -> f32 {
     // Its velocity has no heading (the original divides 0 by 0 here), so it
     // counts as standing.
     if t > 0. && (forward != 0. || lateral != 0.) {
-        let heading = (f64::from(lateral) / f64::from(forward)).atan();
+        let heading = (f64::from(lateral) / f64::from(forward)).sim_atan();
         (heading * f64::from(t) + (1. - f64::from(t)) * f64::from(angle)) as f32
     } else {
         angle
@@ -377,7 +378,7 @@ pub fn wheel_command(b: &[u32], command: f32, response: f32) -> f32 {
         1. / ((1. - response) * 0.5)
     };
     let r = if a >= 0. {
-        let r = (f64::from(a).powf(f64::from(k)) as f32) - rounded;
+        let r = (f64::from(a).sim_powf(f64::from(k)) as f32) - rounded;
         if -1. > r {
             -1.
         } else if r > scaled {
@@ -386,7 +387,7 @@ pub fn wheel_command(b: &[u32], command: f32, response: f32) -> f32 {
             r
         }
     } else {
-        let p = f64::from(-0.0 - a).powf(f64::from(k)) as f32;
+        let p = f64::from(-0.0 - a).sim_powf(f64::from(k)) as f32;
         let r = (-0.0 - p) - rounded;
         if scaled > r {
             scaled
@@ -466,7 +467,7 @@ impl Runtime {
         // and pads.
         let assisted = ai.is_none() && self.assists.input == Input::Keyboard;
         for b in [
-            &mut staged.owner.vehicle[..],
+            staged.owner.vehicle.front_mut(),
             &mut staged.frame.body[..],
         ] {
             byte(b, 0xe24, u8::from(shift == Some(Shift::Up)));

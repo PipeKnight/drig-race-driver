@@ -149,15 +149,20 @@ pub(crate) fn update_start_lights(
     lights: Option<ResMut<StartLights>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     grid_presentation: Option<Res<race_start::Presentation>>,
+    replay: Option<Res<crate::replay::Replay>>,
 ) {
     let Some(mut lights) = lights else {
         return;
     };
-    let stage = start_light_stage(
-        trial.as_ref().filter(|_| grid_presentation.as_ref().is_none_or(|p| p.lights()))
-            .map(|t| t.state.phase()),
-        lights.textures.len(),
-    );
+    // The race behind a saved replay never starts; the lights show what they
+    // show in every replay after a race.
+    let stages = lights.textures.len();
+    let stage = if replay.is_some_and(|r| r.is_saved()) {
+        stages.saturating_sub(1)
+    } else {
+        let trial = trial.as_ref().filter(|_| grid_presentation.as_ref().is_none_or(|p| p.lights()));
+        start_light_stage(trial.map(|t| t.state.phase()), stages)
+    };
     if stage != lights.stage {
         lights.stage = stage;
         if crate::settings::diagnostics().present_trace {
@@ -232,4 +237,6 @@ fn stage_changes_reach_independent_writer_maps_and_reset_without_new_images() {
     assert!(dark != red && red != green && green != dark);
     world.resource_mut::<time_trial::Trial>().state.reset();
     assert_eq!(check(&mut world, 0), dark);
+    world.insert_resource(crate::replay::Replay::saved_for_test());
+    assert_eq!(check(&mut world, 3), green);
 }

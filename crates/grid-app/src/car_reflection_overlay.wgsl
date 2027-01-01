@@ -46,7 +46,8 @@ struct OverlayConstants {
     // (strength), MetallicSpecularValues x (tint power) and y (tint scale).
     sun_terms: vec4<f32>,
     // MetallicSpecularValues z (falloff), the program (0 none, 1 paint, 2
-    // window glass, 3 sidewall, 4 tread, 5 disc, 6 matte), reserved lane, and the
+    // window glass, 3 sidewall, 4 tread, 5 disc and matt lamp parts, 6 matte), the
+    // glass dust flag or, for program 5, the alpha it is cut out at, and the
     // cube mode (0 working, 1 legacy packed, 2 GPU-selected).
     sun_program: vec4<f32>,
     // GhostCarValues: x scales the output alpha, z sets how far the glass
@@ -619,6 +620,11 @@ fn fragment(
             glint = highlight * 0.5 * dust_gate;
             raise = shadow * sun_terms.y * pow(saturate(lr), sun_terms.x) * 0.5 * dust_gate;
         }
+    }
+    if program == 5.0 && texel.a < sun_program.z {
+        // Outside a cut-out letter or badge: what is behind it stays.
+        colour = vec3(0.0);
+        keep = 1.0;
     }
     if window {
         // The window glass program's alpha: the reflection weight raises the

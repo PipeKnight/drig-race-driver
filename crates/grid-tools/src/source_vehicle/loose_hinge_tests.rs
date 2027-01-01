@@ -1,4 +1,5 @@
 //! Loose body parts as hinged bodies (loose_hinge) on a driving car.
+use grid_math::SimMath;
 use super::*;
 use crate::loose_parts::State;
 
@@ -41,7 +42,7 @@ fn turned(car: &Runtime, part: &str, axis: [f32; 3]) -> (f32, f32, [f32; 3]) {
     let turn = [r[2][1] - r[1][2], r[0][2] - r[2][0], r[1][0] - r[0][1]].map(|v| v * 0.5);
     let about = (0..3).map(|k| turn[k] * axis[k]).sum::<f32>();
     let beside = std::array::from_fn(|k| turn[k] - about * axis[k]);
-    (gap, about.clamp(-1., 1.).asin(), beside)
+    (gap, about.clamp(-1., 1.).sim_asin(), beside)
 }
 
 #[test]

@@ -9,6 +9,9 @@ use std::{cell::Cell, collections::HashMap};
 pub(crate) struct State {
     slots: Vec<Fades>,
     epoch: Option<(u64, u64)>,
+    /// The levels follow the race or its replay; else they are a diagnostic
+    /// mode's constants. A saved replay shows a race that never ran a tick.
+    follows: bool,
 }
 impl State {
     pub(crate) fn constant(&mut self, mode: Mode, count: usize) {
@@ -20,6 +23,7 @@ impl State {
         };
         self.slots = vec![Fades(values); count];
         self.epoch = None;
+        self.follows = mode == Mode::Live;
     }
     pub(super) fn invalidate(&mut self) {
         self.slots.clear();
@@ -51,6 +55,7 @@ impl State {
             f.step(dt, *input, Fades::CAPS);
         }
         self.epoch = Some((segment, tick));
+        self.follows = true;
         Ok(())
     }
     /// The level of a lamp. In a replay `replayed` holds the shown car's
@@ -67,9 +72,8 @@ impl State {
     /// The main, brake and reversing levels behind [`Self::value`].
     fn shown(&self, slot: usize, replayed: Option<[f32; 3]>) -> Option<[f32; 3]> {
         let mut f = self.slots.get(slot)?.0;
-        // Without an epoch the levels are a diagnostic mode's constants.
         if let Some(on) = replayed
-            && self.epoch.is_some()
+            && self.follows
         {
             f = std::array::from_fn(|i| on[i] * Fades::CAPS[i]);
         }
@@ -443,7 +447,8 @@ pub(crate) fn project(
                 .reflective
                 .as_deref()
                 .and_then(|r| r.0.get(&reflection_source))
-                .cloned();
+                .cloned()
+                .and_then(crate::car_reflection_overlay::Response::on_a_lamp);
             let image = atlas.0.get(&receiver.bank);
             let mut fresh = Families::default();
             // ALWAYS adopt before readiness. An unowned cracked material can inherit
@@ -990,6 +995,25 @@ mod tests {
         near(shown(&mut app), [0.35, 0., 0., 0.35, 0., 0., 0., 0.]);
         app.world_mut().resource_mut::<Replay>().session = None;
         near(shown(&mut app), live);
+
+        // A saved replay: the race behind it never ran a tick.
+        let of = |mode| {
+            let mut state = State::default();
+            state.constant(mode, 2);
+            state
+        };
+        app.insert_resource(of(Mode::Live)).insert_resource(lights(true));
+        near(shown(&mut app), [0.; 8]);
+        assert!(app.world_mut().resource_mut::<Replay>().start(Kind::Full, Origin::Saved, false, &views));
+        let mut frame = frame::tests::snapshot(3);
+        frame.cars.truncate(2);
+        frame.cars[0].effects.lamps = [1., 0.];
+        frame.cars[1].effects.lamps = [0., 1.];
+        app.world_mut().resource_mut::<Replay>().session.as_mut().unwrap().shown = Some(frame);
+        near(shown(&mut app), [0.7, 0., 0.7, 1.4, 0., 1., 0.7, 0.7]);
+        // A diagnostic mode keeps its constants.
+        app.insert_resource(of(Mode::Brake));
+        near(shown(&mut app), [0.7, 0., 0., 0.7, 0.7, 0., 0., 0.7]);
     }
     /// A settled part takes the short way: nothing is written while it is
     /// steady, and its level, its bank image and a swapped material still arrive.

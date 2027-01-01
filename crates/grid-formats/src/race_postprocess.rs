@@ -296,6 +296,14 @@ pub fn read(
     }
     let mut saved_pause = Slots::default();
     let mut local_pause = false;
+    let mut own_intros = Vec::new();
+    for (id, name) in [GRID_INTRO, STAGED_INTRO] {
+        let mut slots = Slots::default();
+        if front_end.is_some() && !slots.apply(&global_effects, id, name)? {
+            return fail(0, "global race intro effect missing");
+        }
+        own_intros.push(slots);
+    }
     if let Some(bytes) = selected_track {
         let owned = xml_document::read(bytes)?;
         let effects = postprocess::read(&owned.document())?;
@@ -309,10 +317,13 @@ pub fn read(
             saved_pause.apply(&global_effects, 17, "fepause_final")?;
             local_pause = saved_pause.apply(&effects, 17, "fepause_final")?;
         }
+        for (slots, (id, name)) in own_intros.iter_mut().zip([GRID_INTRO, STAGED_INTRO]) {
+            slots.apply(&effects, id, name)?;
+        }
     }
     let intro = front_end
         .as_ref()
-        .map(|sources| intro_effects(&global_effects, &exterior, sources))
+        .map(|sources| intro_effects(&own_intros, &exterior, sources))
         .transpose()?;
     let pause = if local_pause {
         Some(PauseEffect::Saved(saved_pause.finish()?))
@@ -367,22 +378,29 @@ fn front_end<const N: usize>(global: &[u8], wanted: [(i32, &str); N], chain: &st
     Ok(found.map(|effect| effect.expect("every slot was filled")))
 }
 
-/// The effects `fepause_race_intro` and `fepause_drift_intro` as `system/flow.bin`
-/// sets them up before an intro: `StateCopyPostProcessEffect` (0x5A03E0) copies
+/// The effects of the intro cameras in the global and the tracks' files.
+const GRID_INTRO: (i32, &str) = (18, "fepause_race_intro");
+const STAGED_INTRO: (i32, &str) = (21, "fepause_drift_intro");
+
+/// The effects `fepause_race_intro` and `fepause_drift_intro` (`own`, from the
+/// files) as `system/flow.bin` sets them up before an intro: `StateCopyPostProcessEffect` (0x5A03E0) copies
 /// every group of the race's own effect but the motion blur, then lays the front
 /// end's override over it. A grid intro takes `intro_post_process`, or the one
 /// that keeps the track's eye adaptation where the route says
-/// `use_track_tone_map`. 0x58E5D0 does not look at Haruna's routes, which so
-/// take the first.
-fn intro_effects(global: &Effects<'_>, race: &Slots, sources: &FrontEndSources<'_>) -> Result<IntroEffects> {
+/// `use_track_tone_map`. On Haruna 0x58E5D0 leaves at once: nothing is copied
+/// and the files' own effects stand, for whose sake the night routes bring a
+/// staged one.
+fn intro_effects(own: &[Slots], race: &Slots, sources: &FrontEndSources<'_>) -> Result<IntroEffects> {
+    let [grid, staged] = own else {
+        return fail(0, "race intro effects missing");
+    };
+    if sources.track_name == "haruna" {
+        return Ok(IntroEffects { grid: grid.finish()?, staged: staged.finish()? });
+    }
     let owned = xml_document::read(sources.render)?;
     let doc = owned.document();
-    let load = |id, name, section| -> Result<RaceEffect> {
-        let mut own = Slots::default();
-        if !own.apply(global, id, name)? {
-            return fail(0, "global race intro effect missing");
-        }
-        let mut slots = Slots { motion: own.motion, ..race.clone() };
+    let load = |own: &Slots, section| -> Result<RaceEffect> {
+        let mut slots = Slots { motion: own.motion.clone(), ..race.clone() };
         let effect = override_effect(&doc, section)?;
         let groups = doc.elements[effect]
             .children
@@ -392,11 +410,11 @@ fn intro_effects(global: &Effects<'_>, race: &Slots, sources: &FrontEndSources<'
         slots.apply_groups(&groups)?;
         slots.finish()
     };
-    let keeps = sources.track_name != "haruna" && keeps_track_tone_map(sources, sources.route_id)?;
-    let grid = if keeps { "intro_post_process_no_tonemap" } else { "intro_post_process" };
+    let keeps = keeps_track_tone_map(sources, sources.route_id)?;
+    let section = if keeps { "intro_post_process_no_tonemap" } else { "intro_post_process" };
     Ok(IntroEffects {
-        grid: load(18, "fepause_race_intro", grid)?,
-        staged: load(21, "fepause_drift_intro", "drift_intro_post_process")?,
+        grid: load(grid, section)?,
+        staged: load(staged, "drift_intro_post_process")?,
     })
 }
 
@@ -593,9 +611,18 @@ mod tests {
         assert_eq!(intro.staged.balance.vignette_amount, 0.5);
         assert_eq!(intro.staged.luminance_min, detroit.exterior.luminance_min);
         assert_eq!((intro.staged.bloom_amount, intro.staged.motion_blur_length), (0.4, 15.7922));
-        // Shibuya's routes keep the track's own adaptation, Haruna never does.
+        // Shibuya's routes keep the track's own adaptation.
         assert_eq!(shibuya.intro.unwrap().grid.luminance_min, shibuya.exterior.luminance_min);
-        assert_eq!(haruna.intro.unwrap().grid.luminance_min, 0.);
+        // Haruna keeps the effects of its files: the night routes' staged one
+        // has a third of the race's vignette and half of its tint.
+        let staged = haruna.intro.unwrap().staged;
+        assert_eq!((staged.balance.brightness, staged.balance.contrast), (0.052, 1.2023));
+        assert_eq!((staged.balance.colour, staged.balance.tint_amount), (0.6012, 0.2023));
+        assert_eq!((staged.luminance_min, staged.luminance_max, staged.adapt_max), (0.2023, 0.3699, 1.));
+        assert_eq!((staged.bloom_amount, staged.balance.vignette_amount), (0.763, 0.1272));
+        let day = load("tracks/japan/haruna").intro.unwrap();
+        assert_eq!((day.staged.bloom_amount, day.staged.balance.vignette_amount), (1.039, 0.5896));
+        assert_eq!((day.grid.luminance_min, day.grid.balance.contrast), (0.265, 1.));
         for track in fs::read_dir(root.join("tracks")).unwrap() {
             let region = track.unwrap().path();
             if !region.is_dir() || region.ends_with("frontend") {

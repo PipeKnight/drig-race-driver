@@ -25,6 +25,8 @@ struct Surface {
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var diffuse: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(1) var diffuse_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(2) var<uniform> s: Surface;
+// The maps of the spotlight's shadows (fe_shadow.rs), or one white texel.
+@group(#{MATERIAL_BIND_GROUP}) @binding(3) var shadow: texture_2d<f32>;
 
 fn encode(linear: vec3<f32>) -> vec3<f32> {
     let c = max(linear, vec3(0.0));
@@ -43,7 +45,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let v = normalize(view.world_position - world);
     let overhead = s.overhead_dir.xyz;
     // The program lets half of the spotlight through where the mask is dark.
-    let mask = front_end_mask(distance(view.world_position, world), dot(overhead, n), s.spot_light);
+    let mask = front_end_mask(shadow, world, view.world_position, s.spot_place, s.spot_toward, s.spot_light);
     var light = s.ambient.rgb
         + 6.0 * mask * saturate(dot(overhead, n)) * s.overhead.rgb
         + 3.0 * (0.5 + 0.5 * mask) * front_end_spot(world, n, s.spot_place, s.spot_toward, s.spot_light);

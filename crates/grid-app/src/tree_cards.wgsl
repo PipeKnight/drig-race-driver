@@ -1,8 +1,9 @@
 // tree_lowlod.cg.vp / tree_lowlod_shadowed.cg.fp: an impostor card shows
 // atlas view A (UV0) blended into the next view by UV1.x, colour, alpha and
 // normal alike; it is lit from the blended normal, bent towards the sun by
-// LightWrap, with N.L lifted by InvFoliageDensity. Bevy lights the bent
-// normal; the lift is added here.
+// LightWrap, with N.L lifted by InvFoliageDensity. By day the original's
+// light does the rest (tree_fog.wgsl); otherwise Bevy lights the bent normal
+// and the lift is added here.
 #ifdef PREPASS_PIPELINE
 #import bevy_pbr::{
     prepass_io::{VertexOutput, FragmentOutput},
@@ -18,7 +19,7 @@
     mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
     shadows::fetch_directional_shadow,
 }
-#import grid::tree_fog::faded
+#import grid::tree_fog::{Light, day_lit, day_share, faded, sun_visibility, tree_shade}
 #ifdef GRID_CARD_SHADOW_ONCE
 #import bevy_pbr::pbr_functions::{grid_sun_shadow_light, grid_sun_shadow}
 #endif
@@ -30,6 +31,7 @@
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var normals: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var normals_sampler: sampler;
+#ifndef PREPASS_PIPELINE
 struct Card {
     // LightWrap, InvFoliageDensity, card frame sign (+1 or -1), alpha sharpening.
     lighting: vec4<f32>,
@@ -37,8 +39,10 @@ struct Card {
     fog: vec4<f32>,
     // x: fogParams.z, one over the distance.
     fog_range: vec4<f32>,
+    light: Light,
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> card: Card;
+#endif
 
 // The next of the eight views: one eighth along U, wrapping as the
 // original's sampler does.
@@ -76,11 +80,11 @@ fn blended_colour(in: VertexOutput) -> vec4<f32> {
 // The original draws its cards with alpha to coverage and keeps every texel
 // with alpha > 0 (tree_lowlod's state: alphaToCoverageEnable, alphaTestFunc
 // GREATER, ref 0), so a distant card's averaged alpha thins it rather than
-// punching holes (L40). Its depth and velocity pass keeps alpha > 0.35
-// (tree_lowlod.cg.fp_depthvel): the texels this port keeps where a view has
-// no samples to spread the coverage over (Bevy's MAY_DISCARD fallback) and
-// in every prepass.
-const NO_SAMPLES_CUTOFF: f32 = 0.35;
+// punching holes (L40). The coverage is twice the alpha (`dp2add_sat`), so half
+// of the samples at 0.25: the texels this port keeps where a view has no
+// samples to spread the coverage over (Bevy's MAY_DISCARD fallback) and in
+// every prepass.
+const NO_SAMPLES_CUTOFF: f32 = 0.25;
 
 fn is_coverage() -> bool {
     let mode = pbr_bindings::material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
@@ -160,6 +164,41 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr.material.base_color = card_alpha(pbr.material, colour, fwidth(colour.a));
     let range = distance(pbr.world_position.xyz, view.world_position);
 
+    // The card frame: A level towards the eye, R = A x up, up. The two
+    // views' decoded normals are blended, as the original does.
+    let toward = view.world_position - pbr.world_position.xyz;
+    let A = normalize(vec3(toward.x, 0.0, toward.z) + vec3(0.0, 0.0, 1.0e-6));
+    let R = cross(A, vec3(0.0, 1.0, 0.0)) * card.lighting.z;
+    let ta = textureSampleBias(normals, normals_sampler, in.uv, view.mip_bias + ATLAS_BIAS).xyz * 2.0 - 1.0;
+    let tb = textureSampleBias(normals, normals_sampler, next_view(in.uv), view.mip_bias + ATLAS_BIAS).xyz * 2.0 - 1.0;
+    let t = mix(ta, tb, view_weight(in));
+    let n = normalize(R * t.x + vec3(0.0, 1.0, 0.0) * t.y + A * t.z);
+
+#ifdef GRID_TREE_DAY
+    // The card program squares the shadow's strength, the others do not.
+    let day_sun = card.light.direction.xyz;
+    let strength = card.light.sun.w * card.light.sun.w;
+    let share = day_share(card.light);
+    var visible = tree_shade(in.instance_index);
+#ifdef GRID_TREE_NIGHT
+    if share < 1.0 {
+        visible = sun_visibility(pbr);
+    }
+#endif
+    let day = vec4(day_lit(pbr.material.base_color.rgb, card.light,
+        dot(normalize(n + day_sun * card.lighting.x), day_sun), card.lighting.y,
+        mix(1.0, visible, strength)), share);
+#ifndef GRID_TREE_NIGHT
+    let colour_alpha = pbr.material.base_color.a;
+    var shown: FragmentOutput;
+    shown.color = main_pass_post_lighting_processing(pbr,
+        faded(vec4(day.rgb, colour_alpha), range, card.fog, card.fog_range.x));
+    return shown;
+#endif
+#else
+    let day = vec4(0.0);
+#endif
+#ifndef GRID_TREE_DAY_ONLY
     // The sun: the brightest directional light.
     var sun = 0u;
     var brightest = -1.0;
@@ -170,15 +209,6 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             sun = i;
         }
     }
-    // The card frame: A level towards the eye, R = A x up, up. The two
-    // views' decoded normals are blended, as the original does.
-    let toward = view.world_position - pbr.world_position.xyz;
-    let A = normalize(vec3(toward.x, 0.0, toward.z) + vec3(0.0, 0.0, 1.0e-6));
-    let R = cross(A, vec3(0.0, 1.0, 0.0)) * card.lighting.z;
-    let ta = textureSampleBias(normals, normals_sampler, in.uv, view.mip_bias + ATLAS_BIAS).xyz * 2.0 - 1.0;
-    let tb = textureSampleBias(normals, normals_sampler, next_view(in.uv), view.mip_bias + ATLAS_BIAS).xyz * 2.0 - 1.0;
-    let t = mix(ta, tb, view_weight(in));
-    let n = normalize(R * t.x + vec3(0.0, 1.0, 0.0) * t.y + A * t.z);
 #ifdef GRID_CARD_FLAT
     // One call of Bevy's lighting, and nothing around it depends on a branch.
     let lit = brightest > 0.0;
@@ -210,7 +240,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let added = pbr.material.base_color.rgb / 3.14159265 * lights.directional_lights[sun].color.rgb
         * lift * sun_shadow * view.exposure;
     out.color = vec4(out.color.rgb + select(vec3(0.0), added, lit), out.color.a);
-    out.color = main_pass_post_lighting_processing(pbr, faded(out.color, range, card.fog, card.fog_range.x));
+    out.color = main_pass_post_lighting_processing(pbr, faded(vec4(mix(out.color.rgb, day.rgb, day.w), out.color.a), range, card.fog, card.fog_range.x));
     return out;
 #else
 #ifdef GRID_CARD_ONE_LIGHTING
@@ -254,7 +284,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             * lift * shadow * view.exposure * (1.0 - lights.authored_night.sun.w);
         out.color = vec4(out.color.rgb + added, out.color.a);
 #ifndef GRID_CARD_ONE_LIGHTING
-        out.color = main_pass_post_lighting_processing(pbr, faded(out.color, range, card.fog, card.fog_range.x));
+        out.color = main_pass_post_lighting_processing(pbr, faded(vec4(mix(out.color.rgb, day.rgb, day.w), out.color.a), range, card.fog, card.fog_range.x));
         return out;
 #endif
     }
@@ -262,8 +292,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var out: FragmentOutput;
     out.color = apply_pbr_lighting(pbr);
 #endif
-    out.color = main_pass_post_lighting_processing(pbr, faded(out.color, range, card.fog, card.fog_range.x));
+    out.color = main_pass_post_lighting_processing(pbr, faded(vec4(mix(out.color.rgb, day.rgb, day.w), out.color.a), range, card.fog, card.fog_range.x));
     return out;
 #endif  // GRID_CARD_FLAT
+#endif  // GRID_TREE_DAY_ONLY
 }
 #endif

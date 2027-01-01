@@ -35,15 +35,17 @@ pub struct RaceSettings {
     pub traction_control: bool,
     pub steering_assist: bool,
     pub braking_assist: bool,
-    /// Realistic damage. Loaded from `rewards.xml` but never read by the
-    /// bonus code, so it earns nothing [V], despite the menu help text.
+    /// Realistic damage. Its points are loaded from `rewards.xml` but never read
+    /// by the bonus code, so it earns nothing [V], despite the menu help text;
+    /// with extra content it earns them.
     /// The Full Rep achievement needs it (0x5C47B0).
     pub realistic_damage: bool,
 }
 
 /// The reputation bonus factor F (career +0x3E74) [V 0x64A3F0]:
 /// `0.01 × (assist points + floor(rep_bonus_factor × 100 + 0.5))`, in f32.
-/// `surfaceAssist` and `realisticDamage` are never read [V].
+/// `surfaceAssist` and `realisticDamage` are never read [V]; extra content reads
+/// the second, as the menu's help text promises (row 844).
 pub fn bonus_factor(catalogue: &Catalogue, rank_id: i32, settings: &RaceSettings) -> f32 {
     let r = &catalogue.assist_rewards;
     let mut points = 0;
@@ -64,6 +66,9 @@ pub fn bonus_factor(catalogue: &Catalogue, rank_id: i32, settings: &RaceSettings
     }
     if !settings.braking_assist {
         points += r.braking_assist;
+    }
+    if settings.realistic_damage && catalogue.extras {
+        points += r.realistic_damage;
     }
     let difficulty = catalogue
         .difficulty(rank_id, settings.star_level)
@@ -176,6 +181,16 @@ pub fn event_standings(catalogue: &Catalogue, event_id: i32, points: &[i32], rac
     fold_standings(points, races, count_unfinished)
 }
 
+/// The standings of an event whose places are known: a knockout's pages give
+/// each place the points of the ordinary table [V: Drift GP, 29 December 2026].
+/// Places without points are equal as in any event: of 16 drivers the last
+/// four share the 13th, which the event then pays [V: 31 December 2026].
+pub fn placed(points_table: &[i32], order: &[Entrant]) -> Vec<Standing> {
+    let points = |rank: usize| points_table.get(rank).copied().unwrap_or(0);
+    let row = |(rank, &entrant)| Standing { entrant, points: points(rank), wins: (rank == 0) as i32, races: 1, rank };
+    ranked(order.iter().enumerate().map(row).collect())
+}
+
 fn fold_standings(points_table: &[i32], races: &[RaceResult], count_unfinished: bool) -> Vec<Standing> {
     let mut table: Vec<Standing> = Vec::new();
     for race in races {
@@ -202,6 +217,10 @@ fn fold_standings(points_table: &[i32], races: &[RaceResult], count_unfinished: 
             }
         }
     }
+    ranked(table)
+}
+
+fn ranked(mut table: Vec<Standing>) -> Vec<Standing> {
     table.sort_by_key(|s| (std::cmp::Reverse(s.points), s.entrant != Entrant::Player));
     let mut rank = 0;
     for i in 0..table.len() {

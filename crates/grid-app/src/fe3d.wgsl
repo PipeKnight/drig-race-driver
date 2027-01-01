@@ -43,9 +43,10 @@ struct Constants {
     grade: vec4<f32>,
     grade_tint: vec4<f32>,
     // x: 1 for a reflection cube with linear light, 0 for one with raw
-    // (gamma-space) texels. y: 1 for letters, which see only the corner
-    // of the dirt map, -1 for letters in the race's scene: their mesh brings
-    // each letter's own place on it, and the scene's shadows fall on them. z: how many of the game's units one unit of the drawn
+    // (gamma-space) texels. y: 1 for menu letters and the boards in a
+    // race, which see only the corner of the dirt and pattern maps, -1 for
+    // letters in the race's scene: their mesh brings each letter's own place
+    // on it, and the scene's shadows fall on them. z: how many of the game's units one unit of the drawn
     // world is, for the scale of dirt and pattern (0: one). w: 1 to
     // blend on display values, as the original does, 2 to do so for each
     // colour by itself where the device can (PER_COLOUR).
@@ -72,6 +73,8 @@ fn turned(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
 @group(#{MATERIAL_BIND_GROUP}) @binding(7) var<uniform> k: Constants;
 @group(#{MATERIAL_BIND_GROUP}) @binding(8) var diffuse: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(9) var diffuse_sampler: sampler;
+// The maps of a spotlight's shadows (fe_shadow.rs), or one white texel.
+@group(#{MATERIAL_BIND_GROUP}) @binding(10) var shadow: texture_2d<f32>;
 
 struct Vertex {
     @builtin(instance_index) instance_index: u32,
@@ -99,9 +102,13 @@ struct Out {
 // meshes count from their own place. The original's letters all show one point
 // of the map, its corner [M]: docs/PAUSE_MENU.md section 3. Letters in the
 // race's scene count from their own corners, which their mesh brings in the
-// place of texture coordinates.
+// place of texture coordinates. A negative `letters.z` brushes the metal: only
+// the place along the piece counts, that many times over (`career_tree.rs`).
 fn dirt_place(letters: vec4<f32>, position: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
     let own = select(position, vec3(uv, position.z), letters.y < 0.0);
+    if letters.z < 0.0 {
+        return vec3(-letters.z * own.x, 0.0, 0.0);
+    }
     let place = own * select(1.0, letters.z, letters.z > 0.0);
     return select(place, vec3(0.0), letters.y > 0.0);
 }
@@ -229,10 +236,9 @@ fn shade(i: Out) -> vec4<f32> {
         + spec(k.d1dirds.xyz, r) * k.d1colss.rgb * m.a.w * k.d1colss.w
         + spec(k.d2dirds.xyz, r) * k.d2colss.rgb * m.a.w * k.d2colss.w
         + spec(k.d3dir.xyz, r) * k.d3col.rgb * m.a.w * k.d1colss.w;
-    // The shadow mask: the scene's for letters in the race's, a stand-in in a
-    // world with a spotlight, else 1. d3dir.w: the least of it on this page
-    // (0: no limit).
-    var mask = max(k.d3dir.w, front_end_mask(distance(view.world_position, i.world), dot(k.d3dir.xyz, n), k.spot_light));
+    // The shadow mask: the scene's for letters in the race's, the spotlight's in
+    // a world that has one, else 1.
+    var mask = front_end_mask(shadow, i.world, view.world_position, k.spot_place, k.spot_toward, k.spot_light);
     if k.letters.y < 0.0 {
         mask = scene_shadow(i, n);
     }

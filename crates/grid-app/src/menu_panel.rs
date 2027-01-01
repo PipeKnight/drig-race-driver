@@ -342,6 +342,9 @@ pub struct Page {
     pub popup: bool,
     /// The layer whose own art stays under the question (the results).
     pub over: Option<TextLayer>,
+    /// Where the page's own buttons end, as a share of the window's height: the
+    /// touch prompts, taller than the strip, stay under it.
+    pub under: Option<f32>,
 }
 
 impl Page {
@@ -715,7 +718,7 @@ pub(crate) mod colour {
 
 /// A white triangle pointing right, smooth at its edges; the arrows beside a
 /// value.
-fn triangle() -> Image {
+pub(crate) fn triangle() -> Image {
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
     const N: u32 = 32;
     let mut data = Vec::with_capacity((N * N * 4) as usize);
@@ -1491,7 +1494,10 @@ impl Painter<'_, '_> {
                     // One row of words, whose size follows from its length.
                     next.flex_shrink = if touch { 1. } else { 0. };
                     next.min_width = if touch { Val::Vw(10.) } else { Val::Auto };
-                    next.min_height = if touch { Val::Vh(14.) } else { Val::Auto };
+                    let (height, bottom) = touch_prompt(page.under, bars.bottom);
+                    next.min_height = if touch { Val::Vh(100. * height) } else { Val::Auto };
+                    // The strip's items stand on its lower edge.
+                    next.margin.bottom = Val::Vh(if touch { 100. * (bottom - bars.bottom) } else { 0. });
                     next.padding = UiRect::horizontal(u(if touch { 14. } else { 0. }));
                     next.border_radius = BorderRadius::all(u(if touch { 8. } else { 0. }));
                     i < page.prompts.len()
@@ -1740,6 +1746,17 @@ fn tint_of(line: &Line) -> Color {
         (_, false, false) => colour::TEXT.with_alpha(0.4),
         (_, true, false) => colour::TEXT,
     }
+}
+
+/// Height of a touch prompt and how far its lower edge is from the window's, in
+/// shares of the height. It is as tall as the small touch buttons and stands on
+/// the lower bar, unless buttons that end at `under` need that place: then it
+/// goes down into the bar, and shrinks to what is left there.
+fn touch_prompt(under: Option<f32>, bar: f32) -> (f32, f32) {
+    const EDGE: f32 = 0.005;
+    let room = 1. - under.unwrap_or(0.) - 0.01;
+    let height = (room - EDGE).min(0.14);
+    (height, (room - height).min(bar))
 }
 
 /// A screen that shows only a foot line of prompts: what [`Painter`] needs,
@@ -2124,6 +2141,39 @@ pub(crate) mod tests {
             kinds.entry(kind.into()).or_insert((0, by.into())).0 += 1;
         }
         assert!(kinds.is_empty(), "{} faults of {} kinds: {:#?}", all.len(), kinds.len(), kinds.iter().take(120).collect::<Vec<_>>());
+    }
+
+    /// SAVE REPLAY lay over the results' buttons on a phone, and a tap on it
+    /// pressed CONTINUE.
+    #[test]
+    fn touch_prompts_stay_under_the_pages_own_buttons() {
+        for size in WINDOWS {
+            let (mut app, camera) = crate::text_layers::tests::laid_out(size);
+            app.insert_resource(crate::touch_controls::Mobile::new(crate::touch_controls::Steering::Drag.into()));
+            app.init_resource::<Panels>().add_systems(
+                PostUpdate,
+                (|mut painter: Painter| {
+                    let prompts = vec![Prompt::new(Key::Select, "Continue"), Prompt::new(Key::Button3, "Save replay")];
+                    painter.show(Owner::Front, Some(Page { prompts, foot: true, under: Some(0.89), ..Page::default() }), MenuDevice::Touch);
+                })
+                .before(bevy::ui::UiSystems::Prepare),
+            );
+            let mut window = Window::default();
+            window.resolution.set_physical_resolution(size.x, size.y);
+            app.world_mut().spawn((window, PrimaryWindow));
+            spawn(&mut app.world_mut().commands(), camera, Owner::Front, 1, Handle::default());
+            app.world_mut().flush();
+            (0..3).for_each(|_| app.update());
+            let prompt = piece(&mut app, What::Prompt(0));
+            let (node, at) = (app.world().get::<ComputedNode>(prompt).unwrap(), app.world().get::<UiGlobalTransform>(prompt).unwrap());
+            let (half, window) = (node.size() / 2., size.as_vec2());
+            let (min, max) = ((at.translation - half) / window, (at.translation + half) / window);
+            assert!(min.y > 0.889 && max.y < 1.001 && max.y - min.y > 0.09, "{size}: {min} {max}");
+            assert!(min.x > 0.25 && max.x < 0.88, "{size}: {min} {max}");
+        }
+        // Without such buttons, or with room over the bar, it stands on the bar.
+        assert_eq!(touch_prompt(None, 0.1), (0.14, 0.1));
+        assert_eq!(touch_prompt(Some(0.7), 0.1), (0.14, 0.1));
     }
 
     /// The first page may come before the viewer camera and the panel; the

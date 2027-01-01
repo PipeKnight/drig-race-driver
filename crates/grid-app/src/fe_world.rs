@@ -96,6 +96,9 @@ pub struct Surface {
     diffuse: Handle<Image>,
     #[uniform(2)]
     params: SurfaceParams,
+    /// The maps of the spotlight's shadows (`fe_shadow.rs`).
+    #[texture(3, filterable = false)]
+    pub(crate) shadow: Handle<Image>,
 }
 
 /// The pixel program's constants, as `fe_world.wgsl` names them.
@@ -182,6 +185,8 @@ pub struct WorldCamera {
     spring: Option<crate::camera_spring::CameraSpring>,
     /// A page's own view in place of the world's: the eye and the target.
     pub(crate) aim: Option<[Vec3; 2]>,
+    /// A page's `camera_shake`: how far the target is off its place now.
+    pub(crate) shake: Vec3,
     /// How far the noise is faded out for a page's own view, 0 to 1.
     calm: f32,
     /// The moves to other zones' cameras, and when each began.
@@ -218,7 +223,8 @@ impl WorldCamera {
     /// noise orbit on the path's place and then the spring's orbit for the
     /// stick `[Right − Left, Up − Down]` of this frame.
     pub fn advance(&mut self, t: f32, dt: f32, stick: [f32; 2]) -> Transform {
-        let [mut eye, target] = self.looks(t);
+        let [mut eye, mut target] = self.looks(t);
+        target += self.shake;
         if let Some(noise) = &mut self.noise {
             // A page's own camera stands still: three recordings of the
             // reputation page keep it within 0.2 degrees for 6 s [V].
@@ -246,6 +252,14 @@ pub(crate) struct ZoneView {
     /// The clock of the `setcamera` cue's style.
     clock: osd::Clock,
     pub(crate) light: crate::fe3d::ZoneCue,
+}
+
+#[cfg(test)]
+impl ZoneView {
+    /// Where its camera stands and what it looks at `t` seconds in.
+    pub(crate) fn looks(&self, t: f32) -> [Vec3; 2] {
+        [self.eye.at(t), self.target.at(t)]
+    }
 }
 
 /// The views of the pages a front-end world shows one after another, by
@@ -320,14 +334,11 @@ pub(crate) fn path_below(n: &osd::Node, animations: &[&osd::Animation], parent: 
     }
 }
 
-/// The original opens the loading world, like the garages, at 1:100
-/// (0x4CD600 passes 0.01 to 0x4A7B70) [V]. The port draws it in the scene's
-/// own units.
-const WORLD_SCALE: f32 = 0.01;
-
 /// The world's lights: its group and zone, with the spotlight where the
-/// scene has its two nodes. The spotlight's reach is a length in the scaled
-/// world.
+/// scene has its two nodes. The original opens the loading world, like the
+/// garages, at 1:100 (0x4CD600 passes 0.01 to 0x4A7B70) [V], but not the
+/// spotlight's place and reach [O]; the port draws the world in the scene's
+/// own units, and `fe_spot.wgsl` scales the lit places.
 pub(crate) fn lights(scene: &osd::Scene<'_>, params: &str, spec: &Spec) -> Option<crate::fe3d::Lights> {
     let mut lights = crate::fe3d::Lights::read(params, spec.lights, spec.zone)?;
     let root = scene.node(spec.root);
@@ -336,7 +347,6 @@ pub(crate) fn lights(scene: &osd::Scene<'_>, params: &str, spec: &Spec) -> Optio
         Some(mat(&scene.world(node)).transform_point3(Vec3::ZERO))
     };
     lights.spot.place = place("camera=lightsource").zip(place("target=lightsource")).map(<[Vec3; 2]>::from);
-    lights.spot.size /= WORLD_SCALE;
     Some(lights)
 }
 
@@ -376,6 +386,17 @@ pub struct WorldAssets<'a> {
     pub params: &'a str,
 }
 
+/// The reflection cube of the loading world, as `fe3d` reads it: raw texels.
+/// Every material needs one, whether its shader reads it or not: a flat picture
+/// in its place is an error that ends the game.
+pub(crate) fn reflection(bundle: &grid_formats::pssg::Tree<'_>) -> Result<Image, String> {
+    let cubes = osd::read_cubemaps(bundle).map_err(|e| format!("{}: {e}", LOADING.bundle))?;
+    let cube = cubes.iter().find(|c| c.id == LOADING.reflection).ok_or(format!("{}: no {}", LOADING.bundle, LOADING.reflection))?;
+    let mut cube = crate::osd_scene::cube(cube);
+    cube.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+    Ok(cube)
+}
+
 /// Spawns the world and its camera; returns the camera (for the UI over it).
 pub fn install(
     app: &mut App,
@@ -383,6 +404,7 @@ pub fn install(
     spec: &Spec,
     assets: &WorldAssets<'_>,
     database: &grid_formats::pssg::Tree<'_>,
+    shadows: bool,
 ) -> Result<Entity, String> {
     let WorldAssets { scene, bundle, params } = assets;
     let light = lights(scene, params, spec).ok_or_else(|| format!("no {} lights", spec.lights))?.constants(None, None, 0.);
@@ -409,6 +431,7 @@ pub fn install(
         noise: Some(crate::camera_noise::CameraNoise::new(tweaks)),
         spring: Some(crate::camera_spring::CameraSpring::new(spring)),
         aim: None,
+        shake: Vec3::ZERO,
         calm: 0.,
         moves: Vec::new(),
     };
@@ -481,6 +504,7 @@ pub fn install(
                     // No texture: white (the default image).
                     diffuse: texture.unwrap_or_default(),
                     params: SurfaceParams::new(m, &light),
+                    shadow: Handle::default(),
                 });
                 materials.insert(render.material, handle.clone());
                 handle
@@ -504,6 +528,10 @@ pub fn install(
         .spawn((Camera3d::default(), projection, start, Tonemapping::None, world_camera))
         .id();
     app.add_systems(Update, follow);
+    if shadows {
+        crate::fe3d::plugin(app);
+        crate::fe_shadow::install(app, &light)?;
+    }
     Ok(entity)
 }
 
@@ -626,6 +654,7 @@ mod tests {
             noise: None,
             spring: Some(crate::camera_spring::CameraSpring::new(loading)),
             aim: None,
+            shake: Vec3::ZERO,
             calm: 0.,
             moves: Vec::new(),
         };
@@ -667,6 +696,7 @@ mod tests {
             noise: Some(crate::camera_noise::CameraNoise::new(noise)),
             spring: None,
             aim: None,
+            shake: Vec3::ZERO,
             calm: 0.,
             moves: Vec::new(),
         };
@@ -707,6 +737,7 @@ mod tests {
             noise: None,
             spring: None,
             aim: None,
+            shake: Vec3::ZERO,
             calm: 0.,
             moves: Vec::new(),
         };
@@ -770,7 +801,7 @@ mod tests {
         // world but the sky, warmer than white.
         let lights = lights(&scene, &params, &LOADING).unwrap();
         assert!(lights.d1.locked && lights.d2.locked && lights.d3_locked);
-        assert_eq!((lights.spot.falloff, lights.spot.intensity, lights.spot.size.round()), (150., 1.5, 300_000.));
+        assert_eq!((lights.spot.falloff, lights.spot.intensity, lights.spot.size.round()), (150., 1.5, 3000.));
         let [from, to] = lights.spot.place.unwrap();
         assert!(from.distance(Vec3::new(-306.231, 201.382, 334.895)) < 0.01 && to.distance(Vec3::new(-34.518, -105.294, -25.375)) < 0.01);
         assert_eq!((lights.r_gamma, lights.r_scale), (1., 1.));

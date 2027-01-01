@@ -33,6 +33,16 @@ const RIGHT = 17u;
 const OK = 18u;
 const BACK = 19u;
 const SLIDER = 20u;
+const PLAY = 21u;
+const REWIND = 22u;
+const FORWARD = 23u;
+const LAP_BACK = 24u;
+const LAP_NEXT = 25u;
+const SLOW = 26u;
+const FLASHBACK = 27u;
+const SAVE = 28u;
+const CLIP_START = 29u;
+const CLIP_END = 30u;
 
 const NOTHING = 1e3;
 
@@ -62,6 +72,10 @@ fn arc(p: vec2<f32>, r: f32, half: f32, w: f32) -> f32 {
 // An angle that points up, its arms `s` wide and `h` high.
 fn chevron(p: vec2<f32>, s: f32, h: f32, w: f32) -> f32 {
     return line(vec2(abs(p.x), p.y), vec2(0., -h / 2.), vec2(s, h / 2.), w);
+}
+// A full triangle that points right, `w` long and `h` high to each side.
+fn wedge(p: vec2<f32>, w: f32, h: f32) -> f32 {
+    return max(-p.x - w, dot(vec2(p.x - w, abs(p.y)), normalize(vec2(h, 2. * w))));
 }
 // A plate of half height `h` whose half width goes from `top` to `foot`.
 fn plate(p: vec2<f32>, top: f32, foot: f32, h: f32, r: f32) -> f32 {
@@ -126,6 +140,41 @@ fn icon(kind: u32, p: vec2<f32>) -> f32 {
             let bars = min(line(p, vec2(-0.6, -0.32), vec2(0.22, -0.32), 0.22), line(p, vec2(-0.3, 0.56), vec2(0.22, 0.56), 0.22));
             let head = line(vec2(p.x, abs(p.y + 0.32)), vec2(-0.68, 0.), vec2(-0.32, 0.36), 0.22);
             return min(min(bow, bars), head);
+        }
+        case PLAY: { return wedge(p - vec2(0.1, 0.), 0.56, 0.7); }
+        case REWIND, FORWARD: {
+            let q = vec2(p.x * select(1., -1., kind == REWIND), p.y);
+            return min(wedge(q + vec2(0.4, 0.), 0.36, 0.58), wedge(q - vec2(0.36, 0.), 0.36, 0.58));
+        }
+        case LAP_BACK, LAP_NEXT: {
+            // To the line.
+            let q = vec2(p.x * select(1., -1., kind == LAP_BACK), p.y);
+            return min(wedge(q + vec2(0.14, 0.), 0.46, 0.62), box(q - vec2(0.52, 0.), vec2(0.11, 0.62), 0.05));
+        }
+        case SLOW: {
+            // Play in a ring whose other half falls apart into dots.
+            let turn = clamp(round((abs(atan2(p.y, p.x)) - 1.9) / 0.42), 0., 2.) * 0.42 + 1.9;
+            let dots = length(vec2(p.x, abs(p.y)) - 0.86 * vec2(cos(turn), sin(turn))) - 0.1;
+            return min(min(arc(p, 0.86, 1.45, 0.16), dots), wedge(p - vec2(0.05, 0.), 0.32, 0.42));
+        }
+        case FLASHBACK: {
+            // A clock that runs back.
+            let head = min(line(p, vec2(-0.86, -0.2), vec2(-0.86, -0.68), 0.17), line(p, vec2(-0.86, -0.2), vec2(-0.4, -0.2), 0.17));
+            let hands = min(line(p, vec2(0.04, -0.38), vec2(0.04, 0.06), 0.16), line(p, vec2(0.04, 0.06), vec2(0.34, 0.22), 0.16));
+            return min(min(arc(p, 0.8, 2.62, 0.17), head), hands);
+        }
+        case SAVE: {
+            // Down into a tray.
+            let q = vec2(abs(p.x), p.y);
+            let tray = min(line(q, vec2(0.7, 0.3), vec2(0.7, 0.68), 0.18), line(q, vec2(0., 0.68), vec2(0.7, 0.68), 0.18));
+            let arrow = min(line(p, vec2(0., -0.7), vec2(0., 0.24), 0.18), chevron(vec2(p.x, 0.08 - p.y), 0.36, 0.34, 0.18));
+            return min(tray, arrow);
+        }
+        case CLIP_START, CLIP_END: {
+            // The bracket at which the part begins or ends.
+            let q = vec2(p.x * select(1., -1., kind == CLIP_END), abs(p.y));
+            let bracket = min(line(q, vec2(-0.56, 0.), vec2(-0.56, 0.7), 0.18), line(q, vec2(-0.56, 0.7), vec2(-0.2, 0.7), 0.18));
+            return min(bracket, wedge(p - vec2(select(0.24, -0.2, kind == CLIP_END), 0.), 0.32, 0.38));
         }
         default: { return NOTHING; }
     }

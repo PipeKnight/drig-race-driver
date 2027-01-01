@@ -78,6 +78,12 @@ pub enum Action {
     ReplaySlowMotion,
     ReplayStepBack,
     ReplayStepForward,
+    /// Bound to S by the shipped presets and read by nothing there; here it
+    /// saves the race replay (replay/save.rs).
+    ReplaySave,
+    /// AUTHORED: the start and the end of the part to save (replay/clip.rs).
+    ReplayClipStart,
+    ReplayClipEnd,
     // The front-end camera's stick spring (camera_spring.rs): ids 0x2B..0x2E
     // of the shipped presets, read by 0x47F660 [D].
     FeViewTweakLeft,
@@ -88,7 +94,7 @@ pub enum Action {
     MenuButton6,
 }
 
-pub const ACTIONS: usize = 48;
+pub const ACTIONS: usize = 51;
 
 const ALL: [Action; ACTIONS] = {
     use Action::*;
@@ -136,6 +142,9 @@ const ALL: [Action; ACTIONS] = {
         ReplaySlowMotion,
         ReplayStepBack,
         ReplayStepForward,
+        ReplaySave,
+        ReplayClipStart,
+        ReplayClipEnd,
         FeViewTweakLeft,
         FeViewTweakRight,
         FeViewTweakUp,
@@ -189,6 +198,9 @@ const NAMES: [&str; ACTIONS] = [
     "Replay Slow Motion",
     "Replay Step Back",
     "Replay Step Forward",
+    "Replay Save",
+    "Replay Clip Start",
+    "Replay Clip End",
     "Fe View Tweak Left",
     "Fe View Tweak Right",
     "Fe View Tweak Up",
@@ -373,7 +385,7 @@ impl ActionMap {
             (MenuBack, &[KeyCode::Escape, ANDROID_BACK], button),
             // Preset 0's Instant Replay and `<!-- Replay Actions -->` keys
             // (docs/REPLAY.md); Replay Jump In is Flashback
-            // (docs/FLASHBACK.md). Replay Save (S) is not ported.
+            // (docs/FLASHBACK.md).
             (InstantReplay, &[KeyCode::Enter], button),
             (ReplayRewind, &[KeyCode::F2], button),
             (ReplayFastForward, &[KeyCode::F3], button),
@@ -383,6 +395,9 @@ impl ActionMap {
             (ReplayNextLap, &[KeyCode::F5], button),
             (ReplayPreviousLap, &[KeyCode::F4], button),
             (ReplayExit, &[KeyCode::Escape, ANDROID_BACK], button),
+            (ReplaySave, &[KeyCode::KeyS], button),
+            (ReplayClipStart, &[KeyCode::KeyI], button),
+            (ReplayClipEnd, &[KeyCode::KeyO], button),
             (ReplayJumpIn, &[KeyCode::F12], button),
             // AUTHORED (no shipped key): slow motion and frame step.
             (ReplaySlowMotion, &[KeyCode::F6], button),
@@ -439,6 +454,9 @@ impl ActionMap {
                 );
             }
         }
+        // AUTHORED: free in a replay, where the preset rewinds with left and right.
+        map.bind(Action::ReplayClipStart, Source::PadButton(GamepadButton::DPadUp), Calibration::default());
+        map.bind(Action::ReplayClipEnd, Source::PadButton(GamepadButton::DPadDown), Calibration::default());
         (map, unknown)
     }
 
@@ -539,7 +557,7 @@ impl ActionMap {
     /// drag and the virtual stick are one bi-axis source like the pad stick:
     /// biLower/biUpper with dz 0.05 and sat 1, the values 4CC630 sets for
     /// steering on controller types 1-3; the Advanced Controls overrides
-    /// apply on top. Menu Back also exits a replay, like Escape.
+    /// apply on top. A replay's buttons are actions of its own.
     pub fn touch(steering: crate::touch_controls::Steering) -> Self {
         use crate::touch_controls::{Button as B, Steering};
         use Action::*;
@@ -563,7 +581,18 @@ impl ActionMap {
             (MenuRight, B::MenuRight, button),
             (MenuSelect, B::MenuSelect, button),
             (MenuBack, B::MenuBack, button),
-            (ReplayExit, B::MenuBack, button),
+            (ReplayExit, B::ReplayBack, button),
+            (ReplayRewind, B::ReplayRewind, button),
+            (ReplayFastForward, B::ReplayForward, button),
+            (ReplayPreviousLap, B::ReplayLapBack, button),
+            (ReplayNextLap, B::ReplayLapNext, button),
+            (ReplayNextCamera, B::ReplayView, button),
+            (ReplayPause, B::ReplayPause, button),
+            (ReplaySlowMotion, B::ReplaySlow, button),
+            (ReplayJumpIn, B::ReplayFlashback, button),
+            (ReplayClipStart, B::ReplayClipStart, button),
+            (ReplayClipEnd, B::ReplayClipEnd, button),
+            (ReplaySave, B::ReplaySave, button),
         ] {
             map.bind(action, Source::Touch(b), calibration);
         }
@@ -2448,12 +2477,27 @@ mod tests {
             )
             .unwrap();
         assert_eq!(steer(&mut actions, 0.45), 0.);
-        // Gear buttons edge once per press; Menu Back also exits a replay.
+        // Gear buttons edge once per press.
         run(&mut actions, &[B::GearUp, B::MenuBack], None);
         assert_eq!(actions.shifts().collect::<Vec<_>>(), vec![Shift::Up]);
-        assert!(actions.pressed(Action::ReplayExit) && actions.pressed(Action::MenuBack));
+        assert!(actions.pressed(Action::MenuBack) && !actions.pressed(Action::ReplayExit));
         run(&mut actions, &[B::GearUp], None);
         assert_eq!(actions.shifts().count(), 0);
+        // A replay's buttons do what its keys do, and nothing in the menus.
+        for (button, action) in [
+            (B::ReplayBack, Action::ReplayExit),
+            (B::ReplayLapNext, Action::ReplayNextLap),
+            (B::ReplayPause, Action::ReplayPause),
+            (B::ReplayView, Action::ReplayNextCamera),
+            (B::ReplayFlashback, Action::ReplayJumpIn),
+            (B::ReplaySave, Action::ReplaySave),
+        ] {
+            run(&mut actions, &[], None);
+            run(&mut actions, &[button], None);
+            assert!(actions.pressed(action) && !actions.pressed(Action::MenuBack) && !actions.pressed(Action::Pause));
+        }
+        run(&mut actions, &[B::ReplayRewind], None);
+        assert_eq!((actions.value(Action::ReplayRewind), actions.value(Action::ReplayFastForward)), (1., 0.));
         // The steering buttons are full lock, like the arrow keys.
         let mut actions = Actions::new(ActionMap::touch(Steering::Buttons), Pads::Off);
         assert_eq!(run(&mut actions, &[B::SteerLeft], None).steering, 1.);

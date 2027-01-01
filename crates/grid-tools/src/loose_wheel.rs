@@ -17,6 +17,7 @@
 //! same launch (a wheel-like part of 98C560, with its own kick and its axle
 //! partner's spin, 98C5C0), but 9D9F80's switch gives it the default rounded
 //! box (9A87B0) of its node bounds, as a detached panel (`spawn_caliper`).
+use grid_math::SimMath;
 use crate::{car::Car, dynamic_props::PieceSpec, source_vehicle::WheelPose};
 use grid_formats::{mesh, pssg, scene};
 use grid_world::{Error, physical_pose::Matrix};
@@ -172,9 +173,9 @@ pub fn wheel_motion(w: &WheelPose) -> Matrix {
     let centre: V3 = std::array::from_fn(|j| {
         w.anchor[j] + w.deformation_translation[j] + w.axis[j] * w.displacement
     });
-    let yaw = w.steering[1].atan2(w.steering[0]);
-    let (sy, cy) = yaw.sin_cos();
-    let (sx, cx) = w.phase.sin_cos();
+    let yaw = w.steering[1].sim_atan2(w.steering[0]);
+    let (sy, cy) = yaw.sim_sin_cos();
+    let (sx, cx) = w.phase.sim_sin_cos();
     let rx = [
         [1., 0., 0., 0.],
         [0., cx, sx, 0.],

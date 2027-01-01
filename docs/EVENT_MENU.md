@@ -21,8 +21,10 @@ Labels: **[D]** read from shipped data; **[I]** interpretation; **AUTHORED** a c
 ## What the menu offers
 
 The interactive list starts with installed database disciplines in `sort_order`.
-Race, Time Trial and Race - Dodge Viper follow them. All three are still valid
-saved choices. A fresh full installation starts at Pro Tuned, Supra, Okutama
+Time Trial and Custom Race follow them. Our former entries Race and
+Race - Dodge Viper are gone: a settings file that names them (`[event] type =
+race` or `race_viper`) opens Custom Race with the same car and track and the
+opponents in the player's car. A fresh full installation starts at Pro Tuned, Supra, Okutama
 Grand Circuit. The port orders venues by first appearance in the pool and
 layouts within a venue by `sort_order` then row id [I]. Names are localized
 after ordering. Quick start by track still uses the first event in the route
@@ -38,9 +40,9 @@ promise that every AI entrant finishes.
 
 | Discipline | Source | Routes | Cars | Rows |
 |---|---|---|---|---|
-| Race | AUTHORED (the launchers' race) | `route::CIRCUITS` (11) | Lacetti, BMW 320si | Laps 1–10 (3), Opponents 1–11 (11) |
-| Time Trial | AUTHORED (`main_menu_time_trial_button_title`) | `route::CIRCUITS` | every raceable car | Laps (3) |
-| Race - Dodge Viper | AUTHORED (`race_viper`, F615) | Washington route 0 (`VIPER_RACE`) | the Viper `vip` | Laps 1–10 (3), Opponents (11) |
+| Custom Race | AUTHORED (`custom_race`) | every layout that can be driven, by the rule below | every raceable car, the packs' cars and the stock car `stk` | by the layout, see "Custom Race" |
+| Time Trial | AUTHORED (`main_menu_time_trial_button_title`) | every layout with a lap | the cars of Custom Race | Laps (3) |
+| Host a Race for Two, Join a Race for Two | AUTHORED (row 871, [ONLINE_RACE_PLAN.md](ONLINE_RACE_PLAN.md) section 9); not on phones | the circuits of Time Trial whose grid has two places | the cars of Custom Race; the joining player gets the host's car, track and laps | Laps 1–10 (3); joining: Host's Address, below Discipline |
 | Pro Tuned, Touring Cars, GT1, GT2; since F457 also Prototype, Pro Muscle, Open Wheel, Club GT and Prestige | `free_race_discipline` | 76 per series | `Series::raceable_cars` | Laps (3); the field is the original's grid fill |
 | Le Mans Series | `le_mans_series` (F409) | 5 | the series' raceable cars | Laps (3); the original's 15–17-car field; no longer experimental since F463 (`series::is_experimental` is false for every series, docs/SERIES.md) |
 | 24 Hours of Le Mans | `Le_Mans` (F429, F430) | Circuit de la Sarthe (`route::LE_MANS`) | the discipline's raceable cars | Time (`free_race_times`), no Laps row: the original's free race sets the minutes and unlimited laps (0x646B70, F1369); race type 3, time-limited (docs/LE_MANS.md) |
@@ -58,6 +60,40 @@ promise that every AI entrant finishes.
 - All three drift disciplines offer the raceable cars of their own pools. The two road disciplines also include the launcher's Lacetti (AUTHORED).
 - A route or car whose folder is missing is left out. On the phone's data subset that leaves Race and Time Trial at Donington with the Lacetti. That subset has no `database/`, so the series and drift disciplines are absent, and venue and layout names fall back to folder names (AUTHORED).
 - AUTHORED rows: Opponents (the original fills the grid from the pool), Direction (the original draws the direction, [Touge](TOUGE.md)) and the lap range 1–10 (the original's lap choices are not decoded). The Direction preference survives the race. Random draws once at launch, so a restart keeps the actual direction. The preview waits for a fixed choice before showing a direction-specific best.
+
+### Custom Race
+
+Any car on any track (owner, 30 December 2026). The original's disciplines keep
+their own cars and tracks. What a layout offers comes from its own files
+(`event_menu::course`), never from a list of names:
+
+| Course | Rule | Event | Rows |
+|---|---|---|---|
+| Lap | `progress_track.xml` gives a lap, `ai_track.xml` a line | a race of up to 20 cars, as many as the grid holds | Laps, Opponents, Opponents' Cars |
+| Road | a run from start to finish with an AI line | the one-run duel of Midnight Touge | Opponents (1), Opponents' Cars, Direction if both ways can be run |
+| Drift area | a start place, but no direction of the two kinds above | the Freestyle run alone, with a score | Time |
+
+- Opponents' Cars: Same class (`vehicle_class_id`, the default), Same car, or
+  Mixed. The cars are drawn once at Go To Race, so a restart keeps the field.
+  So are the drivers: the 16 `free_race_drivers` in a random order, then
+  drivers with `can_be_hired` for a larger field, nobody twice.
+- A car whose class has no brake lines on the route takes those of the listed
+  class with the nearest brake statistics (`[ai] nearest_class = on`).
+- The Opponents choice is kept when a smaller grid cannot hold it.
+- Time offers the original's Freestyle minutes and "No time limit"
+  (`[drive] time_limit = none`). Such a run ends with Retire from Race in the
+  pause menu; it then finishes like a run whose time is up, with its score. No
+  virtual rivals take part. `drift.xml` counts a slide only from 50 mph and 15
+  degrees, so slow circles score nothing, as in the original.
+- Reset Vehicle in a drift area puts the car back on its start place
+  (`[drive] reset = start`). The areas' own progress lines are placeholders
+  that lead through other parts of the docks: a reset along them places the
+  car 18 to 460 m from the area's start.
+- Haruna route 0 has no start grid for its second direction. `start_grid`
+  builds one, for any route that lacks it: the slots of the other direction,
+  at their distances from the start gate and their share of the road's width,
+  before this direction's own start gate. The original's disciplines still
+  read only the shipped grids, so their lists do not change.
 
 ### Which cars and classes the original opens
 
@@ -143,7 +179,13 @@ rows' right edge [D]. The original's picture at 16:9 agrees: 1.1 row steps below
 "Go to race" [M].
 
 Race Day has no Continue row, as in the original: Select goes on from every row.
-The button prompts stand in the lower strip; the help line and a row without a place in the garage stand below it, in the lower black bar (above the touch buttons on a phone). Android, the separate
+The first page's rows take the original's six plates in order (discipline, car,
+track, route, laps or time, livery; then the rows the original does not have).
+A longer list slides so that the chosen row keeps a neighbour on both sides, and
+an arrow left of the first or last plate shows that there is more (AUTHORED).
+The button prompts stand in the lower strip; the help line and a Race Options
+row without a place in the garage stand below it, in the lower black bar (above
+the touch buttons on a phone). Android, the separate
 process fallback, shader warmup and installs without the full garage assets
 show the whole page on that panel instead (`Menu::sheet`, the shared panel of
 [OPTIONS_MENUS.md](OPTIONS_MENUS.md) section 8).

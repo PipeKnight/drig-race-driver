@@ -16,6 +16,7 @@
 //! Field names follow the original's debug strings where it has them
 //! (`totalDriftPoints`, `currentDriftType`, ...).
 
+use grid_math::SimMath;
 use crate::hud_audio::Cue;
 
 /// One `DriftType`: a drift that lasts longer than `time` seconds earns
@@ -461,7 +462,7 @@ impl Detector {
         if speed > 0. {
             let direction = v.map(|x| x / speed);
             let cosine = dot(direction, normalised(horizontal(sample.forward))).clamp(-1., 1.);
-            angle = cosine.acos();
+            angle = cosine.sim_acos();
             if speed < 1. {
                 angle *= speed;
             }
@@ -1083,8 +1084,8 @@ mod tests {
         let a = angle.to_radians();
         Sample {
             velocity: [0., 0., speed],
-            forward: [a.sin(), 0., a.cos()],
-            left: [a.cos(), 0., -a.sin()],
+            forward: [a.sim_sin(), 0., a.sim_cos()],
+            left: [a.sim_cos(), 0., -a.sim_sin()],
             progress,
             cars: 1,
             ..Default::default()

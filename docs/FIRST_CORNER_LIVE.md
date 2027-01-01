@@ -1150,6 +1150,10 @@ Static reading of the camera states (vtable slots: 3 enter, 5 activated, 6 updat
   `end`, then 0. With the pan: the same, then 1 during the pan and 0 at the pre-light wait. The
   drift intro (Pro Touge, Drift GP): 3 through the intro, 1 after its pre-fade hold, then 0.
   Restart Race and the no-intro disciplines run only the pan (S = 1, then 0) or nothing.
+- The `end` cue also asks for `fade_to_black` (0x476890 with 1) [D], and the state returns `complete` only when no fade is
+  active or requested (0x57DB70, screen manager +0x5C and +0x60) [D]. So S = 1 holds while the picture fades, and the exit's 0
+  comes under the black. How much of the original's last 0.8 s of black lies after the exit is open [I: the two-frame delay];
+  the port leaves them out (FRONT_END_FLOW.md).
 - The port takes race-info entry 0 to be the player [I]; the player's own controls never use S.
 - This matches the live restart of §2 (3.7 s at throttle 0 during the pan, then 3.04 s at
   1.0), and corrects §22.3, which had the field at S = 1 during the intro.

@@ -460,6 +460,8 @@ fn triangle_contacts(
 
 #[cfg(test)]
 mod tests {
+
+    use grid_math::SimMath;
     use super::*;
     use std::collections::BTreeMap;
     #[test]
@@ -600,12 +602,12 @@ mod tests {
         for step in 0..4000 {
             let t = step as f32;
             // Yaw, and a lean of up to 6 degrees about two axes.
-            let (yaw, pitch, roll) = (t * 0.7, 0.1 * (t * 0.37).sin(), 0.1 * (t * 0.53).sin());
-            let y = [yaw.sin(), yaw.cos()];
-            let z = [y[0] * pitch.cos(), pitch.sin(), y[1] * pitch.cos(), 0.];
+            let (yaw, pitch, roll) = (t * 0.7, 0.1 * (t * 0.37).sim_sin(), 0.1 * (t * 0.53).sim_sin());
+            let y = [yaw.sim_sin(), yaw.sim_cos()];
+            let z = [y[0] * pitch.sim_cos(), pitch.sim_sin(), y[1] * pitch.sim_cos(), 0.];
             let flat = [y[1], 0., -y[0], 0.];
             let lift = cross(z, flat);
-            let x: V = std::array::from_fn(|j| roll.cos() * flat[j] + roll.sin() * lift[j]);
+            let x: V = std::array::from_fn(|j| roll.sim_cos() * flat[j] + roll.sim_sin() * lift[j]);
             let mut matrix = [x, cross(z, x), z, [0., 0., 0., 1.]];
             // The box's reach below its centre along the road's normal.
             let reach: f32 = (0..3).map(|k| half[k] * dot(matrix[k], up).abs()).sum();

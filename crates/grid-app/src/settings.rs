@@ -111,6 +111,12 @@ pub struct Diagnostics {
     /// The `replay_capture` replay is the terminal-damage replay (the wreck
     /// screen's Replay): TERMINAL cameras without a wreck.
     pub replay_terminal: bool,
+    /// The `replay_capture` replay is the whole race from its start, and with
+    /// `replay_save` it is saved too (replay/save.rs), as after a race.
+    pub replay_full: bool,
+    pub replay_save: bool,
+    /// `A,B`: seconds of that replay to save as a clip (replay/clip.rs).
+    pub replay_clip: Option<(f64, f64)>,
     /// Seconds: in a scripted run, the stats and results screens select
     /// Continue by themselves after this long (unattended career checks,
     /// docs/CAREER_SCREEN.md).
@@ -212,6 +218,9 @@ impl Default for Diagnostics {
             texture_fallback: None,
             device_profile: None,
             replay_capture: None,
+            replay_full: false,
+            replay_save: false,
+            replay_clip: None,
             flashback_capture: None,
             replay_slow: false,
             replay_terminal: false,
@@ -269,6 +278,9 @@ impl Diagnostics {
             flashback_capture: text("GRID_FLASHBACK_CAPTURE").and_then(|v| v.parse().ok()),
             replay_slow: text("GRID_REPLAY_SLOW").is_some_and(|v| v == "1"),
             replay_terminal: text("GRID_REPLAY_TERMINAL").is_some_and(|v| v == "1"),
+            replay_full: text("GRID_REPLAY_FULL").is_some_and(|v| v == "1"),
+            replay_save: text("GRID_REPLAY_SAVE").is_some_and(|v| v == "1"),
+            replay_clip: text("GRID_REPLAY_CLIP").and_then(|v| seconds_pair(&v)),
             results_continue: text("GRID_RESULTS_CONTINUE").and_then(|v| v.parse().ok()),
             wreck_restart: text("GRID_WRECK_RESTART").and_then(|v| v.parse().ok()),
             results_shot: text("GRID_RESULTS_SHOT").and_then(|v| v.parse().ok()),
@@ -322,6 +334,9 @@ impl Diagnostics {
             }
             "replay_slow" => self.replay_slow = on(key, value)?,
             "replay_terminal" => self.replay_terminal = on(key, value)?,
+            "replay_full" => self.replay_full = on(key, value)?,
+            "replay_save" => self.replay_save = on(key, value)?,
+            "replay_clip" => self.replay_clip = Some(seconds_pair(value).ok_or_else(|| number(key))?),
             "results_continue" => {
                 self.results_continue = Some(value.parse().map_err(|_| number(key))?)
             }
@@ -697,6 +712,8 @@ pub struct Settings {
     pub rival_team: Option<i32>,
     /// Generated Career profile: this event uses the generic grid reveal.
     pub career_grid_reveal: bool,
+    /// What a driver's test offer asks for, for its intro.
+    pub(crate) career_test_offer: Option<crate::race_start::TestTarget>,
     /// The car a career race's grid intro introduces (port car index, 0 the
     /// player) and why; the career screen draws it.
     pub career_introduces: Option<(usize, grid_tools::career::intro::Reason)>,
@@ -722,6 +739,10 @@ pub struct Settings {
     /// shown on the results, the standings and the race HUD. Empty or absent
     /// shows "You".
     pub player_name: Option<String>,
+    /// `[game] nationality`: the player's, by the database's name for it
+    /// (`english`, `german`, `south_african`): the career's money and the
+    /// player's flag follow it. Without one the money is in dollars.
+    pub nationality: Option<String>,
     /// The career race's speech values, written by the career screen
     /// (docs/SPEECH_AUDIO_RESEARCH.md §19): `[game] speech_final_race`,
     /// `speech_final_event`, `speech_head_to_head`, `speech_one_two`, `speech_no_damage` (on/off),
@@ -733,6 +754,9 @@ pub struct Settings {
     /// `T,D,B`) and `speech_wrecked_races` (earlier races that ended in a wreck). The points table is `[game] points`. Without any of them the race is not a
     /// career race for speech.
     pub career_speech: Option<grid_tools::speech::CareerRace>,
+    /// `[game] race_song`: the song (1 to 8) of a career's key race, written by the career
+    /// screen (`grid_tools::career::music`).
+    pub race_song: Option<u32>,
     /// `[game] points`: the event's points table by finishing position
     /// (career races), shown in the results' Points column.
     pub points: Option<Vec<i32>>,
@@ -742,12 +766,27 @@ pub struct Settings {
     /// `[game] series_seed`: the seed of the series' field and grid (career
     /// Le Mans races; `GRID_SERIES_SEED` overrides it, else the clock).
     pub series_seed: Option<u32>,
+    /// A saved race to play instead of driving (`--saved-replay FILE`,
+    /// replay/file.rs); the race above is the one it holds.
+    pub saved_replay: Option<PathBuf>,
+    /// `[game] online_host` or `online_join = ADDRESS:PORT`: a race with
+    /// another program (`crate::online`); true for the host. Race Day writes
+    /// it for one race.
+    pub online: Option<(bool, String)>,
+    /// `[game] online_guest = ADDRESS`: only this computer may join.
+    pub online_guest: Option<std::net::IpAddr>,
     pub drive: bool,
     pub laps: Option<u32>,
     /// `[drive] time_limit`: seconds of a Freestyle drift event (90 in the
     /// career [D]) or of the Le Mans 24 Hours (`series = le_mans`, 720 in the
     /// career [D], docs/LE_MANS.md).
     pub time_limit: Option<f64>,
+    /// `[drive] time_limit = none`: a Freestyle drift run that the player ends
+    /// from the pause menu.
+    pub no_time_limit: bool,
+    /// `[drive] reset = start`: Reset Vehicle puts the car back on its start
+    /// place (the Custom Race's drift areas).
+    pub reset_to_start: bool,
     /// `[drive] drift_rivals`: the virtual rivals of a Drift GP or a
     /// freestyle drift (the career field's cars, named by
     /// `[game] opponent_names`); without it a Drift GP takes the free-race
@@ -783,9 +822,12 @@ pub struct Settings {
     /// `[sound] effects`, percent (the pause menu's Effects Volume).
     pub sound_effects: Option<u8>,
     /// `[sound] speech` / `music`, percent (the pause menu's Speech and
-    /// Music Volume; the port plays neither yet).
+    /// Music Volume).
     pub sound_speech: Option<u8>,
     pub sound_music: Option<u8>,
+    /// `[sound] race_music`: `off`, `key_events` (the default, as the original) or `on`
+    /// (`grid_tools::music::Mode`).
+    pub sound_race_music: Option<grid_tools::music::Mode>,
     /// `[sound] speakers`: `auto` (the default, voice_out::DEFAULT_SPEAKERS: the output device's
     /// layout), `mono`, `stereo`, `quad`, `5.1` or `7.1` (voice_out.rs; FIDELITY_BACKLOG rows
     /// 142, 177, 397, 398). The pause menu's Sound Setup has a Speakers row for it.
@@ -848,6 +890,8 @@ pub struct Settings {
     pub tint: Option<bool>,
     pub bloom: Option<bool>,
     pub vignette: Option<bool>,
+    pub light_shafts: Option<crate::picture::Shafts>,
+    pub mist: Option<crate::picture::Shafts>,
     /// `[video] shadows`: off, low, medium, high or ultra (shadow_layout.rs).
     pub shadows: Option<crate::shadow_layout::Quality>,
     /// `[graphics]`: the original's graphicsDetail preset and advanced options
@@ -936,6 +980,101 @@ impl Settings {
             diagnostics: Diagnostics::from_env(),
             ..Self::default()
         }
+    }
+
+    /// Forgets the race the files describe (cars, route, rules, the career's
+    /// values) and keeps the player's own settings, for a saved replay.
+    pub fn clear_race(&mut self) {
+        let Self {
+            route,
+            subroute,
+            car,
+            livery,
+            livery_hero,
+            opponent_cars,
+            opponent_liveries,
+            opponent_names,
+            opponent_drivers,
+            opponent_teams,
+            results_team,
+            teammate,
+            career_event,
+            team_livery,
+            career_dirt,
+            career_damage,
+            rival,
+            career_grid_reveal,
+            career_introduces,
+            career_test_offer,
+            race_song,
+            career_rules,
+            career_results_more_races,
+            race_day_circuit_results,
+            career_speech,
+            points,
+            series,
+            series_seed,
+            laps,
+            time_limit,
+            no_time_limit,
+            reset_to_start,
+            drift_rivals,
+            drift_base_result,
+            drift_rival_car,
+            drift_rival_livery,
+            opponents,
+            grid_position,
+            grid_option,
+            discipline,
+            online,
+            online_guest,
+            ..
+        } = Self::default();
+        *self = Self {
+            route,
+            subroute,
+            car,
+            livery,
+            livery_hero,
+            opponent_cars,
+            opponent_liveries,
+            opponent_names,
+            opponent_drivers,
+            opponent_teams,
+            results_team,
+            teammate,
+            career_event,
+            team_livery,
+            career_dirt,
+            career_damage,
+            rival,
+            career_grid_reveal,
+            career_introduces,
+            career_test_offer,
+            race_song,
+            career_rules,
+            career_results_more_races,
+            race_day_circuit_results,
+            career_speech,
+            points,
+            series,
+            series_seed,
+            laps,
+            time_limit,
+            no_time_limit,
+            reset_to_start,
+            drift_rivals,
+            drift_base_result,
+            drift_rival_car,
+            drift_rival_livery,
+            opponents,
+            grid_position,
+            grid_option,
+            discipline,
+            online,
+            online_guest,
+            ..std::mem::take(self)
+        };
     }
 
     /// Applies one settings file's text over the current values.
@@ -1045,6 +1184,12 @@ impl Settings {
                     }
                 }
                 ("game", "opponent_cars") => self.opponent_cars = Some(value.into()),
+                ("game", "online_host" | "online_join") => {
+                    self.online = Some((key == "online_host", value.into()));
+                }
+                ("game", "online_guest") => {
+                    self.online_guest = Some(value.parse().map_err(|_| "[game] online_guest must be an address")?);
+                }
                 ("game", "opponent_liveries") => {
                     self.opponent_liveries = Some(
                         value
@@ -1117,6 +1262,10 @@ impl Settings {
                     self.career_introduces =
                         Some(introduced.ok_or_else(|| at("[game] career_introduces needs a car number and a speech event".into()))?);
                 }
+                ("game", "career_test_offer") => {
+                    self.career_test_offer = Some(crate::race_start::TestTarget::parse(value)
+                        .ok_or_else(|| at("[game] career_test_offer needs `speed MPH` or `lap SECONDS`".into()))?);
+                }
                 ("game", "career_grid_reveal") => {
                     self.career_grid_reveal = on(&key, value).map_err(at)?;
                 }
@@ -1129,6 +1278,10 @@ impl Settings {
                 }
                 ("game", "race_day_circuit_results") => {
                     self.race_day_circuit_results = on(&key, value).map_err(at)?;
+                }
+                ("game", "race_song") => {
+                    let song = value.trim().parse().ok().filter(|n| (1..=grid_tools::music::SONGS).contains(n));
+                    self.race_song = Some(song.ok_or_else(|| at("[game] race_song needs 1 to 8".into()))?);
                 }
                 ("game", "career_event") => {
                     self.career_event =
@@ -1196,6 +1349,10 @@ impl Settings {
                     }
                     self.player_name = (!name.is_empty()).then_some(name);
                 }
+                ("game", "nationality") => {
+                    let name = value.split_whitespace().collect::<Vec<_>>().join(" ");
+                    self.nationality = (!name.is_empty()).then_some(name);
+                }
                 ("game", "audio_name") => {
                     let (language, name) = value.trim().rsplit_once(' ').unwrap_or(("english", value.trim()));
                     let language = Voices::parse(language.trim());
@@ -1215,8 +1372,20 @@ impl Settings {
                 }
                 ("drive", "enabled") => self.drive = on(&key, value).map_err(at)?,
                 ("drive", "time_limit") => {
-                    let seconds = value.parse::<f64>().map_err(|_| at(number(&key)))?;
+                    self.no_time_limit = value.eq_ignore_ascii_case("none");
+                    let seconds = if self.no_time_limit {
+                        0.
+                    } else {
+                        value.parse::<f64>().map_err(|_| at(number(&key)))?
+                    };
                     self.time_limit = (seconds > 0.).then_some(seconds);
+                }
+                ("drive", "reset") => {
+                    self.reset_to_start = match value {
+                        "start" => true,
+                        "track" => false,
+                        _ => return Err(at("reset must be start or track".into())),
+                    }
                 }
                 ("drive", "drift_rivals") => {
                     let n = count(value).map_err(at)?;
@@ -1274,6 +1443,12 @@ impl Settings {
                 }
                 ("sound", "hrtf") => self.sound_hrtf = Some(on(&key, value).map_err(at)?),
                 ("sound", "extra_damage") => self.sound_extra_damage = Some(on(&key, value).map_err(at)?),
+                ("sound", "race_music") => {
+                    self.sound_race_music = Some(
+                        grid_tools::music::Mode::parse(value.trim())
+                            .ok_or_else(|| at("`race_music` needs off, key_events or on".into()))?,
+                    );
+                }
                 ("sound", "effects" | "speech" | "music") => {
                     let v = count(value).map_err(at)?;
                     if v > 100 {
@@ -1334,6 +1509,14 @@ impl Settings {
                 ("video", "tint") => self.tint = Some(on(&key, value).map_err(at)?),
                 ("video", "bloom") => self.bloom = Some(on(&key, value).map_err(at)?),
                 ("video", "vignette") => self.vignette = Some(on(&key, value).map_err(at)?),
+                ("video", "light_shafts") => {
+                    self.light_shafts = Some(crate::picture::Shafts::parse(value)
+                        .ok_or_else(|| at("light_shafts needs original, 0.25, 0.5 or 1".into()))?)
+                }
+                ("video", "mist") => {
+                    self.mist = Some(crate::picture::Shafts::parse(value)
+                        .ok_or_else(|| at("mist needs original, 0.25, 0.5 or 1".into()))?)
+                }
                 ("video", "tone_map") => {
                     let mut display = crate::graphics::Settings::default();
                     display.tone_map(value).map_err(|e| at(e.into()))?;
@@ -1423,7 +1606,7 @@ impl Settings {
                 (
                     "event",
                     "type" | "route" | "car" | "laps" | "opponents" | "time" | "direction" | "difficulty"
-                    | "grid" | "livery",
+                    | "grid" | "livery" | "rivals" | "address",
                 ) => {
                     self.event.retain(|(k, _)| *k != key);
                     self.event.push((key.to_string(), value.to_string()));
@@ -1853,8 +2036,8 @@ pub fn save_input(path: &Path, input: &crate::input::Settings) -> Result<(), Str
 /// Saves the pause menu's options in the settings file `path`
 /// (`<data dir>/settings.ini`), as the original autosaves its profile when
 /// a settings screen is left (`*_st_*_autosave`, docs/PAUSE_MENU.md):
-/// `[sound] effects / speech / music / speakers / hrtf / extra_damage` (`speakers` only when not `auto`),
-/// `[game] extra_content` (only when not the default), `speech_language` and `audio_name` (only when chosen), `[osd] lap_timer / position / minimap / dials /
+/// `[sound] effects / speech / music / race_music / speakers / hrtf / extra_damage` (`speakers` only when not `auto`),
+/// `[game] extra_content` (only when not the default), `speech_language`, `audio_name` and `nationality` (only when chosen), `[osd] lap_timer / position / minimap / dials /
 /// speed_units` and, with `tunes`, the `[input]` dead zones and saturations.
 pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) -> Result<(), String> {
     let old = match grid_formats::game_fs::read_to_string(path) {
@@ -1871,6 +2054,7 @@ pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) ->
             ("effects", Some(o.effects.to_string())),
             ("speech", Some(o.speech.to_string())),
             ("music", Some(o.music.to_string())),
+            ("race_music", Some(o.race_music.key().to_owned())),
             (
                 "speakers",
                 (o.speakers != crate::voice_out::Speakers::Auto).then(|| o.speakers.key().to_owned()),
@@ -1903,6 +2087,7 @@ pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) ->
             ("extra_content", (o.extra_content != Content::default()).then(|| o.extra_content.name().to_owned())),
             ("speech_language", o.voices.map(|v| v.name().to_owned())),
             ("audio_name", crate::voice_choice::name_text(o.audio_name)),
+            ("nationality", o.nationality.map(str::to_owned)),
         ],
     );
     if tunes {
@@ -2046,8 +2231,8 @@ fn data_dir_flag(args: &[String]) -> PathBuf {
 }
 
 /// The player flags that set settings (player.rs) over the settings files:
-/// `--fullscreen`, `--windowed`, `--resolution`, `--render-height` and
-/// `--quality` as `[video]` keys, and `--game-root` (the last one wins) as
+/// `--fullscreen`, `--windowed`, `--resolution`, `--render-height`,
+/// `--quality`, `--light-shafts` and `--mist` as `[video]` keys, and `--game-root` (the last one wins) as
 /// `[game] root`. Every start that builds from [`load`] (menu, career,
 /// loading screen, `--list-tracks`) gets them; v0.1.0 applied `--game-root`
 /// only on the developer path. Returns the `[video]` override text.
@@ -2075,7 +2260,15 @@ pub fn load(args: &[String]) -> Result<Settings, Box<dyn std::error::Error>> {
 /// [`load`] for a race (main.rs `race_app`): its diagnostics replace those of
 /// any screen loaded before or beside it.
 pub fn load_race(args: &[String]) -> Result<Settings, Box<dyn std::error::Error>> {
-    let settings = read(args)?;
+    let mut settings = read(args)?;
+    if let Some(file) = args.windows(2).rfind(|w| w[0] == crate::replay::file::FLAG).map(|w| PathBuf::from(&w[1])) {
+        crate::replay::file::read_meta(&file)
+            .and_then(|meta| crate::replay::scene::Scene(meta.scene).apply(&mut settings, &data_dir_flag(args)))
+            .map_err(|e| format!("saved replay {}: {e}", file.display()))?;
+        settings.saved_replay = Some(file);
+        // No Race Options before it.
+        settings.front_end = Some(false);
+    }
     DIAGNOSTICS.replace(&settings.diagnostics);
     install_paths(args, &settings);
     Ok(settings)
@@ -2088,6 +2281,7 @@ fn install_paths(args: &[String], settings: &Settings) {
     // the original; the races that this program starts take it over.
     let asked = std::env::var("GRID_EXTRA_CONTENT").ok().and_then(|v| Content::parse(&v));
     let _ = EXTRA_CONTENT.set(asked.or(settings.extra_content).unwrap_or_default());
+    crate::nationality::choose(settings.nationality.as_deref().map(crate::nationality::name));
     crate::achievements::launcher::start(data_dir());
 }
 
@@ -2204,6 +2398,13 @@ impl GridOption {
             Self::Random => draw(cars as u32) as usize % cars,
         }
     }
+}
+
+/// `A,B` with A before B.
+fn seconds_pair(text: &str) -> Option<(f64, f64)> {
+    let (a, b) = text.split_once(',')?;
+    let (a, b) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+    (a >= 0. && a < b).then_some((a, b))
 }
 
 #[cfg(test)]
@@ -2691,9 +2892,11 @@ display_mode_hz = 30
             mph: true,
             hrtf: true,
             extra_damage: false,
+            race_music: grid_tools::music::Mode::On,
             extra_content: Content::Packs,
             voices: Some(Voices::German),
             audio_name: Some(Some((Voices::German, NameId::parse("F_07").unwrap()))),
+            nationality: Some("rest of world"),
             speakers: crate::voice_out::Speakers::Mono,
             hud: crate::hud_layout::HudLayout { scale: 70, margin_x: Margin::Percent(4), ..Default::default() },
             ..Default::default()
@@ -2719,6 +2922,7 @@ display_mode_hz = 30
         assert_eq!((back.effects, back.speech, back.music), (40, 30, 0));
         assert_eq!((s.sound_hrtf, back.hrtf), (Some(true), true));
         assert_eq!((s.sound_extra_damage, back.extra_damage), (Some(false), false));
+        assert_eq!(back.race_music, grid_tools::music::Mode::On);
         assert_eq!((s.extra_content, back.extra_content), (Some(Content::Packs), Content::Packs));
         assert_eq!((back.voices, back.audio_name), (o.voices, o.audio_name));
         assert!(text.contains("audio_name = german F_07"), "{text}");
@@ -2736,6 +2940,10 @@ display_mode_hz = 30
             assert_eq!(crate::pause_menu::initial_options(&read(&text), None).extra_content, content);
         }
         assert_eq!(read("[game]\nextra_content = on\n").extra_content, Some(Content::All));
+        assert_eq!((s.nationality.as_deref(), back.nationality), (Some("rest of world"), o.nationality));
+        // Without a choice the line goes away.
+        save_options(&file, &crate::pause_menu::Options { nationality: None, ..o }, false).unwrap();
+        assert!(!grid_formats::game_fs::read_to_string(&file).unwrap().contains("nationality"));
         std::fs::write(&file, &text).unwrap();
         assert_eq!((s.sound_speakers.as_deref(), back.speakers), (Some("mono"), crate::voice_out::Speakers::Mono));
         // Linearity belongs to the Advanced screen: still the default.
@@ -2887,6 +3095,16 @@ mod player_flag_tests {
     }
 
     /// Settings from a settings file, then the flags, as `load` applies them.
+    #[test]
+    fn the_nationality_is_optional() {
+        let read = |text: &str| {
+            let mut s = Settings::default();
+            s.apply(text, Path::new(".")).map(|()| s)
+        };
+        assert_eq!(read("[game]\nnationality =  rest  of world \n").unwrap().nationality.as_deref(), Some("rest of world"));
+        assert_eq!(read("[game]\nnationality =\n").unwrap().nationality, None);
+    }
+
     #[test]
     fn player_name_is_trimmed_and_falls_back_to_you() {
         let read = |text: &str| {

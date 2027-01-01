@@ -663,6 +663,7 @@ fn spawn(
         .iter()
         .map(|m| {
             materials.add(Fe3dMaterial {
+                shadow: Handle::default(),
                 two_sided: false,
                 cull_back_faces: false,
                 solid: m.solid,

@@ -826,6 +826,8 @@ fn initialize_owned(
 
 #[cfg(test)]
 mod tests {
+
+    use grid_math::SimMath;
     use super::*;
     /// Row 160 measurement (ignored, GRID_GAME_ROOT): a standing car's model
     /// frame (car +0x10 up row) over 10 s of idle with throttle blips, run in
@@ -872,13 +874,13 @@ mod tests {
                 }
                 let (f, z) = (up(&filled), up(&zero));
                 let d = [f[0] - z[0], f[1] - z[1]];
-                let tilt = d[0].hypot(d[1]);
+                let tilt = d[0].sim_hypot(d[1]);
                 largest = largest.max(tilt);
                 squares += f64::from(tilt * tilt);
-                step = step.max((d[0] - last[0]).hypot(d[1] - last[1]));
+                step = step.max((d[0] - last[0]).sim_hypot(d[1] - last[1]));
                 moved += usize::from(d != last);
                 last = d;
-                base = base.max(z[0].hypot(z[1]));
+                base = base.max(z[0].sim_hypot(z[1]));
                 let b = &filled.state.car.owner.vehicle;
                 speed = speed.max(f32::from_bits(b[0x1648 / 4]));
             }

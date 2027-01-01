@@ -22,6 +22,8 @@ const WITH_VALUE: &[&str] = &[
     "--resolution",
     "--render-height",
     "--quality",
+    "--light-shafts",
+    "--mist",
     "--track",
 ];
 /// The player flags without a value.
@@ -60,6 +62,10 @@ With no flags the main menu opens: GRID World (the career), Race Day and Exit.
                         (default native; [video] render_height)
   --quality Q           quality preset: off, low, medium, high or ultra; sets the
                         shadow quality (default high; [video] shadows)
+  --light-shafts D      the sun's rays in the Enhanced look: original, 0.25, 0.5 or 1
+                        (default 0.25; [video] light_shafts)
+  --mist D              mist and spray (Mount Haruna), the same values
+                        (default original; [video] mist)
   --race                skip the menus: start the last Race Day event (or the default one)
   --track ROUTE         start a race on this route, e.g. donington or
                         tracks/europe/donington/route_0 (implies --race)
@@ -232,11 +238,13 @@ pub fn overrides(args: &[String]) -> String {
         match a.as_str() {
             "--fullscreen" => video.push("window = fullscreen".to_owned()),
             "--windowed" => video.push("window = windowed".to_owned()),
-            "--resolution" | "--render-height" | "--quality" => {
+            "--resolution" | "--render-height" | "--quality" | "--light-shafts" | "--mist" => {
                 if let Some(v) = args.get(i + 1) {
                     let key = match a.as_str() {
                         "--resolution" => "resolution",
                         "--render-height" => "render_height",
+                        "--light-shafts" => "light_shafts",
+                        "--mist" => "mist",
                         _ => "shadows",
                     };
                     video.push(format!("{key} = {v}"));
@@ -738,6 +746,9 @@ mod tests {
     #[test]
     fn bad_override_values_are_refused() {
         let mut s = crate::settings::Settings::new();
+        s.apply(&overrides(&args("--light-shafts original --mist 0.5")), std::path::Path::new(".")).unwrap();
+        assert_eq!((s.light_shafts, s.mist), (Some(crate::picture::Shafts::Original), Some(crate::picture::Shafts::Half)));
+        assert!(s.apply(&overrides(&args("--light-shafts 2")), std::path::Path::new(".")).is_err());
         assert!(s.apply(&overrides(&args("--quality extreme")), std::path::Path::new(".")).is_err());
         assert!(s.apply(&overrides(&args("--resolution big")), std::path::Path::new(".")).is_err());
     }

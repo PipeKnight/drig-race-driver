@@ -332,7 +332,7 @@ pub(crate) fn run(deformation: bool, active: bool) -> Result<(), Failure> {
                         bulk: &bulk,
                         random_seed,
                     })?;
-                descriptor = Some(result.owner);
+                descriptor = Some(Vec::from(result.owner));
                 deformation_seed = Some(result.random_seed);
                 for (wire, r) in contact_wire.iter_mut().zip(result.contacts) {
                     for at in [0x38, 0x3c, 0x40, 0x44] {

@@ -12,6 +12,13 @@ pub(crate) struct View {
     pub(crate) back: Vec3,
 }
 
+impl View {
+    /// The view whose cone starts at the camera itself.
+    pub(crate) fn at_camera(eye: Vec3, back: Vec3) -> Self {
+        Self { focus: eye - 10. * back, back }
+    }
+}
+
 pub(crate) struct Reach {
     pub(crate) freeze_squared: f32,
     pub(crate) wind_squared: f32,
@@ -33,6 +40,12 @@ impl Reach {
             }
         }
         Some(distance_squared <= self.wind_squared)
+    }
+
+    /// Admitted by any of the views: a saved replay shows the cloth near its
+    /// trackside camera too, which no race moved.
+    pub(crate) fn wind_in(&self, head: Vec3, views: impl IntoIterator<Item = View>) -> Option<bool> {
+        views.into_iter().filter_map(|view| self.wind_enabled(head, view)).max()
     }
 }
 
@@ -358,6 +371,14 @@ mod tests {
             reach.wind_enabled(Vec3::ZERO, resumed.previous_view),
             Some(true)
         );
+        // A trackside camera looks at the car from the front: the cloth beside
+        // it is behind the car's cone and in the camera's own.
+        let (eye, back) = (Vec3::new(0., 0., 5.), Vec3::Z);
+        let car = View { focus: Vec3::new(0., 0., -40.), back };
+        let camera = View::at_camera(eye, back);
+        assert_eq!(reach.wind_in(Vec3::ZERO, [car]), None);
+        assert_eq!(reach.wind_in(Vec3::ZERO, [car, camera]), Some(true));
+        assert_eq!(reach.wind_in(Vec3::Z * 20., [car, camera]), None);
         clock = saved;
         clock.advance(0.070);
         clock.publish_view(inside);

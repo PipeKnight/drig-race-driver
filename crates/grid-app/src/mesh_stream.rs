@@ -23,6 +23,10 @@
 //! writes every item's centre each frame from the entity's current transform
 //! and the asset's (or the streamed) local centre, as the original sorts its
 //! instances each frame.
+//!
+//! What lies on the opaque ground is drawn before every other blended thing
+//! ([`GroundLayer`]): one centre stands for a long decal, and where that was
+//! nearer than a light shaft's, the decal covered the haze in front of it.
 use bevy::{
     asset::RenderAssetUsages,
     core_pipeline::core_3d::{Transparent3d, TransparentSortingInfo3d},
@@ -66,6 +70,53 @@ struct Writes {
     /// Local-space transparent sort centres by mesh asset, for every entity
     /// that draws it without its own entry.
     mesh_centres: Vec<(AssetId<Mesh>, Vec3)>,
+    /// Entities that lie on the ground.
+    ground: Vec<(Entity, GroundLayer)>,
+}
+
+/// A blended layer that lies on the opaque ground, in the order they lie on
+/// each other. Whatever passes the depth test over it is in front of it, so
+/// these can come before all other blended draws; they keep their order by
+/// distance among themselves. Grass stands up from the ground, and only its
+/// lowest layer is exact.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GroundLayer {
+    /// The track's painted lines, arrows and old tyre marks.
+    Decal,
+    /// The tyre marks of this race.
+    Mark,
+    Water,
+    /// Blended ground cover.
+    Grass,
+}
+
+impl GroundLayer {
+    /// Metres added to the view depth it is sorted by (the farthest is the
+    /// most negative): more than any scene is deep.
+    fn bias(self) -> f32 {
+        const STEP: f32 = 1e4;
+        STEP * match self {
+            Self::Decal => -4.,
+            Self::Mark => -3.,
+            Self::Water => -2.,
+            Self::Grass => -1.,
+        }
+    }
+}
+
+/// `GRID_GROUND_FIRST=0` sorts the ground's layers by distance alone, `road`
+/// only the grass, for review.
+fn send_ground(stream: Res<MeshStream>, layers: Query<(Entity, &GroundLayer), Added<GroundLayer>>) {
+    if layers.is_empty() {
+        return;
+    }
+    let switch = crate::dev::var("GRID_GROUND_FIRST").ok();
+    if switch.as_deref() == Some("0") {
+        return;
+    }
+    let grass = switch.as_deref() != Some("road");
+    let mut writes = stream.0.lock().unwrap_or_else(|e| e.into_inner());
+    writes.ground.extend(layers.iter().filter(|(_, l)| grass || **l != GroundLayer::Grass).map(|(entity, layer)| (entity, *layer)));
 }
 
 impl Writes {
@@ -74,6 +125,7 @@ impl Writes {
         self.meshes.clear();
         self.centres.clear();
         self.mesh_centres.clear();
+        self.ground.clear();
     }
 }
 
@@ -132,6 +184,7 @@ struct RenderWrites(Writes);
 struct Centres {
     entities: bevy::ecs::entity::EntityHashMap<Vec3>,
     meshes: bevy::platform::collections::HashMap<AssetId<Mesh>, Vec3>,
+    ground: bevy::ecs::entity::EntityHashMap<GroundLayer>,
     frames: u32,
     dropped: usize,
 }
@@ -152,6 +205,7 @@ fn prune(
     }
     let all = centres.entities.len() + centres.meshes.len();
     centres.entities.retain(|&entity, _| entities.contains_spawned(entity));
+    centres.ground.retain(|&entity, _| entities.contains_spawned(entity));
     centres.meshes.retain(|&mesh, _| {
         assets.as_ref().is_none_or(|a| a.contains(mesh)) || meshes.as_ref().is_some_and(|m| m.get(mesh).is_some())
     });
@@ -259,7 +313,7 @@ impl MeshStream {
 }
 
 pub(crate) fn install(app: &mut App) {
-    app.init_resource::<MeshStream>();
+    app.init_resource::<MeshStream>().add_systems(PostUpdate, send_ground);
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         // G503. Upload needs the allocated slabs but not the instance
         // lists. Let both jobs run together, keeping the copies ahead of
@@ -432,14 +486,18 @@ fn resort(
     buffers: Option<Res<BatchedInstanceBuffers<MeshUniform, MeshInputUniform>>>,
     mut centres: ResMut<Centres>,
 ) {
-    let Centres { entities: known, meshes: known_meshes, .. } = &mut *centres;
+    let Centres { entities: known, meshes: known_meshes, ground, .. } = &mut *centres;
+    ground.extend(writes.0.ground.iter().copied());
     known.extend(writes.0.centres.iter().copied());
     known_meshes.extend(writes.0.mesh_centres.iter().copied());
     for phase in phases.values_mut() {
         for ((_, main), item) in phase.items.iter_mut() {
-            let TransparentSortingInfo3d::Sorted { mesh_center, .. } = &mut item.sorting_info else {
+            let TransparentSortingInfo3d::Sorted { mesh_center, depth_bias } = &mut item.sorting_info else {
                 continue;
             };
+            if let Some(layer) = ground.get(&main.id()) {
+                *depth_bias = layer.bias();
+            }
             let Some(data) = instances.render_mesh_queue_data(*main) else {
                 continue;
             };
@@ -1413,6 +1471,28 @@ mod tests {
         let entity = Entity::from_raw_u32(7).unwrap();
         stream.sort_centre(entity, drawn);
         assert_eq!(stream.queued_centre(entity), Some(drawn));
+    }
+
+    /// The ground's layers come before everything that stands on it, however
+    /// near, in the order they lie on each other; the haze of a far light shaft
+    /// then lies over a near painted line.
+    #[test]
+    fn what_lies_on_the_ground_is_sorted_first() {
+        use GroundLayer::*;
+        // View depths as Bevy sorts them: ahead is negative, drawn from the lowest up.
+        let (near, far) = (-1., -3000.);
+        let order = [Decal, Mark, Water, Grass].map(|layer| (far + layer.bias(), near + layer.bias()));
+        assert!(order.windows(2).all(|w| w[0].1 < w[1].0), "{order:?}");
+        assert!(order[3].1 < far, "a far shaft comes after the nearest grass");
+
+        let mut app = App::new();
+        app.init_resource::<MeshStream>().add_systems(PostUpdate, send_ground);
+        let line = app.world_mut().spawn(Decal).id();
+        app.world_mut().spawn(Name::new("shaft"));
+        app.update();
+        app.update();
+        let stream = app.world().resource::<MeshStream>();
+        assert_eq!(stream.0.lock().unwrap().ground, [(line, Decal)], "sent once");
     }
 
     /// Any span of a mesh packs to the bytes Bevy packs for the whole mesh,

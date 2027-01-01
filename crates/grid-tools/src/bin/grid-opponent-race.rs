@@ -6,6 +6,7 @@
 //! (anywhere in the arguments) selects the circuit; Donington route_0 by default.
 //! `--cars STEM[,STEM...]` (anywhere) sets the car model of each grid slot,
 //! cycled over the field (`bmw,lac` alternates); all Lacetti by default.
+use grid_math::SimMath;
 use std::collections::HashMap;
 use grid_tools::{
     ai_driver::{AiData, AiDriver, NORMAL_DIFFICULTY, Other, Parameters, View},
@@ -27,6 +28,13 @@ type Replayed = (Option<Controls>, Option<(f32, [f32; 4])>);
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // GRID_MODS=DIR with GRID_GAME_ROOT: the packs of this mods folder can race.
+    if let (Some(mods), Some(root)) = (std::env::var_os("GRID_MODS"), std::env::var_os("GRID_GAME_ROOT")) {
+        let overlay = grid_formats::game_fs::Overlay::scan(Path::new(&root), Path::new(&mods))?;
+        println!("{}", overlay.report().line());
+        grid_formats::game_fs::install(overlay);
+        println!("{}", grid_tools::extra_content::install(Path::new(&root), grid_tools::extra_content::Content::All));
+    }
     let route = match args.iter().position(|a| a == "--route") {
         Some(i) if i + 1 < args.len() => {
             let route = Route::new(&args[i + 1])?;
@@ -178,6 +186,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 model.stem(),
                 format,
             )?,
+            // GRID_AI_NEAREST=1: the Custom Race's rule for unlisted classes.
+            None if std::env::var_os("GRID_AI_NEAREST").is_some() => {
+                AiData::load_route_nearest(root, &route, model, format)?
+            }
             None => AiData::load_route(root, &route, model, format)?,
         };
         by_model.insert(model.clone(), data);
@@ -205,6 +217,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .map(|v| v.parse())
         .transpose()?
         .filter(|&k| k < cars);
+    multi.player = reference.unwrap_or(0);
     let settings = match std::env::var("GRID_AI_SETTINGS") {
         Ok(spec) => grid_tools::ai_pacing::Settings::parse(&spec)?,
         Err(_) => grid_tools::ai_pacing::Settings::default(),
@@ -279,6 +292,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or(2);
     // A point-to-point run is one run from the start gate to the finish gate.
     let open = progress.kind == grid_formats::progress::TrackKind::PointToPoint;
+    multi.rival_mass = grid_world::rival_mass::Rule::of_event(demolition, open);
     let mut standings = if open {
         let gate = progress.gates.last().unwrap();
         let finish = std::array::from_fn(|k| (gate.left[k] + gate.right[k]) * 0.5);
@@ -560,6 +574,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(_) => None,
     };
+    // GRID_BREAK_PROPS=PREFIX:PIECES (with GRID_DYNAMIC_PROPS): before the
+    // first tick, breakable props whose template starts with PREFIX break in
+    // catalog order until at least PIECES loose pieces lie on the track.
+    if let Ok(v) = std::env::var("GRID_BREAK_PROPS") {
+        let (prefix, pieces) = v.rsplit_once(':').ok_or("GRID_BREAK_PROPS=PREFIX:PIECES")?;
+        eprintln!("GRID_BREAK_PROPS: {} pieces", multi.break_props(prefix, pieces.parse()?));
+    }
+    // GRID_WORLD_HASH=N: every N ticks a hash of all bodies (cars and loose
+    // pieces) and of the cars' whole records (their dents among them) over all
+    // ticks so far, to compare two programs.
+    let hash_every: Option<u64> = std::env::var("GRID_WORLD_HASH").ok().map(|v| v.parse()).transpose()?;
+    let mut world_hash = std::hash::DefaultHasher::new();
     // GRID_PROP_TARGET=TEMPLATE:INDEX (with GRID_DYNAMIC_PROPS): car 0 runs the
     // authored validation drive into that breakable while the field races.
     let mut prop_target = match (std::env::var("GRID_PROP_TARGET"), multi.dynamic_props()) {
@@ -904,7 +930,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if let Some((ahead, i)) = nearest {
                 let soon = ahead + REFERENCE_FORESIGHT * f64::from(speed(i) - speed(k));
                 if soon < want {
-                    controls[k].throttle *= (soon.max(0.) / want).powf(1.5).clamp(0.2, 1.) as f32;
+                    controls[k].throttle *= (soon.max(0.) / want).sim_powf(1.5).clamp(0.2, 1.) as f32;
                 }
             }
         }
@@ -1061,7 +1087,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 // rel[r][c]: the part's axis r in car axes.
                 let rel: [[f32; 3]; 3] = std::array::from_fn(|r| std::array::from_fn(|c| dot(frame[r], axis(c))));
                 let cos = ((rel[0][0] + rel[1][1] + rel[2][2] - 1.) * 0.5).clamp(-1., 1.);
-                let angle = cos.acos().to_degrees();
+                let angle = cos.sim_acos().to_degrees();
                 let v = [rel[1][2] - rel[2][1], rel[2][0] - rel[0][2], rel[0][1] - rel[1][0]];
                 let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9);
                 let from = [frame[3][0] - pose[12], frame[3][1] - pose[13], frame[3][2] - pose[14], 0.];
@@ -1203,6 +1229,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         let pairs = multi.contact_pairs();
+        if let Some(every) = hash_every {
+            std::hash::Hash::hash(multi.bodies(), &mut world_hash);
+            for car in &multi.cars {
+                std::hash::Hash::hash(&car.state.car.owner.vehicle[..], &mut world_hash);
+            }
+            if multi.ticks % every.max(1) == 0 {
+                let hash = std::hash::Hasher::finish(&world_hash);
+                println!("world_hash tick={} bodies={} {hash:016x}", multi.ticks, multi.bodies().len());
+            }
+        }
         if let Some((t, whine)) = &mut engine_trace {
             let car = &multi.cars[0];
             let words = &car.state.car.owner.vehicle;
@@ -1276,7 +1312,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         // row 2) and yaw rate, as FIRST_CORNER_LIVE §16 reads them
                         // from the original's capture.
                         let slip = (p[8] * v[2] - p[10] * v[0])
-                            .atan2(p[8] * v[0] + p[10] * v[2])
+                            .sim_atan2(p[8] * v[0] + p[10] * v[2])
                             .to_degrees();
                         format!(
                             "{:?}/o{:.2}/e{:.2}/lt{:.1}/gt{:.1}/h{:.3}/c{}/arc{:.1}/L{}/R{}/b{slip:.1}/w{:.2}/g{}/a{}/s{}/f{}/d{}{}/k{:.4}/la{:.1}/u{:.2}",

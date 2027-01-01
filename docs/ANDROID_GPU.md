@@ -88,7 +88,7 @@ Sources (from the coordinator's research; the pages were not re-read for this en
 
 - **GPU preprocessing and indirect draws are on for the Adreno 740.**
   - Bevy blocks Adreno 730 and older, except the 720 (`gpu_preprocessing.rs:1328–1333`).
-  - The adapter offers `MULTI_DRAW_INDIRECT_COUNT`. Reports on whether multi-draw-indirect-count is slow on Adreno disagree, so the `no_indirect` row measures it.
+  - The adapter offers `MULTI_DRAW_INDIRECT_COUNT`. Reports on whether multi-draw-indirect-count is slow on Adreno disagree, so the `no_indirect` row measures it. Measured: 0.6 to 0.7 ms of GPU time less without them on the Adreno 740, so Adreno phones draw directly (row 912); the word `indirect` brings them back.
 - BC textures are native on Adreno 7xx.
 - **Skinned meshes take the uniform skin path on Adreno (row 158, 2026-11-27).**
   - Observed on the Adreno 740 (Vulkan driver of 06/04/23): with Bevy's storage-buffer skin path (`joint_matrices[current_skin_index + i]`, one storage buffer for all skins), no skinned mesh was drawn. The cockpit driver was missing (run A, owner: hands not visible), with no pipeline or validation error. With `GRID_BEVY_SKIN_UNIFORM=1` (the uniform path: one dynamic-offset uniform block per skin, no batching), the hands were on the wheel (run B2), at the same GPU time. Logs: `local/tyre-ab/phone-A`, `phone-B2`.
@@ -113,7 +113,7 @@ the race.
 |---|---|---|---|
 | Anti-aliasing 4x → Off | `mobile:msaa2` | 3D camera `Msaa::Sample2` | MSAA 4x vs 2x on a tiler |
 | Anti-aliasing → Off | `mobile:msaa_off` (existed) | `Msaa::Off`; wins over `msaa2` | all MSAA cost |
-| GPU-built draws → Off | `mobile:no_indirect` | `NoIndirectDrawing` on the 3D camera | GPU preprocessing / multi-draw-indirect cost |
+| GPU-built draws → Off | `mobile:no_indirect` | `NoIndirectDrawing` on the 3D camera (the default on Adreno phones, row 912) | GPU preprocessing / multi-draw-indirect cost |
 | Car reflections → Off | `off:reflections` | the cars' reflection overlays hidden; the dynamic cube (if a dynamic level is set) draws no faces | the overlay draws |
 | Lighting → Off | `off:lighting` | every directional, point and spot light hidden; the 3D camera's `EnvironmentMapLight` and `GeneratedEnvironmentMapLight` removed (restored on Off) | the light loops, shadow lookups and cube samples of every PBR fragment, including our own shaders |
 
@@ -130,7 +130,7 @@ Words without a screen row (`GRID_PERF_TEST`, `[diagnostics] perf_test`, `androi
 
 `GRID_HIDE_MATERIALS=crowd,mapped` (a build with dev-tools; on the phone an `env` line in `bench-args.txt`) hides every mesh with one of the named materials,
 for finding the draw that costs time or hangs the GPU: `crowd`, `mapped` (ornaments), `raw`, `front`, `track`, `decal`, `cards` (trees), `smoke`, `skids`, `cloth`, `standard`, `skinned`, `props`, `all`. Parts of the raw scenery's shader (row 903): `raw_safe`, `raw_flat`, `raw_solid`, `raw_half`, `raw_mark`, `raw_no_sun_map`, `raw_no_gloss`, `raw_no_standard` (`hide_materials.rs`).
-`GRID_SLOW_TICKS=1600:1660:30` draws ticks 1600 to 1659 in slow motion, 30 pictures a tick (`slow_stretch.rs`); more stretches after `;`. The race with fixed inputs shows the same picture at the same tick, and the rare freezes of row 903 come at certain pictures, so this forces them. `GRID_TREE_SHADER=twice` brings back the lighting that ran below the trees' night formula and was then replaced; `no_pow` freezes the Adreno 740 more often and serves as the control. The see-through scenery's shader is built without the engine's lighting wherever the track's own light formula has full weight all race, and without the loop over scene decals, which no scene has (row 903); `GRID_RAW_SHADER=twice,decals` brings both back, each word alone one of them.
+`GRID_SLOW_TICKS=1600:1660:30` draws ticks 1600 to 1659 in slow motion, 30 pictures a tick (`slow_stretch.rs`); more stretches after `;`. The race with fixed inputs shows the same picture at the same tick, and the rare freezes of row 903 come at certain pictures, so this forces them. `GRID_TREE_SHADER=twice` brings back the lighting that ran below the trees' night formula and was then replaced; `no_pow` freezes the Adreno 740 more often and serves as the control. The see-through scenery's shader is built without the engine's lighting wherever the track's own light formula has full weight all race, and without the loop over scene decals, which no scene has (row 903); `GRID_RAW_SHADER=twice,decals` brings both back, each word alone one of them. Placed ornaments follow the same rule, and on routes with a clock they change with the timeline (row 985); there `GRID_ORNAMENT_SHADER=twice,decals` brings both back.
 Lists parted by `;` take turns every `GRID_HIDE_SECONDS` (15), so `;crowd;;mapped` compares them within one drive, from the same place; the log says `hide_materials turn=`. Since 28 December 2026 it also reaches merged track parts and ornaments; before, those came back every frame.
 
 Not added:

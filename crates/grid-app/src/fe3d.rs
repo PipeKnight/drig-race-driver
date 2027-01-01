@@ -520,10 +520,12 @@ pub struct Constants {
     pub grade_tint: Vec4,
     /// x: 1 for a reflection cube with linear light (the race's own,
     /// `car_reflections::SceneryEnvironment`), 0 for the raw texels of a file.
-    /// y: 1 for letters, which see only the corner of the dirt map, -1 for
+    /// y: 1 for what sees only the corner of the dirt and pattern maps (the
+    /// menus' letters, the boards in a race), -1 for
     /// letters in the race's scene ([`Constants::on_letters_in_the_race`]).
     /// z: how many of the game's units one unit of the drawn world is: the
-    /// scales of dirt and pattern are in the game's (0: one).
+    /// scales of dirt and pattern are in the game's (0: one). Negative for
+    /// brushed metal: only the place along a piece counts, times that much.
     /// w: 2 to blend on display values, as the original does, which never
     /// encodes on write; 1 to do so with one share for all colours
     /// ([`Constants::on_a_clear_picture`]).
@@ -666,6 +668,9 @@ pub struct Fe3dMaterial {
     #[texture(8)]
     #[sampler(9)]
     pub diffuse: Handle<Image>,
+    /// The maps of a spotlight's shadows; `fe_shadow` hands them out.
+    #[texture(10, filterable = false)]
+    pub shadow: Handle<Image>,
 }
 
 /// What of [`Fe3dMaterial`] chooses its pipeline.
@@ -820,20 +825,31 @@ pub fn plugin(app: &mut App) {
     app.add_systems(Startup, blend_per_colour);
 }
 
+/// A material without pictures, for the tests.
+#[cfg(test)]
+pub(crate) fn blank_material() -> Fe3dMaterial {
+    let image = Handle::default;
+    Fe3dMaterial {
+        two_sided: false,
+        cull_back_faces: false,
+        solid: false,
+        sort_bias: 0.,
+        reflection: image(),
+        dirt: image(),
+        pattern: image(),
+        values: Values::default(),
+        constants: Constants::default(),
+        diffuse: image(),
+        shadow: Handle::default(),
+    }
+}
+
 impl Constants {
     /// For a screen drawn into a clear picture of its own, which is laid over
     /// the frame afterwards: the picture's alpha has to carry the share of the
     /// background that is kept, and there is one for all colours.
     pub fn on_a_clear_picture(mut self) -> Self {
         self.letters.w = 1.;
-        self
-    }
-
-    /// For a page that nothing stands before: at least `share` of the light
-    /// that the shadow mask takes from, whatever its stand-in says
-    /// (`front_end_mask`, which was measured before the barrier).
-    pub fn in_the_open(mut self, share: f32) -> Self {
-        self.d3dir.w = share;
         self
     }
 
@@ -914,7 +930,6 @@ mod tests {
         // Every screen of the front end blends on display values.
         let constants = Lights::default().constants(None, None, 0.);
         assert_eq!((constants.letters.w, constants.on_a_clear_picture().letters.w), (2., 1.));
-        assert_eq!((constants.d3dir.w, constants.in_the_open(0.7).d3dir.w), (0., 0.7));
         // Only letters in the race bring their own places on the dirt map: any
         // other mesh would lose its dirt.
         assert_eq!(constants.letters.y, 0.);
@@ -940,10 +955,11 @@ mod tests {
         pause.letters.y = 1.;
         // A vertex at (2, 3, 4) whose texture coordinates are (5, 6).
         let cases = [
-            ("the results", page.on_a_clear_picture(), [2., 3., 4.]),
+            ("a loading table", page.on_a_clear_picture(), [2., 3., 4.]),
             ("the garage and the podium", scaled(page, 100.), [200., 300., 400.]),
+            ("the tree of a knockout", scaled(page, -100.), [200., 0., 0.]),
             ("menu letters in the garage", scaled(page.on_a_clear_picture(), 2.), [4., 6., 8.]),
-            ("menu letters in a race", pause, [0.; 3]),
+            ("menu letters and boards in a race", pause, [0.; 3]),
             ("letters in the race's scene", scaled(page.on_letters_in_the_race(), 100.), [500., 600., 400.]),
         ];
 
@@ -1006,21 +1022,7 @@ mod tests {
         }
     }
 
-    fn blank() -> Fe3dMaterial {
-        let image = Handle::default;
-        Fe3dMaterial {
-            two_sided: false,
-            cull_back_faces: false,
-            solid: false,
-            sort_bias: 0.,
-            reflection: image(),
-            dirt: image(),
-            pattern: image(),
-            values: Values::default(),
-            constants: Constants::default(),
-            diffuse: image(),
-        }
-    }
+    use super::blank_material as blank;
 
     const XML: &str = r#"<xml>
   <ParameterGroup name="ingame" >

@@ -12,6 +12,7 @@
 //! rules (`decide`, `Parts`) are simulation state too since F565: a detached
 //! part becomes a body of the world (`loose_panel`); grid-app `damage_parts`
 //! draws the states. A loose part is a body on a joint (`loose_hinge`).
+use grid_math::SimMath;
 use crate::car::Car;
 use grid_formats::{binxml, car_collision};
 use std::path::Path;
@@ -300,8 +301,8 @@ impl Config {
                 .unwrap_or(2. * parts("m_bonnet_detach_level")),
             calipers_with_wheels: flag("m_calipers_come_off_with_wheels"),
             // Loader defaults cos(1 deg) / cos(2 deg) when WINDOW is absent.
-            crack_cos: value("WINDOW", "crackCosTheta").unwrap_or(1f32.to_radians().cos()),
-            smash_cos: value("WINDOW", "smashCosTheta").unwrap_or(2f32.to_radians().cos()),
+            crack_cos: value("WINDOW", "crackCosTheta").unwrap_or(1f32.to_radians().sim_cos()),
+            smash_cos: value("WINDOW", "smashCosTheta").unwrap_or(2f32.to_radians().sim_cos()),
             smash_light: value("PARTS", "m_smashLightCluster").unwrap_or(0.1),
             crack_only: WINDOWS.map(|(_, key)| value("WINDOW", key).unwrap_or(0.) != 0.),
             front: value("SIDE", "strong_point_front").unwrap_or(0.),
@@ -872,6 +873,19 @@ impl Parts {
         }
     }
 
+    /// A hanging part is attached again and its body and joint go.
+    pub(crate) fn close(&mut self, part: &'static str) -> bool {
+        let Some(state) = self.states.get_mut(part).filter(|s| **s == State::Loose) else {
+            return false;
+        };
+        *state = State::Attached;
+        self.loose_time.remove(part);
+        self.pending_loose.retain(|p| *p != part);
+        self.pending_shut.push(part);
+        self.changes.push(Change { part, state: State::Attached, zone: 0., threshold: 0. });
+        true
+    }
+
     /// 9EC9B0's body-part rules for one tick's zones: add them to the totals,
     /// decide, and apply the changes (a detached part never changes again).
     /// Newly detached parts are queued in `pending`.
@@ -1072,10 +1086,10 @@ mod tests {
 
     #[test]
     fn a_smashed_windscreen_takes_the_wipers_off_once() {
-        let c = Config { crack_cos: 1f32.to_radians().cos(), smash_cos: 2f32.to_radians().cos(), ..config() };
+        let c = Config { crack_cos: 1f32.to_radians().sim_cos(), smash_cos: 2f32.to_radians().sim_cos(), ..config() };
         let rest = glass_anchors([-0.6, 0.8, 0.4], [0.6, 1.2, 0.9]);
         let turned = |deg: f32| {
-            let (s, k) = deg.to_radians().sin_cos();
+            let (s, k) = deg.to_radians().sim_sin_cos();
             rest.map(|p| [p[0] * k - p[1] * s, p[0] * s + p[1] * k, p[2]])
         };
         assert_eq!(glass_state(&rest, &rest, &c, false), Glass::Intact);

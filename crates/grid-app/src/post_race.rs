@@ -408,6 +408,8 @@ pub enum Pill {
     Restart,
     /// Wreck screen: retire (free race) or finish the test drive.
     Retire,
+    /// Wreck screen: the final crash in slow motion, an extra.
+    CrashSlow,
 }
 
 const CONTINUE: (Pill, &str) = (Pill::Continue, "post_race_menu_continue_button_header");
@@ -439,6 +441,8 @@ pub(crate) enum ResultsMode {
     CareerField { has_next_race: bool, pro_mode: bool },
     /// The same for a drift event, whose scoreboard comes first.
     CareerDrift { has_next_race: bool, pro_mode: bool },
+    /// Against another player: one side alone cannot restart (AUTHORED).
+    Online,
 }
 
 impl ResultsMode {
@@ -454,7 +458,8 @@ impl ResultsMode {
             (
                 Self::Career { has_next_race: true, pro_mode: false }
                 | Self::CareerField { has_next_race: true, pro_mode: false }
-                | Self::CareerDrift { has_next_race: true, pro_mode: false },
+                | Self::CareerDrift { has_next_race: true, pro_mode: false }
+                | Self::Online,
                 replay,
             ) => if replay { &[CONTINUE, VIEW_REPLAY, EXIT] } else { &[CONTINUE, EXIT] },
             // Round 2 of a Pro Touge links no way out of the event (flow.xml).
@@ -481,19 +486,24 @@ impl ResultsMode {
         matches!(self, Self::RaceDay | Self::Career { .. })
     }
 }
-pub const WRECK_PILLS: [(Pill, &str); 3] = [
+/// The original has the slow final crash as a state (`terminal_damage_slowmo_replay`)
+/// that nothing leads to, so it has no text for it either.
+const CRASH_SLOW: (Pill, &str) = (Pill::CrashSlow, "Slow Motion");
+pub const WRECK_PILLS: [(Pill, &str); 4] = [
     (Pill::Restart, "terminal_damage_restart_button_header"),
     (Pill::Retire, "terminal_damage_retire_button_header"),
     (Pill::Replay, "terminal_damage_replay_button_header"),
+    CRASH_SLOW,
 ];
 /// `intro_terminal_damage`: the career's first race has no Retire [D].
-pub const FIRST_RACE_WRECK_PILLS: [(Pill, &str); 2] = [WRECK_PILLS[0], WRECK_PILLS[2]];
+pub const FIRST_RACE_WRECK_PILLS: [(Pill, &str); 3] = [WRECK_PILLS[0], WRECK_PILLS[2], CRASH_SLOW];
 /// Pro Mode hides Restart (0x54F3C0) [D].
-pub const PRO_MODE_WRECK_PILLS: [(Pill, &str); 2] = [WRECK_PILLS[1], WRECK_PILLS[2]];
-pub const TEST_DRIVE_WRECK_PILLS: [(Pill, &str); 3] = [
+pub const PRO_MODE_WRECK_PILLS: [(Pill, &str); 3] = [WRECK_PILLS[1], WRECK_PILLS[2], CRASH_SLOW];
+pub const TEST_DRIVE_WRECK_PILLS: [(Pill, &str); 4] = [
     (Pill::Restart, "pause_mainmenu_button_restart_test_drive"),
     (Pill::Retire, "pause_mainmenu_button_finish_test_drive"),
     (Pill::Replay, "terminal_damage_replay_button_header"),
+    CRASH_SLOW,
 ];
 
 /// `terminal_flash` + `terminal_fade` time delays (1.0 s each) [D].
@@ -552,6 +562,8 @@ pub enum Stage {
     /// (`post_race_drift_scoreboard` [D]).
     Scoreboard,
     Wreck,
+    /// The tree of a career knockout, on the way out ([`crate::career_tree`]).
+    Tree,
     /// A confirmation and the stage it returns to.
     Confirm(Confirm, Return),
 }
@@ -580,6 +592,8 @@ pub enum Command {
     /// The wreck screen's Replay: the terminal-damage replay
     /// (`crate::replay::Replay::request_terminal`).
     TerminalReplay,
+    /// The wreck screen's Slow Motion (`crate::replay::Replay::request_crash_slow`).
+    CrashSlowReplay,
 }
 
 #[derive(Resource, Clone, Debug, PartialEq)]
@@ -595,9 +609,17 @@ pub struct PostRace {
     /// A career head-to-head or Midnight Touge: the replay after its scene ends the race
     /// (flow.xml `c_post_post_replay_current_event_type_decision` [D, V]).
     head_to_head: bool,
+    /// A Midnight Touge of Race Day or the career. Every way to its results,
+    /// a retirement and a race without a replay too, ends the race
+    /// (`post_touge_round_decision_maker`, link `midnight` [D]).
+    pub(crate) midnight: bool,
+    /// `[game] extra_content` is on.
+    extras: bool,
     /// Continue pressed during the results scene, for [`drift_scene`].
     scene_continue: bool,
-    pub(crate) race_day_drift_gp: bool,
+    /// A Drift GP, on a Race Day or in the career: its scoreboard is the last page
+    /// (`to_results` in flow.xml [D], recording of a career event [V]).
+    pub(crate) drift_gp: bool,
     scene_replay_pending: bool,
     pub(crate) results_mode: ResultsMode,
     /// The career race is in Pro Mode, or the career's first race.
@@ -606,7 +628,7 @@ pub struct PostRace {
     pub(crate) player_name: Option<String>,
     results_replay: bool,
     touge_round: usize,
-    touge_continue: bool,
+    pub(crate) touge_continue: bool,
     /// Camera and both loaded car poses are available for the combined scene.
     touge_scene: bool,
     /// Adjusted leg durations, by car then leg, held through the board's fade.
@@ -635,6 +657,9 @@ pub struct PostRace {
     stat_time: f32,
     /// Keep the last Stats page up until the quick no-replay fade is black.
     stats_to_results: bool,
+    /// Replay or Restart, chosen on a board: it waits until the screen is black
+    /// (flow.bin `c_post_generic_replay_darken`, `c_post_generic_restart_darken`) [D].
+    darkened: Option<Command>,
     new_achievements: Vec<crate::achievements::Achievement>,
     /// Menu widget and popup sounds of the last steps (drained to the
     /// race's HUD sink by `update`).
@@ -649,8 +674,10 @@ impl PostRace {
             finish_replay: false,
             drift_scene: false,
             head_to_head: false,
+            midnight: false,
+            extras: grid_tools::extra_content::cut_content(),
             scene_continue: false,
-            race_day_drift_gp: false,
+            drift_gp: false,
             scene_replay_pending: false,
             results_mode: ResultsMode::Other,
             wreck_rules: (false, false),
@@ -675,6 +702,7 @@ impl PostRace {
             stat_page: 0,
             stat_time: 0.,
             stats_to_results: false,
+            darkened: None,
             new_achievements: Vec::new(),
             sounds: Vec::new(),
         }
@@ -701,6 +729,28 @@ impl PostRace {
     /// `pause_increase_blur`) [D].
     pub(crate) fn wreck_effect(&self) -> bool {
         matches!(self.stage, Stage::Wreck | Stage::Confirm(_, Return::Wreck))
+    }
+
+    /// The mode in which the original leaves the boards: their darkening stands inside
+    /// `*_replay_audio` (Transition), Continue after a touge's first run inside
+    /// `c_post_set_audio_paused` [D flow.bin].
+    pub(crate) fn darken_mode(&self) -> Option<usize> {
+        use grid_tools::audio_mix::{PAUSED, TRANSITION};
+        self.board().map(|_| if self.touge_continue { PAUSED } else { TRANSITION })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn choose(&mut self, pill: Pill) {
+        self.cursor = self.pills().iter().position(|(p, _)| *p == pill).expect("the board has this button");
+    }
+
+    /// The board on show, also behind its question.
+    fn board(&self) -> Option<Stage> {
+        match self.stage {
+            Stage::Results | Stage::Confirm(_, Return::Results) => Some(Stage::Results),
+            Stage::Scoreboard | Stage::Confirm(_, Return::Scoreboard) => Some(Stage::Scoreboard),
+            _ => None,
+        }
     }
 
     pub(crate) fn shows_results(&self) -> bool {
@@ -747,7 +797,7 @@ impl PostRace {
             touge.record_leg(driving);
             self.touge_round = touge.run;
         }
-        if self.race_day_drift_gp {
+        if self.drift_gp {
             self.cursor = 0;
             if self.drift_scene {
                 self.stage = Stage::DriftScene;
@@ -765,12 +815,14 @@ impl PostRace {
     }
 
     pub fn wreck_pills(&self) -> &'static [(Pill, &'static str)] {
-        match self.variant {
+        let pills: &[_] = match self.variant {
             Variant::FreeRace if self.wreck_rules.1 => &FIRST_RACE_WRECK_PILLS,
-            Variant::FreeRace if self.wreck_rules.0 => &PRO_MODE_WRECK_PILLS,
+            Variant::FreeRace if self.wreck_rules.0 || self.results_mode == ResultsMode::Online => &PRO_MODE_WRECK_PILLS,
             Variant::FreeRace => &WRECK_PILLS,
             Variant::TestDrive => &TEST_DRIVE_WRECK_PILLS,
-        }
+        };
+        // Slow Motion, the last one, belongs to the extra content.
+        if self.extras { pills } else { &pills[..pills.len() - 1] }
     }
 
     fn pills(&self) -> &'static [(Pill, &'static str)] {
@@ -795,7 +847,7 @@ impl PostRace {
             Stage::Scoreboard | Stage::Confirm(_, Return::Scoreboard)
                 if self.results_mode.drift() =>
             {
-                if self.race_day_drift_gp {
+                if self.drift_gp {
                     self.results_mode.pills(self.results_replay)
                 } else if self.results_replay {
                     &[CONTINUE, VIEW_REPLAY]
@@ -842,7 +894,8 @@ impl PostRace {
     pub fn stat_kinds(&self) -> &'static [StatKind] {
         if self.drift {
             &[StatKind::DriftTotal]
-        } else if self.shows_touge_legs() {
+        } else if self.shows_touge_legs() || self.midnight {
+            // `post_race_stats_touge` [D].
             &[StatKind::Position, StatKind::TougeDifference]
         } else {
             &[StatKind::Position, StatKind::FastestLap]
@@ -877,7 +930,10 @@ impl PostRace {
     }
 
     fn first_results(&self) -> Stage {
-        if self.drift {
+        if self.midnight {
+            // No board: the end of the replay, which leaves the event.
+            Stage::FinishReplay
+        } else if self.drift {
             Stage::Scoreboard
         } else {
             Stage::Results
@@ -946,8 +1002,8 @@ impl PostRace {
     }
 
     pub fn reset(&mut self, segment: u64) {
-        let race_day_drift_gp = self.race_day_drift_gp;
-        let (touge_scene, head_to_head) = (self.touge_scene, self.head_to_head);
+        let drift_gp = self.drift_gp;
+        let (touge_scene, head_to_head, midnight) = (self.touge_scene, self.head_to_head, self.midnight);
         let player_name = self.player_name.take();
         let (repeat, drift, finish_replay, drift_scene, results_mode, wreck_restarts) = (
             self.repeat,
@@ -958,9 +1014,10 @@ impl PostRace {
             self.wreck_restarts,
         );
         *self = Self::new(self.variant);
-        self.race_day_drift_gp = race_day_drift_gp;
+        self.drift_gp = drift_gp;
         self.touge_scene = touge_scene;
         self.head_to_head = head_to_head;
+        self.midnight = midnight;
         self.player_name = player_name;
         self.segment = segment;
         self.wreck_restarts = wreck_restarts;
@@ -992,7 +1049,7 @@ impl PostRace {
     fn navigate(&mut self, nav: Nav) -> Option<Command> {
         let n = self.pills().len();
         match self.stage {
-            Stage::Hidden | Stage::FinishReplay => None,
+            Stage::Hidden | Stage::FinishReplay | Stage::Tree => None,
             Stage::DriftScene => {
                 self.scene_continue |= nav.select;
                 None
@@ -1024,12 +1081,13 @@ impl PostRace {
                 let confirm = |c| Stage::Confirm(c, back);
                 match pill {
                     // The scoreboard's Continue opens the drift results.
-                    Pill::Continue if self.stage == Stage::Scoreboard && !self.race_day_drift_gp => {
+                    Pill::Continue if self.stage == Stage::Scoreboard && !self.drift_gp => {
                         self.stage = Stage::Results;
                         self.cursor = 0;
                         return None;
                     }
                     Pill::Continue => return Some(Command::Continue),
+                    Pill::CrashSlow => return Some(Command::CrashSlowReplay),
                     Pill::Replay => {
                         return Some(if self.stage == Stage::Wreck {
                             Command::TerminalReplay
@@ -1199,6 +1257,7 @@ pub fn update(
     mut race: Option<ResMut<crate::achievements::race::RaceAchievements>>,
     mut waited: Local<f32>,
     cine: Option<Res<crate::cine::Cine>>,
+    mut saver: Option<ResMut<crate::replay::save::Saver>>,
 ) {
     let mut pointed = pointer.read(Owner::Page);
     if let Some(pill) = pointed_pill.filter(|pill| pill.0.line.is_some() && !matches!(post.stage, Stage::Confirm(..))) {
@@ -1238,8 +1297,24 @@ pub fn update(
         let segment = driving.segment;
         if post.stats_to_results && let Some(fade) = leave.overlay() {
             fade.fade_to_clear(crate::transition::Speed::Quick, "post_race_restart");
+        } else if post.darkened.is_some() && let Some(fade) = leave.overlay() {
+            fade.fade_to_clear(crate::transition::Speed::Normal, "post_race_restart");
         }
         post.reset(segment);
+    }
+    if let Some(command) = post.darkened {
+        if leave.overlay().is_some_and(|fade| !fade.is_black()) {
+            return;
+        }
+        if let (Command::Replay(kind), Some(replay)) = (command, replay.as_mut()) {
+            post.darkened = None;
+            replay.request(kind, crate::replay::Origin::Results);
+        } else {
+            // The new segment clears the picture and `darkened` on the next frame.
+            post.stage = Stage::Hidden;
+            crate::touge_event::restart_event(&mut driving, trial.as_deref_mut(), Some(&post), touge.as_deref_mut());
+        }
+        return;
     }
     if let Some(touge) = touge.as_ref() {
         post.touge_round = touge.run;
@@ -1346,6 +1421,9 @@ pub fn update(
     if let Some(line) = pointed.line {
         post.point(line);
     }
+    if nav.button3 && post.shows_results() && let Some(saver) = saver.as_mut() {
+        saver.ask();
+    }
     // Diagnostics results_continue: a scripted run selects Continue on the
     // stats, drift scoreboard and results screens by itself (unattended checks); on the wreck
     // screen it retires and confirms, so an unattended career race still
@@ -1384,12 +1462,13 @@ pub fn update(
     *shifts = ShiftQueue::default();
     let leaving_stats = post.stage == Stage::Stats && !post.stats_to_results;
     let wreck_confirm = post.stage == Stage::Confirm(Confirm::Restart, Return::Wreck);
+    let board = post.board();
     let command = if post.stats_to_results {
         if leave.overlay().is_some_and(|fade| !fade.is_black()) {
             return;
         }
         post.stats_to_results = false;
-        if let Some(fade) = leave.overlay() {
+        if let Some(fade) = leave.overlay().filter(|_| !post.midnight) {
             fade.fade_to_clear(crate::transition::Speed::Quick, "post_race_no_replay");
         }
         post.stage = post.first_results();
@@ -1411,7 +1490,7 @@ pub fn update(
         }
         // The replay owns even its exit frame. Advance here on the next
         // frame, also covering a request that could not start.
-        if post.head_to_head {
+        if post.head_to_head || post.midnight {
             leave.event();
             return;
         }
@@ -1474,6 +1553,20 @@ pub fn update(
         driving.runtime.ticks,
         post.stage
     );
+    let darkens = match command {
+        Command::Restart => Some("post_race_restart"),
+        Command::Replay(kind) if replay.as_ref().is_some_and(|r| r.window(kind).is_some_and(|(start, end)| start < end)) => {
+            Some("post_race_replay")
+        }
+        _ => None,
+    };
+    if let (Some(reason), Some(board), Some(fade)) = (darkens, board, leave.overlay()) {
+        fade.fade_to_black(crate::transition::Speed::Normal, reason);
+        // The question goes; the board stays under the darkening.
+        post.stage = board;
+        post.darkened = Some(command);
+        return;
+    }
     match command {
         Command::Finalize => {
             finalize_standings(&mut driving, trial.as_deref(), None);
@@ -1515,7 +1608,7 @@ pub fn update(
             if (finished || post.retired_from_race)
                 && matches!(post.stage, Stage::Results)
                 && post.has_next_career_race()
-                && result_path.as_ref().is_some_and(|path| path.has_next_round()) =>
+                && result_path.as_ref().is_some_and(|path| path.leads_on()) =>
         {
             leave.career_next_round();
         }
@@ -1534,6 +1627,11 @@ pub fn update(
         Command::Replay(kind) => {
             if let Some(replay) = replay.as_mut() {
                 replay.request(kind, crate::replay::Origin::Results);
+            }
+        }
+        Command::CrashSlowReplay => {
+            if let Some(replay) = replay.as_mut() {
+                replay.request_crash_slow(post.wreck_tick.map(crate::replay::seconds));
             }
         }
         Command::TerminalReplay => {
@@ -1559,6 +1657,10 @@ pub(crate) fn finalize_standings(
         // but after the guard: this may be the last car still racing.
         if let Some(reason) = player_out {
             opponents.standings.retire(0, reason);
+        }
+        // The other player's result comes from its owner, never as an estimate.
+        if opponents.online.is_some() {
+            return;
         }
         let speeds = opponents.speeds(&driving.runtime);
         let time = trial.and_then(|t| t.race_time(driving.runtime.ticks)).unwrap_or(0.);
@@ -1957,7 +2059,8 @@ impl PostRace {
                 let best = player.and_then(|r| r.best);
                 [
                     l("post_race_stats_fastest_lap_title"),
-                    best.map_or_else(String::new, |(t, _)| crate::race_hud::lap_time(t)),
+                    // [M] The clock of the race display: 01:27.86.
+                    best.map_or_else(String::new, |(t, _)| crate::race_hud::split_clock(t)),
                     best.map_or_else(String::new, |(_, lap)| {
                         l("post_race_stats_fastest_lap_details").replace("[LAPNO]", &lap.to_string())
                     }),
@@ -1967,8 +2070,14 @@ impl PostRace {
             // the results list's form, and the player's penalty time [O, D
             // 0x51E7E0]. Blank unless both finished.
             StatKind::TougeDifference => {
+                let winner = rows.iter().find_map(|r| match r.time {
+                    Cell::Total(t) => Some(t),
+                    _ => None,
+                });
                 let total = |row: &Row| match row.time {
                     Cell::Total(t) => Some(touge_hundredths(t)),
+                    // A Midnight's rows hold the second car's gap.
+                    Cell::Gap(gap) => winner.map(|t| touge_hundredths(t + gap)),
                     _ => None,
                 };
                 let rival = rows.iter().find(|r| r.car != 0);
@@ -2118,7 +2227,7 @@ impl PostRace {
             }
         };
         match self.stage {
-            Stage::Hidden | Stage::FinishReplay | Stage::DriftScene | Stage::Wreck | Stage::Confirm(..) => {}
+            Stage::Hidden | Stage::FinishReplay | Stage::DriftScene | Stage::Wreck | Stage::Tree | Stage::Confirm(..) => {}
             // `post_race_stats_drift_scores`: `stat type="drift_total"` [D].
             Stage::Stats if self.drift => {
                 let board = board.cloned();
@@ -2348,12 +2457,18 @@ type Events<'w> = (
     Option<Res<'w, crate::replay::Replay>>,
 );
 
+#[allow(clippy::type_complexity)]
 fn present_page(
     post: Res<PostRace>,
     replay: Option<Res<crate::replay::Replay>>,
     labels: Res<Labels>,
     actions: Option<Res<Actions>>,
-    ready: Option<Res<crate::results_art::Ready>>,
+    (ready, pills): (Option<Res<crate::results_art::Ready>>, Option<Res<crate::results_art::PointedPill>>),
+    (tree, saver, driving): (
+        Option<Res<crate::career_tree::TreePage>>,
+        Option<Res<crate::replay::save::Saver>>,
+        Res<crate::Driving>,
+    ),
     mut painter: Painter,
 ) {
     // The art draws the wreck page once it is loaded.
@@ -2368,13 +2483,22 @@ fn present_page(
         _ => None,
     }
     .filter(|_| !replay.is_some_and(|replay| replay.owns_input()));
+    // Saving the race's replay, an extra (replay/save.rs).
+    let save = saver.filter(|_| post.shows_results()).map(|s| s.state(driving.segment).words(&labels));
     let frame = |hint| Page {
-        prompts: vec![crate::menu_panel::Prompt::new(crate::menu_panel::Key::Select, labels.get(hint))],
+        prompts: std::iter::once(crate::menu_panel::Prompt::new(crate::menu_panel::Key::Select, labels.get(hint)))
+            .chain(save.clone().map(|words| crate::menu_panel::Prompt::new(crate::menu_panel::Key::Button3, words)))
+            .collect(),
         foot: true,
+        under: pills.as_ref().and_then(|pills| pills.1),
         over: Some(crate::text_layers::TextLayer::Results),
         ..Page::default()
     };
-    let page = post.page(&labels).filter(|_| !(art && post.stage == Stage::Wreck)).or_else(|| hint.map(frame));
+    let page = match tree.filter(|_| post.stage == Stage::Tree) {
+        Some(tree) => tree.prompts(&labels).map(|prompts| Page { prompts, ..frame("") }),
+        None => post.page(&labels),
+    };
+    let page = page.filter(|_| !(art && post.stage == Stage::Wreck)).or_else(|| hint.map(frame));
     painter.show(Owner::Page, page, actions.map(|a| a.menu_device()).unwrap_or_default());
 }
 
@@ -2659,6 +2783,7 @@ mod tests {
             (ResultsMode::RaceDayDrift, Some(Restart)),
             (ResultsMode::Career { has_next_race: true, pro_mode: false }, Some(Exit)),
             (ResultsMode::Career { has_next_race: false, pro_mode: false }, None),
+            (ResultsMode::Online, Some(Exit)),
             (ResultsMode::Career { has_next_race: true, pro_mode: true }, None),
             (ResultsMode::CareerField { has_next_race: true, pro_mode: false }, Some(Exit)),
             (ResultsMode::CareerField { has_next_race: false, pro_mode: false }, None),
@@ -2671,6 +2796,10 @@ mod tests {
                     let mut post = PostRace::new(Variant::FreeRace);
                     post.results_mode = mode;
                     post.reset(1);
+                    if mode == ResultsMode::Online {
+                        // Retire and the replay; what an extra adds comes after them.
+                        assert_eq!(post.wreck_pills()[..2], PRO_MODE_WRECK_PILLS[..2]);
+                    }
                     post.set_results_replay(replay);
                     if retired {
                         post.on_retire();
@@ -2702,7 +2831,7 @@ mod tests {
                         }
                         Replay => assert_eq!(action, Some(Command::Replay(crate::replay::Kind::Full))),
                         Continue => assert_eq!(action, Some(Command::Continue)),
-                        Retire => unreachable!(),
+                        Retire | CrashSlow => unreachable!(),
                     }
                 }
             }
@@ -2763,7 +2892,7 @@ mod tests {
         assert_eq!(post.stage, Stage::Results);
         assert_eq!(post.pills(), &[CONTINUE, RESTART]);
 
-        post.race_day_drift_gp = true;
+        post.drift_gp = true;
         post.stage = Stage::Scoreboard;
         assert_eq!(post.pills(), &[CONTINUE, RESTART]);
         post.step(press(|nav| nav.right = true));
@@ -2852,6 +2981,8 @@ mod tests {
         let second = page(&post).unwrap();
         assert!(!second.big);
         assert_eq!(second.lines[0], "post_race_stats_fastest_lap_title");
+        let lap = Row { best: Some((87.867, 1)), ..solo_row("You", "BMW", None) };
+        assert_eq!(post.view(&[lap], &Labels::default()).stat.unwrap().lines[1], "01:27.86");
         assert_eq!(post.step(Nav::default()), None);
         assert_eq!(post.stage, Stage::Stats);
         post.on_stats_time(STAT_PAUSE);
@@ -2931,7 +3062,7 @@ mod tests {
         for (race_day, head_to_head) in [(true, false), (false, false), (false, true)] {
             let mut post = PostRace::new(Variant::FreeRace);
             post.drift_scene = true;
-            post.race_day_drift_gp = race_day;
+            post.drift_gp = race_day;
             post.head_to_head = head_to_head;
             post.on_finish();
             assert_eq!(post.stage, Stage::Stats);
@@ -2945,10 +3076,10 @@ mod tests {
     }
 
     #[test]
-    fn race_day_drift_gp_uses_stats_then_exits_from_its_scoreboard() {
+    fn a_drift_gp_uses_stats_then_exits_from_its_scoreboard() {
         let mut post = PostRace::new(Variant::FreeRace);
         post.drift = true;
-        post.race_day_drift_gp = true;
+        post.drift_gp = true;
         post.drift_scene = true;
         post.on_finish();
         assert_eq!(post.stage, Stage::Stats);
@@ -2963,7 +3094,7 @@ mod tests {
             assert_eq!(post.step(press(|n| n.select = true)), Some(Command::Continue));
             assert_eq!(post.stage, Stage::Scoreboard);
             post.reset(segment as u64 + 1);
-            assert!(post.race_day_drift_gp && !post.retired_from_race);
+            assert!(post.drift_gp && !post.retired_from_race);
             assert!(!post.scene_replay_pending);
         }
     }
@@ -3074,6 +3205,14 @@ mod tests {
         post.step(press(|n| n.down = true));
         post.step(press(|n| n.down = true));
         assert_eq!(post.step(press(|n| n.select = true)), Some(Command::TerminalReplay));
+        assert_eq!(post.stage, Stage::Wreck);
+        // The menu is the original's without the extra content.
+        post.extras = false;
+        assert!(post.wreck_pills().iter().all(|(p, _)| *p != Pill::CrashSlow));
+        post.extras = true;
+        assert_eq!(post.wreck_pills().len(), WRECK_PILLS.len());
+        post.step(press(|n| n.down = true));
+        assert_eq!(post.step(press(|n| n.select = true)), Some(Command::CrashSlowReplay));
         assert_eq!(post.stage, Stage::Wreck);
     }
 
@@ -3306,6 +3445,34 @@ mod tests {
     }
 
     #[test]
+    fn a_midnight_touge_shows_the_difference_of_its_one_run() {
+        let mut post = PostRace::new(Variant::FreeRace);
+        post.results_mode = ResultsMode::RaceDayField;
+        assert_eq!(post.stat_kinds(), &[StatKind::Position, StatKind::FastestLap]);
+        post.midnight = true;
+        post.head_to_head = true;
+        post.reset(1);
+        assert!(post.midnight && post.head_to_head);
+        assert_eq!(post.stat_kinds(), &[StatKind::Position, StatKind::TougeDifference]);
+        post.stat_page = 1;
+        let labels = Labels(None);
+        let mut rows = vec![solo_row("Rival", "", None), solo_row("Player", "", None)];
+        (rows[0].car, rows[1].car) = (1, 0);
+        rows[0].time = Cell::Total(82.1299);
+        rows[1].time = Cell::Gap(3.35);
+        let line = |rows: &[Row]| post.stat_page(rows, &labels, None).unwrap().lines[1].clone();
+        assert_eq!(line(&rows), "+03.35");
+        rows[1].time = Cell::Running;
+        assert_eq!(line(&rows), " ");
+        // No results table: a retirement leaves the event.
+        post.reset(2);
+        post.on_retire();
+        assert_eq!(post.stage, Stage::FinishReplay);
+        assert!(!post.shows_results() && !post.scene_replay_pending);
+        assert_eq!(post.view(&rows, &labels), View::default());
+    }
+
+    #[test]
     fn le_mans_results_show_the_class_column() {
         let mut post = PostRace::new(Variant::FreeRace);
         post.stage = Stage::Results;
@@ -3427,6 +3594,7 @@ mod tests {
             Pill::Restart => "restart",
             Pill::Retire if variant == Variant::FreeRace => "exit",
             Pill::Retire => "exit",
+            Pill::CrashSlow => unreachable!("an extra"),
         };
         for (id, list, variant) in [
             ("post_race_results_generic", &RESULTS_PILLS[..], Variant::FreeRace),
@@ -3435,6 +3603,7 @@ mod tests {
         ] {
             let ours: Vec<(String, String)> = list
                 .iter()
+                .filter(|pill| **pill != CRASH_SLOW)
                 .map(|(p, s)| (link(*p, variant).to_owned(), (*s).to_owned()))
                 .collect();
             assert_eq!(pills(id), ours, "{id}");
@@ -3456,6 +3625,7 @@ mod tests {
             .iter()
             .chain(&WRECK_PILLS)
             .chain(&TEST_DRIVE_WRECK_PILLS)
+            .filter(|pill| **pill != CRASH_SLOW)
             .map(|(_, s)| *s)
             .chain(COLUMNS.iter().map(|(s, _)| *s))
         {

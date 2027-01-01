@@ -9,8 +9,27 @@ use crate::{
 pub struct State {
     pub owner: vehicle_publication::State,
     /// Body words must agree with the owner's prefix. Addresses are opaque tags.
-    pub frame: Frame,
+    /// Boxed: the state is handed on by value some forty times a tick.
+    pub frame: Box<Frame>,
 }
+
+impl State {
+    /// `*self = other.clone()` into the memory `self` already has.
+    pub fn refill(&mut self, other: &Self) {
+        let vehicle_publication::State { vehicle, physical, damage_random_state } = &other.owner;
+        self.owner.vehicle.refill(vehicle);
+        self.owner.physical = *physical;
+        self.owner.damage_random_state = *damage_random_state;
+        let Frame { body, view, solver, driven, material_multipliers, diagnostics } = &*other.frame;
+        self.frame.body = *body;
+        self.frame.view = *view;
+        self.frame.solver = *solver;
+        self.frame.driven.clone_from(driven);
+        self.frame.material_multipliers = *material_multipliers;
+        self.frame.diagnostics = *diagnostics;
+    }
+}
+
 pub struct Output {
     pub state: State,
     pub materials: [Option<Material>; 4],
@@ -100,7 +119,7 @@ mod tests {
         vehicle[0x20fb4 / 4] = 1;
         vehicle[0x9a0 / 4] = 7;
         let mut input = State {
-            frame: Frame {
+            frame: Box::new(Frame {
                 body: vehicle[..crate::vehicle_force::BODY_WORDS]
                     .try_into()
                     .unwrap(),
@@ -109,9 +128,9 @@ mod tests {
                 driven: vec![0, 1],
                 material_multipliers: [None; 4],
                 diagnostics: [0.; 8],
-            },
+            }),
             owner: vehicle_publication::State {
-                vehicle,
+                vehicle: vehicle.into(),
                 physical,
                 damage_random_state: None,
             },

@@ -20,8 +20,8 @@ impl Config {
             .ok_or("--motion-capture needs START_TICK,FRAMES")?;
         let start = start.parse().map_err(|_| "invalid motion start tick")?;
         let frames = frames.parse().map_err(|_| "invalid motion frame count")?;
-        if start == 0 || !(2..=300).contains(&frames) {
-            return Err("motion capture requires start>0 and2..300frames");
+        if start == 0 || !(2..=1200).contains(&frames) {
+            return Err("motion capture requires start>0 and 2..300 frames, 1200 of a replay");
         }
         Ok(Self { start, frames })
     }
@@ -43,6 +43,7 @@ impl Config {
     fn check(self, fps: u32, ticks: u64) -> Result<(), &'static str> {
         let required = self.required_ticks(fps);
         if !(30..=300).contains(&fps)
+            || self.frames > 300
             || self
                 .start
                 .checked_add(required + 4)
@@ -77,7 +78,12 @@ pub fn install(
     size: (u32, u32),
 ) -> Result<(), Box<dyn std::error::Error>> {
     let fps = fps.ok_or("motion capture requires explicit --render-fps")?;
-    config.check(fps, ticks.ok_or("motion capture requires --drive-ticks")?)?;
+    let ticks = ticks.ok_or("motion capture requires --drive-ticks")?;
+    // The diagnostics `replay_capture` replay is filmed from its first frame.
+    let replay = crate::settings::diagnostics().replay_capture.is_some();
+    if !replay {
+        config.check(fps, ticks)?;
+    }
     if size.0 > 1920 || size.1 > 1080 {
         return Err("motion sequences are limited to1920x1080; use final PNG for native4K".into());
     }
@@ -114,19 +120,20 @@ fn request(
     clocks: (Res<Time<Fixed>>, Res<Time<Real>>),
     graphics: Res<super::graphics::Settings>,
     phase_audit: Option<Res<super::skid_phase_ledger::Audit>>,
+    replay: Option<Res<super::replay::Replay>>,
     mut exit: MessageWriter<AppExit>,
 ) {
+    let film_replay = crate::settings::diagnostics().replay_capture.is_some();
     if motion.failed
         || motion.requested == motion.config.frames
         || driving.runtime.ticks < motion.config.start
+        || film_replay && !replay.is_some_and(|r| r.playing())
     {
         return;
     }
     if driving.failure.is_some()
-        || driving.paused
-        || driving
-            .scripted_ticks
-            .is_some_and(|n| driving.runtime.ticks >= n)
+        || !film_replay
+            && (driving.paused || driving.scripted_ticks.is_some_and(|n| driving.runtime.ticks >= n))
     {
         motion.failed = true;
         error!("motion capture stopped before its requested frames");

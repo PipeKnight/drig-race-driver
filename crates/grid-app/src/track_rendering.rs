@@ -113,11 +113,12 @@ pub(crate) fn install_track_rendering(
     }
     // objects.pssg's god-ray cards (row 107).
     if track {
-        // Race tracks keep the linear blend until they have been compared with
-        // the original; GRID_SHAFT_BLEND=display draws them like the garages.
+        // GRID_SHAFT_BLEND=linear blends a race's shafts in linear light, as before.
         let display = !car.garage_surfaces.is_empty()
-            || crate::dev::var("GRID_SHAFT_BLEND").is_ok_and(|value| value == "display");
-        light_shafts::install(app, root, route, display)?;
+            || crate::dev::var("GRID_SHAFT_BLEND").as_deref() != Ok("linear");
+        let race = graphics.enhanced() && car.garage_surfaces.is_empty();
+        let chosen = light_shafts::Rays { rays: graphics.light_shafts, mist: graphics.mist };
+        light_shafts::install(app, root, route, display, race.then_some(chosen))?;
         let seconds = object_materials::animated_atlas::reference_seconds(parity_pose.is_some())?;
         if !car.object_laser_materials.is_empty() {
             object_materials::laser::install(app, seconds)?;

@@ -678,6 +678,9 @@ pub(crate) struct MappedLight {
 pub(crate) struct MappedExtension {
     light: MappedLight,
     shared_timeline: bool,
+    /// The authored terms have full weight for the whole race, so the shader leaves the engine's own
+    /// lighting out (row 985). False where the engine's lighting still takes over at dusk.
+    full_weight: bool,
 }
 
 /// Same storage budget as the dynamic AO volumes of the track surface.
@@ -711,7 +714,7 @@ fn mapped_bindless_supported(device: &RenderDevice) -> bool {
 }
 
 impl AsBindGroup for MappedExtension {
-    type Data = (CheapProgram, bool);
+    type Data = (CheapProgram, bool, bool);
     type Param = <MappedLight as AsBindGroup>::Param;
 
     fn label() -> &'static str { "MappedLight" }
@@ -742,7 +745,7 @@ impl AsBindGroup for MappedExtension {
     }
 
     fn bind_group_data(&self) -> Self::Data {
-        (self.light.bind_group_data(), self.shared_timeline)
+        (self.light.bind_group_data(), self.shared_timeline, self.full_weight)
     }
 
     fn unprepared_bind_group(
@@ -820,7 +823,7 @@ impl MaterialExtension for MappedExtension {
         layout: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        let (cheap_program, shared_timeline) = key.bind_group_data;
+        let (cheap_program, shared_timeline, full_weight) = key.bind_group_data;
         let program = match cheap_program {
             CheapProgram::None => None,
             CheapProgram::Simple => Some("GRID_SCENERY_CHEAP_SIMPLE"),
@@ -872,6 +875,8 @@ impl MaterialExtension for MappedExtension {
         if shared_timeline {
             fragment.shader_defs.push("GRID_SHARED_TIMELINE".into());
         }
+        let words = crate::dev::var("GRID_ORNAMENT_SHADER").unwrap_or_default();
+        crate::foundation_backing::lighting_defs(&mut fragment.shader_defs, full_weight, &words);
         if reads_backing {
             fragment.shader_defs.push("GRID_SCENERY_GLASS_ENCODED".into());
         }
@@ -1507,7 +1512,8 @@ pub(crate) fn attach(
             let board = start.as_deref().filter(|lights| {
                 material.0 == lights.material && extension.emission.is_some()
             });
-            let extension = MappedExtension { light: extension, shared_timeline: shared.supported };
+            let full_weight = extension.light.full_weight();
+            let extension = MappedExtension { light: extension, shared_timeline: shared.supported, full_weight };
             let handle = mapped.add(MappedMaterial { base, extension });
             if let Some(lights) = board {
                 lights.bind_writer(&mut commands, &mut images, &mut mapped, &handle, |writer| {
@@ -1769,6 +1775,7 @@ fn night_updates_reach_each_mask_sharing_a_base() {
             extension: MappedExtension {
                 light: MappedLight { specular: Some(mask.clone()), ..default() },
                 shared_timeline: false,
+                full_weight: false,
             },
         });
         (copy, mask)
@@ -1923,13 +1930,25 @@ pub(crate) fn insert_timeline_buffer(app: &mut App) -> Result<(), bevy::asset::I
 
 /// Applies a timeline sample to every mapped material. Where the device
 /// binds the shared buffer, only that buffer changes, and only when the
-/// sample does; otherwise each material is rewritten as before.
+/// sample does; otherwise each material is rewritten as before. `steady`:
+/// the authored terms keep full weight at every time of day.
 pub(crate) fn apply_timeline(
     materials: &mut Assets<MappedMaterial>,
     buffers: &mut Assets<ShaderBuffer>,
     shared: &mut SharedTimeline,
     sample: InfieldLight,
+    steady: bool,
 ) {
+    let full = steady && sample.weight == 1.;
+    let changed: Vec<_> = materials.iter()
+        .filter(|(_, material)| material.extension.full_weight != full)
+        .map(|(id, _)| id)
+        .collect();
+    for id in changed {
+        if let Some(mut material) = materials.get_mut(id) {
+            material.extension.full_weight = full;
+        }
+    }
     if !shared.supported {
         for (_, material) in materials.iter_mut() {
             material.extension.light.light.apply_timeline(sample);
@@ -2035,6 +2054,31 @@ pub(crate) mod shared_timeline_tests {
             material.apply_timeline(sample);
             shared.apply(sample);
             assert_eq!(fields(&merged(&base, &shared)), fields(&material), "step {i}");
+        }
+    }
+
+    /// The engine's lighting is compiled out only while the authored terms replace it for the whole race, with
+    /// or without the shared buffer. Row 985.
+    #[test]
+    fn full_weight_follows_a_steady_timeline() {
+        use bevy::{asset::Assets, pbr::StandardMaterial, render::storage::ShaderBuffer};
+        for supported in [true, false] {
+            let mut materials = Assets::<super::MappedMaterial>::default();
+            let handle = materials.add(super::MappedMaterial {
+                base: StandardMaterial::default(),
+                extension: super::MappedExtension {
+                    light: super::MappedLight::default(), shared_timeline: supported, full_weight: false,
+                },
+            });
+            let mut buffers = Assets::<ShaderBuffer>::default();
+            buffers.insert(super::TIMELINE_LIGHT.id(), ShaderBuffer::from(TimelineLight::default())).unwrap();
+            let mut shared = super::SharedTimeline { supported, value: TimelineLight::default() };
+            for (weight, steady, wanted) in [(1., false, false), (1., true, true), (0.4, true, false), (1., true, true), (1., false, false)] {
+                let sample = InfieldLight { weight, ..sample(1., true, true) };
+                super::apply_timeline(&mut materials, &mut buffers, &mut shared, sample, steady);
+                let found = materials.get(&handle).unwrap().extension.full_weight;
+                assert_eq!(found, wanted, "weight {weight} steady {steady} shared {supported}");
+            }
         }
     }
 

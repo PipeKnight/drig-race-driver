@@ -80,6 +80,12 @@ pub(crate) fn front_row(root: &Path, route: &Route) -> Result<[grid::Marker; 2],
     Ok([marker(0)?, marker(1)?])
 }
 
+/// The standing grid's slot of a car that drives alone.
+pub(crate) fn slot(root: &Path, route: &Route, slot: usize) -> Result<grid::Marker, Box<dyn Error>> {
+    let bytes = read(root.join(route.file("grids.pssg")))?;
+    Ok(grid::read_slot(&pssg::read_tree(&bytes)?, format!("slot_{slot:02}").as_bytes(), route.subroute())?)
+}
+
 /// The rival a career Drift GP names (`[drive] drift_rival_car`,
 /// `drift_rival_livery`, the last `opponent_drivers` entry): its last field
 /// driver. Without one, the Race Day free-race field supplies the rival.

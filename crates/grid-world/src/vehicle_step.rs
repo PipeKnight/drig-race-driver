@@ -1,5 +1,6 @@
 //! Selected outer vehicle step: temporary frame, whole driver and motion assistance.
 //! Physical synchronization/publication and world dispatch remain external.
+use grid_math::SimMath;
 use crate::{
     Error, contact_ray, suspension_prepare::Contact, vehicle_contact_force::Material,
     vehicle_force::Frame,
@@ -87,7 +88,7 @@ fn finish(b: &mut [u32], previous: [f32; 4], delta: f32) -> Result<(), Error> {
                 return Err(Error("invalid outer angle domain"));
             }
             let angle = sideways as f64;
-            let angle = angle.asin() as f32;
+            let angle = angle.sim_asin() as f32;
             let signed = -0.0 - angle;
             let amount =
                 ((signed.abs() - f(b, 0x1224)) / (f(b, 0x1228) - f(b, 0x1224))).clamp(0., 1.);

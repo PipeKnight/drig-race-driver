@@ -132,7 +132,7 @@ pub(crate) fn calculate_staged(
     // In place: the staged copy is the caller's to drop on an error.
     let mut next = input;
     vehicle_sync::calculate_in(
-        &mut next.owner.vehicle[..vehicle_sync::VEHICLE_WORDS],
+        &mut next.owner.vehicle.tick_mut()[..vehicle_sync::VEHICLE_WORDS],
         &mut next.owner.physical,
     )?;
     next.frame
@@ -140,12 +140,12 @@ pub(crate) fn calculate_staged(
         .copy_from_slice(&next.owner.vehicle[..vehicle_force::BODY_WORDS]);
     let materials =
         crate::vehicle_step::apply_in(&mut next.frame, pair, delta, gravity, query, material)?;
-    next.owner.vehicle[..vehicle_force::BODY_WORDS].copy_from_slice(&next.frame.body);
+    next.owner.vehicle.front_mut().copy_from_slice(&next.frame.body);
     next.owner = if let Some(publication) = publication {
         let owner = std::mem::replace(
             &mut next.owner,
             vehicle_publication::State {
-                vehicle: Vec::new(),
+                vehicle: Default::default(),
                 physical: [0; vehicle_publication::PHYSICAL_WORDS],
                 damage_random_state: None,
             },
@@ -207,16 +207,16 @@ mod tests {
         }
         vehicle[(m + 0x444) / 4] = 7;
         let mut input = State {
-            frame: vehicle_force::Frame {
+            frame: Box::new(vehicle_force::Frame {
                 body: vehicle[..vehicle_force::BODY_WORDS].try_into().unwrap(),
                 view: [0; vehicle_force::VIEW_WORDS],
                 solver: [0; 884],
                 driven: vec![0, 1],
                 material_multipliers: [None; 4],
                 diagnostics: [0.; 8],
-            },
+            }),
             owner: vehicle_publication::State {
-                vehicle,
+                vehicle: vehicle.into(),
                 physical,
                 damage_random_state: None,
             },

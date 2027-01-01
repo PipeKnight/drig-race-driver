@@ -390,6 +390,7 @@ pub(super) fn install(app: &mut App, art: Art, textures: &HashMap<String, Handle
         let solid = piece.text.is_some();
         let make = |chosen: bool| {
             Fe3dMaterial {
+                shadow: Handle::default(),
                 cull_back_faces: fe3d::one_sided(source),
                 two_sided: false,
                 solid,

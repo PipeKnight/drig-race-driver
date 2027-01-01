@@ -42,7 +42,7 @@ const ALL_FACES: u8 = 0b111111;
 const DOWN: usize = 3;
 // The far child uses sky-only face mode 1 except for −Z; −Y has no pass.
 const FAR_GEOMETRY_FACE: usize = 5;
-const CLEAR_RGBA: [u8; 4] = [26, 26, 26, 255];
+pub(super) const CLEAR_RGBA: [u8; 4] = [26, 26, 26, 255];
 const FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 // The retained far draw matrices use 0.2 m, including the geometry on -Z.
 const FAR_NEAR: f32 = 0.2;

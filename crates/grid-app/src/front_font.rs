@@ -238,8 +238,15 @@ impl Table {
     }
 }
 
+/// The font program of a face without hints: SCANCTRL 511, SCANTYPE 4. Bevy
+/// asks for hinted UI text; for a font without any program an automatic hinter
+/// then bends the letters to whole rows of pixels, each by its own guess, and
+/// on outlines without curve points it puts an `e` a row lower than an `o`.
+/// With a program of its own the face is drawn as the glyphs are.
+const UNHINTED: [u8; 7] = [0xB8, 0x01, 0xFF, 0x85, 0xB0, 0x04, 0x8D];
+
 /// A minimal TrueType font (OpenType 1.9: head, hhea, maxp, hmtx, cmap, loca,
-/// glyf, kern, name, post) of `font`'s glyphs.
+/// glyf, kern, name, post, prep) of `font`'s glyphs.
 pub fn truetype(font: &osd::Font, family: &str) -> Vec<u8> {
     let unit = |v: f32| (v * EM).round().clamp(-32000., 32000.) as i16;
     // Sorted by character, after .notdef.
@@ -311,7 +318,9 @@ pub fn truetype(font: &osd::Font, family: &str) -> Vec<u8> {
         .u16s(&[count]);
     let maxp = Table::default()
         .u32s(&[0x0001_0000])
-        .u16s(&[count, most_points, most_contours, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0]);
+        .u16s(&[count, most_points, most_contours, 0, 0, 2, 0, 0, 0, 0])
+        // The stack of [`UNHINTED`].
+        .u16s(&[1, 0, 0, 0]);
     // Format 12: one group per run of characters.
     let mut groups: Vec<[u32; 3]> = Vec::new();
     for (&c, &i) in &index {
@@ -363,6 +372,7 @@ pub fn truetype(font: &osd::Font, family: &str) -> Vec<u8> {
         (b"maxp", maxp.0),
         (b"name", name.0),
         (b"post", post.0),
+        (b"prep", UNHINTED.to_vec()),
     ];
     let mut out = Table::default().u32s(&[0x0001_0000]).u16s(&[tables.len() as u16, 128, 3, 32]).0;
     let mut at = 12 + 16 * tables.len();
@@ -453,6 +463,64 @@ mod tests {
         drop(handle);
         assert!(Face { chars: chars(&font), ..default() }.covers("A b"));
         assert!(!Face { chars: chars(&font), ..default() }.covers("Ä"));
+    }
+
+    /// What is drawn for `text` with Bevy's hinting as UI text has it and
+    /// without: each glyph's place against the pen, size and coverage.
+    fn drawn(bytes: Vec<u8>, text: &str, size: f32) -> [Vec<(Vec2, Vec2, Vec<u8>)>; 2] {
+        use bevy::text::{FontHinting, TextLayoutInfo};
+        let (mut app, _) = crate::text_layers::tests::laid_out(UVec2::new(1280, 720));
+        let font = app.world_mut().resource_mut::<Assets<Font>>().add(Font::from_bytes(bytes));
+        let style = TextFont { font: font.into(), font_size: FontSize::Px(size), ..default() };
+        let texts = [None, Some(FontHinting::Disabled)].map(|hinting| {
+            let mut entity = app.world_mut().spawn((Text::new(text), style.clone()));
+            if let Some(hinting) = hinting {
+                entity.insert(hinting);
+            }
+            entity.id()
+        });
+        for _ in 0..3 {
+            app.update();
+        }
+        let hinting = texts.map(|e| *app.world().get::<FontHinting>(e).unwrap());
+        assert_eq!(hinting, [FontHinting::Enabled, FontHinting::Disabled], "Bevy still asks for hints");
+        let images = app.world().resource::<Assets<Image>>();
+        texts.map(|e| {
+            let glyphs = &app.world().get::<TextLayoutInfo>(e).unwrap().glyphs;
+            glyphs
+                .iter()
+                .map(|g| {
+                    let (image, rect) = (images.get(g.atlas_info.texture).unwrap(), g.atlas_info.rect.as_urect());
+                    let alpha = |x, y| image.pixel_bytes(UVec3::new(x, y, 0)).unwrap()[3];
+                    let rows = rect.min.y..rect.max.y;
+                    let pixels = rows.flat_map(|y| (rect.min.x..rect.max.x).map(move |x| (x, y)));
+                    (g.atlas_info.offset, rect.size().as_vec2(), pixels.map(|(x, y)| alpha(x, y)).collect())
+                })
+                .collect()
+        })
+    }
+
+    #[test]
+    fn no_hinter_bends_the_letters() {
+        let font = osd::Font { ascender: 0.9, descender: -0.2, glyphs: "HOxo".chars().map(|c| ring(c.into())).collect() };
+        for size in [16., 20., 23.5] {
+            let [hinted, plain] = drawn(truetype(&font, "Ring"), "HOxo", size);
+            assert_eq!(hinted.len(), 4);
+            assert!(hinted == plain, "{size} px");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn no_hinter_bends_the_shipped_letters() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        for name in ["microgramma1", "swiss_black0"] {
+            let bytes = truetype(&load(&root, name).unwrap(), name);
+            for size in [15., 20., 30., 40.] {
+                let [hinted, plain] = drawn(bytes.clone(), "Replay Director 0358", size);
+                assert!(hinted.len() > 15 && hinted == plain, "{name} {size} px");
+            }
+        }
     }
 
     /// The faces of the player's copy convert, and which characters of the

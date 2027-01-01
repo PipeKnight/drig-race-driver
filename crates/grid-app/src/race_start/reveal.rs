@@ -30,6 +30,9 @@ pub(crate) enum Intro<'a> {
     /// A career Demolition Derby: the front row of the standing grid
     /// (0x5987B2).
     Derby(&'a [grid::Marker; 2]),
+    /// A driver's test offer: both records are the player's own slot
+    /// (0x5986F0 with `driver_offer_sequence`).
+    TestOffer(&'a grid::Marker, super::TestTarget),
 }
 
 impl Intro<'_> {
@@ -43,13 +46,15 @@ impl Intro<'_> {
             Self::Grid => "race_intro",
             Self::Touge(..) | Self::DriftGp(_) | Self::HeadToHead(_) => "race_intro_drift",
             Self::Derby(_) => "race_intro_dd",
+            Self::TestOffer(..) => "race_intro_driver_offer",
         }
     }
 
-    fn staged_markers(&self) -> Option<&[grid::Marker; 2]> {
+    fn staged_markers(&self) -> Option<[&grid::Marker; 2]> {
         match self {
-            Self::DriftGp(markers) | Self::Derby(markers) => Some(markers),
-            Self::Touge(_, markers) | Self::HeadToHead(markers) => *markers,
+            Self::DriftGp(markers) | Self::Derby(markers) => Some(markers.each_ref()),
+            Self::Touge(_, markers) | Self::HeadToHead(markers) => markers.map(|markers| markers.each_ref()),
+            Self::TestOffer(marker, ..) => Some([marker, marker]),
             Self::Grid => None,
         }
     }
@@ -95,6 +100,33 @@ pub(crate) struct Reveal {
     /// The results scene's two loops (`drift_results_loop_0`/`_1`) and the
     /// one the opening's cue starts (0x59D4F0, [`turn`]).
     loops: Option<([osd::Event; 2], usize)>,
+    pair_look: Option<PairLook>,
+}
+
+/// The results camera's look at the pair (0x599820).
+struct PairLook {
+    magnet: focus::Magnet,
+    /// `target_magnet_revert_time`: a new turn takes the last one back in this time.
+    revert: f32,
+    /// Half the panels' height.
+    above: f32,
+    turns: Vec<Turn>,
+}
+
+/// One turn to the middle between the cars.
+struct Turn {
+    at: f32,
+    point: Vec3,
+    /// What the turn before it had moved the target by.
+    before: Vec3,
+}
+
+/// One clip of the results scene in its turn, up to its loop cue.
+struct Clip<'a> {
+    at: f32,
+    event: &'a osd::Event,
+    from: f32,
+    length: f32,
 }
 
 enum Motion {
@@ -141,11 +173,9 @@ impl Reveal {
     }
 
     /// `drift_results_sequence`: the same StateRaceIntroDrift scene after a
-    /// Drift GP, on the staged pair. 0x5A1BD0 opens it with
-    /// `drift_results_intro` (the Haruna clip needs Midnight's state; the
-    /// Shibuya clip's comparison with "Shibuya" never matches the lowercase
-    /// track file), then 0x59D4F0 plays `drift_results_loop_1` and `_0` in
-    /// turn.
+    /// Drift GP, a head-to-head or a touge, on the staged pair. 0x5A1BD0 opens
+    /// it with [`results_clip`], then 0x59D4F0 plays `drift_results_loop_1`
+    /// and `_0` in turn.
     pub(crate) fn load_results(
         root: &Path,
         grid: Grid<'_>,
@@ -154,7 +184,7 @@ impl Reveal {
         scene: &osd::Scene<'_>,
         state_id: &str,
     ) -> Result<Self, Box<dyn Error>> {
-        if !matches!(grid.intro, Intro::DriftGp(_)) {
+        if grid.intro.staged_markers().is_none() || matches!(grid.intro, Intro::Derby(_)) {
             return Err("the drift results scene needs the staged pair".into());
         }
         Self::load_scene(root, grid, states, tree, scene, Some(state_id))
@@ -254,7 +284,7 @@ impl Reveal {
             .into_iter()
             .find_map(|animation| {
                 let event = if results {
-                    animation.event("drift_results_intro")
+                    animation.event(results_clip(&grid.intro, route.track_name()))
                 } else if let Some(drift_variant) = drift_variant {
                     animation.event(drift_variant).or_else(|| animation.event("drift_intro_reveal"))
                 } else {
@@ -266,6 +296,7 @@ impl Reveal {
         let approach = animation
             .event(match (results, scripted) {
                 (true, _) => "drift_results_loop_1",
+                (false, true) if matches!(grid.intro, Intro::TestOffer(..)) => "driver_offer_intro",
                 (false, true) => "drift_intro",
                 (false, false) => "race_intro",
             })
@@ -385,38 +416,85 @@ impl Reveal {
             near: lens.near,
             motion,
             sway: sway(root, dampen)?,
-            zoom: (if scripted { zoom::Source::default() } else { zoom::Source::load(intro, layout)? }, zoom::clock_seed()),
+            zoom: (zoom::Source::load(intro, layout)?, zoom::clock_seed()),
             end_time,
             introduces: grid.introduces,
             whoosh_fade_ms: super::seconds(attribute(intro, "audio_woosh_fade_time"))
                 .map_or(0, |s| (s * 1000.).round() as u32),
             loops,
+            pair_look: if results {
+                Some(PairLook {
+                    magnet: focus::Magnet::load(intro)?,
+                    revert: scalar(intro, "target_magnet_revert_time")?,
+                    above: 0.5 * scalar(intro, "info_glyph_height")?,
+                    turns: Vec::new(),
+                })
+            } else {
+                None
+            },
         })
     }
 
-    /// The results scene's camera `elapsed` seconds after it opened: the
-    /// intro up to its first loop cue, then the loops as their cues start
-    /// them ([`turn`]).
-    pub(crate) fn results_shot(&self, elapsed: f32) -> Shot {
-        let Some((loops, first)) = &self.loops else {
-            return self.shot(elapsed);
-        };
-        if elapsed < self.duration {
-            return self.shot(elapsed);
-        }
-        let (mut from, mut index, mut rest) = (self.approach_start, *first, elapsed - self.duration);
-        for _ in 0..10_000 {
-            let event = &loops[index];
-            let (length, next) = turn(event, from, index).unwrap_or((event.seconds(from), index ^ 1));
-            if rest < length || length <= 0. {
-                break;
+    /// The results scene's clips: the intro up to its first loop cue, then
+    /// the loops as their cues start them ([`turn`]).
+    fn results_clips(&self) -> impl Iterator<Item = Clip<'_>> {
+        let loops = self.loops.as_ref().map(|(loops, first)| {
+            let mut next = (self.duration, self.approach_start, *first);
+            std::iter::from_fn(move || {
+                let (at, from, index) = next;
+                let event = &loops[index];
+                let (length, after) = turn(event, from, index).unwrap_or((event.seconds(from), index ^ 1));
+                let length = if length > 0. { length } else { f32::INFINITY };
+                next = (at + length, event.at(from, length).0, after);
+                Some(Clip { at, event, from, length })
+            })
+        });
+        std::iter::once(Clip { at: 0., event: &self.opening, from: self.start, length: self.duration })
+            .chain(loops.into_iter().flatten())
+    }
+
+    /// The clips' camera `elapsed` seconds after the results scene opened.
+    fn results_pose(&self, elapsed: f32) -> Pose {
+        let frame = self.results_clips().take_while(|clip| clip.at <= elapsed).last()
+            .map_or(self.start, |clip| clip.event.at(clip.from, elapsed - clip.at).0);
+        self.camera(frame, self.eye, self.target)
+    }
+
+    /// Lets the results camera turn to the middle between the cars at
+    /// `bodies`, half as high as the panels over it. Each `1st_driver` and
+    /// `2nd_driver` cue starts the turn anew (0x59D4F0, 0x599820).
+    pub(crate) fn look_at_pair(&mut self, bodies: [Vec3; 2]) {
+        /// Longer than the scene stands.
+        const SECONDS: f32 = 120.;
+        let Some(look) = &self.pair_look else { return };
+        let middle = bodies[0].midpoint(bodies[1]) + Vec3::Y * look.above;
+        let mut turns: Vec<Turn> = Vec::new();
+        for clip in self.results_clips().take_while(|clip| clip.at < SECONDS) {
+            for at in driver_cues(clip.event, clip.from).into_iter().filter(|&at| at <= clip.length) {
+                let at = clip.at + at;
+                let pose = self.results_pose(at);
+                let before = match turns.last() {
+                    // Two cues at once: the second finds the first's turn not begun.
+                    Some(last) if at - last.at > 1e-4 => look.pull(last, at, pose.target),
+                    _ => Vec3::ZERO,
+                };
+                if let Some(point) = focus::Magnet::project(pose, middle) {
+                    turns.push(Turn { at, point, before });
+                }
             }
-            rest -= length;
-            from = event.at(from, length).0;
-            index = next;
         }
-        let frame = loops[index].at(from, rest).0;
-        self.swayed(self.camera(frame, self.eye, self.target), elapsed).shot(self.fov, self.near)
+        if let Some(look) = &mut self.pair_look {
+            look.turns = turns;
+        }
+    }
+
+    /// The results scene's camera `elapsed` seconds after it opened.
+    pub(crate) fn results_shot(&self, elapsed: f32) -> Shot {
+        let mut pose = self.results_pose(elapsed);
+        if let Some(look) = &self.pair_look {
+            pose.target += look.offset(elapsed, pose.target);
+        }
+        self.swayed(pose, elapsed).shot(self.fov, self.near)
     }
 
     /// The pose with its view turned by the sway `seconds` after the opening
@@ -446,6 +524,12 @@ impl Reveal {
         self.opening.sample(self.start, elapsed).1.into_iter()
             .filter(|cue| cue.name == "sfx")
             .filter_map(|cue| cue.attribute("sample"))
+    }
+
+    /// When the results camera turns to the pair.
+    #[cfg(test)]
+    pub(super) fn turns(&self) -> Vec<f32> {
+        self.pair_look.iter().flat_map(|look| &look.turns).map(|turn| turn.at).collect()
     }
 
     /// The opening's cues and the loop its cue starts.
@@ -554,6 +638,7 @@ impl Reveal {
             Motion::Focus(focus) => focus,
             Motion::Scripted { exit_time } => {
                 playback.scripted_time += dt;
+                playback.zoom.advance(dt);
                 return playback.scripted_time > *exit_time;
             }
         };
@@ -616,13 +701,50 @@ impl Reveal {
     }
 }
 
+/// A new start for a camera's noise.
+pub(crate) fn noise_seed() -> u32 {
+    zoom::clock_seed().into()
+}
+
 /// The intros' `in_game_cameras` noise from a new start, and the share of it
 /// a clip with this `noisedampen` value keeps.
 fn sway(root: &Path, dampen: f32) -> Result<(CameraNoise, f32), Box<dyn Error>> {
     let render = read(root.join("frontend/persistentdatarender.xml"))?;
     let tweaks = camera_noise::Tweaks::read(&String::from_utf8_lossy(&render), "in_game_cameras")
         .ok_or("no in_game_cameras noise tweaks")?;
-    Ok((CameraNoise::seeded(tweaks, zoom::clock_seed().into()), camera_noise::fade(dampen)))
+    Ok((CameraNoise::seeded(tweaks, noise_seed()), camera_noise::fade(dampen)))
+}
+
+impl PairLook {
+    /// What `turn` alone moves the clip's `target` by.
+    fn pull(&self, turn: &Turn, elapsed: f32, target: Vec3) -> Vec3 {
+        (turn.point - target) * self.magnet.share(elapsed - turn.at)
+    }
+
+    /// 0x47DCC0: the last turn, and what is left of the one before it.
+    fn offset(&self, elapsed: f32, target: Vec3) -> Vec3 {
+        let Some(turn) = self.turns.iter().rev().find(|turn| turn.at <= elapsed) else { return Vec3::ZERO };
+        let left = if self.revert > 0. { (1. - (elapsed - turn.at) / self.revert).clamp(0., 1.) } else { 0. };
+        self.pull(turn, elapsed, target) + turn.before * left
+    }
+}
+
+/// When a clip that starts at frame `from` fires its `1st_driver` and
+/// `2nd_driver` cues.
+fn driver_cues(event: &osd::Event, from: f32) -> Vec<f32> {
+    let fired = |at: f32| event.at(from, at).1.into_iter().filter(|cue| matches!(*cue, "1st_driver" | "2nd_driver")).count();
+    let end = event.seconds(from).max(0.);
+    (1..=fired(end)).map(|count| {
+        let (mut low, mut high) = (0., end);
+        if fired(low) >= count {
+            return low;
+        }
+        for _ in 0..24 {
+            let mid = f32::midpoint(low, high);
+            if fired(mid) >= count { high = mid } else { low = mid }
+        }
+        high
+    }).collect()
 }
 
 /// A results clip's turn (0x59D4F0 after the race): its first loop cue and
@@ -672,10 +794,21 @@ fn drift_reveal(intro: &Intro<'_>, track: &str) -> Option<&'static str> {
         }
         Intro::Touge(..) | Intro::HeadToHead(_) => Some("drift_intro_reveal"),
         // 0x48E4C0 compares bytes (0xA66720); the database names are lowercase.
-        Intro::DriftGp(_) if track == "shibuya" => Some("shibuya_drift_intro_reveal"),
-        Intro::DriftGp(_) => Some("drift_intro_reveal"),
+        Intro::DriftGp(_) | Intro::TestOffer(..) if track == "shibuya" => Some("shibuya_drift_intro_reveal"),
+        Intro::DriftGp(_) | Intro::TestOffer(..) => Some("drift_intro_reveal"),
         // Discipline 2, 0x5A28CA.
         Intro::Derby(_) => Some("dd_intro_reveal"),
+    }
+}
+
+/// The results scene's opening clip (0x5A1BD0): `drift_results_intro_haruna`
+/// under the condition of `haruna_drift_intro_reveal`, else the generic one.
+/// It names the light of the drivers' panels, on Haruna a dark one. The clip
+/// for "Shibuya" never plays: the track file is lowercase.
+fn results_clip(intro: &Intro<'_>, track: &str) -> &'static str {
+    match drift_reveal(intro, track) {
+        Some("haruna_drift_intro_reveal") => "drift_results_intro_haruna",
+        _ => "drift_results_intro",
     }
 }
 
@@ -778,7 +911,7 @@ fn grid_basis(
     grid: &Grid<'_>,
     intro: &binxml::Element<'_>,
 ) -> Result<Mat4, Box<dyn Error>> {
-    if grid.cars < 2 {
+    if grid.cars < 2 && grid.intro.staged_markers().is_none() {
         return Err("reveal requires a front row".into());
     }
     if grid.intro.loaded_pair() && (grid.cars != 2 || grid.player_slot >= 2) {
@@ -794,11 +927,8 @@ fn grid_basis(
     let (origin, aim) = if let Some([player, rival]) = grid.intro.staged_markers() {
         pair_basis(player, rival)?
     } else {
-        let bytes = read(root.join(grid.route.file("grids.pssg")))?;
-        let tree = pssg::read_tree(&bytes)?;
-        let marker = |slot| {
-            grid::read_slot(&tree, format!("slot_{slot:02}").as_bytes(), grid.route.subroute())
-        };
+        let markers = grid_tools::start_grid::StartGrid::read(root, grid.route)?;
+        let marker = |slot| markers.slot(&format!("slot_{slot:02}"));
         if grid.intro.loaded_pair() {
             pair_basis(&marker(grid.player_slot)?, &marker(1 - grid.player_slot)?)?
         } else {
@@ -865,6 +995,13 @@ mod tests {
         // The Haruna clip needs Midnight's state, the Shibuya one a Drift GP.
         for track in ["haruna", "shibuya"] {
             assert_eq!(drift_reveal(&Intro::HeadToHead(None), track), Some("drift_intro_reveal"));
+        }
+        assert_eq!(results_clip(&midnight, "haruna"), "drift_results_intro_haruna");
+        for (intro, track) in [
+            (midnight, "shibuya"), (Intro::Touge(Format::Pro, None), "haruna"), (drift_gp, "haruna"),
+            (drift_gp, "shibuya"), (Intro::HeadToHead(None), "haruna"),
+        ] {
+            assert_eq!(results_clip(&intro, track), "drift_results_intro", "{track}");
         }
     }
 

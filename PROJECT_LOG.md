@@ -205,66 +205,66 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
-| [F2093](log/F2093.md) | 2026-12-29 | No career race can be driven again from its results |
-| [F2092](log/F2092.md) | 2026-12-30 | A present that stalls 12 s loses the graphics device on Linux: what is known |
-| [F2091](log/F2091.md) | 2026-12-30 | A drift driver who is out scores nothing, and an event given up shows no pages |
-| [F2090](log/F2090.md) | 2026-12-29 | On equal points the player leads the event standings |
-| [F2089](log/F2089.md) | 2026-12-29 | One list of all achievements for the coming page |
-| [F2088](log/F2088.md) | 2026-12-30 | Twenty-two more achievements: career, laps, venues and difficulty |
-| [F2087](log/F2087.md) | 2026-12-31 | README's 1440p FPS table measured again with v0.1.5 |
-| [F2086](log/F2086.md) | 2026-12-30 | Career car pages and eBay in the original's look |
-| [F2085](log/F2085.md) | 2026-12-31 | Race Options and Driver Assists with the original's glyphs |
-| [F2084](log/F2084.md) | 2026-12-30 | Help, pale arrows and View Car on the career's car pages |
-| [F2083](log/F2083.md) | 2026-12-31 | Touge drivers see a civilian car that came back to the road |
-| [F2082](log/F2082.md) | 2026-12-31 | An oncoming car takes the place of the car ahead in a touge driver's overtake |
-| [F2081](log/F2081.md) | 2026-12-31 | Quitting on Linux ends without the driver's clean-up |
-| [F2080](log/F2080.md) | 2026-12-30 | Stones, dust, sparks and steam stand where the cars are drawn |
-| [F2079](log/F2079.md) | 2026-12-31 | Intact cars and standing display animations cost less |
-| [F2078](log/F2078.md) | 2026-12-30 | Bevy plugins the game does not use are left out |
-| [F2077](log/F2077.md) | 2026-12-31 | Row 903: the phone's day freezes came with lighting code the see-through scenery never needs; it is no longer compiled in |
-| [F2076](log/F2076.md) | 2026-12-31 | Publish DRIG v0.1.5, the New Year release |
-| [F2075](log/F2075.md) | 2026-12-31 | Prepare DRIG v0.1.5: version, player change notes, the New Year release |
-| [F2074](log/F2074.md) | 2026-12-31 | Row 940: the lamp replay's share of command recording; projecting marking vertices once saves nothing |
-| [F2073](log/F2073.md) | 2026-12-30 | Most of the postponed work begins now |
-| [F2072](log/F2072.md) | 2026-12-30 | Same-layout mesh swaps keep their pipelines: measured without a worthwhile gain; row 933 closed |
-| [F2071](log/F2071.md) | 2026-12-30 | Contact effects take turns as in the original; where the dark dust ball comes from |
-| [F2070](log/F2070.md) | 2026-12-30 | Replays show their picture on phones |
-| [F2069](log/F2069.md) | 2026-12-30 | README and site: the career starts from the main menu |
-| [F2068](log/F2068.md) | 2026-12-29 | Phone freezes: forced on demand at Haruna, trees lit twice cause them at night |
-| [F2067](log/F2067.md) | 2026-12-30 | Phone main thread split by system: the tick, then about 500 small systems |
-| [F2066](log/F2066.md) | 2026-12-30 | Small map: the road's edges worked out once, unseen stretches skipped |
-| [F2065](log/F2065.md) | 2026-12-30 | Tyre smoke is one draw in the original's constant order |
-| [F2064](log/F2064.md) | 2026-12-30 | Quiet mode leaves the playable build at full speed |
-| [F2063](log/F2063.md) | 2026-12-30 | Quiet mode: builds yield to everything else on the efficiency cores |
-| [F2062](log/F2062.md) | 2026-12-29 | Road and terrain cast no sun shadow |
-| [F2061](log/F2061.md) | 2026-12-30 | Open Wheel and Prototype races start on Shibuya's short sprint |
-| [F2060](log/F2060.md) | 2026-12-29 | The downloadable packs and the cut content are on by default, and the game says what it found |
-| [F2059](log/F2059.md) | 2026-12-30 | The intro's spoken line lasts as long as the name rule reckons |
-| [F2058](log/F2058.md) | 2026-12-29 | The driver's name stays whole in a race intro |
-| [F2057](log/F2057.md) | 2026-12-30 | Car batches: parts counted while they are tested, settled groups skipped |
-| [F2056](log/F2056.md) | 2026-12-29 | The blinking grass in a filmed replay was the wrong camera |
-| [F2055](log/F2055.md) | 2026-12-29 | Spectators: skinning by matrix rows, seats beyond a body's reach settled at once |
-| [F2054](log/F2054.md) | 2026-12-29 | Grass turns to the camera that a replay draws |
-| [F2053](log/F2053.md) | 2026-12-29 | Row 903: limited cutout coordinates do not make the phone's freezes rarer |
-| [F2052](log/F2052.md) | 2026-12-29 | Phones: Haruna's night routes lose their glow; the original's night light stays off there because it hangs the GPU |
-| [F2051](log/F2051.md) | 2026-12-29 | Tyre smoke fades near the camera, moves between ticks, and its wheel ring stands upright |
-| [F2050](log/F2050.md) | 2026-12-29 | Row 941 trial rejected: extracting the shadow-winding marker once saves nothing measurable |
-| [F2049](log/F2049.md) | 2026-12-29 | A hard crash no longer stops a car that drives alone |
-| [F2048](log/F2048.md) | 2026-12-29 | The phone's race screen stands on one grid |
-| [F2047](log/F2047.md) | 2026-12-29 | Race titles stand in the scene's shadow |
-| [F2046](log/F2046.md) | 2026-12-29 | Phone: the main of 29 December is as fast as that of the 28th at Donington and Washington; the night light is not tested there yet |
-| [F2045](log/F2045.md) | 2026-12-29 | Row 903: four parts of the raw scenery's shader on trial; none is proven to freeze the phone, its lighting comes closest |
-| [F2044](log/F2044.md) | 2026-12-29 | Replay cameras by the track stay on the car between recorded frames |
-| [F2043](log/F2043.md) | 2026-12-29 | Opaque draws are finished while the transparent ones are recorded, on Windows and Linux too |
-| [F2042](log/F2042.md) | 2026-12-29 | The start camera flies over the car from ahead |
-| [F2041](log/F2041.md) | 2026-12-29 | Self reflections of the car without ray tracing: a trial, not taken |
-| [F2040](log/F2040.md) | 2026-12-28 | Scenery, terrain, trees and grass at night take the original's light |
-| [F2039](log/F2039.md) | 2026-12-29 | Garages of the menus: warm sky, coloured light shafts, dark chrome |
-| [F2038](log/F2038.md) | 2026-12-29 | Trees fade into the route's haze |
-| [F2037](log/F2037.md) | 2026-12-29 | Camera and sun lists settle most objects from kept bounds, eight at a time |
-| [F2036](log/F2036.md) | 2026-12-29 | Race Licence follows the reputation count after every event |
-| [F2035](log/F2035.md) | 2026-12-29 | The lights of the screens after a race need no change; the loading world casts shadows in the original |
-| [F2034](log/F2034.md) | 2026-12-29 | How the car cards fold: the original's pane control |
+| [F2163](log/F2163.md) | 2027-01-01 | Phone render thread: where the Mali-G68's render thread goes; a per-frame mesh uniform cache is slower |
+| [F2162](log/F2162.md) | 2027-01-01 | Two scripted runs of one race line up the same cars |
+| [F2161](log/F2161.md) | 2027-01-01 | Interface text keeps the shape of the game's letters |
+| [F2160](log/F2160.md) | 2026-12-31 | Row 985: placed ornaments are built without the lighting code their light never uses, 0.5 to 1.3 ms less GPU time on the phone; Adreno phones draw directly |
+| [F2159](log/F2159.md) | 2027-01-01 | Tracks of GRID Autosport and GRID 2: what the files share and what the engine lacks |
+| [F2158](log/F2158.md) | 2027-01-01 | Race for two over a real line between two networks, in real time: touches and a bad line |
+| [F2157](log/F2157.md) | 2027-01-01 | Row 469: material census on six tracks after the bindless conversions |
+| [F2156](log/F2156.md) | 2027-01-01 | The replay's touch buttons were tried on a phone |
+| [F2155](log/F2155.md) | 2026-12-31 | Replays have touch buttons, and Flashback works from Instant Replay on a phone |
+| [F2154](log/F2154.md) | 2026-12-30 | A part of a race replay can be saved as a small clip |
+| [F2153](log/F2153.md) | 2026-12-31 | Light shafts blend as in the original |
+| [F2152](log/F2152.md) | 2026-12-31 | Road paint and tyre marks lie under the light rays |
+| [F2151](log/F2151.md) | 2027-01-01 | Correction to F2142: why the staged hit into the rear wheel is harder now |
+| [F2150](log/F2150.md) | 2026-12-30 | A race for two in Race Day: host it or join it by address |
+| [F2149](log/F2149.md) | 2026-12-28 | Two programs drive one race over a network connection |
+| [F2148](log/F2148.md) | 2026-12-28 | Two game windows race each other from the lights to the results |
+| [F2147](log/F2147.md) | 2026-12-28 | Remote car in one process: driving alone and contacts measured |
+| [F2146](log/F2146.md) | 2026-12-31 | Online race: the rival's front wheels twitched between messages |
+| [F2145](log/F2145.md) | 2026-12-29 | Online race: the other car's damage, gears and name come from its owner |
+| [F2144](log/F2144.md) | 2026-12-29 | Online race: the other car in its owner's paint and number, and why it retired |
+| [F2143](log/F2143.md) | 2026-12-30 | Online race: bad lines and how even the other car moves |
+| [F2142](log/F2142.md) | 2026-12-31 | Online race: a touch that only one game saw |
+| [F2141](log/F2141.md) | 2027-01-01 | On a phone the results' SAVE REPLAY no longer lies over CONTINUE |
+| [F2140](log/F2140.md) | 2026-12-31 | Why a recorded Midnight Touge may show no civilian car |
+| [F2139](log/F2139.md) | 2027-01-01 | The original's civilian cars, recorded |
+| [F2138](log/F2138.md) | 2026-12-31 | Midnight Touge ignores the grid position |
+| [F2137](log/F2137.md) | 2026-12-31 | How often the original places a field |
+| [F2136](log/F2136.md) | 2026-12-31 | Loose pieces meet only the cars near them |
+| [F2135](log/F2135.md) | 2026-12-31 | Cars in a shared contact group keep their record |
+| [F2134](log/F2134.md) | 2026-12-27 | Race replays can be saved and watched later |
+| [F2133](log/F2133.md) | 2026-12-31 | An off-road past brings the engineer's two unused lines and a sponsor |
+| [F2132](log/F2132.md) | 2026-12-27 | The same race gives the same result on Windows and Linux |
+| [F2131](log/F2131.md) | 2026-12-29 | The final crash in slow motion |
+| [F2130](log/F2130.md) | 2026-12-29 | The drift meter fills as fast as the original's |
+| [F2129](log/F2129.md) | 2026-12-29 | The cars that stand in the race intro smoke |
+| [F2128](log/F2128.md) | 2026-12-29 | Replay views from the car move between samples |
+| [F2127](log/F2127.md) | 2026-12-29 | Race Day's Midnight Touge ends like the original |
+| [F2126](log/F2126.md) | 2026-12-30 | Names at a Haruna night stand in its dark light |
+| [F2125](log/F2125.md) | 2026-12-29 | Closing scenes keep their black bars |
+| [F2124](log/F2124.md) | 2026-12-30 | Every race intro goes through a short black to the start |
+| [F2123](log/F2123.md) | 2026-12-30 | A career Midnight Touge runs as one |
+| [F2122](log/F2122.md) | 2026-12-29 | Extra content: five more routes, regional points and a reward for Realistic Damage |
+| [F2121](log/F2121.md) | 2026-12-28 | A won head-to-head gives the car the original never handed over |
+| [F2120](log/F2120.md) | 2026-12-31 | The scene behind the results is cut as in the original and sways slowly |
+| [F2119](log/F2119.md) | 2026-12-31 | The letters of the loading screen cast shadows, and its lamp stands where the original's does |
+| [F2118](log/F2118.md) | 2026-12-31 | The boards after a race mirror the track, as in the original |
+| [F2117](log/F2117.md) | 2026-12-31 | The sponsor pages have their dust, shake, sounds and a running total |
+| [F2116](log/F2116.md) | 2026-12-31 | The present that loses the graphics device is counted for each device, not each swapchain |
+| [F2115](log/F2115.md) | 2026-12-31 | Trees lit as in the original, leaves cut at a quarter, sheared scenery upright |
+| [F2114](log/F2114.md) | 2026-12-31 | A race can stand still at its start on Linux: two cases, no cause yet |
+| [F2113](log/F2113.md) | 2026-12-31 | A car on another class's brake lines lifts at full lock |
+| [F2112](log/F2112.md) | 2026-12-28 | The player's nationality decides the career's money, flag and units |
+| [F2111](log/F2111.md) | 2026-12-31 | Career Drift GP and touge events are knockouts |
+| [F2110](log/F2110.md) | 2026-12-30 | Custom Race: any car on any track in Race Day |
+| [F2109](log/F2109.md) | 2026-12-31 | A tick copies only what a tick changes in a car |
+| [F2108](log/F2108.md) | 2026-12-29 | A new licence is announced on the reputation page |
+| [F2107](log/F2107.md) | 2026-12-30 | The staged results have the original's own picture effect |
+| [F2106](log/F2106.md) | 2026-12-30 | The results camera turns to the two cars, and the bars stay on |
+| [F2105](log/F2105.md) | 2026-12-30 | The original's music in menus, races and replays |
+| [F2104](log/F2104.md) | 2026-12-30 | The import list test counts only its own reads |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

@@ -214,7 +214,7 @@ fn run_mode(callback: bool, serial: bool, owned: bool) -> Result<(), Box<dyn std
                 );
             }
             let (global_disabled, policy) = preparation.ok_or("missing owned callback policy")?;
-            let mut owner = vec![0u32; 0xd230 / 4];
+            let mut owner = grid_world::vehicle_record::Record::from(vec![0u32; 0xd230 / 4]);
             for (at, raw) in [(0x2300, d.as_slice()), (0x290, history)] {
                 for (i, chunk) in raw.as_chunks::<4>().0.iter().enumerate() {
                     owner[at / 4 + i] = u32::from_le_bytes(*chunk);
@@ -251,7 +251,7 @@ fn run_mode(callback: bool, serial: bool, owned: bool) -> Result<(), Box<dyn std
                 })
                 .collect();
             let result = deformation_callback_state::calculate(
-                &owner,
+                &mut owner,
                 &physical,
                 &wire,
                 &settings,
@@ -289,14 +289,14 @@ fn run_mode(callback: bool, serial: bool, owned: bool) -> Result<(), Box<dyn std
             for at in [0x418, 0x41c, 0x420] {
                 physical[at / 4] = word(&linked, at);
             }
-            for value in result.owner[0x2300 / 4..0xc800 / 4]
+            for value in owner[0x2300 / 4..0xc800 / 4]
                 .iter()
                 .chain(&physical)
-                .chain(&result.owner[0x290 / 4..0x2b8 / 4])
+                .chain(&owner[0x290 / 4..0x2b8 / 4])
             {
                 output.extend(value.to_le_bytes());
             }
-            output.extend(result.owner[0x2e0 / 4].to_le_bytes());
+            output.extend(owner[0x2e0 / 4].to_le_bytes());
             output.extend(result.random_seed.to_le_bytes());
             for c in result.contacts {
                 output.extend(c[0x38 / 4].to_le_bytes());

@@ -930,3 +930,13 @@ test = false
 name = "grid-track-mesh"
 path = "src/bin/grid-track-mesh.rs"
 test = false
+
+[[bin]]
+name = "grid-remote-car"
+path = "src/bin/grid-remote-car.rs"
+test = false
+
+[[bin]]
+name = "grid-net-race"
+path = "src/bin/grid-net-race.rs"
+test = false

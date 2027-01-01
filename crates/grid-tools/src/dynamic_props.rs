@@ -16,6 +16,7 @@
 //! `unported`. Pieces sleep and park (docs/BODY_SLEEPING.md). A cylinder piece
 //! is round against the world, the cars and other cylinder or box pieces
 //! (F549); box against box keeps an authored face-axis test.
+use grid_math::SimMath;
 use crate::{
     body_geometry::{BodyGeometry, HULL_MARGIN}, contact_surfaces::Surfaces, entity_geometry::Props, route::Route,
     track::Track,
@@ -105,6 +106,8 @@ pub struct PieceShape {
     pub local: Option<Matrix>,
     hull: collision_mesh::Mesh,
     points: Vec<[f32; 4]>,
+    /// A cheap upper bound of the points' distance from the centre.
+    reach: f32,
     triangles: Vec<[u32; 3]>,
     /// Entity cylinders and spheres collide as the original's round kinds 5
     /// and 3 ([`Self::collider`]); `hull` then serves the piece-pair test only.
@@ -127,6 +130,9 @@ pub struct Breakable {
     /// Route prop boxes of the damage state's static (`infMass`) pieces,
     /// switched on at the break.
     pub damaged: Vec<usize>,
+    /// Route prop boxes of each piece that `static_pieces` leaves standing
+    /// (a barrier's post), switched on while it stands.
+    pub standing: Vec<Vec<usize>>,
     pub pieces: Vec<PieceSpec>,
     /// Template rigid-body id of each piece.
     pub bodies: Vec<String>,
@@ -183,6 +189,8 @@ pub struct PropJoint {
     pub a: usize,
     pub b: Option<usize>,
     pub dont_collide_with_any: bool,
+    /// The piece of `breakable` that is B while B is static.
+    pub fixed: Option<usize>,
     /// Byte +0x48 after the last committed step.
     pub broken: bool,
 }
@@ -378,6 +386,9 @@ type ShapeKey = (usize, usize);
 pub struct PieceDirections {
     boxes: BTreeMap<ShapeKey, crate::entity_geometry::PairDirections>,
     pairs: std::collections::HashMap<(ShapeKey, ShapeKey), [f32; 4], std::hash::BuildHasherDefault<PairHasher>>,
+    /// Of each piece shape, the cars' shapes with a direction. Few have one:
+    /// a pair that never came near is not listed.
+    cars: BTreeMap<ShapeKey, Vec<(ShapeKey, [f32; 4])>>,
 }
 
 /// Mixes the four small numbers of a pair of [`ShapeKey`]s. No result depends
@@ -521,7 +532,7 @@ fn hull(primitive: Primitive) -> (Vec<[f32; 4]>, Vec<[u32; 3]>) {
             for y in [-0.5 * height, 0.5 * height] {
                 for i in 0..n {
                     let a = std::f32::consts::TAU * i as f32 / n as f32;
-                    points.push([radius * a.cos(), y, radius * a.sin(), 1.]);
+                    points.push([radius * a.sim_cos(), y, radius * a.sim_sin(), 1.]);
                 }
             }
             let mut triangles = Vec::new();
@@ -857,8 +868,11 @@ impl Catalog {
         let types = pssg::read_tree(&types)?;
         let mut boxes: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         let mut damaged: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        let mut standing: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
         for (i, b) in props.boxes.iter().enumerate() {
-            if let Some(e) = b.entity {
+            if let (Some(e), Some(piece)) = (b.entity, b.post) {
+                standing.entry((e, piece)).or_default().push(i);
+            } else if let Some(e) = b.entity {
                 if b.damaged { &mut damaged } else { &mut boxes }
                     .entry(e)
                     .or_default()
@@ -867,18 +881,7 @@ impl Catalog {
         }
         let all = entities::read(&placements, &types)?;
         let ids: BTreeMap<&[u8], usize> = all.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
-        // 0x7BDE30 links each resolved ENS link: the primary gets entity
-        // +0xF4 and every `TEMPLATECONSTRAINTLINK` body template +0x42.
-        let mut primaries = std::collections::BTreeSet::new();
-        let mut targets = std::collections::BTreeSet::new();
-        for e in &all {
-            for l in &e.entity_links {
-                if let Some(&p) = ids.get(l.primary) {
-                    primaries.insert(p);
-                    targets.extend(l.bodies.iter().copied());
-                }
-            }
-        }
+        let targets = crate::entity_geometry::LinkTargets::of(&all);
         let mut catalog = Self::default();
         'entities: for (index, e) in all.iter().enumerate() {
             if !crate::entity_geometry::entity_in_event(route, e.id) {
@@ -952,7 +955,7 @@ impl Catalog {
                         placement,
                         body,
                     )?);
-                    static_pieces.push(primaries.contains(&index) && targets.contains(added.body));
+                    static_pieces.push(targets.is_static(index, added.body));
                     continue;
                 }
                 // A piece kind the port cannot break (static, sphericalised,
@@ -1064,7 +1067,7 @@ impl Catalog {
                     limit: DESCRIPTOR_EC,
                     shapes,
                 });
-                static_pieces.push(primaries.contains(&index) && targets.contains(added.body));
+                static_pieces.push(targets.is_static(index, added.body));
             }
             let mut joints = Vec::new();
             let mut posts = Vec::new();
@@ -1195,6 +1198,9 @@ impl Catalog {
                 threshold,
                 explosion,
                 damaged: damaged.get(&index).cloned().unwrap_or_default(),
+                standing: (0..pieces.len())
+                    .map(|k| standing.get(&(index, k)).cloned().unwrap_or_default())
+                    .collect(),
                 pieces,
                 bodies: behaviour
                     .added
@@ -1256,8 +1262,8 @@ pub fn explosion_velocity(position: [f32; 3], e: [f32; 4]) -> [f32; 4] {
     let tau = f32::from_bits(0x40c90fd8);
     let theta = draw(0x4c7732e2, 0x14f7) * f32::from_bits(0x39435fec) * tau;
     let phi = draw(0x4b4a2bcd, 0xc54) * f32::from_bits(0x39a61fcc) * tau;
-    let (sp, cp) = (phi.sin(), phi.cos());
-    let r = [theta.cos() * sp, theta.sin() * sp, cp, 0.];
+    let (sp, cp) = (phi.sim_sin(), phi.sim_cos());
+    let r = [theta.sim_cos() * sp, theta.sim_sin() * sp, cp, 0.];
     let projection = dot3(r, unit);
     let magnitude = length * s * 0.25;
     std::array::from_fn(|k| (r[k] - projection * unit[k]) * magnitude + e[k] * s)
@@ -1481,6 +1487,7 @@ impl PieceShape {
             shell,
             local,
             hull,
+            reach: reach(&points),
             points,
             triangles,
             round,
@@ -1546,7 +1553,7 @@ impl PieceShape {
 }
 
 /// [`PropWorld::pressed_down_at_spawn`] for one spec at its spawn pose;
-/// `own` are the intact boxes of the piece's own breakable.
+/// `own` as in [`PropWorld::spec_and_own`].
 fn spawn_pressed(
     spec: &PieceSpec,
     own: &[usize],
@@ -2155,12 +2162,70 @@ impl Spheres {
     }
 }
 
+/// A cheap upper bound of the points' distance from their centre.
+fn reach(points: &[[f32; 4]]) -> f32 {
+    let r = (points.iter())
+        .map(|q| (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).sqrt())
+        .fold(0f32, f32::max);
+    r * 1.001 + 0.01
+}
+
+/// Bounds that hold a box of half size `half` at `pose` with its margin; the
+/// slack covers rounding.
+fn box_bounds(half: [f32; 3], pose: &Matrix, margin: f32) -> [[f32; 4]; 2] {
+    let reach: [f32; 4] = std::array::from_fn(|j| {
+        let r: f32 = (0..3).map(|i| (half[i] * pose[i][j]).abs()).sum();
+        r * 1.001 + margin + 0.01
+    });
+    [std::array::from_fn(|j| pose[3][j] - reach[j]), std::array::from_fn(|j| pose[3][j] + reach[j])]
+}
+
+/// The cars' shapes at their poses, for the pieces' contacts.
+struct PlacedCars {
+    all: Vec<Result<crate::body_geometry::Placed, Error>>,
+    /// Their lower and upper bounds, x, y and z; an error reaches everywhere.
+    bounds: [[Vec<f32>; 3]; 2],
+}
+
+impl PlacedCars {
+    fn new(cars: &[CarHull<'_>], bodies: &[contact_groups::Body]) -> Self {
+        let all: Vec<_> = (cars.iter())
+            .map(|car| car.geometry.placed(bodies.get(car.body).ok_or(Error("missing car body"))?))
+            .collect();
+        let side = |side: usize, none: f32| {
+            std::array::from_fn(|j| all.iter().map(|p| p.as_ref().map_or(none, |p| p.bounds[side][j])).collect())
+        };
+        let bounds = [side(0, f32::NEG_INFINITY), side(1, f32::INFINITY)];
+        Self { all, bounds }
+    }
+
+    /// The cars whose bounds are not clear of `other`, in order; all without
+    /// it.
+    fn near(&self, other: Option<&[[f32; 4]; 2]>) -> impl Iterator<Item = usize> {
+        let [lo, hi] = &self.bounds;
+        (0..self.all.len()).filter(move |&c| {
+            other.is_none_or(|o| !(lo[0][c] > o[1][0]
+                || hi[0][c] < o[0][0]
+                || lo[1][c] > o[1][1]
+                || hi[1][c] < o[0][1]
+                || lo[2][c] > o[1][2]
+                || hi[2][c] < o[0][2]))
+        })
+    }
+}
+
 /// The world a break writes into.
 struct Make<'a> {
     world: &'a mut grouped_physical_frame::Output,
     shapes: &'a mut Vec<contact_groups::Shape>,
     tick: u64,
-    disabled: &'a mut Vec<usize>,
+    /// The route boxes to switch, in order, and whether they collide then.
+    switched: &'a mut Vec<(usize, bool)>,
+}
+
+/// The route boxes of a piece that may be left standing.
+fn standing_boxes(entry: &Breakable, piece: usize) -> &[usize] {
+    entry.standing.get(piece).map_or(&[], Vec::as_slice)
 }
 
 /// One car body for [`continuous_pairs`]: its geometry and body index,
@@ -2899,6 +2964,12 @@ impl PropWorld {
                     .ok_or(Error("breakable prop box out of range"))?;
                 *on = boxes[k].contacts && self.broken[i];
             }
+            for (piece, k) in b.standing.iter().enumerate().flat_map(|(p, k)| k.iter().map(move |&k| (p, k))) {
+                let on = enabled
+                    .get_mut(k)
+                    .ok_or(Error("breakable prop box out of range"))?;
+                *on = boxes[k].contacts && self.statics.contains(&(i, piece));
+            }
         }
         Ok(())
     }
@@ -2967,10 +3038,7 @@ impl PropWorld {
         // test below also drops, so the contacts are unchanged.
         let mut spheres = Spheres::default();
         for (_, shape, pose) in &shapes {
-            let r = (shape.points.iter())
-                .map(|q| (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).sqrt())
-                .fold(0f32, f32::max);
-            spheres.push(pose[3], r * 1.001 + 0.01, shape.shell);
+            spheres.push(pose[3], shape.reach, shape.shell);
         }
         let (spheres, loose) = (&spheres, &spheres.reach);
         // On first use: each world hull's largest centre-to-vertex reach, and
@@ -2981,15 +3049,16 @@ impl PropWorld {
         let convexes: Vec<std::sync::OnceLock<Convex>> =
             (0..shapes.len()).map(|_| std::sync::OnceLock::new()).collect();
         let hull = |k: usize| convexes[k].get_or_init(|| Convex::new(shapes[k].1, &shapes[k].2));
-        // Each car's pose and bounds once per call, on first use.
-        let placed: Vec<std::sync::OnceLock<Result<crate::body_geometry::Placed, Error>>> =
-            (0..cars.len()).map(|_| std::sync::OnceLock::new()).collect();
-        let placed = &placed[..];
+        // Each car shape's pose and bounds; an error counts when a piece
+        // comes to that car.
+        let placed = PlacedCars::new(if shapes.is_empty() { &[] } else { cars }, bodies);
+        let placed = &placed;
         // Shape `k`'s contacts with `room0` pool slots left before it.
         type Found = (
             Vec<contact_groups::Contact>,
             Option<crate::entity_geometry::PairDirections>,
             Vec<((ShapeKey, ShapeKey), [f32; 4])>,
+            Vec<(ShapeKey, [f32; 4])>,
         );
         let piece = |k: usize, room0: usize| -> Result<Found, Error> {
             let (part, spec, pose) = shapes[k];
@@ -3003,13 +3072,13 @@ impl PropWorld {
             };
             let room = room0 - out.len();
             if room == 0 {
-                return Ok((out, None, pairs));
+                return Ok((out, None, pairs, Vec::new()));
             }
             let fixed = bodies
                 .get(piece_body)
                 .is_some_and(|b| byte(b, COLLIDES_WITH_FIXED) != 0)
                 && !asleep(piece_body);
-            let mut boxes = last.boxes.get(&keys[k]).cloned().unwrap_or_default();
+            let mut boxes = if fixed { last.boxes.get(&keys[k]).cloned().unwrap_or_default() } else { Default::default() };
             let track_hits = if fixed {
                 let sheet = |code| surfaces.sheet(code);
                 track.body_contacts_cached(
@@ -3024,7 +3093,15 @@ impl PropWorld {
             } else {
                 Vec::new()
             };
+            let tied = if track_hits.iter().any(|h| h.prop.is_some()) {
+                self.tied_boxes(piece_body)
+            } else {
+                Vec::new()
+            };
             for hit in track_hits {
+                if hit.prop.is_some_and(|k| tied.contains(&k)) {
+                    continue;
+                }
                 let mut c = [0; 32];
                 c[1] = piece_body as u32 + 1;
                 c[0xc / 4] = 0x01000000;
@@ -3177,97 +3254,107 @@ impl PropWorld {
                     out.push(pair_record(&hit, bodies, tokens));
                 }
             }
-            let mut world_hull = None;
-            // A round shape and its bounds once for all cars: the bounds on
-            // first use, where the first car's test computed them (that car
-            // returns their error), and the same values for the cars after.
-            let round = spec.round_shape(&pose);
-            let mut round_bounds = None;
+            // The cars. The piece's bounds are the same for all of them, so
+            // one pass over the cars' bounds finds those that can touch it.
             let joined = excluded[part].joined;
-            for (c, car) in cars.iter().enumerate() {
-                let room = room0 - out.len();
-                if room == 0 || ignores_cars(part) {
-                    break;
-                }
-                if joined.contains(&car.body) {
-                    continue;
-                }
-                let body = bodies.get(car.body).ok_or(Error("missing car body"))?;
-                let capacity = room.min(PIECE_CONTACTS);
-                // The car's pose and bounds as `car_contacts_*` compute them
-                // first, once per car; skipped where those return before them.
-                let place = |placed: &[std::sync::OnceLock<Result<crate::body_geometry::Placed, Error>>]| {
-                    placed[c].get_or_init(|| car.geometry.placed(body)).clone()
-                };
-                let boxed = spec.block(&pose);
-                let pair = ((car.body, car.part), keys[k]);
-                let mut at = from(pair.0, pair.1);
-                let hits = if let Some(shape) = &round {
-                    if capacity == 0 {
-                        Vec::new()
-                    } else {
-                        let place_at = place(placed)?;
-                        let bounds = match round_bounds {
-                            Some(bounds) => bounds,
-                            None => *round_bounds
-                                .insert(crate::body_geometry::BodyGeometry::round_bounds(shape)?),
-                        };
-                        let hits = car.geometry.car_contacts_round_within(&place_at, shape, &bounds, capacity, &mut at)?;
-                        pairs.push((pair, at));
-                        hits
-                    }
-                } else if let Some(shape) = &boxed {
-                    // A car against a box piece: AE8AD0 with the box as the
-                    // static side, the car's and the piece's margins summed
-                    // (row 12; BOX_CONTACTS.md).
-                    if capacity == 0 {
-                        Vec::new()
-                    } else {
-                        let place_at = place(placed)?;
-                        let bounds = spec.collider().world_bounds(pose, spec.shell)?;
-                        let hits = car.geometry.car_contacts_box_within(&place_at, shape, &bounds, capacity, &mut at)?;
-                        pairs.push((pair, at));
-                        hits
-                    }
-                } else if spec.triangles.is_empty() || spec.triangles.len() > 4096 || capacity == 0 {
-                    Vec::new()
+            let before = last.cars.get(&keys[k]).map_or(&[][..], Vec::as_slice);
+            let mut with_cars = Vec::new();
+            let round = spec.round_shape(&pose);
+            let boxed = if round.is_some() { None } else { spec.block(&pose) };
+            let meets = round.is_some() || boxed.is_some() || (1..=4096).contains(&spec.triangles.len());
+            if meets && !ignores_cars(part) && out.len() < room0 {
+                let bounds = if let Some(shape) = &round {
+                    crate::body_geometry::BodyGeometry::round_bounds(shape)
+                } else if boxed.is_some() {
+                    spec.collider().world_bounds(pose, spec.shell)
                 } else {
-                    let at = place(placed)?;
                     // The hull's bounds lie within its reach of the centre:
                     // a car clear of that box is clear of the hull's bounds,
                     // where `car_contacts_hull` returns nothing.
-                    let centre = pose[3];
-                    if (0..3).any(|j| {
-                        at.bounds[0][j] > centre[j] + loose[k] || at.bounds[1][j] < centre[j] - loose[k]
-                    }) {
-                        Vec::new()
+                    Ok([pose[3].map(|c| c - loose[k]), pose[3].map(|c| c + loose[k])])
+                };
+                let mut world_hull = None;
+                // The cars before this one had their turn when the room ran
+                // out; the pairs after it are not met this time.
+                let mut end = cars.len();
+                for c in placed.near(bounds.as_ref().ok()) {
+                    let car = &cars[c];
+                    if joined.contains(&car.body) {
+                        continue;
+                    }
+                    let at = placed.all[c].clone()?;
+                    let bounds = bounds.clone()?;
+                    let capacity = (room0 - out.len()).min(PIECE_CONTACTS);
+                    let key = (car.body, car.part);
+                    let mut direction = before.iter().find(|e| e.0 == key).map_or([0.; 4], |e| e.1);
+                    let hits = if let Some(shape) = &round {
+                        car.geometry.car_contacts_round_within(&at, shape, &bounds, capacity, &mut direction)?
+                    } else if let Some(shape) = &boxed {
+                        // A car against a box piece: AE8AD0 with the box as the
+                        // static side, the car's and the piece's margins summed
+                        // (row 12; BOX_CONTACTS.md).
+                        car.geometry.car_contacts_box_within(&at, shape, &bounds, capacity, &mut direction)?
                     } else {
                         let hull = world_hull.get_or_insert_with(|| {
                             crate::body_geometry::WorldHull::new(&world_triangles(spec, &pose))
                         });
                         car.geometry.car_contacts_hull_at(&at, hull, capacity)?
+                    };
+                    if world_hull.is_none() {
+                        with_cars.push((key, direction));
                     }
-                };
-                for hit in hits {
-                    out.push(pair_record(
-                        &hit,
-                        [car.body, piece_body],
-                        [car.token, piece_token],
-                    ));
+                    for hit in hits {
+                        out.push(pair_record(
+                            &hit,
+                            [car.body, piece_body],
+                            [car.token, piece_token],
+                        ));
+                    }
+                    if out.len() == room0 {
+                        end = c + 1;
+                        break;
+                    }
+                }
+                // A pair out of reach keeps the direction it has.
+                for &(key, direction) in before {
+                    if !with_cars.iter().any(|e| e.0 == key)
+                        && !joined.contains(&key.0)
+                        && cars[..end].iter().any(|car| (car.body, car.part) == key)
+                    {
+                        with_cars.push((key, direction));
+                    }
                 }
             }
-            Ok((out, fixed.then_some(boxes), pairs))
+            Ok((out, fixed.then_some(boxes), pairs, with_cars))
         };
         // The directions of this collection; pairs at rest keep theirs.
         let mut next = PieceDirections::default();
         let resting = |key: ShapeKey| asleep(key.0);
         next.boxes.extend(last.boxes.iter().filter(|e| resting(*e.0)).map(|(k, v)| (*k, v.clone())));
+        next.pairs.reserve(last.pairs.len());
         next.pairs.extend(last.pairs.iter().filter(|(k, _)| resting(k.0) && resting(k.1)).map(|(k, v)| (*k, *v)));
-        let mut keep = |k: usize, boxes: Option<_>, pairs: Vec<_>| {
+        for (piece, cars) in last.cars.iter().filter(|e| resting(*e.0)) {
+            let cars: Vec<_> = cars.iter().filter(|e| resting(e.0)).copied().collect();
+            if !cars.is_empty() {
+                next.cars.insert(*piece, cars);
+            }
+        }
+        let mut keep = |k: usize, boxes: Option<_>, pairs: Vec<_>, cars: Vec<(ShapeKey, [f32; 4])>| {
             if let Some(boxes) = boxes {
                 next.boxes.insert(keys[k], boxes);
             }
             next.pairs.extend(pairs.into_iter().filter(|p: &(_, [f32; 4])| p.1 != [0.; 4]));
+            let mut cars = cars.into_iter().filter(|e| e.1 != [0.; 4]).peekable();
+            if cars.peek().is_some() {
+                let kept = next.cars.entry(keys[k]).or_default();
+                for (key, direction) in cars {
+                    match kept.iter_mut().find(|e| e.0 == key) {
+                        Some(e) => e.1 = direction,
+                        None => kept.push((key, direction)),
+                    }
+                }
+                kept.sort_unstable_by_key(|e| e.0);
+            }
         };
         if parallel && shapes.len() >= PARALLEL_PIECES && crate::parallel::threads() > 1 {
             let lists = crate::parallel::map(shapes.len(), true, |k| piece(k, remaining));
@@ -3277,9 +3364,9 @@ impl PropWorld {
             if total.is_some_and(|n| n + POOL_SLACK <= remaining) {
                 let mut out = Vec::with_capacity(total.unwrap_or(0));
                 for (k, list) in lists.into_iter().enumerate() {
-                    let (list, boxes, pairs) = list?;
+                    let (list, boxes, pairs, cars) = list?;
                     out.extend(list);
-                    keep(k, boxes, pairs);
+                    keep(k, boxes, pairs, cars);
                 }
                 *kept = std::sync::Arc::new(next);
                 return Ok(out);
@@ -3291,9 +3378,9 @@ impl PropWorld {
             if room0 == 0 {
                 break;
             }
-            let (list, boxes, pairs) = piece(k, room0)?;
+            let (list, boxes, pairs, cars) = piece(k, room0)?;
             out.extend(list);
-            keep(k, boxes, pairs);
+            keep(k, boxes, pairs, cars);
         }
         *kept = std::sync::Arc::new(next);
         Ok(out)
@@ -3345,12 +3432,13 @@ impl PropWorld {
         };
         // One body's hits, `records` taken this step before it; `None` when
         // it does not collide with fixed shapes or is not fast.
-        let sweep = |spec: &PieceSpec, body: &contact_groups::Body, records: usize| -> Result<Swept, Error> {
+        let sweep = |spec: &PieceSpec, index: usize, body: &contact_groups::Body, records: usize| -> Result<Swept, Error> {
             if !swept(spec, body) {
                 return Ok(None);
             }
             let (displacement, previous, start, end) = grid_world::continuous::step(body);
             let mut hits = Vec::new();
+            let tied = self.tied_boxes(index);
             for shape in &spec.shapes {
                 let query = convex_distance::ContactSettings {
                     margin: shape.shell,
@@ -3365,7 +3453,7 @@ impl PropWorld {
                 // AE34B0: the route boxes and round primitives, too (B15B70
                 // pairs a fast body with static shapes when +0x416 is set).
                 let room = grid_world::continuous::MAX_RECORDS - records - hits.len();
-                hits.extend(track.sweep_props(&swept_hull, &query, room)?);
+                hits.extend(track.sweep_props(&swept_hull, &query, room, &tied)?);
                 // AE3F20: the boundary sheet.
                 let room = grid_world::continuous::MAX_RECORDS - records - hits.len();
                 hits.extend(track.sweep_boundary(&swept_hull, &query, room, |code| {
@@ -3393,7 +3481,7 @@ impl PropWorld {
                 let shared: &[contact_groups::Body] = bodies;
                 let results = crate::parallel::map(fast.len(), true, |j| {
                     let (spec, index, _) = parts[fast[j]];
-                    sweep(spec, &shared[index], 0)
+                    sweep(spec, index, &shared[index], 0)
                 });
                 early.resize_with(parts.len(), || None);
                 for (k, result) in fast.into_iter().zip(results) {
@@ -3416,7 +3504,7 @@ impl PropWorld {
                 {
                     swept
                 }
-                _ => sweep(spec, body, records)?,
+                _ => sweep(spec, index, body, records)?,
             };
             let Some((hits, displacement, previous)) = swept else {
                 continue;
@@ -3522,6 +3610,11 @@ impl PropWorld {
             return Ok(());
         }
         let (half, pose) = geometry.box_ahead(before, body, dt)?;
+        // Most of the time no unbroken prop is near, and the box needs no hull.
+        let breaks = |k: usize| self.by_box.get(&k).is_some_and(|&b| !self.broken[b]);
+        if !track.prop_near(box_bounds(half, &pose, HULL_MARGIN), breaks) {
+            return Ok(());
+        }
         let shape = PieceShape::new(Primitive::Box(half.map(|h| h * 2.)), HULL_MARGIN, false, None)?;
         let query = convex_distance::ContactSettings {
             margin: HULL_MARGIN,
@@ -3547,22 +3640,22 @@ impl PropWorld {
         !self.pending.is_empty()
     }
 
-    /// Queue a break at rest, as if a contact had saturated the threshold.
-    #[cfg(test)]
+    /// Queue a break at rest, as if a contact had saturated the threshold
+    /// (tests and measurements).
     pub(crate) fn queue_break(&mut self, breakable: usize) {
         let threshold = self.catalog.breakables[breakable].threshold;
         self.pending.push((breakable, [0.; 4], threshold, 0.));
     }
 
     /// Apply queued breaks after the step: append the pieces as dynamic bodies
-    /// and return the intact boxes the caller must `disable` in every track.
+    /// and return the boxes the caller must [`Self::switch`] in every track.
     /// On failure the caller discards `world`/`shapes`.
     pub fn apply(
         &mut self,
         world: &mut grouped_physical_frame::Output,
         shapes: &mut Vec<contact_groups::Shape>,
         tick: u64,
-    ) -> Result<Vec<usize>, Error> {
+    ) -> Result<Vec<(usize, bool)>, Error> {
         for j in &mut self.joints {
             let was = j.broken;
             let joint = world.groups.joints.get(j.world);
@@ -3576,7 +3669,7 @@ impl PropWorld {
             return Ok(Vec::new());
         }
         self.base_slots.get_or_insert(world.groups.contacts.len());
-        let mut disabled = Vec::new();
+        let mut switched = Vec::new();
         // 0x7D64B0: each queued entity breaks (0x7D5180), then its ENS links
         // are followed with propagation (0x7D5540).
         for (breakable, explosion, force, speed) in std::mem::take(&mut self.pending) {
@@ -3587,14 +3680,14 @@ impl PropWorld {
                 world: &mut *world,
                 shapes: &mut *shapes,
                 tick,
-                disabled: &mut disabled,
+                switched: &mut switched,
             };
             if self.break_entity(&mut make, breakable, explosion, force, speed)? {
                 self.follow_links(&mut make, breakable, true)?;
             }
         }
         self.reserve(world);
-        Ok(disabled)
+        Ok(switched)
     }
 
     /// The world body of a live dynamic piece.
@@ -3647,10 +3740,12 @@ impl PropWorld {
         if make.world.groups.bodies.len() + room > grid_world::MAX_WORLD_BODIES {
             return Ok(false);
         }
-        make.disabled.extend(entry.intact.iter().chain(&entry.damaged).copied());
+        make.switched.extend(entry.intact.iter().map(|&k| (k, false)));
+        make.switched.extend(entry.damaged.iter().map(|&k| (k, true)));
         for spec_index in 0..entry.pieces.len() {
             if entry.static_pieces[spec_index] {
                 self.statics.insert((breakable, spec_index));
+                make.switched.extend(standing_boxes(entry, spec_index).iter().map(|&k| (k, true)));
             } else {
                 self.spawn(make, breakable, spec_index, explosion)?;
             }
@@ -3744,6 +3839,7 @@ impl PropWorld {
             a,
             b,
             dont_collide_with_any: spec.dont_collide_with_any,
+            fixed: spec.b.filter(|_| b.is_none()),
             broken: false,
         });
         make.world.groups.joints.push(contact_groups::WorldJoint {
@@ -3846,6 +3942,8 @@ impl PropWorld {
                 .ok_or(Error("link target piece missing"));
         }
         let catalog = self.catalog.clone();
+        let boxes = standing_boxes(&catalog.breakables[breakable], piece);
+        make.switched.extend(boxes.iter().map(|&k| (k, false)));
         let specs = &catalog.breakables[breakable].joints;
         let on = |k: usize| specs[k].a == piece || specs[k].b == Some(piece);
         let mut was_broken = BTreeMap::new();
@@ -4366,12 +4464,23 @@ impl PropWorld {
             .collect()
     }
 
-    /// Switch a break's boxes in a track: the intact boxes stop colliding,
-    /// the damage state's static boxes start.
-    pub fn disable(track: &mut Track, boxes: &[usize]) {
+    /// Switch a break's boxes in a track ([`Self::apply`]).
+    pub fn switch(track: &mut Track, boxes: &[(usize, bool)]) {
         if let Some(props) = track.props_mut() {
-            props.disable(boxes);
+            props.switch(boxes);
         }
+    }
+
+    /// The boxes world body `body` does not collide with: those of the posts
+    /// that an unbroken joint ties it to (B38D80 skips a pair whose joint
+    /// holds the other shape's fixed object, joint +0xC and +8).
+    fn tied_boxes(&self, body: usize) -> Vec<usize> {
+        (self.joints.iter())
+            .filter(|j| j.a == body && !j.broken)
+            .filter_map(|j| Some(standing_boxes(&self.catalog.breakables[j.breakable], j.fixed?)))
+            .flatten()
+            .copied()
+            .collect()
     }
 
     /// Restore the intact state in the given tracks (the caller restores its
@@ -4415,19 +4524,25 @@ impl PropWorld {
         surfaces: &Surfaces,
         directions: &convex_distance::ContactSettings,
     ) -> Result<Option<Pressed>, Error> {
-        let (spec, own): (&PieceSpec, &[usize]) =
-            if let Some(p) = self.pieces.iter().find(|p| p.body == body) {
-                let entry = &self.catalog.breakables[p.breakable];
-                (&entry.pieces[p.spec], &entry.intact)
-            } else if let Some(w) = self.wheels.iter().find(|w| w.body == body) {
-                (&w.spec, &[])
-            } else {
-                return Ok(None);
-            };
+        let Some((spec, own)) = self.spec_and_own(body) else {
+            return Ok(None);
+        };
         if !spec.collides() {
             return Ok(None);
         }
-        spawn_pressed(spec, own, track, surfaces, directions)
+        spawn_pressed(spec, &own, track, surfaces, directions)
+    }
+
+    /// The spec of a live piece or lost wheel and the route boxes that do not
+    /// press it: its own intact boxes and the posts it is joined to.
+    fn spec_and_own(&self, body: usize) -> Option<(&PieceSpec, Vec<usize>)> {
+        if let Some(p) = self.pieces.iter().find(|p| p.body == body) {
+            let entry = &self.catalog.breakables[p.breakable];
+            let own = entry.intact.iter().copied().chain(self.tied_boxes(body)).collect();
+            return Some((&entry.pieces[p.spec], own));
+        }
+        let wheel = self.wheels.iter().find(|w| w.body == body)?;
+        Some((&*wheel.spec, Vec::new()))
     }
 
     /// What presses a live piece or lost wheel at its current pose in
@@ -4440,19 +4555,13 @@ impl PropWorld {
         surfaces: &Surfaces,
         directions: &convex_distance::ContactSettings,
     ) -> Result<Option<Pressing>, Error> {
-        let (spec, own): (&PieceSpec, &[usize]) =
-            if let Some(p) = self.pieces.iter().find(|p| p.body == body) {
-                let entry = &self.catalog.breakables[p.breakable];
-                (&entry.pieces[p.spec], &entry.intact)
-            } else if let Some(w) = self.wheels.iter().find(|w| w.body == body) {
-                (&w.spec, &[])
-            } else {
-                return Ok(None);
-            };
+        let Some((spec, own)) = self.spec_and_own(body) else {
+            return Ok(None);
+        };
         let Some(state) = bodies.get(body).filter(|_| spec.collides()) else {
             return Ok(None);
         };
-        pressing_at(spec, body_pose(state), own, track, surfaces, directions).map(Some)
+        pressing_at(spec, body_pose(state), &own, track, surfaces, directions).map(Some)
     }
 
     /// Piece world poses for presentation: (breakable, piece, pose).
@@ -4460,6 +4569,7 @@ impl PropWorld {
         self.pieces
             .iter()
             .filter_map(|p| Some((p.breakable, p.spec, body_pose(bodies.get(p.body)?))))
+            .chain(self.statics.iter().map(|&(b, s)| (b, s, self.catalog.breakables[b].pieces[s].pose)))
             .collect()
     }
 }
@@ -4531,7 +4641,7 @@ impl PropPursuit {
             self.travelled += ((position[0] - p[0]).powi(2) + (position[2] - p[2]).powi(2)).sqrt();
         }
         self.last = Some(position);
-        let speed = f64::from(velocity[0]).hypot(f64::from(velocity[2]));
+        let speed = f64::from(velocity[0]).sim_hypot(f64::from(velocity[2]));
         if broken_at.is_some_and(|t| tick > t + 30) {
             return crate::source_vehicle::Controls {
                 brake: if speed > 0.5 { 1. } else { 0. },
@@ -4564,7 +4674,7 @@ impl PropPursuit {
         crate::source_vehicle::Controls {
             throttle: if speed < self.speed { 1. } else { 0. },
             brake: if speed > self.speed + 3. { 0.5 } else { 0. },
-            steering: (1.5 * x.atan2(z)).clamp(-1., 1.) as f32,
+            steering: (1.5 * x.sim_atan2(z)).clamp(-1., 1.) as f32,
             ..Default::default()
         }
     }
@@ -4584,6 +4694,7 @@ pub(crate) fn breakable(template: &str) -> Breakable {
         threshold: 50.,
         explosion: 0.,
         damaged: Vec::new(),
+        standing: Vec::new(),
         pieces: Vec::new(),
         bodies: Vec::new(),
         static_pieces: Vec::new(),
@@ -4635,6 +4746,36 @@ mod tests {
 
     /// Random pieces near and far, one without a number: the search in blocks
     /// keeps the pairs the test of each pair keeps, in order.
+    /// `break_ahead` leaves the hull out when no prop is within these bounds.
+    #[test]
+    fn the_quick_bounds_of_a_box_hold_those_of_its_hull() {
+        let mut seed = 7u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1u32 << 24) as f32 * 2. - 1.
+        };
+        for _ in 0..2000 {
+            let half = [0; 3].map(|_| 0.05 + next().abs() * 3.);
+            // A rotation from a unit quaternion: any orientation, no angles.
+            let q = [0; 4].map(|_| next() + 0.001);
+            let l = q.iter().map(|v| v * v).sum::<f32>().sqrt();
+            let [x, y, z, w] = q.map(|v| v / l);
+            let pose = [
+                [1. - 2. * (y * y + z * z), 2. * (x * y + z * w), 2. * (x * z - y * w), 0.],
+                [2. * (x * y - z * w), 1. - 2. * (x * x + z * z), 2. * (y * z + x * w), 0.],
+                [2. * (x * z + y * w), 2. * (y * z - x * w), 1. - 2. * (x * x + y * y), 0.],
+                [next() * 9000., next() * 900., next() * 9000., 1.],
+            ];
+            let shape = PieceShape::new(Primitive::Box(half.map(|h| h * 2.)), HULL_MARGIN, false, None).unwrap();
+            let hull = shape.collider().world_bounds(pose, HULL_MARGIN).unwrap();
+            let quick = box_bounds(half, &pose, HULL_MARGIN);
+            for j in 0..3 {
+                assert!(quick[0][j] <= hull[0][j] && quick[1][j] >= hull[1][j], "{half:?} {pose:?}");
+                assert!(quick[1][j] - hull[1][j] < 0.1, "the quick bounds are no wider than needed");
+            }
+        }
+    }
+
     #[test]
     fn the_close_shapes_are_those_the_test_of_each_pair_keeps() {
         let mut state = 5u32;
@@ -4721,7 +4862,7 @@ mod tests {
         }
         // A shape turned 30 degrees about y gives products of inertia; the
         // principal axes give them back as a diagonal in a proper rotation.
-        let (s, c) = 30f32.to_radians().sin_cos();
+        let (s, c) = 30f32.to_radians().sim_sin_cos();
         let mut turned = at(0.5, 0.2, -0.1);
         turned[0] = [c, 0., -s, 0.];
         turned[2] = [s, 0., c, 0.];
@@ -4873,13 +5014,13 @@ mod tests {
         let directions = std::array::from_fn(|i| {
             let (y, a) = (1. - (i as f32 + 0.5) / 22., i as f32 * 2.399_963);
             let r = (1. - y * y).sqrt();
-            [r * a.cos(), y, r * a.sin(), 0.]
+            [r * a.sim_cos(), y, r * a.sim_sin(), 0.]
         });
         let query = convex_distance::ContactSettings { margin, directions };
         // Yaw, then a lean of `lean` towards the heading `way`.
         let placed = |yaw: f32, lean: f32, way: f32, at: [f32; 3]| -> Matrix {
-            let up = [lean.sin() * way.cos(), lean.cos(), lean.sin() * way.sin()];
-            let s = [yaw.cos(), 0., yaw.sin()];
+            let up = [lean.sim_sin() * way.sim_cos(), lean.sim_cos(), lean.sim_sin() * way.sim_sin()];
+            let s = [yaw.sim_cos(), 0., yaw.sim_sin()];
             let d = s[0] * up[0] + s[2] * up[2];
             let x: [f32; 3] = std::array::from_fn(|j| s[j] - d * up[j]);
             let l = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt();
@@ -4898,9 +5039,9 @@ mod tests {
                 let (way, yaw) = (i as f32 * 0.061, i as f32 * 0.37);
                 let (lean, slide) = (0.35 + 0.1 * (i % 7) as f32 / 6., 0.02 * (i % 5) as f32);
                 let sunk = 0.05 + 0.03 * (i % 4) as f32;
-                let y = half_height * (1. + lean.cos()) + radius * lean.sin() - sunk;
+                let y = half_height * (1. + lean.sim_cos()) + radius * lean.sim_sin() - sunk;
                 let lower = placed(yaw * 1.7, 0.03, way + 1., [0.; 3]);
-                let upper = placed(yaw, lean, way, [slide * way.sin(), y, slide * way.cos()]);
+                let upper = placed(yaw, lean, way, [slide * way.sim_sin(), y, slide * way.sim_cos()]);
                 let shape = RoundShape::Cylinder(CylinderShape { matrix: lower, radius, half_height, margin });
                 let hull = convex_distance::Hull::Cylinder { radius, half_height };
                 let hits = round_contacts::pair_contacts(hull, upper, &shape, &query, capacity).unwrap();
@@ -4931,7 +5072,7 @@ mod tests {
         let directions = std::array::from_fn(|i| {
             let (y, a) = (1. - (i as f32 + 0.5) / 22., i as f32 * 2.399_963);
             let r = (1. - y * y).sqrt();
-            [r * a.cos(), y, r * a.sin(), 0.]
+            [r * a.sim_cos(), y, r * a.sim_sin(), 0.]
         });
         let query = convex_distance::ContactSettings { margin: shape.shell, directions };
         for overlap in [-0.05f32, -0.035, -0.01, 0.02, 0.1] {
@@ -5273,6 +5414,15 @@ mod tests {
         let statics = armco.iter().filter(|b| b.static_pieces[0]).count();
         eprintln!("armco={} links={links} static posts={statics}", armco.len());
         assert_eq!(armco.len(), 243);
+        // Each static post has its shapes as route boxes, off until the break.
+        for b in &armco {
+            assert_eq!(!b.standing[0].is_empty(), b.static_pieces[0], "{}", b.entity);
+            assert!(b.standing[1..].iter().all(Vec::is_empty));
+            for &k in &b.standing[0] {
+                assert_eq!((props.boxes[k].entity, props.boxes[k].post), (Some(b.entity), Some(0)));
+                assert!(props.boxes[k].contacts && props.boxes[k].damaged && !props.enabled[k]);
+            }
+        }
         let board = &catalog
             .breakables
             .iter()
@@ -5864,6 +6014,7 @@ mod tests {
                 local: None,
                 hull: collision_mesh::build(&points, &triangles, 0).unwrap(),
                 round: false,
+                reach: reach(&points),
                 points,
                 triangles,
             }],

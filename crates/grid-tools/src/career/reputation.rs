@@ -39,6 +39,19 @@ impl Licence {
             _ => 0.994,
         }
     }
+
+    /// The guide's line for the licence, a message of `eventSpeech.bin` (0x5209B0) [D].
+    pub fn line(self) -> &'static str {
+        match (self.rank, self.region) {
+            (1, Region::Europe) => "New_licence_euro_b",
+            (2, Region::Europe) => "New_licence_euro_a",
+            (1, Region::UnitedStates) => "New_licence_arl_pro",
+            (2, Region::UnitedStates) => "New_licence_arl_national",
+            (1, _) => "New_licence_super_two",
+            (2, _) => "New_licence_super_one",
+            _ => "New_licence_international",
+        }
+    }
 }
 
 /// What an event's reputation does to the player's.

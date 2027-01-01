@@ -606,18 +606,19 @@ pub(crate) struct AudioMode(pub(crate) Mutex<audio_mix::ModeMix>);
 /// `results_show_screen`). Free practice has no start sequence and stays
 /// Normal. Like the flow's states, a mode is set when the flow changes, so a
 /// Crashed in between (collision_sound) returns by itself. Pause keeps its
-/// existing silence; Paused, PausedReplay and Transition (replays) are not
-/// driven here [I].
+/// existing silence.
 /// The state flow's `StateAudioSetState` modes (docs/AUDIO_RESEARCH.md §13, §33;
 /// `flow.bin`): the pause menu is Paused (`c_pause_set_audio_paused`), a replay from it plays in
-/// Normal (ReplayStateChange 0x431470 → 0x429640: playing sets Normal), and leaving the pause
+/// Normal (ReplayStateChange 0x431470 → 0x429640: playing, also fast or backwards, sets Normal;
+/// paused, scrubbed or in slow motion it is PausedReplay), and leaving the pause
 /// sets Normal (`c_pause_set_audio_normal`), even during the start
 /// lights; a restart returns to StartLine. The post-race stats are Intro
 /// (`c_post_set_audio_intro`), the results EndOfRace, a replay from the results Normal
 /// (`c_post_set_audio_normal`). The in-race terminal-damage replay changes nothing. A race's
-/// grid intro is Intro and a scripted intro Normal (`race_start::intro_audio_mode`, row 215).
+/// grid intro is Intro and a scripted intro Normal (`race_start::intro_audio_mode`), and the
+/// screen darkens in Transition when a results board or the replay after the race is left (row 215).
 #[allow(clippy::too_many_arguments)]
-fn mix_mode(
+pub(crate) fn mix_mode(
     mode: Res<AudioMode>,
     sound: Res<EngineSound>,
     trial: Option<Res<super::time_trial::Trial>>,
@@ -625,7 +626,7 @@ fn mix_mode(
     pause: Option<Res<super::pause_menu::PauseMenu>>,
     replay: Option<Res<super::replay::Replay>>,
     driving: Option<Res<super::Driving>>,
-    presentation: Option<Res<super::race_start::Presentation>>,
+    (presentation, fade): (Option<Res<super::race_start::Presentation>>, Option<Res<super::transition::Fade>>),
     time: Res<Time<Real>>,
     mut flow: Local<Option<usize>>,
     mut resumed: Local<Option<u64>>,
@@ -637,7 +638,8 @@ fn mix_mode(
         .is_some_and(|t| matches!(t.state.phase(), grid_tools::time_trial::Phase::Countdown(_)));
     let stage = post.as_ref().map(|p| p.stage);
     let results = matches!(stage, Some(Stage::Results | Stage::Confirm(_, Return::Results)));
-    let origin = replay.as_ref().and_then(|r| r.session.as_ref()).map(|s| s.origin);
+    let session = replay.as_ref().and_then(|r| r.session.as_ref());
+    let origin = session.map(|s| s.origin);
     let paused = pause.as_ref().is_some_and(|p| p.open) || origin == Some(Origin::PauseMenu);
     let segment = driving.as_ref().map_or(0, |d| d.segment);
     // A pause left during the start lights keeps Normal until the lights end or a restart
@@ -647,10 +649,13 @@ fn mix_mode(
     } else if !start_line || *resumed != Some(segment) {
         *resumed = None;
     }
-    let next = if matches!(origin, Some(Origin::PauseMenu | Origin::Results)) {
+    let next = if matches!(origin, Some(Origin::PauseMenu | Origin::Results | Origin::Saved)) {
         audio_mix::NORMAL
     } else if paused {
         audio_mix::PAUSED
+    } else if stage == Some(Stage::Tree) {
+        // `c_small_ko_tree_audio_fade`.
+        audio_mix::PAUSED_REPLAY
     } else if matches!(stage, Some(Stage::Stats | Stage::DriftScene)) {
         audio_mix::INTRO
     } else if results {
@@ -661,6 +666,15 @@ fn mix_mode(
         audio_mix::START_LINE
     } else {
         audio_mix::NORMAL
+    };
+    let wound = session.is_some_and(|s| !s.terminal && s.wound());
+    let next = if wound { audio_mix::PAUSED_REPLAY } else { next };
+    let next = match (&fade, &post, session) {
+        (Some(fade), _, Some(session)) if fade.darkens() && session.leaving() => audio_mix::TRANSITION,
+        // After a head-to-head the replay leads out of the event.
+        (Some(fade), Some(post), None) if fade.leaving() && post.stage == Stage::FinishReplay => audio_mix::TRANSITION,
+        (Some(fade), Some(post), None) if fade.darkens() => post.darken_mode().unwrap_or(next),
+        _ => next,
     };
     let Ok(mut mix) = mode.0.lock() else { return };
     if *flow != Some(next) {
@@ -837,6 +851,10 @@ impl Listening<'_, '_> {
     pub(crate) fn replay_session(&self) -> Option<&super::replay::Session> {
         self.replay.as_ref()?.session.as_ref()
     }
+    /// A replay is asked for or shown.
+    pub(crate) fn replay_asked(&self) -> bool {
+        self.replay.as_ref().is_some_and(|r| r.owns_input())
+    }
     /// The replay shown this frame: its cars' recorded state and its level
     /// target (`replay_level_target`). A held frame (`Session::held`) is
     /// not played, so its level falls as a paused replay's does (row 95).
@@ -845,7 +863,7 @@ impl Listening<'_, '_> {
         let p = &session.player;
         Some((
             session.shown.as_ref().map_or(&[][..], |s| &s.cars[..]),
-            if session.held { REPLAY_FLOOR_DB } else { replay_level_target(p.mode, p.shuttle, p.slow) },
+            if session.held { REPLAY_FLOOR_DB } else { replay_level_target(p.mode) },
         ))
     }
     /// The audio camera (4139F0): a replay's shot class while one is shown (row 211), else
@@ -993,7 +1011,7 @@ fn update(
     // (pause, mute, finish, failure) is published here.
     let finished = listening.stopped(&driving);
     if let Some(cars) = replayed {
-        let (words, advanced) = listening.replay_session().map_or((&[][..], 0), |s| (&s.words[..], s.advanced));
+        let (words, advanced) = listening.replay_session().map_or((&[][..], 0), |s| (&s.words[..], s.sounded));
         tick_replayed_whines(&mut sound, &driving, words, advanced, &opponent_engines);
         push_replayed(&mut sound, &driving, cars, &opponent_engines);
     } else {
@@ -1118,17 +1136,11 @@ fn push_controls(
         }
     }
 }
-/// 0x4430C0's replay level target in dB: full while the replay plays at
-/// normal speed or faster (mode 0, shuttle at least 0.97), faded to the
-/// floor when it is slowed, rewound, paused or scrubbed.
-pub(crate) fn replay_level_target(mode: super::replay::player::Mode, shuttle: f32, slow: bool) -> f32 {
-    if mode == super::replay::player::Mode::Play && !slow && shuttle >= REPLAY_FULL_SHUTTLE {
-        0.
-    } else {
-        REPLAY_FLOOR_DB
-    }
+/// 0x4430C0's replay level target in dB: the floor while the replay is paused, else full, at any
+/// speed and backwards. Slow motion and a scrub are silent by their mix mode instead ([`mix_mode`]).
+pub(crate) fn replay_level_target(mode: super::replay::player::Mode) -> f32 {
+    if mode == super::replay::player::Mode::Pause { REPLAY_FLOOR_DB } else { 0. }
 }
-const REPLAY_FULL_SHUTTLE: f32 = 0.97;
 const REPLAY_FLOOR_DB: f32 = -48.;
 /// 0x4430C0 moves the level 4 dB per call toward its target, within
 /// [-48, 0] (+0x38C).
@@ -1355,17 +1367,11 @@ mod tests {
         assert_eq!(c.pack() & 1 << 29, 0);
         assert_eq!(Control::unpack(c.pack() | 1 << 29).pack(), c.pack());
     }
-    /// 0x4430C0: full level only while playing at normal speed or faster;
-    /// 4 dB per call toward the target, never below -48 dB.
+    /// 0x4430C0: full level except in a pause; 4 dB per call toward the target, never below -48 dB.
     #[test]
-    fn the_replay_level_follows_the_shuttle() {
+    fn the_replay_level_falls_in_a_pause() {
         use crate::replay::player::Mode;
-        assert_eq!(replay_level_target(Mode::Play, 1., false), 0.);
-        assert_eq!(replay_level_target(Mode::Play, 4.33, false), 0.);
-        assert_eq!(replay_level_target(Mode::Play, 1., true), -48.);
-        assert_eq!(replay_level_target(Mode::Play, -4.33, false), -48.);
-        assert_eq!(replay_level_target(Mode::Pause, 1., false), -48.);
-        assert_eq!(replay_level_target(Mode::Scrub, 2., false), -48.);
+        assert_eq!([Mode::Play, Mode::Scrub, Mode::Pause].map(replay_level_target), [0., 0., -48.]);
         let mut level = 0.;
         for _ in 0..11 {
             level = step_replay_level(level, -48.);
@@ -1579,6 +1585,36 @@ mod tests {
             app.world_mut().remove_resource::<Replay>();
             assert_eq!(mode(&mut app), audio_mix::PAUSED);
         }
+    }
+    /// flow.bin puts the darkening of the boards and of the replay after the race inside
+    /// `set_audio_transition`; a touge's first run goes on in Paused (row 215).
+    #[test]
+    fn leaving_the_boards_darkens_in_the_transition_mix() {
+        use crate::{pause_menu::Confirm, post_race::{PostRace, Return, Stage}, transition::{Fade, Speed}};
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(EngineSound::with_models(Vec::new()))
+            .init_resource::<AudioMode>()
+            .insert_resource(PostRace::new(crate::pause_menu::Variant::FreeRace))
+            .insert_resource(Fade::clear())
+            .add_systems(Update, mix_mode);
+        let mode = |app: &mut App, stage: Stage| {
+            app.world_mut().resource_mut::<PostRace>().stage = stage;
+            app.update();
+            app.world().resource::<AudioMode>().0.lock().unwrap().mode()
+        };
+        assert_eq!(mode(&mut app, Stage::Results), audio_mix::END_OF_RACE);
+        app.world_mut().resource_mut::<Fade>().fade_to_black(Speed::Normal, "test");
+        for stage in [Stage::Results, Stage::Scoreboard, Stage::Confirm(Confirm::Exit, Return::Results)] {
+            assert_eq!(mode(&mut app, stage), audio_mix::TRANSITION, "{stage:?}");
+        }
+        // From the statistics to the staged results it stays Intro.
+        assert_eq!(mode(&mut app, Stage::DriftScene), audio_mix::INTRO);
+        app.world_mut().resource_mut::<PostRace>().touge_continue = true;
+        assert_eq!(mode(&mut app, Stage::Results), audio_mix::PAUSED);
+        app.world_mut().resource_mut::<PostRace>().touge_continue = false;
+        app.world_mut().resource_mut::<Fade>().fade_to_clear(Speed::Normal, "test");
+        assert_eq!(mode(&mut app, Stage::Results), audio_mix::END_OF_RACE);
     }
     /// A model whose bank fails to load leaves only that car silent: the
     /// others load, and the player's source is spawned only with a bank.

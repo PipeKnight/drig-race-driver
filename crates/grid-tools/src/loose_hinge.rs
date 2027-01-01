@@ -6,6 +6,7 @@
 //! travel, a plane rotation limit of half the part's range about its middle
 //! and a twist limit of 0.001. The part turns about the x axis of the joint
 //! frame, which is the part node's x axis turned by `turn` about `axis`.
+use grid_math::SimMath;
 use crate::{
     loose_panel::{self, PanelNodes},
     loose_parts::{Config, EXHAUSTS},
@@ -179,7 +180,7 @@ pub fn hinge(part: &str, nodes: &PanelNodes, config: &Config, left: bool) -> Opt
                 breaks: upright.then_some(0.1),
                 ..light(
                     cross.map(|v| v / length),
-                    d[0].clamp(-1., 1.).acos(),
+                    d[0].clamp(-1., 1.).sim_acos(),
                     low,
                     high,
                     Follow::Level,

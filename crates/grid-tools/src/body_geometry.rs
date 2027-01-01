@@ -793,7 +793,7 @@ impl BodyGeometry {
         let swept = grid_world::continuous::SweptHull::new(mesh, start, end);
         let mut hits = track.sweep_road(&swept, &self.query, room, |code| surfaces.sheet(code))?;
         let left = room.saturating_sub(hits.len());
-        hits.extend(track.sweep_props(&swept, &self.query, left)?);
+        hits.extend(track.sweep_props(&swept, &self.query, left, &[])?);
         // AE3F20: the boundary sheet [I: its order among the static pairs].
         let left = room.saturating_sub(hits.len());
         hits.extend(track.sweep_boundary(&swept, &self.query, left, |code| {
@@ -987,6 +987,8 @@ impl WorldHull {
 
 #[cfg(test)]
 mod tests {
+
+    use grid_math::SimMath;
     use super::*;
 
     #[test]
@@ -1055,7 +1057,7 @@ mod tests {
                     for j in 0..5 {
                         for k in 0..12 {
                             let (yaw, tilt) = (i as f32 * 0.0873, j as f32 * 0.35 - 0.7);
-                            let ((s, c), (st, ct)) = (yaw.sin_cos(), tilt.sin_cos());
+                            let ((s, c), (st, ct)) = (yaw.sim_sin_cos(), tilt.sim_sin_cos());
                             let d = 0.6 + k as f32 * 0.2;
                             let pose = [
                                 [c, 0., -s, 0.],

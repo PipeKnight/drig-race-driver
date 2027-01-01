@@ -238,12 +238,16 @@ pub(crate) struct RaceDayRow {
     pub(crate) index: usize,
     /// Whether nothing is left on the left and on the right.
     pub(crate) ends: [bool; 2],
+    /// Left and right do not change it: its arrows have no sign.
+    pub(crate) fixed: bool,
 }
 
 #[derive(Clone)]
 struct RowPiece {
     item: String,
     backplate: bool,
+    /// The sign on an arrow, not the plate under it.
+    arrow_sign: bool,
     motion: usize,
     translation: usize,
     parent: Mat4,
@@ -461,6 +465,10 @@ fn row_piece(
         // The kit parts use a solid pill; the separate arrow and label
         // nodes are overlays, not part of its front/back shell.
         backplate: node.name() == "null=pill",
+        arrow_sign: ancestors()
+            .filter_map(|i| osd_glyph::instance_glyph(scenes[placed[i].scene].nodes[placed[i].node].name()))
+            .find(|glyph| ["options_arrow", "pill_option_arrow"].iter().any(|own| glyph == own))
+            == Some("options_arrow"),
         motion,
         translation,
         parent,
@@ -969,6 +977,15 @@ fn pressable(id: &str) -> bool {
     matches!(id, "g_main" | CAREER | TEAM | OPTIONS | DRIVING | DRIVING_FEEDBACK)
 }
 
+/// The plates of Race Day's first page, from the top. They are one gadget in
+/// six places, so any row can stand on any of them.
+pub(crate) const RACE_DAY_PLATES: [&str; 6] = ["discipline", "car", "track_select", "track_type", "laps", "team"];
+
+/// The mark that a page has more rows than plates, beside the first plate
+/// (rows above) or the last one (true, rows below).
+#[derive(Component)]
+pub(crate) struct MoreRows(pub(crate) bool);
+
 /// Invisible Bevy UI button placed over the animated garage row.
 #[derive(Component)]
 pub(crate) struct GarageHit(pub(crate) usize);
@@ -989,6 +1006,8 @@ pub(crate) struct Menu {
     info_texts: Vec<PlateText>,
     info_width: f32,
     info_line: Option<[String; 2]>,
+    /// The shown page has rows above and below its plates.
+    more_rows: [bool; 2],
     screens: Vec<Screen>,
     active: Option<&'static str>,
     entered: f32,
@@ -1017,6 +1036,10 @@ impl Menu {
         if let Some(screen) = self.screens.iter_mut().find(|screen| screen.id == page) {
             screen.race_rows = rows;
         }
+    }
+
+    pub(crate) fn bind_more_rows(&mut self, above: bool, below: bool) {
+        self.more_rows = [above, below];
     }
 
     pub(crate) fn has_race_day_row(&self, page: &str, item: &str) -> bool {
@@ -1151,6 +1174,7 @@ pub(crate) fn install(
                     .unwrap_or_default()
             };
             let mut render_material = fe3d::Fe3dMaterial {
+                shadow: Handle::default(),
                 two_sided: false,
                 cull_back_faces: text.race_row.as_ref().is_some_and(|piece| piece.backplate)
                     || text.info.as_ref().is_some_and(|piece| piece.text.is_none()),
@@ -1224,6 +1248,7 @@ pub(crate) fn install(
         info_texts,
         info_width,
         info_line: None,
+        more_rows: [false; 2],
         screens,
         active: None,
         entered: 0.,
@@ -1303,6 +1328,7 @@ fn draw(
         &MeshMaterial3d<fe3d::Fe3dMaterial>,
     )>,
     mut hits: Query<(&GarageHit, &mut Node)>,
+    mut marks: Query<(&MoreRows, &mut Node), Without<GarageHit>>,
     viewer: Option<SceneCamera<'_, '_>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<fe3d::Fe3dMaterial>>,
@@ -1373,7 +1399,7 @@ fn draw(
         let row = label.race_row.as_ref().and_then(|piece| {
             Some((piece, screen.race_rows.iter().find(|row| row.item == piece.item)?))
         });
-        if label.race_row.is_some() && row.is_none() {
+        if label.race_row.is_some() && row.is_none_or(|(piece, row)| piece.arrow_sign && row.fixed) {
             *shown = Visibility::Hidden;
             label.focus = None;
             label.material_focus = None;
@@ -1508,6 +1534,22 @@ fn draw(
             material.constants.letters.z = 1. / crate::garage_world::TRACK_SCALE;
         }
     }
+    // In the free room left of the first and the last plate. Neither is the
+    // chosen one, which stands out further, while there are rows beyond it.
+    let by_height = |a: &&Rect, b: &&Rect| a.min.y.total_cmp(&b.min.y);
+    for (&MoreRows(below), mut node) in &mut marks {
+        let plate = if below { hit_areas.values().max_by(by_height) } else { hit_areas.values().min_by(by_height) };
+        let Some(plate) = plate.filter(|_| menu.more_rows[usize::from(below)]) else {
+            if node.display != Display::None {
+                node.display = Display::None;
+            }
+            continue;
+        };
+        node.display = Display::Flex;
+        node.left = percent(plate.min.x * 100.);
+        node.top = percent(plate.center().y * 100.);
+        node.height = percent(plate.height() * 40.);
+    }
     for (hit, mut node) in &mut hits {
         let Some(area) = hit_areas.get(&hit.0) else {
             node.display = Display::None;
@@ -1552,7 +1594,7 @@ mod tests {
                 assert_eq!(target, expected);
                 assert_ne!(screen.exit.at(1., 0.5).0, screen.exit_back.at(1., 0.5).0);
                 let items: &[&str] = match id {
-                    RACE_DAY_SELECT => &["discipline", "car", "track_select", "track_type", "laps", "team"],
+                    RACE_DAY_SELECT => &RACE_DAY_PLATES,
                     RACE_DAY_OPTIONS => &["difficulty", "gridpos", "driveraids", "race"],
                     _ => &["traction", "gearbox", "brake", "steering"],
                 };
@@ -1571,6 +1613,12 @@ mod tests {
                     assert!(screen.race_items.iter().any(|name| name == item), "{id}: {item}");
                     assert!(screen.texts.iter().any(|text| text.race_row.as_ref()
                         .is_some_and(|piece| piece.item == *item && piece.backplate)), "{id}: {item}");
+                    // Both signs of a row with a value, and never its plates or words.
+                    let signs: Vec<_> = screen.texts.iter().filter_map(|text| text.race_row.as_ref())
+                        .filter(|piece| piece.item == *item && piece.arrow_sign).collect();
+                    let steps = !["driveraids", "race"].contains(item);
+                    assert_eq!(signs.len() >= 2, steps, "{id}: {item} has {} arrow signs", signs.len());
+                    assert!(signs.iter().all(|piece| !piece.backplate && piece.text.is_none()), "{id}: {item}");
                 }
                 let info = || screen.texts.iter().filter_map(|text| text.info.as_ref());
                 let [words, plates] = [info().filter(|i| i.text.is_some()).count(), info().filter(|i| i.text.is_none()).count()];
@@ -1827,6 +1875,7 @@ mod tests {
                 info_texts: Vec::new(),
                 info_width: 0.,
                 info_line: None,
+        more_rows: [false; 2],
                 screens: prepared.screens, focus: prepared.focus,
                 motions: prepared.motions, fonts: prepared.fonts,
                 preview: None,

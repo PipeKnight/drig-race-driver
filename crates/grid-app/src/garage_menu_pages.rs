@@ -1027,6 +1027,7 @@ pub(super) fn install(app: &mut App, art: Art, textures: &HashMap<String, Handle
                         return same.clone();
                     }
                     known.push((values, assets.add(Fe3dMaterial {
+                        shadow: Handle::default(),
                     cull_back_faces: fe3d::one_sided(source) || piece.body,
                     two_sided: false,
                     solid,

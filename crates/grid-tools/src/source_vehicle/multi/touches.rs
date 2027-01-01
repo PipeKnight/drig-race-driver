@@ -184,9 +184,25 @@ impl MultiRuntime {
     }
 
     /// The solved contacts of every car's body in the last tick whose points
-    /// are `near`, the player's first.
+    /// are `near`, the player's first; also those of [`Self::show_touch`].
     pub fn touches(&self, near: impl Fn([f32; 3]) -> bool) -> Vec<Touch> {
-        self.contact_world().map_or_else(Vec::new, |w| w.touches(near))
+        let mut touches = self.contact_world().map_or_else(Vec::new, |w| w.touches(&near));
+        let bodies = &self.world.groups.bodies;
+        for car in (0..self.cars.len()).filter(|_| !self.shown.is_empty()) {
+            touches.extend(self.shown_of(car).filter(|(impact, _)| near(impact.point)).map(|(impact, other)| {
+                let sides = [car, other];
+                Touch {
+                    car,
+                    point: impact.point,
+                    normal: impact.normal,
+                    velocities: sides.map(|b| velocity_at(&bodies[b], impact.point)),
+                    strengths: sides.map(|b| impact.impact / f(&bodies[b], 0x3f0)),
+                    other: Other::Car,
+                }
+            }));
+        }
+        touches.sort_by_key(|t| t.car);
+        touches
     }
 
     /// What `touch` of the last tick met.
@@ -347,6 +363,18 @@ mod tests {
                     strongest = strongest.max(t.strengths[0]);
                 }
             }
+            // A contact that another world solved is there for one tick, for both cars.
+            let before = (m.touches(|_| true).len(), [0, 1].map(|i| m.contact_impacts(i).len()));
+            m.show_touch(0, 1, [0.9, 0.2, 1.], [-0.5, 0., 0.]);
+            let after = (m.touches(|_| true).len(), [0, 1].map(|i| m.contact_impacts(i).len()));
+            assert_eq!(after, (before.0 + 2, before.1.map(|n| n + 1)));
+            let mine = *m.touches(|_| true).iter().rfind(|t| t.car == 0).unwrap();
+            assert!((mine.strengths[0] - 0.5).abs() < 1e-3 && mine.normal == [-1., 0., 0.], "{mine:?}");
+            assert_eq!(m.touched_surface(&mine), Some(Surface::Code(*b"CAR_")));
+            let place = m.cars[0].pose();
+            assert!((0..3).map(|k| (mine.point[k] - place[12 + k]).powi(2)).sum::<f32>() < 4., "{mine:?}");
+            m.tick(&[Controls::default(); 2]).unwrap();
+            assert!(m.shown.is_empty());
             println!("strongest {strongest} {seen:?}");
             assert!(strongest > 4., "{strongest}");
             assert!(seen.contains_key(&format!("{:?}", Some(Surface::Code(*b"PLAS")))), "{seen:?}");

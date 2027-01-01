@@ -46,8 +46,8 @@ touring 28.8/46 m/s, 132.48 m from 70.28 m/s at grip 2.0.
 7. Brake 0x78E8A0: line brake, follow brake, spin (> π/2) -> 1.
 8. Throttle 0x783180: previous brake -> 0; otherwise min of governor 0x77A4C0 (target
    vt − 1 while a line is active, held vt for hold_time after passing; 1/0.4/hold/0.1/0
-   bands; 4/s approach), follow 0x77A630, slide lift 0x77A880, corner lift 0x77A940 (only above the brake line's target),
-   throttle_confidence.
+   bands; 4/s approach), follow 0x77A630, slide lift 0x77A880, corner lift 0x77A940 (only above the brake line's target;
+   AUTHORED: also at full lock when the brake lines are another class's, `corner_lifts`), throttle_confidence.
 9. Steering 0x77AC50: (2.7·heading error + stAngVelFactor·yaw rate) / steering lock
    (vehicle +E54, 0.576 rad for the Lacetti), clamped ±1. Signs: the port works in the
    vehicle's +E30 convention (positive = left); the original computes the negated command
@@ -556,7 +556,8 @@ Live check (F302, [AI_AVOID_RECOVERY_LIVE.md](AI_AVOID_RECOVERY_LIVE.md)):
   - Throttle cap is 1.0 (no throttle_confidence).
 - **recover_tbone**: reverse with no steering while the 1 s timer runs. It is armed by a front
   contact (types 1, 2, 5) at a T-bone (70–110°, relative < 5 m/s), a slow nose-to-tail (< 30°,
-  both slow) or head-on (> 160°).
+  both slow) or head-on (> 160°). Any other car contact ends it at once; the timer holds only
+  while nothing touches the car (0x78B040, 0x78B058).
 - **retire (stuck)**: force brake and no steering.
 - **Request flags**:
   - full/force brake → 1;

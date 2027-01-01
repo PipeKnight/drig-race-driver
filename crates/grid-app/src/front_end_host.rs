@@ -514,6 +514,8 @@ mod host {
         #[cfg(not(target_os = "android"))]
         parent_link: Option<String>,
         race_return: Screen,
+        /// The race on its way plays a saved replay.
+        playing_saved: bool,
         shown: Option<Shown>,
         building: Vec<(Screen, Receiver<Result<Built, String>>)>,
         /// Built, waiting to be attached.
@@ -730,6 +732,7 @@ mod host {
             #[cfg(not(target_os = "android"))]
             parent_link: None,
             race_return: first,
+            playing_saved: false,
             shown: None,
             building: Vec::new(),
             ready: Vec::new(),
@@ -822,7 +825,12 @@ mod host {
 
         fn start(&mut self, screen: Screen) {
             let mut args = self.flags.clone();
-            if screen == Screen::Race {
+            // A saved race the menu chose to play (replay/save.rs).
+            let saved = (screen == Screen::Race).then(crate::replay::save::take_chosen).flatten();
+            self.playing_saved = saved.is_some();
+            if let Some(file) = saved {
+                args.extend([crate::replay::file::FLAG.into(), file.display().to_string()]);
+            } else if screen == Screen::Race {
                 // An experimental series runs with the gate (none since F420).
                 if !self.user_experimental {
                     if event_menu::experimental(&self.dir) {
@@ -882,6 +890,18 @@ mod host {
                     Ok(Built(app)) => self.ready.push((screen, app)),
                     Err(error) if screen == Screen::Loading => {
                         eprintln!("grid-app: no loading screen: {error}");
+                    }
+                    // A file or a car that is gone must not end the game.
+                    Err(error) if screen == Screen::Race && self.playing_saved => {
+                        eprintln!("grid-app: the saved replay cannot be played: {error}");
+                        self.start(self.race_return);
+                    }
+                    // The other player did not come, or has other files: the
+                    // page they met on says so.
+                    #[cfg(not(target_os = "android"))]
+                    Err(error) if screen == Screen::Race && crate::online::in_trouble() => {
+                        eprintln!("grid-app: {error}");
+                        self.building.push((Screen::Menu, build(Screen::Menu, self.flags.clone(), None)));
                     }
                     Err(error) => return Err(format!("the {screen:?} build failed: {error}")),
                 }
@@ -1019,14 +1039,19 @@ mod host {
                 #[cfg(not(target_os = "android"))]
                 (Screen::Career, crate::career_screen::CAREER_GO) => self.start_career_race(false),
                 #[cfg(not(target_os = "android"))]
-                (Screen::Race, crate::career_screen::CAREER_NEXT_ROUND) if self.race_return == Screen::Career => {
+                (Screen::Race, crate::career_screen::CAREER_NEXT_ROUND | event_menu::BACK_TO_MENU)
+                    if self.race_return == Screen::Career
+                        && (code == crate::career_screen::CAREER_NEXT_ROUND || crate::career_screen::next_match(&self.dir)) =>
+                {
                     if let Err(error) = crate::career_screen::prepare_next_round(&self.dir, &self.flags) {
                         eprintln!("grid-app: Career next round: {error}");
                         return Some(1);
                     }
                     self.shown = None;
                     super::reclaim_devices();
-                    self.start_career_race(true);
+                    // A knockout has no standings between its matches: the
+                    // facts page, as from the garage [V].
+                    self.start_career_race(code == crate::career_screen::CAREER_NEXT_ROUND);
                 }
                 #[cfg(not(target_os = "android"))]
                 (Screen::Career, crate::career_screen::CAREER_RACE_DAY) => {

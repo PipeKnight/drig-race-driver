@@ -1,4 +1,5 @@
 //! Supplied-grid four-wheel visual geometry; collision/grid production is separate.
+use grid_math::SimMath;
 use crate::{Error, deformation_grid::Grid, pose, spawn::reference_seed};
 
 #[derive(Clone, Copy, Debug)]
@@ -144,7 +145,7 @@ pub fn calculate(input: Input<'_>) -> Result<Output, Error> {
                     [0., 0., 0., 1.],
                 ];
             } else {
-                let angle = (f64::from(normal[0]).acos() as f32) * input.scale;
+                let angle = (f64::from(normal[0]).sim_acos() as f32) * input.scale;
                 let axis = normalized(cross([1., 0., 0., 0.], normal))?;
                 let orientation_angle = if input.angular_limit != 0.
                     && angle < input.angular_limit * f32::from_bits(0x3c8efa35)

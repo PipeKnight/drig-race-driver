@@ -278,7 +278,7 @@ fn contacts(
         &out.state.owner.physical,
         pool,
     )?;
-    repair(&mut out.state.owner.vehicle)?;
+    repair(out.state.owner.vehicle.front_mut())?;
     if world_center {
         // The world step is to end where the suspension left the body.
         let owner = &mut out.state.owner;
@@ -340,7 +340,7 @@ fn run_job(
         return Err(Error("invalid slipstream density"));
     }
     let mut next = input;
-    next.owner.vehicle[0x248 / 4] &= 0x00ff_ffff;
+    next.owner.vehicle.front_mut()[0x248 / 4] &= 0x00ff_ffff;
     next.frame
         .body
         .copy_from_slice(&next.owner.vehicle[..vehicle_force::BODY_WORDS]);
@@ -415,16 +415,16 @@ mod tests {
         }
         vehicle[(m + 0x444) / 4] = 7;
         let mut input = State {
-            frame: vehicle_force::Frame {
+            frame: Box::new(vehicle_force::Frame {
                 body: vehicle[..vehicle_force::BODY_WORDS].try_into().unwrap(),
                 view: [0; vehicle_force::VIEW_WORDS],
                 solver: [0; 884],
                 driven: vec![0, 1],
                 material_multipliers: [None; 4],
                 diagnostics: [0.; 8],
-            },
+            }),
             owner: crate::vehicle_publication::State {
-                vehicle,
+                vehicle: vehicle.into(),
                 physical,
                 damage_random_state: None,
             },

@@ -40,6 +40,59 @@ impl ToneMap {
     }
 }
 
+/// `[video] light_shafts` and `mist`: how dense the sun's rays, and mist and
+/// spray, are in the Enhanced look (light_shafts.rs). The owner chose the
+/// values and [`RAYS`] on 31 December 2026.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shafts {
+    /// The original's haze and colour.
+    Original,
+    Quarter,
+    Half,
+    Full,
+}
+
+impl Shafts {
+    pub const ALL: [Self; 4] = [Self::Original, Self::Quarter, Self::Half, Self::Full];
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.key() == value)
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Original => "original",
+            Self::Quarter => "0.25",
+            Self::Half => "0.5",
+            Self::Full => "1",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Original => "Original",
+            Self::Quarter => "1/4",
+            Self::Half => "1/2",
+            Self::Full => "1",
+        }
+    }
+
+    /// The density above the original's.
+    pub fn density(self) -> f32 {
+        match self {
+            Self::Original => 0.,
+            Self::Quarter => 0.25,
+            Self::Half => 0.5,
+            Self::Full => 1.,
+        }
+    }
+}
+
+/// The default of `light_shafts`.
+pub const RAYS: Shafts = Shafts::Quarter;
+/// The default of `mist`.
+pub const MIST: Shafts = Shafts::Original;
+
 /// The Picture screen's values; `None` is the default.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Picture {
@@ -51,6 +104,8 @@ pub struct Picture {
     pub tint: bool,
     pub bloom: bool,
     pub vignette: bool,
+    pub light_shafts: Shafts,
+    pub mist: Shafts,
     /// `[video] tone_map` and `post_saturation`: only without the track
     /// grade (graphics.rs `validate_display_scene`).
     pub tone_map: Option<ToneMap>,
@@ -65,6 +120,8 @@ impl Default for Picture {
             tint: true,
             bloom: true,
             vignette: true,
+            light_shafts: RAYS,
+            mist: MIST,
             tone_map: None,
             saturation: None,
         }
@@ -78,11 +135,13 @@ pub enum Row {
     Tint,
     Bloom,
     Vignette,
+    LightShafts,
+    Mist,
     ToneMap,
     Saturation,
 }
 
-pub const ROWS: [(Row, &str, &str); 7] = [
+pub const ROWS: [(Row, &str, &str); 9] = [
     (
         Row::Look,
         "Graphics look",
@@ -107,6 +166,16 @@ pub const ROWS: [(Row, &str, &str); 7] = [
         Row::Vignette,
         "Vignette",
         "The darker corners of the picture.",
+    ),
+    (
+        Row::LightShafts,
+        "Light shafts",
+        "The sun's rays in the air. Original: thin and pale, as in the original. 1/4, 1/2 and 1: denser and warmer.",
+    ),
+    (
+        Row::Mist,
+        "Mist and spray",
+        "The mist over the road and at waterfalls; only Mount Haruna has it. Original: as thin as in the original. 1/4, 1/2 and 1: denser.",
     ),
     (
         Row::ToneMap,
@@ -153,6 +222,8 @@ impl Picture {
             tint: s.tint.unwrap_or(true),
             bloom: s.bloom.unwrap_or(true),
             vignette: s.vignette.unwrap_or(true),
+            light_shafts: s.light_shafts.unwrap_or(RAYS),
+            mist: s.mist.unwrap_or(MIST),
             tone_map: s.tone_map.as_deref().and_then(ToneMap::parse),
             saturation: s.post_saturation,
         }
@@ -173,6 +244,8 @@ impl Picture {
             ("tint", off(self.tint)),
             ("bloom", off(self.bloom)),
             ("vignette", off(self.vignette)),
+            ("light_shafts", (self.light_shafts != RAYS).then(|| self.light_shafts.key().into())),
+            ("mist", (self.mist != MIST).then(|| self.mist.key().into())),
             ("tone_map", self.tone_map.map(|tone| tone.key().into())),
             ("post_saturation", self.saturation.map(|v| format!("{v}"))),
         ]
@@ -186,6 +259,8 @@ impl Picture {
             Row::Tint => self.tint = from.tint,
             Row::Bloom => self.bloom = from.bloom,
             Row::Vignette => self.vignette = from.vignette,
+            Row::LightShafts => self.light_shafts = from.light_shafts,
+            Row::Mist => self.mist = from.mist,
             Row::ToneMap => self.tone_map = from.tone_map,
             Row::Saturation => self.saturation = from.saturation,
         }
@@ -198,6 +273,8 @@ impl Picture {
             Row::Tint => self.tint = !self.tint,
             Row::Bloom => self.bloom = !self.bloom,
             Row::Vignette => self.vignette = !self.vignette,
+            Row::LightShafts => self.light_shafts = cycle(&Shafts::ALL, self.light_shafts, up),
+            Row::Mist => self.mist = cycle(&Shafts::ALL, self.mist, up),
             Row::ToneMap => self.tone_map = cycle(&TONE_MAPS, self.tone_map, up),
             Row::Saturation => self.saturation = cycle(&SATURATIONS, self.saturation, up),
         }
@@ -218,6 +295,8 @@ impl Picture {
             Row::Tint => on_off(self.tint).into(),
             Row::Bloom => on_off(self.bloom).into(),
             Row::Vignette => on_off(self.vignette).into(),
+            Row::LightShafts => self.light_shafts.label().into(),
+            Row::Mist => self.mist.label().into(),
             Row::ToneMap => match self.tone_map {
                 None => "Default".into(),
                 Some(ToneMap::AgX) => "AgX".into(),
@@ -260,8 +339,8 @@ impl Picture {
 
     pub fn log_line(&self, ordinary: bool) -> String {
         format!(
-            "graphics_picture_preferences ordinary={ordinary} look={:?} track_grade={:?} tint={} bloom={} vignette={}",
-            self.look, self.track_grade, self.tint, self.bloom, self.vignette
+            "graphics_picture_preferences ordinary={ordinary} look={:?} track_grade={:?} tint={} bloom={} vignette={} light_shafts={} mist={}",
+            self.look, self.track_grade, self.tint, self.bloom, self.vignette, self.light_shafts.key(), self.mist.key()
         )
     }
 }
@@ -274,8 +353,10 @@ pub enum Running {
     /// none of the parts.
     #[default]
     Fixed,
-    /// The track colour grade (Type2).
+    /// The track colour grade (Type2) in the Enhanced look.
     Graded,
+    /// The track colour grade in the Base look.
+    GradedBase,
     /// DRIG's own grade of the Enhanced look.
     Authored,
 }
@@ -285,7 +366,8 @@ impl Running {
         match row {
             Row::Look | Row::TrackGrade => false,
             Row::Tint | Row::Bloom => self != Self::Fixed,
-            Row::Vignette => self == Self::Graded,
+            Row::Vignette => matches!(self, Self::Graded | Self::GradedBase),
+            Row::LightShafts | Row::Mist => matches!(self, Self::Graded | Self::Authored),
             Row::ToneMap | Row::Saturation => self == Self::Authored,
         }
     }
@@ -313,9 +395,10 @@ pub struct Parts<'w, 's> {
     >,
     flashback: Option<ResMut<'w, crate::flashback::Effects>>,
     unfiltered: Option<Res<'w, crate::flashback::Unfiltered>>,
+    shafts: Option<ResMut<'w, crate::light_shafts::Rays>>,
 }
 
-/// Applies the tint, bloom, vignette, tone mapping and saturation to the
+/// Applies the tint, bloom, vignette, light shafts, mist, tone mapping and saturation to the
 /// running race when they change.
 pub fn apply(
     mut front: ResMut<crate::front_end::FrontEnd>,
@@ -328,7 +411,8 @@ pub fn apply(
         return;
     };
     let running = match (settings.saved_grade.is_some(), settings.enhanced()) {
-        (true, _) => Running::Graded,
+        (true, true) => Running::Graded,
+        (true, false) => Running::GradedBase,
         (false, true) => Running::Authored,
         (false, false) => Running::Fixed,
     };
@@ -339,7 +423,10 @@ pub fn apply(
     if applied.replace(picture).is_none_or(|before| before == picture) || running == Running::Fixed {
         return;
     }
-    let Parts { mut commands, mut grades, mut cameras, flashback, unfiltered } = parts;
+    let Parts { mut commands, mut grades, mut cameras, flashback, unfiltered, shafts } = parts;
+    if let Some(mut shafts) = shafts {
+        shafts.set_if_neq(crate::light_shafts::Rays { rays: picture.light_shafts, mist: picture.mist });
+    }
     let mut options = live.flags;
     picture.apply_postprocess(true, &mut options);
     if let (Some(mut effects), Some(raw)) = (flashback, unfiltered) {
@@ -393,6 +480,8 @@ mod tests {
                 tint: false,
                 bloom: false,
                 vignette: false,
+                light_shafts: Shafts::Half,
+                mist: Shafts::Quarter,
                 tone_map: Some(ToneMap::AgX),
                 saturation: Some(0.6),
             }
@@ -408,6 +497,17 @@ mod tests {
         let mut s = crate::settings::Settings::new();
         s.apply(&text, std::path::Path::new(".")).unwrap();
         assert_eq!(Picture::from_settings(&s), p, "{text}");
+
+        for shafts in Shafts::ALL {
+            let kept = Picture { light_shafts: shafts, mist: shafts, ..p };
+            let mut s = crate::settings::Settings::new();
+            s.apply(&crate::settings::with_keys("", "video", &kept.keys()), std::path::Path::new(".")).unwrap();
+            assert_eq!(Picture::from_settings(&s), kept, "{shafts:?}");
+        }
+        assert_eq!([Row::LightShafts, Row::Mist].map(|row| Picture::default().value(row)), ["1/4", "Original"]);
+        let live = |running: Running| running.live(Row::LightShafts) && running.live(Row::Mist);
+        assert!(live(Running::Graded) && live(Running::Authored));
+        assert!(!live(Running::GradedBase), "Base has the original's rays");
 
         assert_eq!(p.choices(false, false, None, None), (None, None), "captures and tools keep their defaults");
         assert_eq!(p.choices(true, false, None, None), (Some(Preset::Baseline), Some(false)));

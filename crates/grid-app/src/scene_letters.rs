@@ -224,6 +224,7 @@ impl Design {
         let constants = lights.constants(None, None, 0.);
         let materials = self.materials.into_iter().map(|(id, PanelMaterial { values, dirt, pattern })| {
             let handle = world.resource_mut::<Assets<fe3d::Fe3dMaterial>>().add(fe3d::Fe3dMaterial {
+                shadow: Handle::default(),
                 two_sided: false,
                 cull_back_faces: false,
                 solid: true,

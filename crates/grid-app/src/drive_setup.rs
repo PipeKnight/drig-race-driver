@@ -175,13 +175,21 @@ pub(crate) fn start_driving(
                 parameters,
             )?;
             multi.enable_dynamic_props(root)?;
+            // Only a career head to head uses the `_h2h` catch-up configs.
+            let head_to_head = ai_settings.catch_up.as_deref().is_some_and(|c| c.ends_with("_h2h"));
+            multi.rival_mass = grid_world::rival_mass::Rule::of_event(demolition, touge.is_some() || head_to_head);
             use grid_tools::ai_driver::{AiData, AiDriver, Parameters};
             // Every model's own AI classes and statistics (database vehicle row).
             let mut by_model = BTreeMap::new();
             for model in &field[..=n] {
                 if !by_model.contains_key(model) {
                     // A Drift Battle reads the drift_battle AI config (docs/DISCIPLINES.md).
-                    let data = AiData::load_route(
+                    let load = if ai_settings.nearest_class {
+                        AiData::load_route_nearest
+                    } else {
+                        AiData::load_route
+                    };
+                    let data = load(
                         root,
                         route,
                         model,
@@ -376,6 +384,7 @@ pub(crate) fn start_driving(
                 flags,
                 yellow_flag: false,
                 traffic,
+                online: None,
             })
         })
         .transpose()?;

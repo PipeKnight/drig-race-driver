@@ -351,6 +351,13 @@ fn assign(cars: &[Entrant], mate: Option<usize>) -> Vec<Option<u8>> {
     }).collect()
 }
 
+/// The number of a car whose player has another program (`online`).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Other {
+    pub manual: Option<Number>,
+    pub team: Option<Number>,
+}
+
 /// Which cars of the race get a number and from where.
 pub(crate) struct Race<'a> {
     /// `vehicle_livery.file_string` of every car, the player's first.
@@ -364,6 +371,9 @@ pub(crate) struct Race<'a> {
     /// Cars that wear the team livery.
     pub painted: Vec<usize>,
     pub mate: Option<usize>,
+    /// Car 1 is another player's: the number it has in its owner's game, from
+    /// its team or chosen by hand, taken or not.
+    pub other: Option<Other>,
     /// The livery and model of a rival who only stands in the start scene
     /// (`race_start::drift_stage`); its textures are among the player's.
     pub staged: Option<(&'a str, usize)>,
@@ -390,11 +400,19 @@ pub(crate) fn apply(
             team: race.team.filter(|_| race.painted.contains(&i) && !(i == 0 && race.manual.is_some())).map(value),
         }
     }).collect();
-    let numbers = assign(&entrants, race.mate);
+    let mut numbers = assign(&entrants, race.mate);
+    if let Some((other, entrant)) = race.other.zip(entrants.get(1)) {
+        numbers[1] = other.team.map(value).or(entrant.own).filter(|n| *n >= 0).map(|n| (n % 100) as u8);
+    }
     let mut drawn = 0;
     for (i, number) in numbers.into_iter().enumerate() {
-        let number = match (number, race.manual) {
-            (_, Some(manual)) if i == 0 => manual,
+        let manual = match i {
+            0 => race.manual,
+            1 if race.source => race.other.and_then(|other| other.manual),
+            _ => None,
+        };
+        let number = match (number, manual) {
+            (_, Some(manual)) => manual,
             (Some(n), _) if race.source => Number::two_digits(n),
             _ => continue,
         };
@@ -603,7 +621,7 @@ mod tests {
     }
 
     fn race(liveries: &[String]) -> Race<'_> {
-        Race { liveries, manual: None, source: true, team: None, painted: Vec::new(), mate: None, staged: None }
+        Race { liveries, manual: None, source: true, team: None, painted: Vec::new(), mate: None, other: None, staged: None }
     }
 
     #[test]

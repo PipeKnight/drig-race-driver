@@ -27,7 +27,6 @@ use crate::fe3d::{self, Fe3dMaterial};
 use crate::osd_scene;
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
-use bevy::render::render_resource::TextureFormat;
 use grid_formats::{osd, osd_glyph, pssg, texture};
 use grid_tools::career::data::Catalogue;
 use grid_tools::hud_audio::Cue;
@@ -511,11 +510,7 @@ pub fn install(
     let timing = Timing::read(&common).ok_or("persistentdatacommon.xml: no <loading_stats> times")?;
     let cycle = Cycle::new(timing, animation_events(anim, timing.animations)?, anim.default_frame);
     let lights = crate::fe_world::lights(scene, params, spec).unwrap_or_default();
-    let cubes = osd::read_cubemaps(bundle).map_err(|e| format!("{}: {e}", spec.bundle))?;
-    let cube = cubes.iter().find(|c| c.id == spec.reflection).ok_or(format!("{}: no {}", spec.bundle, spec.reflection))?;
-    // fe3d reads raw (gamma-space) texels.
-    let mut cube = osd_scene::cube(cube);
-    cube.texture_descriptor.format = TextureFormat::Rgba8Unorm;
+    let cube = crate::fe_world::reflection(bundle)?;
     let mut images: HashMap<String, Image> = HashMap::new();
     for name in lines.iter().flat_map(|l| [&l.dirt, &l.pattern]).flatten() {
         if images.contains_key(name) {
@@ -572,6 +567,7 @@ pub fn install(
     let defs: Vec<Fe3dMaterial> = lines
         .iter()
         .map(|l| Fe3dMaterial {
+            shadow: Handle::default(),
             two_sided: false,
             cull_back_faces: false,
             solid: true,
@@ -920,6 +916,7 @@ mod tests {
         let materials: Vec<_> = (0..3)
             .map(|_| {
                 app.world_mut().resource_mut::<Assets<Fe3dMaterial>>().add(Fe3dMaterial {
+                    shadow: Handle::default(),
                     two_sided: false,
                     cull_back_faces: false,
                     solid: false,

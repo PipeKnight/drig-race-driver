@@ -109,6 +109,10 @@ pub struct Settings {
     pub post_saturation_override: Option<f32>,
     /// Optional rendered authored-grade diagnostic; absent preserves AgX.
     pub tone_map_override: Option<Tonemapping>,
+    /// The sun's rays, and mist and spray, of the Enhanced look: the settings'
+    /// in an ordinary race, else `--light-shafts` and `--mist` or the default.
+    pub light_shafts: crate::picture::Shafts,
+    pub mist: crate::picture::Shafts,
     /// Window-only material control; light lenses are a separate material.
     pub window_roughness: f32,
     pub window_reflectance: f32,
@@ -143,8 +147,9 @@ pub struct Settings {
     pub shadow_quality: super::shadow_layout::Quality,
     /// The `[graphics]` options' scene switches (graphics_options.rs, row 92).
     pub options: super::graphics_options::Knobs,
-    /// Authored coverage-preserving leaf alpha mips (`--trees coverage`, the
-    /// default); `--trees source` keeps the source mips.
+    /// Authored leaf alpha mips that keep the coverage of a cut at 0.5, the
+    /// shadows' cut (`--trees coverage`, the default); `--trees source` keeps
+    /// the saved mips.
     pub foliage_coverage: bool,
     pub clearcoat_prepass_fix: bool,
     pub tread_normals: bool,
@@ -227,6 +232,8 @@ impl Default for Settings {
             exposure_ev100: 13.,
             post_saturation_override: None,
             tone_map_override: None,
+            light_shafts: crate::picture::RAYS,
+            mist: crate::picture::MIST,
             window_roughness: 0.08,
             window_reflectance: 0.5,
             window_pilot: super::window_response::Mode::Off,

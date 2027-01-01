@@ -125,6 +125,24 @@ fn terminal_replay_uses_the_zones_terminal_cameras() {
     assert_eq!(super::terminal_start(5., 60., 75.), 60.);
 }
 
+/// In a window the pipelines compile under the loading cover first; the
+/// other replays start from a scene that is already drawn.
+#[test]
+fn a_saved_replay_waits_for_the_scene() {
+    use crate::{pipeline_warmup::Warmup, transition::{Fade, Start}};
+    let saved = Some((Kind::Full, Origin::Saved));
+    let (warming, done) = (Warmup::slow(1, 9), Warmup::done());
+    let (loading, open) = (Fade::black(Some(Start::Race)), Fade::black(None));
+    assert!(super::not_yet(saved, Some(&loading), Some(&warming)));
+    assert!(super::not_yet(saved, Some(&loading), Some(&done)));
+    assert!(super::not_yet(saved, Some(&open), Some(&warming)));
+    assert!(!super::not_yet(saved, Some(&open), Some(&done)));
+    // Offscreen there is neither.
+    assert!(!super::not_yet(saved, None, None));
+    assert!(!super::not_yet(Some((Kind::Full, Origin::Results)), Some(&loading), Some(&warming)));
+    assert!(!super::not_yet(None, Some(&loading), Some(&warming)));
+}
+
 /// Backlog row 95: the terminal-damage replay plays its window once and
 /// pauses at END, as the original's player does (no `*_terminal_damage_loop`
 /// node of flow.bin has a `loop` link), so the replayed cars fall to the
@@ -155,7 +173,7 @@ fn the_terminal_damage_replay_pauses_at_its_end_and_falls_silent() {
                 Some(player::Event::End) => ends += 1,
                 None => {}
             }
-            level = step_replay_level(level, replay_level_target(p.mode, p.shuttle, p.slow));
+            level = step_replay_level(level, replay_level_target(p.mode));
         }
         (loops, ends, level)
     };
@@ -731,6 +749,98 @@ fn one_exit_tap_during_the_finish_reveal_or_loop_returns_under_black() {
     });
 }
 
+/// An Instant Replay opens and loops as the flow does: to black, ten recorded seconds wound back
+/// in one, then it plays while the picture clears.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
+fn an_instant_replay_rewinds_on_the_black_screen() {
+    use super::opening::Opening;
+    use crate::transition::Fade;
+    big_stack(|| {
+        let mut app = with_replay(race_app_with(DONINGTON, &["lac", "bmw"], 2, false), DONINGTON);
+        app.insert_resource(Fade::clear());
+        // On the grid there is nothing to show yet: the race goes on.
+        app.world_mut().resource_mut::<Replay>().request(Kind::Instant, Origin::Race);
+        frame(&mut app);
+        assert!(!app.world().resource::<Driving>().paused && replay(&app).session.is_none() && !replay(&app).owns_input());
+        assert_eq!(app.world().resource::<Fade>().next(), None);
+        drive_to(&mut app, 900);
+        let step = |app: &mut App| {
+            app.world_mut().resource_mut::<Fade>().advance_exact(1. / 60.);
+            frame(app);
+        };
+        let alpha = |app: &App| app.world().resource::<Fade>().alpha();
+        let paused = |app: &App| app.world().resource::<Driving>().paused;
+        let opening = |app: &App| replay(app).session.as_ref().unwrap().opening;
+        // Exit while it fades: the race goes on.
+        app.world_mut().resource_mut::<Replay>().request(Kind::Instant, Origin::Race);
+        step(&mut app);
+        assert!(paused(&app) && replay(&app).session.is_none() && replay(&app).owns_input());
+        keys(&mut app).press(KeyCode::Escape);
+        step(&mut app);
+        keys(&mut app).release(KeyCode::Escape);
+        assert!(!paused(&app) && replay(&app).session.is_none() && replay(&app).exited);
+        app.insert_resource(Fade::clear());
+
+        let before = digest(&app);
+        app.world_mut().resource_mut::<Replay>().request(Kind::Instant, Origin::Race);
+        let mut frames = 0;
+        while replay(&app).session.is_none() {
+            step(&mut app);
+            frames += 1;
+            assert!(frames < 90, "no session");
+        }
+        assert!((60..=63).contains(&frames), "{frames} frames to black");
+        assert_eq!(alpha(&app), 1.);
+        // Twice: the opening, and the loop at the end.
+        for pass in 0..2 {
+            assert!(matches!(opening(&app), Some(Opening::Rewind(_))));
+            let from = replay(&app).session.as_ref().unwrap().player.loop_from;
+            let mut frames = 0;
+            while opening(&app).is_some() {
+                let s = replay(&app).session.as_ref().unwrap();
+                assert!(s.held && s.player.time == from, "pass {pass}: it stands");
+                assert_eq!(alpha(&app), 1.);
+                step(&mut app);
+                frames += 1;
+                assert!(frames < 90, "pass {pass}: no end");
+            }
+            assert!((58..=62).contains(&frames), "pass {pass}: ten seconds in {frames} frames");
+            for _ in 0..30 {
+                step(&mut app);
+            }
+            let s = replay(&app).session.as_ref().unwrap();
+            assert!(!s.held && (s.player.time - from - 0.5).abs() < 0.05, "it plays while the picture clears");
+            assert!((0.01..0.99).contains(&alpha(&app)));
+            {
+                let mut r = app.world_mut().resource_mut::<Replay>();
+                let p = &mut r.session.as_mut().unwrap().player;
+                p.time = p.end - 0.01;
+            }
+            step(&mut app);
+            assert_eq!(opening(&app), Some(Opening::Cover));
+            let s = replay(&app).session.as_ref().unwrap();
+            assert_eq!(s.player.time, s.player.end);
+            let mut frames = 0;
+            while opening(&app) == Some(Opening::Cover) {
+                step(&mut app);
+                frames += 1;
+                assert!(frames < 90, "pass {pass}: not black");
+            }
+        }
+        // Nothing raced behind it; Exit on the black screen shows the race again.
+        assert_eq!(digest(&app), before);
+        keys(&mut app).press(KeyCode::Escape);
+        step(&mut app);
+        keys(&mut app).release(KeyCode::Escape);
+        assert!(replay(&app).session.is_none() && !paused(&app));
+        for _ in 0..60 {
+            app.world_mut().resource_mut::<Fade>().advance_exact(1. / 60.);
+        }
+        assert!(alpha(&app) < 1e-4);
+    });
+}
+
 /// A regular finish requests the recorded race before showing its results.
 #[test]
 #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
@@ -807,6 +917,52 @@ fn the_finish_replay_keeps_results_hidden_until_exit() {
         assert!(!app.world().resource::<Fade>().done(), "Results reveals under the same overlay");
         assert!(!app.world().resource::<PauseMenu>().open);
         assert!(app.world().resource::<Driving>().opponents.as_ref().unwrap().standings.over());
+
+        // Row 215: View Replay on the board darkens the screen first, and its end leads back.
+        let black = |app: &App| app.world().resource::<Fade>().is_black();
+        advance_fade(&mut app, 1.);
+        app.world_mut().resource_mut::<PostRace>().choose(crate::post_race::Pill::Replay);
+        tap(&mut app, KeyCode::Enter);
+        advance_fade(&mut app, 0.5);
+        frame(&mut app);
+        assert!(replay(&app).session.is_none() && !black(&app));
+        assert_eq!(stage(&app), Stage::Results, "the board stays under the darkening");
+        advance_fade(&mut app, 0.5);
+        for _ in 0..3 {
+            frame(&mut app);
+        }
+        let session = replay(&app).session.as_ref().expect("the board's replay");
+        assert_eq!((session.kind, session.origin), (Kind::Full, Origin::Results));
+        assert!(!app.world().resource::<Fade>().darkens(), "the replay shows itself");
+        advance_fade(&mut app, 1.);
+        frame(&mut app);
+        tap(&mut app, KeyCode::Escape);
+        assert!(replay(&app).session.as_ref().unwrap().leaving() && app.world().resource::<Fade>().darkens());
+        advance_fade(&mut app, 1.);
+        frame(&mut app);
+        assert!(replay(&app).session.is_none());
+        assert!(!app.world().resource::<Fade>().darkens(), "the board shows itself");
+        advance_fade(&mut app, 1.);
+        frame(&mut app);
+        assert_eq!((stage(&app), ticks(&app)), (Stage::Results, replay_tick));
+
+        // Restart: the question goes, the race begins again on the black screen.
+        let segment = |app: &App| app.world().resource::<Driving>().segment;
+        let first = segment(&app);
+        app.world_mut().resource_mut::<PostRace>().choose(crate::post_race::Pill::Restart);
+        tap(&mut app, KeyCode::Enter);
+        assert!(matches!(stage(&app), Stage::Confirm(..)));
+        tap(&mut app, KeyCode::Enter);
+        assert_eq!((stage(&app), segment(&app)), (Stage::Results, first));
+        advance_fade(&mut app, 0.5);
+        frame(&mut app);
+        assert_eq!(segment(&app), first);
+        advance_fade(&mut app, 0.5);
+        for _ in 0..3 {
+            frame(&mut app);
+        }
+        assert_eq!((stage(&app), segment(&app)), (Stage::Hidden, first + 1), "it restarts once");
+        assert!(!app.world().resource::<Fade>().darkens(), "the grid shows itself");
     });
 }
 
@@ -892,6 +1048,57 @@ fn a_real_wreck_plays_the_crash_replay_by_itself() {
 
 /// The collision one-shots of the frames crossed forward, oldest first;
 /// frames at or before `after` and after `upto` play none.
+/// The touch buttons go after the original's six seconds without a touch, but
+/// not from a paused replay, and each replay has those it can use.
+/// An Instant Replay that is running, and the seconds since its last touch,
+/// for the tests of the touch buttons.
+pub(crate) fn running_replay() -> Replay {
+    let mut replay = Replay::new(file::tests::race(3000, None, 1 << 30), None);
+    assert!(replay.start(Kind::Instant, Origin::Race, false, &crate::camera::Views::fallback()));
+    replay
+}
+
+pub(crate) fn fall_asleep(replay: &mut Replay) {
+    replay.session.as_mut().unwrap().idle = INTERFACE_TIMEOUT;
+}
+
+#[test]
+fn touch_buttons_follow_the_replay_and_leave_after_a_while() {
+    let views = crate::camera::Views::fallback();
+    let mut replay = Replay::new(file::tests::race(3000, None, 1 << 30), None);
+    assert!(!replay.touch_buttons(true).awake);
+    assert!(replay.start(Kind::Instant, Origin::Race, false, &views));
+    let buttons = replay.touch_buttons(true);
+    assert!(buttons.awake && !buttons.laps && !buttons.flashback && buttons.marks.is_none() && !buttons.save);
+    replay.flashback = Some(FlashbackStatus { remaining: 2, possible: true });
+    assert!(replay.touch_buttons(true).flashback);
+
+    let session = |replay: &mut Replay, change: fn(&mut Session)| change(replay.session.as_mut().unwrap());
+    session(&mut replay, |s| s.idle = INTERFACE_TIMEOUT);
+    assert!(!replay.touch_buttons(true).awake);
+    replay.touched();
+    assert!(replay.touch_buttons(true).awake);
+    session(&mut replay, |s| (s.idle, s.player.mode) = (INTERFACE_TIMEOUT, player::Mode::Pause));
+    let buttons = replay.touch_buttons(true);
+    assert!(buttons.awake && buttons.paused);
+    // The flash of a jump-in shows no buttons.
+    replay.freeze(0.);
+    assert!(!replay.touch_buttons(true).awake);
+    replay.finish();
+
+    // After a race a part can be marked and saved, and Flashback is no use.
+    assert!(replay.start(Kind::Full, Origin::Results, false, &views));
+    let buttons = replay.touch_buttons(true);
+    assert!(buttons.laps && buttons.save && buttons.marks == Some((false, false)) && !buttons.flashback);
+    let buttons = replay.touch_buttons(false);
+    assert!(buttons.laps && !buttons.save && buttons.marks.is_none());
+    // A race from a file is saved already; a marked part of it is not.
+    session(&mut replay, |s| s.origin = Origin::Saved);
+    assert!(!replay.touch_buttons(true).save);
+    session(&mut replay, |s| s.marks.set_end(s.player.end));
+    assert!(replay.touch_buttons(true).save && replay.touch_buttons(true).marks == Some((false, true)));
+}
+
 #[test]
 fn collision_shots_play_back_from_the_frames_crossed() {
     let mut r = Replay::new(stream::Stream::new(stream::Limits::default(), None), None);

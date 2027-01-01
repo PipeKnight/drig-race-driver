@@ -186,6 +186,30 @@ pub struct SponsorOffer {
     pub money_reward: i64,
 }
 
+/// The id of [`off_road_offer`], far above the table's own.
+pub const OFF_ROAD_OFFER: i32 = 1_000_832;
+/// Its sponsor's `file_string`: one that no event offers, with a logo for the
+/// menus and one for the car (No Fear, the other choice, has none for the menus).
+const OFF_ROAD_SPONSOR: &str = "interspares";
+
+/// The extra sponsor of the engineer's line `dirtsave_sponsor` (row 832). The
+/// game has the recording and nothing else, so the offer is AUTHORED: it pays
+/// as much as the best one of the lowest events, for their easiest place.
+fn off_road_offer(tiers: &[Tier], events: &BTreeMap<i32, Event>, sponsors: &BTreeMap<i32, Sponsor>) -> Option<SponsorOffer> {
+    let sponsor_id = sponsors.values().find(|s| s.file == OFF_ROAD_SPONSOR)?.id;
+    let rank = |e: &Event| tiers.iter().find(|t| t.id == e.tier_id).map(|t| t.rank_id);
+    let lowest = events.values().filter(|e| !e.sponsor_offers.is_empty()).filter_map(rank).min()?;
+    let offers: Vec<_> = events.values().filter(|e| rank(e) == Some(lowest)).flat_map(|e| &e.sponsor_offers).collect();
+    let place = |o: &&&SponsorOffer| o.objective == SponsorObjective::FinishingPlace;
+    Some(SponsorOffer {
+        id: OFF_ROAD_OFFER,
+        sponsor_id,
+        money_reward: offers.iter().map(|o| o.money_reward).max()?,
+        // For the rank the guide compares the sponsors on the car by.
+        ..(*offers.iter().filter(place).max_by_key(|o| o.objective_details)?).clone()
+    })
+}
+
 /// An `event_driver` row: one AI car of the event's field [D, V 0x663D40].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EventDriver {
@@ -202,6 +226,8 @@ pub struct Driver {
     pub team_id: i32,
     /// The grid key's skill (0x5C2E48) [V].
     pub skill: f32,
+    /// `ai_driver.Virtual_Performance` (0x62B170), 1 without a row [D].
+    pub virtual_performance: f32,
 }
 
 /// An `event_legend` row: a famous winner of the event, for its Hall of
@@ -534,6 +560,8 @@ pub struct LeMansRival {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Catalogue {
+    /// The songs of the key races (`career::music`).
+    pub key_songs: super::music::KeySongs,
     pub ranks: Vec<Rank>,
     pub tiers: Vec<Tier>,
     pub events: BTreeMap<i32, Event>,
@@ -577,6 +605,12 @@ pub struct Catalogue {
     pub team_win_rewards: BTreeMap<i32, i64>,
     /// `head_to_head_rewards`: event id -> (vehicle id, alternative money).
     pub head_to_head_rewards: BTreeMap<i32, (i32, i64)>,
+    /// Whether extra content is on: a won head-to-head gives the car of
+    /// `head_to_head_rewards` ([`Prize`](super::state::Prize)) and has a readable
+    /// name.
+    pub extras: bool,
+    /// The sponsor an off-road past brings ([`off_road_offer`]).
+    pub off_road_offer: Option<SponsorOffer>,
     /// `career_global_settings`.
     pub initial_vehicle_id: i32,
     pub start_money: i64,
@@ -586,6 +620,11 @@ pub struct Catalogue {
     pub currency_rates: Vec<f64>,
     /// What the pages show money in.
     pub currency: super::currency::Currency,
+    /// The nationalities the player can choose from.
+    pub nations: Vec<super::currency::Nation>,
+    /// The flag of the player's nationality (`nationality.file_string`), once
+    /// chosen.
+    pub player_flag: Option<String>,
     /// `gameconfig/ebay.xml` (the shipped values when absent).
     pub ebay: super::ebay::Settings,
     pub livery_choices: LiveryChoices,
@@ -613,6 +652,9 @@ impl Catalogue {
     /// name under `db_<key>` [D]. `text` looks a language key up.
     pub fn localize_names(&mut self, text: impl Fn(&str) -> Option<String>) {
         self.currency.localize(&text);
+        for nation in &mut self.nations {
+            nation.currency.localize(&text);
+        }
         let names = self
             .drivers
             .values_mut()
@@ -632,6 +674,25 @@ impl Catalogue {
                 driver.surname.clear();
             }
         }
+    }
+
+    /// Gives the player the nationality of that name
+    /// (`nationality.name_string_id`): the money and the flag follow it. An
+    /// unknown one changes nothing and returns false.
+    pub fn set_nationality(&mut self, key: &str) -> bool {
+        let Some(nation) = self.nations.iter().find(|n| n.key.eq_ignore_ascii_case(key)) else { return false };
+        self.currency = nation.currency.clone();
+        self.player_flag = Some(nation.flag.clone());
+        true
+    }
+
+    /// Takes the choice back: the money of
+    /// [`super::currency::PLAYER_NATIONALITY`], and no flag.
+    pub fn clear_nationality(&mut self) {
+        if let Some(nation) = self.nations.iter().find(|n| n.id == super::currency::PLAYER_NATIONALITY) {
+            self.currency = nation.currency.clone();
+        }
+        self.player_flag = None;
     }
 
     /// Stored money as the pages write it (`FEMoney`, 0x4DF4A0) [V].
@@ -957,6 +1018,10 @@ impl Catalogue {
             .rows()
             .map(|r| Ok((int(&r, "id")?, int(&r, "team_type_id")?)))
             .collect::<Result<BTreeMap<_, _>>>()?;
+        let performance = |id: Option<i32>| {
+            let row = db.table("ai_driver")?.rows().find(|r| r.int("id") == id && id.is_some())?;
+            row.float("Virtual_Performance")
+        };
         let all_drivers = table(db, "driver")?
             .rows()
             .map(|r| {
@@ -968,6 +1033,7 @@ impl Catalogue {
                         surname: text(&r, "surname_string_id")?,
                         team_id: int(&r, "team_id")?,
                         skill: float(&r, "skill")?,
+                        virtual_performance: performance(r.int("ai_driver_id")).unwrap_or(1.).clamp(0., 1.),
                     },
                 ))
             })
@@ -1148,7 +1214,27 @@ impl Catalogue {
             .next()
             .ok_or_else(|| Error("career_global_settings has no row".into()))?;
 
+        let songs: BTreeMap<i32, u32> = table(db, "audio_index")?
+            .rows()
+            .map(|r| Ok((int(&r, "id")?, int(&r, "audio_index")? as u32)))
+            .collect::<Result<_>>()?;
+        let song = |r: &Row<'_>, column: &str| Ok::<_, Error>(songs.get(&int(r, column)?).copied());
+        let mut key_songs = super::music::KeySongs { founding: song(&global, "start_team_audio_index_id")?, ..Default::default() };
+        for r in table(db, "event")?.rows() {
+            if let Some(song) = song(&r, "audio_index_id")? {
+                key_songs.events.insert(int(&r, "id")?, song);
+            }
+        }
+        for r in table(db, "license_audio")?.rows() {
+            let rank_id = int(&r, "career_rank_id")?;
+            if let (Some(rank), Some(song)) = (ranks.iter().position(|r| r.id == rank_id), song(&r, "audio_index_id")?) {
+                key_songs.licences.insert((rank, int(&r, "career_region_id")?), song);
+            }
+        }
+
+        let off_road_offer = off_road_offer(&tiers, &events, &sponsors);
         Ok(Self {
+            key_songs,
             ranks,
             tiers,
             events,
@@ -1173,6 +1259,8 @@ impl Catalogue {
             points,
             team_win_rewards,
             head_to_head_rewards,
+            extras: crate::extra_content::cut_content(),
+            off_road_offer,
             initial_vehicle_id: int(&global, "initial_vehicle_id")?,
             start_money: int(&global, "start_race_team")? as i64,
             assist_rewards: AssistRewards::default(),
@@ -1181,6 +1269,8 @@ impl Catalogue {
                 .map(|r| float(&r, "conversion_rate").map(f64::from))
                 .collect::<Result<_>>()?,
             currency: super::currency::Currency::of_nationality(db, super::currency::PLAYER_NATIONALITY)?,
+            nations: super::currency::nations(db)?,
+            player_flag: None,
             ebay: super::ebay::Settings::default(),
             livery_choices: LiveryChoices::from_database(db)?,
             default_livery: None,
@@ -1209,6 +1299,7 @@ impl Catalogue {
         self.events
             .values()
             .flat_map(|e| e.sponsor_offers.iter())
+            .chain(&self.off_road_offer)
             .find(|o| o.id == id)
     }
 
@@ -1270,5 +1361,23 @@ mod tests {
             }
         }
         eprintln!("every_career_ai_driver_has_a_team: {checked} rows, {} teams", teams.len());
+    }
+
+    /// Row 832's own offer stands on the shipped tables: a sponsor that no
+    /// event offers, the best pay of the lowest events, their easiest place.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn the_off_road_sponsor_is_one_nobody_offers() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let cat = Catalogue::load(&root).unwrap();
+        let own = cat.sponsor_offer(OFF_ROAD_OFFER).unwrap();
+        let offers = || cat.events.values().flat_map(|e| &e.sponsor_offers);
+        assert!(offers().all(|o| o.id < OFF_ROAD_OFFER && o.sponsor_id != own.sponsor_id));
+        assert_eq!((own.money_reward, own.objective, own.objective_details), (5250, SponsorObjective::FinishingPlace, 5));
+        assert_eq!(cat.sponsors[&own.sponsor_id].file, "interspares");
+        assert!(grid_formats::game_fs::is_file(root.join("cars/user_liveries/sponsors/interspares_0.pssg")));
+        let garage = grid_formats::game_fs::read(root.join("frontend/b_garage.pssg")).unwrap();
+        let logo = b"sponsor_logo_interspares_0";
+        assert!(garage.windows(logo.len()).any(|w| w == logo), "the menus' logo");
     }
 }

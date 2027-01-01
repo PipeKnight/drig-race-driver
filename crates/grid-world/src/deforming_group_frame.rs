@@ -8,6 +8,12 @@
 //! contacts reversed, one pending response list (B77490) and one CRT stream
 //! consumed in bulk owner order (serial-branch choice for a single thread).
 //! Each owner writes only its own body; peers are read only.
+//!
+//! A `rigid` owner stands for a car the original leaves unregistered (0x5BB5C0
+//! registers the four cars nearest to the player): the solver, its peers, the
+//! owner order and the random stream see no registration. Its lattice alone is
+//! dented afterwards, by the same solved contacts, with a private copy of the
+//! records. The strong-impact mode stays off.
 use crate::{
     Error, contact_groups::Shape, deformation_callback_state as bulk,
     deformation_contact_limit as limit, impact_frame, impact_step,
@@ -20,11 +26,12 @@ const PHYSICAL: usize = 0x424 / 4;
 pub(crate) struct Owner {
     /// Local body index in the group.
     pub local: usize,
-    pub owner: Vec<u32>,
+    pub owner: crate::vehicle_record::Record,
     pub physical: [u32; PHYSICAL],
     pub settings: Vec<u32>,
     pub limit: limit::Parameters,
     pub bulk: bulk::Parameters,
+    pub rigid: bool,
     pub bulk_invoked: bool,
     pub records: usize,
 }
@@ -39,6 +46,8 @@ struct Context {
     scalar: f32,
     random_seed: u32,
     toggle: bool,
+    /// The contact records of each rigid owner, by owner index.
+    dents: Vec<Vec<[u32; 32]>>,
 }
 
 fn byte(b: &[u32], at: usize) -> u8 {
@@ -61,6 +70,10 @@ fn locals(c: &[u32; 32]) -> (usize, Option<usize>) {
 impl Context {
     fn owner_of(&self, local: usize) -> Option<usize> {
         self.owners.iter().position(|o| o.local == local)
+    }
+    /// Whether the solver sees `local` as registered.
+    fn registered(&self, local: usize) -> bool {
+        self.owner_of(local).is_some_and(|k| !self.owners[k].rigid)
     }
     /// B77770: static pool by first body, then two-body pool by first and
     /// second body; registered owners only, first occurrence wins.
@@ -119,10 +132,11 @@ impl impact_frame::Callbacks for Context {
             let parameters = self.owners[k].limit;
             // Taken, not copied: an error drops the whole context.
             let mut owner = std::mem::take(&mut self.owners[k].owner);
-            let descriptor = &mut owner[0x2300 / 4..0xc800 / 4];
+            let descriptor = &mut owner.tick_mut()[0x2300 / 4..0xc800 / 4];
             let mut grid = None;
             for (i, second) in self.selection(local) {
-                let raw = self.contacts[i];
+                let rigid = self.owners[k].rigid;
+                let raw = if rigid { self.dents[k][i] } else { self.contacts[i] };
                 let mut tokenless = raw;
                 tokenless[1] = 0;
                 tokenless[2] = 0;
@@ -133,7 +147,7 @@ impl impact_frame::Callbacks for Context {
                 let peer = peer_local.map(|p| limit::Peer {
                     body: &self.bodies[p],
                     center: vec4(&self.bodies[p], 0x1c0),
-                    deformable: self.owner_of(p).is_some(),
+                    deformable: self.registered(p),
                 });
                 let (mut c, cap) = limit::calculate_side_in(
                     descriptor,
@@ -156,7 +170,11 @@ impl impact_frame::Callbacks for Context {
                     // Only the first pool resets the second-side slot.
                     c[0x44 / 4] = parameters.unlimited.to_bits();
                 }
-                self.contacts[i] = c;
+                if rigid {
+                    self.dents[k][i] = c;
+                } else {
+                    self.contacts[i] = c;
+                }
             }
             self.owners[k].owner = owner;
         }
@@ -177,14 +195,19 @@ impl impact_frame::Callbacks for Context {
             raw[0x3c / 4] = c.previous_impulse.to_bits();
             raw[0x38 / 4] = c.accumulated.to_bits();
         }
-        let mut order = self.order();
+        for own in &mut self.dents {
+            for (raw, solved) in own.iter_mut().zip(&self.contacts) {
+                raw[0x3c / 4] = solved[0x3c / 4];
+            }
+        }
+        let (dented, mut order): (Vec<usize>, Vec<usize>) =
+            self.order().into_iter().partition(|&k| self.owners[k].rigid);
         if order.len() >= 2 {
             self.toggle = !self.toggle;
             if self.toggle {
                 order.reverse();
             }
         }
-        let registered = |local: usize| self.owners.iter().any(|o| o.local == local);
         let mut consumers: Vec<consumer::Contact> = self
             .contacts
             .iter()
@@ -195,11 +218,11 @@ impl impact_frame::Callbacks for Context {
                     identity: 1 + i as u32,
                     first: Some(consumer::Owner {
                         identity: 1 + a as u32,
-                        registered: registered(a),
+                        registered: self.registered(a),
                     }),
                     second: b.map(|b| consumer::Owner {
                         identity: 1 + b as u32,
-                        registered: registered(b),
+                        registered: self.registered(b),
                     }),
                     second_is_body: b.is_some(),
                     accumulated: f32::from_bits(c[0x38 / 4]),
@@ -207,8 +230,9 @@ impl impact_frame::Callbacks for Context {
             })
             .collect();
         let mut pending: Vec<consumer::Pending> = Vec::new();
-        for k in order {
+        for k in order.into_iter().chain(dented) {
             let local = self.owners[k].local;
+            let rigid = self.owners[k].rigid;
             let selection: Vec<(usize, bool)> = self
                 .selection(local)
                 .into_iter()
@@ -223,7 +247,16 @@ impl impact_frame::Callbacks for Context {
             if selection.is_empty() {
                 continue;
             }
+            let contacts: Vec<_> = selection
+                .iter()
+                .map(|&(i, _)| {
+                    let mut c = if rigid { self.dents[k][i] } else { self.contacts[i] };
+                    c[0x38 / 4] = consumers[i].accumulated.to_bits();
+                    c
+                })
+                .collect();
             let o = &mut self.owners[k];
+            let kept = o.physical;
             o.physical[0x210 / 4..0x220 / 4]
                 .copy_from_slice(&step.bodies[local].contact.angular.map(f32::to_bits));
             o.physical[0x220 / 4..0x230 / 4]
@@ -233,7 +266,6 @@ impl impact_frame::Callbacks for Context {
             o.physical[0x390 / 4] =
                 (o.physical[0x390 / 4] & !255) | u32::from(bodies[local].shift_active);
             o.physical[0x334 / 4] = 0x1c0;
-            let contacts: Vec<_> = selection.iter().map(|&(i, _)| self.contacts[i]).collect();
             let roles: Vec<_> = selection
                 .iter()
                 .map(|&(i, second)| {
@@ -246,8 +278,23 @@ impl impact_frame::Callbacks for Context {
                 })
                 .collect();
             let selected: Vec<_> = selection.iter().map(|&(i, _)| i).collect();
+            // Its own view: registered, with no responses waiting.
+            let own: Vec<consumer::Contact> = if rigid {
+                consumers
+                    .iter()
+                    .cloned()
+                    .map(|mut c| {
+                        for side in [&mut c.first, &mut c.second].into_iter().flatten() {
+                            side.registered |= side.identity == 1 + local as u32;
+                        }
+                        c
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let (result, consumed) = bulk::calculate_shared(bulk::Shared {
-                owner: &o.owner,
+                owner: &mut o.owner,
                 physical: &o.physical,
                 contacts: &contacts,
                 roles: &roles,
@@ -256,11 +303,18 @@ impl impact_frame::Callbacks for Context {
                 parameters: &o.bulk,
                 random_seed: self.random_seed,
                 identity: 1 + local as u32,
-                consumers: &consumers,
+                consumers: if rigid { &own } else { &consumers },
                 selected: &selected,
-                pending: &pending,
+                pending: if rigid { &[] } else { &pending },
             })?;
-            o.owner = result.owner;
+            if rigid {
+                o.physical = kept;
+                if result.handled {
+                    o.bulk_invoked = true;
+                    o.records += result.records;
+                }
+                continue;
+            }
             o.physical = result.physical;
             self.random_seed = result.random_seed;
             if result.handled {
@@ -342,7 +396,9 @@ pub(crate) fn calculate(
             "invalid deforming group correspondence or aliased globals",
         ));
     }
+    let dents = owners.iter().map(|o| if o.rigid { contacts.to_vec() } else { Vec::new() }).collect();
     let context = Context {
+        dents,
         owners,
         bodies,
         contacts: contacts.to_vec(),

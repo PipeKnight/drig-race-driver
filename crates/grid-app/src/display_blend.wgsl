@@ -41,7 +41,10 @@ struct DisplayLayer {
 }
 
 fn display_layer(rgb: vec3<f32>, alpha: f32, dark: f32) -> DisplayLayer {
-    let bright = 0.9;
+    return display_layer_between(rgb, alpha, dark, 0.9);
+}
+
+fn display_layer_between(rgb: vec3<f32>, alpha: f32, dark: f32, bright: f32) -> DisplayLayer {
     let low = to_linear(vec3<f32>(dark));
     let high = to_linear(vec3<f32>(bright));
     let over_low = to_linear(mix(vec3<f32>(dark), rgb, alpha));

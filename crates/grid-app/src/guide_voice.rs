@@ -31,7 +31,13 @@ pub(crate) struct GuideVoice {
     stops: bool,
     /// A line began since [`GuideVoice::began`] was last asked.
     began: bool,
+    /// A recording of [`GARAGE`] that no message names; it waits for the page's
+    /// own lines.
+    after: Option<&'static str>,
 }
+
+/// The folder of the guide's recordings.
+const GARAGE: &str = "00_garage";
 
 /// Nothing without the installation's speech files. Without an audio device
 /// the rules still run, as they keep the career's best places and counts.
@@ -87,6 +93,7 @@ fn voice(
         playing: 0.,
         stops: false,
         began: false,
+        after: None,
     };
     Ok((voice, source))
 }
@@ -110,6 +117,22 @@ impl GuideVoice {
         let queued = line.as_ref().is_some_and(|line| self.manager.post(line));
         log_line!("guide_voice version=1 event=open state={id} line={} queued={queued}", line.as_deref().unwrap_or("none"));
         before != career.guide || boards != (career.leaderboards.best_driver, career.leaderboards.best_team)
+    }
+
+    /// A line that a page speaks by its name (0x47B0F0).
+    pub(crate) fn say(&mut self, message: &str) {
+        let queued = self.manager.post(message);
+        log_line!("guide_voice version=1 event=say line={message} queued={queued}");
+    }
+
+    /// A recording that no message names, once the page has said its own.
+    pub(crate) fn afterwards(&mut self, file: &'static str) {
+        self.after = Some(file);
+    }
+
+    /// The message, or the file of [`GuideVoice::afterwards`], playing now.
+    pub(crate) fn message(&self) -> &str {
+        &self.message
     }
 
     /// An extra line after an event, only where the original's pages said nothing.
@@ -154,6 +177,7 @@ impl GuideVoice {
     /// Stops the voice and forgets what is queued (0x470B60).
     pub(crate) fn silence(&mut self) {
         self.manager.silence();
+        self.after = None;
         self.playing = 0.;
         let _ = self.commands.send(Command::Stop);
     }
@@ -173,16 +197,23 @@ impl GuideVoice {
             self.playing = 0.;
             let _ = self.commands.send(Command::Stop);
         }
-        let Some(line) = out.play else { return };
-        let path = line.path(root, self.language);
+        if let Some(line) = out.play {
+            self.speak(&line.message, &line.folder, &line.file);
+        } else if self.playing <= 0. && !self.manager.busy() && let Some(file) = self.after.take() {
+            self.speak(file, GARAGE, file);
+        }
+    }
+
+    fn speak(&mut self, message: &str, folder: &str, file: &str) {
+        let path = self.root.join("audio/speech").join(self.language).join(folder).join(format!("{file}.raw"));
         match grid_formats::game_fs::read(&path) {
             Ok(bytes) => {
                 let samples: Arc<[i16]> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
                 self.playing = samples.len() as f32 / LINE_RATE as f32;
                 self.began = true;
-                self.message.clone_from(&line.message);
+                message.clone_into(&mut self.message);
                 let _ = self.commands.send(Command::Play(samples, false));
-                log_line!("guide_voice version=1 event=play message={} file={}/{}", line.message, line.folder, line.file);
+                log_line!("guide_voice version=1 event=play message={message} file={folder}/{file}");
             }
             Err(error) => warn!("speech line {}: {error}", path.display()),
         }
@@ -191,7 +222,7 @@ impl GuideVoice {
 
 fn play(mut voice: ResMut<GuideVoice>, time: Res<Time>, fade: Option<Res<crate::transition::Fade>>) {
     // The screen ends: so does its voice [I].
-    if fade.is_some_and(|f| f.leaving()) {
+    if fade.is_some_and(|f| f.closes()) {
         if voice.playing > 0. || voice.manager.busy() {
             voice.silence();
         }
@@ -205,6 +236,32 @@ mod tests {
     use super::*;
     use bevy::audio::Decodable;
     use std::time::Duration;
+
+    /// Every licence has a line of its own, which begins at once.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn every_licence_is_announced() {
+        use grid_tools::career::{data::Region, reputation::Licence};
+        let root = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").expect("GRID_GAME_ROOT"));
+        let regional = [Region::Europe, Region::UnitedStates, Region::Japan].map(|r| [(r, 1), (r, 2)]);
+        let mut said = std::collections::BTreeSet::new();
+        for (region, rank) in regional.into_iter().flatten().chain([(Region::International, 3)]) {
+            // Without the player's name, which is a recording of its own before the line.
+            let who = Voice { language: Default::default(), name: None };
+            let (mut voice, _source) = voice(&root, 0., &who, &Career::new(), 1).unwrap();
+            let line = Licence { region, rank, limit: 0 }.line();
+            voice.say(line);
+            let mut waited = 0;
+            while !voice.began() {
+                voice.frame(1. / 30.);
+                waited += 1;
+                assert!(waited < 10, "{line} is late");
+            }
+            assert!((3. ..10.).contains(&voice.playing), "{line}: {} s", voice.playing);
+            said.insert(line);
+        }
+        assert_eq!(said.len(), 7);
+    }
 
     /// The whole path the player gets: the page, the system, the messages
     /// and the decoder.
@@ -271,5 +328,26 @@ mod tests {
         assert!(message == "Ebay_Buy_Help" && first > 2., "{message} {first}");
         let (_, second) = say(&mut app, true, 20);
         assert!(second < first - 0.5, "begun again: {first} {second}");
+        // A recording without a message waits for the page's own lines.
+        {
+            let mut voice = app.world_mut().resource_mut::<GuideVoice>();
+            voice.silence();
+            voice.help("Ebay_Buy_Help");
+            voice.afterwards("dirtsave_check");
+            voice.began();
+        }
+        let mut heard = Vec::new();
+        for _ in 0..30 * 60 {
+            step(&mut app);
+            let mut voice = app.world_mut().resource_mut::<GuideVoice>();
+            if voice.began() {
+                heard.push(voice.message().to_owned());
+                heard.dedup(); // the player's name is a recording before the line
+            }
+            if heard.last().is_some_and(|line| line == "dirtsave_check") && !voice.speaking() {
+                break;
+            }
+        }
+        assert_eq!(heard, ["Ebay_Buy_Help", "dirtsave_check"]);
     }
 }

@@ -68,6 +68,9 @@ Evidence (ignored, this worktree's `local/track-readers/`): `survey-*/japan_yoko
 - Freestyle arenas (routes 3-6, `Free_Drift`): route 3's progress has a `start`
   split, routes 4-6 are `point_to_point`; neither is read (TRACK_READERS.md
   section 5). Freestyle itself ignores progress [I, DISCIPLINES.md §5].
+  Reset Vehicle in Freestyle still follows the placeholder lines [D request
+  path, I line]: from places around the start it puts the car 18 to 460 m away.
+  Not compared with the original. The Custom Race resets to the start place.
 - ~~Breakable barrels~~ (F462: the 128 cylinders are route shapes and the 77
   `gg_barrel.max` break, BOX_CONTACTS.md "Cylinders and spheres"). Crates and
   chevrons still need joint rows.

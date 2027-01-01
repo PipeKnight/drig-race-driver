@@ -236,7 +236,7 @@ impl Fade {
 
 /// One prototype: `lod_distance_00..02`, its level count, whether it is
 /// in the `scenery` category and whether its last level is an impostor
-/// card turned to the eye (trees), which cannot cast the sun's shadow.
+/// card (trees), whose copy turned to the sun casts the shadow.
 #[derive(Clone, Debug)]
 pub struct Type {
     pub distances: [f32; 3],
@@ -548,15 +548,19 @@ impl Levels {
         (kind.route_probe_key == Some(true)).then_some(kind.levels.saturating_sub(1))
     }
 
-    /// The level that casts the type's shadow: level 1 when it has one,
-    /// unless that is an impostor.
+    /// The level that casts the type's shadow: level 1 when it has one. A
+    /// tree casts through its full level where its card does not
+    /// ([`crate::source_trees::card_shadows`]).
     pub fn shadow_level(&self, instance: u32) -> u8 {
-        shadow_level(&self.types[self.instances[instance as usize].kind as usize])
+        shadow_level(
+            &self.types[self.instances[instance as usize].kind as usize],
+            crate::source_trees::card_shadows(),
+        )
     }
 }
 
-fn shadow_level(kind: &Type) -> u8 {
-    u8::from(kind.levels >= 2 && !kind.impostor)
+fn shadow_level(kind: &Type, cards: bool) -> u8 {
+    u8::from(kind.levels >= 2 && (cards || !kind.impostor))
 }
 
 pub fn install(app: &mut App) {
@@ -1383,12 +1387,13 @@ mod tests {
             reflection_group: false,
         };
         assert_eq!(range(&kind, 1), [0., 0.75, 0.]);
-        assert_eq!(shadow_level(&kind), 1);
+        assert_eq!(shadow_level(&kind, true), 1);
         let single = Type { levels: 1, ..kind.clone() };
         assert_eq!(range(&single, 0), [0., 1., 0.]);
-        assert_eq!(shadow_level(&single), 0);
-        // A tree's card faces the eye: the full tree casts.
-        assert_eq!(shadow_level(&Type { impostor: true, ..kind }), 0);
+        assert_eq!(shadow_level(&single, true), 0);
+        // A tree casts through its card, or in full where cards do not cast.
+        let tree = Type { impostor: true, ..kind };
+        assert_eq!((shadow_level(&tree, true), shadow_level(&tree, false)), (1, 0));
     }
 
     #[test]

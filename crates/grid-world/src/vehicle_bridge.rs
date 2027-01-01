@@ -194,6 +194,7 @@ pub fn calculate(input: &State, settings: &Settings) -> Result<Output, Error> {
 
 #[cfg(test)]
 mod tests {
+    use grid_math::SimMath;
     use super::*;
     #[test]
     fn center_offset_stays_out_of_vehicle_pose_and_history() {
@@ -251,7 +252,7 @@ mod tests {
     fn the_world_step_ends_on_the_committed_pose() {
         let delta = 0.016;
         let turned = |yaw: f32, roll: f32, at: [f32; 3]| {
-            let ((sy, cy), (sr, cr)) = (yaw.sin_cos(), roll.sin_cos());
+            let ((sy, cy), (sr, cr)) = (yaw.sim_sin_cos(), roll.sim_sin_cos());
             [
                 [cy * cr, sr, -sy * cr, 0.],
                 [-cy * sr, cr, sy * sr, 0.],

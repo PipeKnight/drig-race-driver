@@ -28,6 +28,7 @@
 //! off), visibility_loss (never fires with the shipped data, row 583), start-line reaction. The random offset generator is an authored LCG (the original RNG
 //! stream is not identified). Characteristic values default to 1.0 (the live
 //! player-slot set); the difficulty default is the live Normal value 0.606.
+use grid_math::SimMath;
 use crate::source_vehicle::Controls;
 use grid_formats::{ai, binxml};
 use std::{collections::BTreeMap, path::Path};
@@ -148,7 +149,7 @@ fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
 }
 fn heading(d: [f32; 3]) -> f32 {
-    d[0].atan2(d[2])
+    d[0].sim_atan2(d[2])
 }
 fn wrap(a: f32) -> f32 {
     let tau = std::f32::consts::TAU;
@@ -541,7 +542,7 @@ impl Line {
             return 0.;
         }
         let (a, b) = (self.lateral[links[first].0], self.lateral[last]);
-        let kappa = (f64::from(dot2(a, b).clamp(-1., 1.)).acos() as f32) / sum;
+        let kappa = (f64::from(dot2(a, b).clamp(-1., 1.)).sim_acos() as f32) / sum;
         if b[2] * a[0] - b[0] * a[2] > 0. {
             -kappa
         } else {
@@ -725,6 +726,36 @@ impl Line {
     pub fn limits_near(&self, p: [f32; 3]) -> (f32, f32, [f32; 2], [f32; 2]) {
         let (_, arc, lateral) = self.project(p, None);
         (arc, lateral, self.at(arc).3, self.track_limits_at(arc))
+    }
+
+    /// The way from arc `from` to arc `to` ([`Self::along`]).
+    pub(crate) fn distance_along(&self, from: f32, to: f32) -> f32 {
+        self.along(from, to)
+    }
+
+    /// The point at `share` of the way from the left to the right track limit
+    /// at arc `s`, at least `inside` metres from both, and the road's unit
+    /// direction there. `None` off the ends of an open line.
+    pub(crate) fn across(&self, s: f32, share: f32, inside: f32) -> Option<([f32; 3], [f32; 3])> {
+        if self.open && !(0. ..=self.length).contains(&s) {
+            return None;
+        }
+        let place = |s: f32, share: f32, inside: f32| -> [f32; 3] {
+            let (point, _, lateral, _) = self.at(s);
+            let [left, right] = self.track_limits_at(s);
+            let inside = inside.min((right - left) * 0.5);
+            let offset = (left + (right - left) * share).clamp(left + inside, right - inside);
+            std::array::from_fn(|i| point[i] + lateral[i] * offset)
+        };
+        // The middle of the road, not the racing line, gives the direction.
+        let (back, ahead) = if self.open {
+            ((s - 3.).max(0.), (s + 3.).min(self.length))
+        } else {
+            (s - 3., s + 3.)
+        };
+        let d = sub(place(ahead, 0.5, 0.), place(back, 0.5, 0.));
+        let length = dot2(d, d).sqrt();
+        (length > 1e-3).then(|| (place(s, share, inside), [d[0] / length, 0., d[2] / length]))
     }
 
     /// Signed distance along the line from arc `from` to arc `to` (0x909340):
@@ -939,6 +970,17 @@ fn grip_distance(tables: &[ai::GripTable], grip: f32, speed: f32) -> f32 {
     da + (table_distance(b, speed) - da) * t
 }
 
+/// Steering from which on the car cannot turn in any further.
+const FULL_LOCK: f32 = 0.99;
+
+/// Whether the bend may lift the throttle (0x77A940): above the brake line's
+/// target. AUTHORED for a car on another class's brake lines, which the original
+/// never has: also at full lock. Those targets can be too fast for the car, and
+/// below them it would accelerate through the bend while it already runs wide.
+fn corner_lifts(speed: f32, target: f32, steering: f32, borrowed_lines: bool) -> bool {
+    speed > target || (borrowed_lines && steering.abs() >= FULL_LOCK)
+}
+
 /// Shipped AI data for one track, vehicle class and car.
 #[derive(Clone)]
 pub struct AiData {
@@ -968,6 +1010,9 @@ pub struct AiData {
     /// The same data on the route's `traffic` line, when the config section
     /// switches trafficBehaviour on (cfg+0xC98; 0x794870 kind 5).
     traffic: Option<Box<AiData>>,
+    /// The brake lines are the nearest class's ([`Self::load_route_nearest`]): they
+    /// were made for a car that brakes and turns differently (see [`corner_lifts`]).
+    borrowed_lines: bool,
 }
 
 /// The racing line a car follows (line choice 0x794870).
@@ -996,6 +1041,26 @@ impl AiData {
 /// `(arc length of the brake-line gate, class brake data)` per brake-line id.
 type BrakeLines = Vec<(f32, ai::BrakeData)>;
 
+/// Hold time of a brake line whose data gives none, s (0xCB0BC4).
+const DEFAULT_HOLD_TIME: f32 = 1.5;
+
+/// The data a class drives a brake line on once the track is loaded
+/// (0x793470): a line without a hold time holds 1.5 s, a class entry without
+/// one takes the line's, and every class entry takes the line's drift speed.
+fn linked_brake_data(mut own: ai::BrakeData, class: Option<ai::BrakeData>) -> ai::BrakeData {
+    if own.hold_time < 0. {
+        own.hold_time = DEFAULT_HOLD_TIME;
+    }
+    let Some(mut class) = class else {
+        return own;
+    };
+    if class.hold_time < 0. {
+        class.hold_time = own.hold_time;
+    }
+    class.drift_speed = own.drift_speed;
+    class
+}
+
 /// Racing line and brake lines of `track` (brake-line arcs on that line).
 fn track_lines(
     track: &ai::Track,
@@ -1006,10 +1071,10 @@ fn track_lines(
     for (id, b) in track.brake_lines.iter().enumerate() {
         // [V] 0x78E820 looks the line up in its per-class map and falls back
         // to the line's own data when the class does not list it (F768).
-        let data = class_lines
+        let class = class_lines
             .as_ref()
-            .and_then(|lines| lines.get(id).copied().flatten())
-            .unwrap_or(b.data);
+            .and_then(|lines| lines.get(id).copied().flatten());
+        let data = linked_brake_data(b.data, class);
         brake_lines.push((line.start[line.gate_index[b.gate]], data));
     }
     // `next_brake_line` relies on at least one line; `ai::track_named`
@@ -1018,6 +1083,57 @@ fn track_lines(
         return Err("AI track without brake lines".into());
     }
     Ok((line, brake_lines))
+}
+
+/// The class whose brake lines suit `vehicle` on a route that lists none for
+/// its own class: the class of the raceable car whose brake statistics
+/// (`ai_vehicle_statistics.xml`) are nearest. `None` when the route lists the
+/// class itself, or no class at all.
+pub fn nearest_class(
+    root: &Path,
+    route: &crate::route::Route,
+    db: &grid_formats::database::Database,
+    vehicle: &crate::car::Vehicle,
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let classes = [vehicle.ai_config.as_str(), vehicle.ai_track.as_str()];
+    let bytes = crate::extra_content::ai_vehicle_track(root, route.path(), route.ai_track(), classes)?;
+    let doc = binxml::read(&bytes)?;
+    let listed = ai::class_names_on(&doc, route.ai_track())?;
+    if listed.iter().any(|c| *c == vehicle.ai_config) {
+        return Ok(None);
+    }
+    let own = crate::extra_content::ai_statistics(root, &vehicle.ai_statistics)?;
+    let mut nearest: Option<(f32, String)> = None;
+    for stem in crate::series::RACEABLE {
+        let Ok(other) = crate::car::Car::vehicle_in(db, stem) else { continue };
+        if !listed.iter().any(|c| *c == other.ai_config) {
+            continue;
+        }
+        let Ok(statistics) = crate::extra_content::ai_statistics(root, &other.ai_statistics) else { continue };
+        let distance = brake_distance(&own, &statistics);
+        if nearest.as_ref().is_none_or(|n| distance < n.0) {
+            nearest = Some((distance, other.ai_config));
+        }
+    }
+    Ok(nearest.map(|n| n.1))
+}
+
+/// Root mean square of the relative differences between two cars' braking
+/// distances at the speeds and grips both tables hold.
+fn brake_distance(a: &ai::Statistics, b: &ai::Statistics) -> f32 {
+    let (mut sum, mut count) = (0., 0.);
+    for (a, b) in a.brake.iter().zip(&b.brake) {
+        for (p, q) in a.points.iter().zip(&b.points) {
+            for (x, y) in [(p.0, q.0), (p.1, q.1)] {
+                let size = x.abs().max(y.abs());
+                if size > 0. {
+                    sum += ((x - y) / size).powi(2);
+                    count += 1.;
+                }
+            }
+        }
+    }
+    if count > 0. { (sum / count).sqrt() } else { f32::MAX }
 }
 
 impl AiData {
@@ -1088,6 +1204,32 @@ impl AiData {
         )
     }
 
+    /// [`Self::load_route`] for a car outside the original's own events
+    /// (AUTHORED, the Custom Race): on a route that lists no brake lines for
+    /// the car's class it takes those of the nearest listed class
+    /// ([`nearest_class`]), not the lines' own data. The stock car, which no
+    /// route lists, retired 18 times in 192 starts on eight roads with the
+    /// lines' own data and once with the muscle cars'.
+    pub fn load_route_nearest(
+        root: &Path,
+        route: &crate::route::Route,
+        car: &crate::car::Car,
+        format: Option<&str>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let db = crate::read_database(root)?;
+        let v = crate::car::Car::vehicle_in(&db, car.stem())?;
+        let near = nearest_class(root, route, &db, &v)?;
+        Self::load_lines(
+            root,
+            route.path(),
+            route.ai_track(),
+            (&v.ai_config, &v.ai_track),
+            near.as_deref(),
+            &v.ai_statistics,
+            format,
+        )
+    }
+
     /// `classes` = (`ai_vehicle_config.xml` class, `ai_vehicle_track.xml` class).
     /// The route's class brake lines are looked up under the config class
     /// (the original's key, 0x79ED20); the track class only gates the
@@ -1111,6 +1253,20 @@ impl AiData {
         car: &str,
         format: Option<&str>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::load_lines(root, route, ai_track, classes, None, car, format)
+    }
+
+    /// [`Self::load_named`]; `lines`: the class whose brake lines the car
+    /// takes instead of its own.
+    fn load_lines(
+        root: &Path,
+        route: &str,
+        ai_track: &str,
+        classes: (&str, &str),
+        lines: Option<&str>,
+        car: &str,
+        format: Option<&str>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let (class, track_class) = classes;
         let bytes = read_doc(&root.join(route).join("ai_track.xml"))?;
         let track_doc = binxml::read(&bytes)?;
@@ -1124,7 +1280,8 @@ impl AiData {
         // drift cars' `driftcor` etc. are listed on no route and drive on the
         // lines' own data, muscle cars (`muscle`/`promuscle`) on `muscle`
         // (item 3 of the overtaking series, drift lines matched to captures).
-        let mut class_lines = ai::class_brake_lines_on(&vehicle_doc, ai_track, class)?;
+        let mut class_lines = ai::class_brake_lines_on(&vehicle_doc, ai_track, lines.unwrap_or(class))?;
+        let borrowed_lines = lines.is_some_and(|l| l != class);
         // [V] 0x792C80 falls back to the brake line's own data when the class
         // is absent. Haruna lists only streetgt, promuscle, muscle and clubgt,
         // and its own data has lines with all speeds 0, where a touring car
@@ -1210,6 +1367,7 @@ impl AiData {
             drift: None,
             start: None,
             traffic: None,
+            borrowed_lines,
         };
         if data.driver.get("trafficBehaviour").is_some_and(|&v| v != 0.) {
             let (line, brake_lines) =
@@ -1486,7 +1644,8 @@ const RACE_START_LANE: f32 = 5.;
 const SPUN_HOLD_SLIP: f32 = 0.1 * std::f32::consts::PI;
 const SPUN_HOLD_HEADING: f32 = std::f32::consts::FRAC_PI_3;
 const SPUN_HOLD_SPEED: f32 = 3.;
-/// recover_tbone hold after the last qualifying contact (0x78ACC0).
+/// recover_tbone timer, set by every qualifying contact; it holds the reverse
+/// only once nothing touches the car (0x78ACC0, 0x78B040).
 const TBONE_TIME: f32 = 1.;
 /// Recovery reverse speed and the stop speed before reversing (0x78EE70).
 const RECOVERY_REVERSE_SPEED: f32 = 5.;
@@ -2156,7 +2315,7 @@ fn observable_with(
             let lateral = dot3(right, d);
             let euclid = dot3(d, d).sqrt();
             // Angle between own forward and the direction to the car.
-            let angle = (dot3(own.forward, d) / euclid).acos().to_degrees();
+            let angle = (dot3(own.forward, d) / euclid).sim_acos().to_degrees();
             let gap = dot3(own.forward, sub(o.rear(), own_front)) - 1.;
             let kind = if lateral - w >= 0. || -lateral - w >= 0. {
                 if gap > 0. {
@@ -2477,7 +2636,7 @@ fn contact_reaction(own: &Other, speed: f32, other: &Other, kind: u8) -> (bool, 
             let relative = sub(velocity(own), v);
             // A car sliding sideways across our nose is not followed.
             let along = dot3(normalize(v), other.forward).abs();
-            let slide = along.min(1.).acos().to_degrees();
+            let slide = along.min(1.).sim_acos().to_degrees();
             (
                 dot3(relative, relative).sqrt() > SLOW_SPEED && slide <= CONTACT_FOLLOW_ANGLE,
                 0.,
@@ -2560,7 +2719,7 @@ fn path_obstacle_scan(
     let centre = own.position;
     // Own heading +0xB0: the travel direction, not flattened (§6).
     let heading = own.heading();
-    let cos_similar = (f64::from(cfg.similar_angle).cos() as f32).abs();
+    let cos_similar = (f64::from(cfg.similar_angle).sim_cos() as f32).abs();
     let mut best_time = f32::MAX;
     for (index, rec) in others.iter().enumerate() {
         if let Some(kind) = contact_classify(own, rec, cfg.contact_zone)
@@ -2866,7 +3025,7 @@ impl Drift {
     fn drifting_grip(&self, angle: f32, outside: f32, [half_width, length]: [f32; 2]) -> [f32; 4] {
         let (fit, reach) = (outside - half_width, length + half_width);
         let limit = if fit < reach {
-            (fit / reach).asin().to_degrees()
+            (fit / reach).sim_asin().to_degrees()
         } else {
             90.
         };
@@ -3076,6 +3235,43 @@ impl Recovery {
             self.timer -= dt;
         }
         reverse
+    }
+}
+
+/// recovery score (0x78AB20) for `n` reasons to recover. It is 0 while the stop
+/// test fires and once the car is out of the running (test 18, 0x777600): a
+/// derby has no retire test, so such a car falls back to race.
+fn recovery_score(n: usize, stop: bool, out: bool) -> u8 {
+    match n {
+        1.. if !stop && !out => RECOVERY_SCORES[n - 1],
+        _ => 0,
+    }
+}
+
+/// Whether the touching car asks for recover_tbone (0x78ACC0): our front (types
+/// 1, 2 and 5) in a T-bone, slow nose-to-tail or head-on, by the angle between
+/// the headings in degrees, the relative speed and the other car's speed.
+fn tbone_contact(kind: u8, theta: f32, relative: f32, other_speed: f32) -> bool {
+    matches!(kind, 1 | 2 | 5)
+        && ((70. < theta && theta < 110. && relative < 5.)
+            || (theta < 30. && relative < 5. && other_speed < 5.)
+            || theta > 160.)
+}
+
+/// recover_tbone score (0x78ACC0) for the first car that touches us, if any
+/// ([`tbone_contact`]). The timer +0x34 holds the score only once nothing
+/// touches us (0x78B040); a contact that does not ask for it scores 0 at once,
+/// with the timer left as it is (0x78B058). When that contact ends the score is
+/// back, but Activate 0x776A40 clears the timer, so it lasts a single tick.
+fn tbone_score(contact: Option<bool>, timer: &mut f32) -> u8 {
+    match contact {
+        Some(true) => {
+            *timer = TBONE_TIME;
+            RECOVER_TBONE_SCORE
+        }
+        Some(false) => 0,
+        None if *timer > 0. => RECOVER_TBONE_SCORE,
+        None => 0,
     }
 }
 
@@ -3497,7 +3693,7 @@ fn air_slip(velocity: [f32; 4], forward: [f32; 3], left: [f32; 3]) -> f32 {
     if !(lv > 0. && ln > 0.) {
         return 0.;
     }
-    let a = (dot3(v, n) / (lv * ln)).clamp(-1., 1.).acos();
+    let a = (dot3(v, n) / (lv * ln)).clamp(-1., 1.).sim_acos();
     if dot3(v, left) > 0. { a } else { -a }
 }
 
@@ -3897,7 +4093,7 @@ impl AiDriver {
         let mut brake_follow: Option<(Other, f32)> = None;
         let cone = (tr.view_angle.to_radians())
             .clamp(0., std::f32::consts::PI)
-            .cos();
+            .sim_cos();
         // Path-obstacle scan 0x78B560, before the tests.
         let scan = path_obstacle_scan(
                 &own,
@@ -3931,7 +4127,7 @@ impl AiDriver {
             let own_heading = own.heading();
             let same = dot3(own_heading, r.heading());
             let closing = speed - r.speed();
-            if same > tr.pass_angle.cos().abs() && (gap_r > tr.buffer || gap_l > tr.buffer) {
+            if same > tr.pass_angle.sim_cos().abs() && (gap_r > tr.buffer || gap_l > tr.buffer) {
                 let allowed = remap(
                     gap_r.max(gap_l) - tr.buffer,
                     0.,
@@ -3954,7 +4150,7 @@ impl AiDriver {
                 }
             }
             if pass_vehicle.is_none() {
-                let similar = same > tr.similar_angle.cos().abs();
+                let similar = same > tr.similar_angle.sim_cos().abs();
                 let (dist, closing) = if similar {
                     (dot3(sub(r.rear(), own_front), own_heading), closing)
                 } else if let Some((_, e)) = scan_target {
@@ -4112,35 +4308,21 @@ impl AiDriver {
         let frontal = obstruction && dot3(forward, o_direction) < -0.5;
         // contacted_vehicle (0x784650): first car whose box touches ours.
         let contact = scan.contacts.first().map(|&(i, t)| (others[i], t));
-        // recover_tbone score (0x78ACC0): front contact at a T-bone, head-on or
-        // slow nose-to-tail angle holds the score for 1 s.
-        if let Some((r, kind)) = contact
-            && matches!(kind, 1 | 2 | 5)
-        {
+        let tbone_contact = contact.map(|(r, kind)| {
             let theta = dot3(f, horizontal(r.forward))
                 .clamp(-1., 1.)
-                .acos()
+                .sim_acos()
                 .to_degrees();
             let relative: [f32; 3] = std::array::from_fn(|k| v[k] - r.velocity[k]);
-            let relative = dot3(relative, relative).sqrt();
-            if (70. < theta && theta < 110. && relative < 5.)
-                || (theta < 30. && relative < 5. && r.speed() < 5.)
-                || theta > 160.
-            {
-                self.tbone = TBONE_TIME;
-            }
-        }
+            tbone_contact(kind, theta, dot3(relative, relative).sqrt(), r.speed())
+        });
+        let tbone_score = tbone_score(tbone_contact, &mut self.tbone);
         // recovery score (0x78AB20).
         let n = usize::from(self.spun)
             + usize::from(!on_track)
             + usize::from(obstruction && !on_track)
             + usize::from(frontal);
-        // The recovery score is 0 while the stop test fires.
-        let recovery_score = if n == 0 || stop_fired {
-            0
-        } else {
-            RECOVERY_SCORES[n - 1]
-        };
+        let recovery_score = recovery_score(n, stop_fired, view.terminal);
         let faults = self.fault_scores(speed);
         let (retire_behaviour, retire_score) =
             self.retire_test(view.terminal, position, dt, speed, || {
@@ -4169,7 +4351,7 @@ impl AiDriver {
                 && !r.traffic
                 && dot2(f, horizontal(r.forward)) >= 0.
                 && travel.is_some_and(|t| {
-                    (-dot2(horizontal(r.forward), t)).clamp(-1., 1.).acos() > rs.av_max_racing_angle
+                    (-dot2(horizontal(r.forward), t)).clamp(-1., 1.).sim_acos() > rs.av_max_racing_angle
                 });
             let inert = closing <= rs.av_min_speed_normal
                 && (rs.braking_buffer <= distance || closing >= rs.av_min_speed_slow);
@@ -4262,14 +4444,7 @@ impl AiDriver {
         let overtake_target = pass_vehicle.or(attempt);
         let scores = [
             (retire_behaviour, retire_score),
-            (
-                Behaviour::RecoverTbone,
-                if self.tbone > 0. {
-                    RECOVER_TBONE_SCORE
-                } else {
-                    0
-                },
-            ),
+            (Behaviour::RecoverTbone, tbone_score),
             (Behaviour::LostControl, faults[0]),
             (
                 Behaviour::ControlledStop,
@@ -5002,7 +5177,7 @@ impl AiDriver {
         // negative when the look-ahead point lies on the car lateral's
         // negative side; kept when the look-ahead is not positive.
         let cos = dot2(here_lateral, lateral).clamp(-1., 1.);
-        let mut angle = f64::from(cos).acos() as f32;
+        let mut angle = f64::from(cos).sim_acos() as f32;
         if dot2(sub(point, here_point), here_lateral) < 0. {
             angle = -angle;
         }
@@ -5041,7 +5216,7 @@ impl AiDriver {
             // never true, so the "against corner" pair always applies.
             let direction = [here_lateral[2], 0., -here_lateral[0]];
             let cos = dot2(direction, horizontal(forward)).clamp(-1., 1.);
-            let angle = (f64::from(cos).acos() as f32).abs().to_degrees();
+            let angle = (f64::from(cos).sim_acos() as f32).abs().to_degrees();
             let [angle_min, angle_max] = p.pid_corner_angle;
             let factor = if angle > angle_min {
                 remap(angle, angle_min, angle_max, 1., 0.)
@@ -5058,7 +5233,7 @@ impl AiDriver {
         let heading_error = if self.view_lost && request.target.is_none() {
             0.
         } else {
-            dot2(to_target, right).atan2(dot2(to_target, forward))
+            dot2(to_target, right).sim_atan2(dot2(to_target, forward))
         };
 
         // Next brake line ahead and its corner speed (0x792C80) with the
@@ -5184,7 +5359,7 @@ impl AiDriver {
                 } else {
                     clamp01((distance - coast) / (d - coast))
                 };
-                line_brake = ratio.powf(p.brake_cruise_exponent);
+                line_brake = ratio.sim_powf(p.brake_cruise_exponent);
                 if line_brake > 0. {
                     self.activate_mistake(&[BRAKE_HEAVY, BRAKE_LIGHT, BRAKE_LOCK]);
                 }
@@ -5278,7 +5453,7 @@ impl AiDriver {
             // The corner lift (0x77A940) works only above the brake line's
             // target (controller +0x8, written by 0x7886C0): at or below it
             // the bend does not lift the throttle.
-            let corner = if speed > self.lines.target {
+            let corner = if corner_lifts(speed, self.lines.target, self.steering, data.borrowed_lines) {
                 remap(
                     self.curvature.abs(),
                     p.corner_lift[0],
@@ -6256,6 +6431,17 @@ mod tests {
     }
 
     #[test]
+    fn full_lock_lifts_the_throttle_only_on_another_classs_brake_lines() {
+        for borrowed in [false, true] {
+            assert!(super::corner_lifts(30., 27., 0.2, borrowed), "above the target");
+            assert!(!super::corner_lifts(26., 27., -0.9, borrowed), "below it, turning");
+        }
+        assert!(!super::corner_lifts(26., 27., -1., false));
+        assert!(super::corner_lifts(26., 27., -1., true));
+        assert!(super::corner_lifts(26., 27., 1., true));
+    }
+
+    #[test]
     fn a_car_that_comes_back_elsewhere_is_found_there() {
         // Up one side of a hairpin and down the other, 20 m apart.
         let leg = |x: f32, z: [f32; 2]| (0..=20).map(move |i| [x, 0., z[0] + (z[1] - z[0]) * i as f32 / 20.]);
@@ -6327,13 +6513,13 @@ mod tests {
         for i in 0..n - 1 {
             let h = i as f32 * turn;
             let p = points[i];
-            points.push([p[0] + 10.5 * h.sin(), 0., p[2] + 10.5 * h.cos()]);
+            points.push([p[0] + 10.5 * h.sim_sin(), 0., p[2] + 10.5 * h.sim_cos()]);
         }
         let mut line = super::Line::test_polyline(points, false);
         line.lateral = (0..n)
             .map(|i| {
                 let h = i as f32 * turn;
-                [-h.cos(), 0., h.sin()]
+                [-h.sim_cos(), 0., h.sim_sin()]
             })
             .collect();
         line
@@ -6383,10 +6569,10 @@ mod tests {
         // direction, and only a car on a window link has one.
         let mut line = turning_line(60, 0.);
         let h = 0.2f32;
-        line.lateral[6] = [-h.cos(), 0., h.sin()];
+        line.lateral[6] = [-h.sim_cos(), 0., h.sim_sin()];
         let p = [1., 0., line.start[6] + 5.];
         let travel = line.gate_travel_at(4, p).unwrap();
-        assert!((travel[0] - h.sin()).abs() < 1e-5 && (travel[2] - h.cos()).abs() < 1e-5);
+        assert!((travel[0] - h.sim_sin()).abs() < 1e-5 && (travel[2] - h.sim_cos()).abs() < 1e-5);
         // The next link has its own gate.
         let travel = line.gate_travel_at(4, [1., 0., line.start[7] + 5.]).unwrap();
         assert!(travel[0].abs() < 1e-5 && (travel[2] - 1.).abs() < 1e-5);
@@ -6739,7 +6925,7 @@ mod tests {
                 if random(30) != 0 {
                     heading += random(100) as f32 / 100. - 0.5;
                     let step = 1. + random(15) as f32;
-                    at = [at[0] + heading.sin() * step, random(30) as f32, at[2] + heading.cos() * step];
+                    at = [at[0] + heading.sim_sin() * step, random(30) as f32, at[2] + heading.sim_cos() * step];
                 }
             }
             let line = Line::test_polyline(points, round % 2 == 0);
@@ -7153,6 +7339,26 @@ mod tests {
     }
 
     #[test]
+    fn a_brake_line_without_a_hold_time_holds_one_and_a_half_seconds() {
+        let data = |hold_time, drift_speed| ai::BrakeData {
+            min_speed: 11.3,
+            max_speed: 24.,
+            drift_speed,
+            distance_modifier: 1.,
+            hold_time,
+        };
+        // Demolition Derby and Haruna: neither the line nor a class gives one.
+        assert_eq!(linked_brake_data(data(-1., 0.), None).hold_time, 1.5);
+        assert_eq!(linked_brake_data(data(-1., 0.), Some(data(-1., 19.))).hold_time, 1.5);
+        // A time that is given stays, also 0 (Nurburgring).
+        assert_eq!(linked_brake_data(data(-1., 0.), Some(data(3., 19.))).hold_time, 3.);
+        assert_eq!(linked_brake_data(data(-1., 0.), Some(data(0., 19.))).hold_time, 0.);
+        assert_eq!(linked_brake_data(data(2., 0.), Some(data(-1., 19.))).hold_time, 2.);
+        // The class drifts at the line's own drift speed.
+        assert_eq!(linked_brake_data(data(-1., 17.), Some(data(1.5, 19.))).drift_speed, 17.);
+    }
+
+    #[test]
     fn wobble_amplitude_falls_from_forty_to_the_retirement_speed() {
         assert_eq!(wobble_amplitude(15., 15.), 0.);
         assert!((wobble_amplitude(30., 15.) - 1.8).abs() < 1e-5);
@@ -7343,6 +7549,48 @@ mod tests {
             rc.timer = -dt;
         }
         assert_eq!(rc.obstruction_toggle(true, 2., dt), Some(false));
+    }
+
+    /// 0x78AB20: a car that is out, or told to stop, does not try to recover.
+    #[test]
+    fn a_car_out_of_the_running_does_not_recover() {
+        assert_eq!(recovery_score(0, false, false), 0);
+        assert_eq!([1, 2, 3, 4].map(|n| recovery_score(n, false, false)), RECOVERY_SCORES);
+        for n in 0..=4 {
+            assert_eq!(recovery_score(n, false, true), 0);
+            assert_eq!(recovery_score(n, true, false), 0);
+        }
+    }
+
+    /// 0x78ACC0: the timer holds the score only while nothing touches the car.
+    #[test]
+    fn a_contact_that_is_no_tbone_ends_the_reverse_at_once() {
+        // Our front corner in the other car's side, both slow.
+        assert!(tbone_contact(1, 94., 1.4, 9.2));
+        // Too fast, turned away, or touched at our side or rear.
+        assert!(!tbone_contact(1, 74., 5.3, 9.6));
+        assert!(!tbone_contact(2, 65., 3.5, 11.9));
+        assert!(!tbone_contact(7, 91., 2.1, 2.4));
+        // Nose to tail only behind a slow car; head-on at any speed.
+        assert!(tbone_contact(5, 14., 0.5, 1.8));
+        assert!(!tbone_contact(5, 14., 0.5, 6.));
+        assert!(tbone_contact(5, 170., 30., 15.));
+        let mut timer = -1.;
+        assert_eq!(tbone_score(None, &mut timer), 0);
+        assert_eq!(tbone_score(Some(true), &mut timer), RECOVER_TBONE_SCORE);
+        assert_eq!(timer, TBONE_TIME);
+        timer -= 0.016;
+        // Still touching, but no T-bone any more: over, and the timer stays.
+        assert_eq!(tbone_score(Some(false), &mut timer), 0);
+        assert_eq!(timer, TBONE_TIME - 0.016);
+        // Clear of the other car the score is back while the timer runs.
+        assert_eq!(tbone_score(None, &mut timer), RECOVER_TBONE_SCORE);
+        assert_eq!(timer, TBONE_TIME - 0.016);
+        // Activating the behaviour again clears the timer (0x776A40): one tick.
+        timer = -1.;
+        assert_eq!(tbone_score(None, &mut timer), 0);
+        timer = 0.;
+        assert_eq!(tbone_score(None, &mut timer), 0);
     }
 
     #[test]
@@ -7817,6 +8065,44 @@ mod tests {
         assert_eq!(air_slip([0., -9., 0., 0.], forward, left), 0.);
     }
 
+    /// The brake statistics name the class a car without one borrows from: the
+    /// stock car brakes like a muscle car. A listed class keeps its own.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT"]
+    fn the_nearest_class_comes_from_the_brake_statistics() {
+        let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+        let root = Path::new(&root);
+        let db = crate::read_database(root).unwrap();
+        let route = crate::route::Route::new("tracks/usa/long_beach/route_0").unwrap();
+        let near = |stem: &str| {
+            let v = crate::car::Car::vehicle_in(&db, stem).unwrap();
+            nearest_class(root, &route, &db, &v).unwrap()
+        };
+        assert_eq!(near("stk").as_deref(), Some("muscle"));
+        for stem in ["lac", "911", "r10", "vip"] {
+            assert_eq!(near(stem), None, "{stem}");
+        }
+        for stem in ["cor", "imp", "gto", "soa", "s15", "rx7"] {
+            println!("{stem} -> {:?}", near(stem));
+            assert!(near(stem).is_some(), "{stem}");
+        }
+        let car = crate::car::Car::new("stk").unwrap();
+        let own = AiData::load_route(root, &route, &car, None).unwrap();
+        let near = AiData::load_route_nearest(root, &route, &car, None).unwrap();
+        let speeds = |d: &AiData| d.brake_lines.iter().map(|b| b.1.max_speed).collect::<Vec<_>>();
+        assert_ne!(speeds(&own), speeds(&near));
+        assert_eq!(own.vehicle, near.vehicle, "the driving settings stay the car's own");
+        assert!(near.borrowed_lines && !own.borrowed_lines);
+        // Haruna lists the Skyline's class, not the race 911's.
+        let haruna = crate::route::Route::new("tracks/japan/haruna/route_0").unwrap();
+        let haruna = haruna.with_subroute(1).unwrap();
+        for (stem, borrowed) in [("sky", false), ("vip", false), ("911", true)] {
+            let car = crate::car::Car::new(stem).unwrap();
+            let near = AiData::load_route_nearest(root, &haruna, &car, Some("midnight_touge")).unwrap();
+            assert_eq!(near.borrowed_lines, borrowed, "{stem}");
+        }
+    }
+
     #[test]
     #[ignore = "requires GRID_GAME_ROOT"]
     fn the_start_line_is_read_where_a_route_ships_one() {
@@ -7850,7 +8136,8 @@ mod tests {
         let route = "tracks/japan/yokohama_docks/route_0";
         let bytes = read_doc(&root.join(route).join("ai_track.xml")).unwrap();
         let track = ai::track_named(&binxml::read(&bytes).unwrap(), "default", "optimal").unwrap();
-        let own: Vec<_> = track.brake_lines.iter().map(|b| b.data).collect();
+        // A line without a hold time holds 1.5 s once it is loaded.
+        let own: Vec<_> = track.brake_lines.iter().map(|b| linked_brake_data(b.data, None)).collect();
         let data = |classes| AiData::load_classes(root, route, classes, "cor", None).unwrap();
         let lines = |d: AiData| d.brake_lines.iter().map(|b| b.1).collect::<Vec<_>>();
         assert_eq!(lines(data(("driftcor", "drift"))), own);

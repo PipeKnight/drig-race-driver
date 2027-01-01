@@ -40,6 +40,16 @@ pub enum Icon {
     Back,
     /// The way of a thumb that steers by dragging.
     Slider,
+    Play,
+    Rewind,
+    Forward,
+    LapBack,
+    LapNext,
+    Slow,
+    Flashback,
+    Save,
+    ClipStart,
+    ClipEnd,
 }
 
 pub fn icon(button: Button) -> Icon {
@@ -62,7 +72,18 @@ pub fn icon(button: Button) -> Icon {
         Button::MenuLeft => Icon::Left,
         Button::MenuRight => Icon::Right,
         Button::MenuSelect => Icon::Ok,
-        Button::MenuBack => Icon::Back,
+        Button::MenuBack | Button::ReplayBack => Icon::Back,
+        Button::ReplayRewind => Icon::Rewind,
+        Button::ReplayForward => Icon::Forward,
+        Button::ReplayLapBack => Icon::LapBack,
+        Button::ReplayLapNext => Icon::LapNext,
+        Button::ReplayView => Icon::View,
+        Button::ReplayPause => Icon::Pause,
+        Button::ReplaySlow => Icon::Slow,
+        Button::ReplayFlashback => Icon::Flashback,
+        Button::ReplayClipStart => Icon::ClipStart,
+        Button::ReplayClipEnd => Icon::ClipEnd,
+        Button::ReplaySave => Icon::Save,
     }
 }
 
@@ -75,7 +96,12 @@ fn size(button: Button) -> (f32, f32) {
         Button::DragArea => (8., 4.5),
         Button::GearUp | Button::GearDown => (84., 1.),
         Button::Pause | Button::ChangeView | Button::Recentre | Button::LookBack => (80., 1.),
-        _ => (76., 1.),
+        Button::ReplayView | Button::ReplaySlow => (80., 1.),
+        Button::MenuUp | Button::MenuDown | Button::MenuLeft | Button::MenuRight | Button::MenuSelect | Button::MenuBack => {
+            (76., 1.)
+        }
+        // A replay's.
+        _ => (84., 1.),
     }
 }
 
@@ -174,7 +200,8 @@ mod tests {
         use Icon::*;
         let icons = [
             Gas, Brake, Hand, GearUp, GearDown, Pause, View, Look, Centre, SteerLeft, SteerRight, Stick, Drag, Tilt, Up,
-            Down, Left, Right, Ok, Back, Slider,
+            Down, Left, Right, Ok, Back, Slider, Play, Rewind, Forward, LapBack, LapNext, Slow, Flashback, Save,
+            ClipStart, ClipEnd,
         ];
         let source = include_str!("touch_art.wgsl");
         let numbers: Vec<(String, u8)> = source

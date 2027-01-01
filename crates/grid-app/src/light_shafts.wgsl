@@ -8,7 +8,13 @@
     mesh_functions::get_world_from_local,
     mesh_view_bindings as view_bindings,
 }
-#import grid::display_blend::{display_blend, display_layer}
+#import grid::display_blend::{display_blend_between, display_layer_between, to_display}
+
+// Where the blend is exact, as display values of the background. The line
+// through them is too dark in between and too bright outside, at most 12 of 255
+// either way for a shaft in front of anything but black.
+const DARK: f32 = 0.15;
+const BRIGHT: f32 = 0.8;
 
 struct Painted {
 #ifdef PER_COLOUR
@@ -22,6 +28,7 @@ struct Painted {
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> colour: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(101) var<uniform> controls: vec4<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var<uniform> motion: vec4<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(103) var<uniform> extra: vec4<f32>;
 
 // The card texture is uploaded as sRGB; its green and blue are data.
 fn raw(uv: vec2<f32>) -> vec4<f32> {
@@ -39,7 +46,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> Painted {
     let dust_uv = in.uv_b + dust_time * motion.xy;
     let dust = raw(dust_uv);
     let shape = raw(in.uv);
-    let rgb = (dust.g * 0.3 + 1.0) * colour.rgb;
+    var rgb = (dust.g * 0.3 + 1.0) * colour.rgb;
+    if controls.w > 0.5 {
+        // The original writes to an 8-bit frame: each colour ends at one before
+        // it is blended, so a sun of (3, 2, 1) lights the mist white, not orange.
+        let capped = saturate(rgb);
+        // The enhanced look can keep the hue of the light above one: as linear
+        // light, scaled until its strongest colour is as bright as before.
+        let peak = max(max(rgb.r, max(rgb.g, rgb.b)), 1.0e-4);
+        rgb = mix(capped, to_display(rgb / peak) * min(peak, 1.0), extra.y);
+    }
     let strength = controls.x;
     let mixed = mix(shape.a, dust.g, strength * shape.a * 0.5);
     let smoke = raw(controls.z * vec2<f32>(in.uv.x, dust_uv.x));
@@ -54,15 +70,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> Painted {
     let facing = abs(dot(normalize(in.world_normal), offset / distance));
     // Pixel program: half the D3D depth z/w (near plane 0.5 m, AUTHORED).
     let near = 0.5 * clamp(1.0 - 0.5 / distance, 0.0, 1.0);
-    let alpha = clamp(body * controls.y * in.color.a * fade * facing * near, 0.0, 1.0);
+    var alpha = clamp(body * controls.y * in.color.a * fade * facing * near, 0.0, 1.0);
+    if extra.x > 1.0 {
+        // The enhanced look's denser air: so many layers of the same haze.
+        alpha = 1.0 - pow(1.0 - alpha, extra.x);
+    }
 #ifdef PER_COLOUR
-    let layer = display_layer(rgb, alpha, 0.1);
+    let layer = display_layer_between(rgb, alpha, DARK, BRIGHT);
     let light = main_pass_post_lighting_processing(pbr, vec4<f32>(layer.light, alpha));
     return Painted(vec4<f32>(light.rgb, alpha), vec4<f32>(layer.kept, 1.0 - alpha));
 #else
     var colour_out = vec4<f32>(rgb, alpha);
     if controls.w > 0.5 {
-        colour_out = display_blend(rgb, alpha, 0.1);
+        colour_out = display_blend_between(rgb, alpha, DARK, BRIGHT);
     }
     return Painted(main_pass_post_lighting_processing(pbr, colour_out));
 #endif

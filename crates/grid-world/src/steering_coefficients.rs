@@ -1,4 +1,5 @@
 //! Whole four-wheel coefficient update with assistance disabled.
+use grid_math::SimMath;
 use crate::{Error, steering_input};
 
 #[derive(Clone, Copy, Debug)]
@@ -38,7 +39,7 @@ pub struct State {
     pub history_38: f32,
 }
 fn trig(angle: f32) -> (f32, f32) {
-    (f64::from(angle).sin() as f32, f64::from(angle).cos() as f32)
+    (f64::from(angle).sim_sin() as f32, f64::from(angle).sim_cos() as f32)
 }
 pub(crate) fn validate(input: Input) -> Result<(), Error> {
     if input.pair.into_iter().any(|i| i >= 4)
@@ -123,7 +124,7 @@ pub(crate) fn update(
             result[slot].blend_20 = slope / norm;
             result[slot].blend_24 = -1. / norm;
             if cap < 1. {
-                let bound = (f64::from(input.scale_e54).tan() as f32) * cap;
+                let bound = (f64::from(input.scale_e54).sim_tan() as f32) * cap;
                 let old = result[slot].blend_24;
                 if bound < old.abs() {
                     let sign = if old > 0. {

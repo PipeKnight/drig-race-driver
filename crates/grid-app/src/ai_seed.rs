@@ -102,6 +102,15 @@ impl RaceSeed {
     }
 }
 
+/// The seed of the cars and the grid (`car_load::series_seed`) in a run that
+/// must repeat: the one the settings name, else the base of the drivers where
+/// that is fixed. `None`, in every other race, leaves it to the clock. Without
+/// this two scripted runs lined up different cars: the same drivers' seeds,
+/// another race.
+pub(crate) fn field(named: Option<u32>, override_base: Option<u32>, scripted: bool) -> Option<u32> {
+    named.or(override_base).or(scripted.then_some(PINNED))
+}
+
 /// A fresh base: the clock mixed with the process's random hash keys and a
 /// counter, so two races in one second still differ.
 pub(crate) fn fresh() -> u32 {
@@ -139,6 +148,15 @@ mod tests {
         assert_eq!(RaceSeed::choose(Some(7), false, never), o);
         let r = RaceSeed::choose(None, false, || 42);
         assert_eq!((r.base, r.source), (42, Source::Race));
+    }
+
+    #[test]
+    fn a_run_with_fixed_drivers_has_a_fixed_field() {
+        assert_eq!(field(None, None, true), Some(PINNED));
+        assert_eq!(field(None, Some(7), true), Some(7));
+        assert_eq!(field(None, Some(7), false), Some(7));
+        assert_eq!(field(Some(3), Some(7), true), Some(3), "the settings name one");
+        assert_eq!(field(None, None, false), None, "a player's race still differs each time");
     }
 
     #[test]

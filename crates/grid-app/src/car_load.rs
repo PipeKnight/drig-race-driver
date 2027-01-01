@@ -132,9 +132,7 @@ pub(crate) fn diffuse(material: &str, model: &CarModel) -> Option<String> {
 }
 
 pub(crate) fn grid_slot(root: &Path, route: &Route, name: &str) -> Result<Mat4, Box<dyn std::error::Error>> {
-    let bytes = read(&root.join(route.file("grids.pssg")))?;
-    let tree = pssg::read_tree(&bytes)?;
-    let marker = grid_formats::grid::read_slot(&tree, name.as_bytes(), route.subroute())?;
+    let marker = grid_tools::start_grid::StartGrid::read(root, route)?.slot(name)?;
     let transform = marker.horizontal_preview()?;
     println!(
         "grid marker {name} raw_matrix={:?} corners={:?} forward={:?}; horizontal preview only, final contact height/offset pending",
@@ -410,7 +408,16 @@ pub(crate) fn load_livery(
     m: usize,
     index: usize,
 ) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn std::error::Error>> {
-    let bytes = read(&root.join(model.livery(index)))?;
+    load_livery_package(root, &model.livery(index), m)
+}
+
+/// The livery package at `path` of field model `m`.
+pub(crate) fn load_livery_package(
+    root: &Path,
+    path: &str,
+    m: usize,
+) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn std::error::Error>> {
+    let bytes = read(&root.join(path))?;
     let tree = pssg::read_tree(&bytes)?;
     let mut out = BTreeMap::new();
     for texture in texture::read_textures(&tree)? {
@@ -608,7 +615,8 @@ pub(crate) fn model_offset(runtime: &grid_tools::source_vehicle::Runtime) -> Mat
     ))
 }
 
-/// Grid-fill seed of a series event: GRID_SERIES_SEED, else the clock
+/// Grid-fill seed of a series event: GRID_SERIES_SEED, else `profile`
+/// (`ai_seed::field` fills it in a run that must repeat), else the clock
 /// (docs/SERIES.md "Grid fill").
 pub(crate) fn series_seed(profile: Option<u32>) -> u32 {
     crate::dev::var("GRID_SERIES_SEED")

@@ -95,7 +95,7 @@ Forward grids stand 3.6 m past their start gate; reverse grids stand 9.3 m behin
   - AUTHORED: without a race start (free practice) a car that starts past gate 0 (Haruna's forward grids) starts its lap record on its first forward movement. In a race the lap record counts from GO, as the race times do (`State::release`; [RACE_RULES_RESEARCH.md](RACE_RULES_RESEARCH.md) "The first lap's clock").
 - `grid_tools::route::Route::with_subroute(0|1)` and `ai_track()` (`default`/`reverse` [I]); `HARUNA` = route 1 (`haruna_ill_mid_bot`, 5.86 km).
 - `lap_progress::load_route` builds the subroute's run (`run`):
-  - the start becomes gate 0 and the first finish in the run's direction the last gate. Where a run has several (route 0) this is the original's rule [D]: 0x9148F0 raises one event for each crossed split and 0x913BE0 handles it by kind. The first start crossed starts the timer (0x90D6A0, only once) and any finish crossed after that counts the lap (0x912170). The original measures the run's length over the last start and the last finish of the file (0x912E70), so on route 0 its progress fraction runs over gates 4 to 238 while the run ends at 90; the port measures it over the run;
+  - the start becomes gate 0 and the first finish in the run's direction the last gate. Where a run has several (route 0) this is the original's rule [D]: 0x9148F0 raises one event for each crossed split and 0x913BE0 handles it by kind. The first start crossed starts the timer (0x90D6A0, only once) and any finish crossed after that counts the lap (0x912170). The original measures the run's length over the last start and the last finish of the file (0x912E70), so on route 0 its progress fraction runs over gates 4 to 238 while the run ends at 90; the port measures it over the run. AUTHORED: of route 0's two `reverse` starts (gates 238 and 90) the run begins at 90, so both directions are the same road; the original has no grid for that one (EVENT_MENU.md "Custom Race");
   - gates and points are put in travel order and measured from the start;
   - time splits become sectors.
   - Route 1: 149 gates, 5859.21 m, sectors at 56/119 (forwards) and 29/92 (reverse).
@@ -107,7 +107,8 @@ Forward grids stand 3.6 m past their start gate; reverse grids stand 9.3 m behin
   - the track view never leaves the links, and a look-ahead past the last gate finds none: the target point, limits and curvature stay, the heading error is 0 and the stop test fires (0x788410, 0x798E90, F1716);
   - projection never uses a closing segment.
 - `AiData::load_route` / `load_named`, `Line::load_route`; `ai::track_named`, `class_brake_lines_on`, `class_names_on`.
-- AUTHORED brake fallback: when the car's class is absent and the route's own brake data has a zero-speed line, the route's first class is used (Haruna: `streetgt`). Without it the uphill touring car braked to a stop at such a line. With `GRID_AI_CLASS=streetgt` the same run took 143.641 s, the same as the fallback. No circuit route meets the condition: the survey outputs are unchanged.
+- AUTHORED brake fallback: when the car's class is absent and the route's own brake data has a zero-speed line, the route's first class is used (Haruna: `streetgt`). Without it the uphill touring car braked to a stop at such a line. With `GRID_AI_CLASS=streetgt` the same run took 143.641 s, the same as the fallback. The survey outputs are unchanged. 44 of the 92 routes have lines with zero speeds, so other cars meet the condition too: the stock car, which no route lists, and the civilian cars of a downhill Midnight Touge, whose AI track is the uphill one (row 1024).
+- AUTHORED: a car on the nearest class's brake lines (`load_route_nearest`, Custom Race only) also lifts the throttle for the bend at full lock (`ai_driver::corner_lifts`). The original lifts it only above the line's target, and `streetgt`'s targets are too fast for a race 911: uphill it accelerated at full lock and ran up to 8.9 m wide.
 - `grid::read_slot(tree, slot, subroute)`: the slot itself when it exists (every circuit), else `slot_NN_<id>` of subroute N's standing group.
 
 ### Race, inspector bounds and app
@@ -178,7 +179,7 @@ The career's touge and drift layouts (F1370; Skyline and Viper, CD01/BP01/DF01 a
 | 6 | 1:21.696, +1.808 | 1:22.272, +4.496 |
 | 7 | 0:58.672, +2.032 | 0:55.488, +2.608 |
 
-Routes 5, 6 and 7 join `route::HARUNA_RACED` (the touge layouts), and all four join `series::SURVEYED_ROUTES` (the drift layouts; route 0 runs forwards only).
+Routes 5, 6 and 7 join `route::HARUNA_RACED` (the touge layouts; since F2122 also Race Day's 2, 3 and 8, for the career events with extra content), and all four join `series::SURVEYED_ROUTES` (the drift layouts; route 0 runs forwards only).
 
 Before F406, route 1 forwards ended with car 1 stopped after its first sector at (875.9, −803.4) and classified DNF at the tick limit. Both cars' runs had started (`Started` 0.16 s).
 
@@ -223,7 +224,7 @@ Cars that finish drive on past the end of the road; terminal damage there happen
 
 ## 6. Open
 
-- Midnight Touge: verify the direction draw and the civilian traffic (§8) against a live start. No recording of the original shows either.
+- Midnight Touge: verify the direction draw against live starts.
 - `resetlines.cqtc` is read since F806: crossing a final boundary disqualifies the car. The original has no other below-world reset; a car that falls where no boundary exists keeps falling.
 - The app race and freestyle runs were measured before F406 and not rerun.
 - Freestyle HUD and timer display, and a scored arena run in the app; the arenas have no player auto-reset (no AI line).
@@ -270,6 +271,7 @@ Static analysis, read-only (Ghidra 12.1.4 headless, Capstone 5.0.6); evidence in
 - **Offline Pro results [D].** Each run has a leg board. Round 1 Continue reaches race finish preparation, which can select the reverse leg. Round 2 Continue checks retirement (`0x57EA40`). Eligible results go through `touge_round_2_results_sequence` to finish preparation. Retirement goes directly there. The declared overall table has no incoming link from the normal offline flow.
   - `0x4CAAB0` reads the adjusted leg time via `0x6311D0`. `0x541990` truncates each time to hundredths before subtracting the winner's time. The separate penalty column (`0x51CE80`, `0x4CAA30`) shows `--:--:--` when the penalty is zero, including on a DNF row.
   - The two counters start at the adjusted first-leg times. After 1.6 s they count for 5 s to the totals. `0x4CAB40` adds the independently truncated leg times. The lower total wins. Continue ends the count, then a second press exits with a 0.5 s fade instead of the natural 1 s fade.
+- **Midnight's start place [D, V].** The Race Options show Grid Position for a Midnight Touge too, but the choice does nothing: 0x5D7630 sends format 6 to 0x5B6050 before it reads the option, and that puts the human in slot 0. Three recorded starts with Back on Takumi, Akina and City Run (`route_3`, `route_6`, `route_1`, down the hill) stand in the lane of slot 0 (right, left, left); slot 1 is 5 m beside it. The port does not show the row and starts in slot 0 ([F2138](../log/F2138.md)).
 - **Unfinished opponent [D].** `0x644180` visits both drivers. For an incomplete lap `0x63C830` calls the estimator with the rival's elapsed time and fraction, no previous lap and no clamp flag. `0x90E870` updates the lap record while the entry is Racing; an earlier DNF can therefore have less elapsed time than the player's finish. The separate tracker (`0x90D850`) measures signed distance from the active subroute's start split, including points before the grid. Clamp only the resulting fraction to [0,1]. The trimmed reset line starts beyond the split and can give a stationary rival a false positive distance.
   - Above fraction 0.0001 the projection uses elapsed time divided by the fraction. At the grid the free-race estimator (`0x646A90`, `0x680CE0`) uses the pool's `base_result_list` and difficulty variance. The four installed legal layouts 2, 4, 5 and 7 supply bases of 125, 146, 76 and 49 seconds. The cinematic duration is independent of the DNF shown on the board. A matched reference time for a wrecked rival is still open.
 - **Grid.** 0x6333C0 sets `reverse = 1` when state+8 ≠ 2 (Touge enabled) and the round index is 1 or 2, sets car+0x2E54, calls 0x407680 and `select_race_grid_group` 0x914560(type, reverse), then places the cars with 0x5D7630. Pro uses standing groups 0 and 1 in the two runs:
@@ -340,7 +342,25 @@ There was no car contact in either event, so no penalties.
 Four civilian cars (`tra`) drive toward the racers. They have no standing, no lap
 and no place on the minimap.
 
-### Original [D: read from the code; no run or recording shows it]
+The career has them like Race Day: the original asks for the touge state alone, which the race setup sets by
+the format. A player's [career guide](https://www.gamepressure.com/racedrivergrid/j-speed-rookie-i/z8130d) (read 30 December 2026) reports a few civilian
+cars in some of these races and none in others. The one recording, a career race of 90 s with a picture every
+1.3 s (30 December 2026, private), shows none; by the rules below that is rare (1 to 2 %, at most 12 %), but it
+happens: the recording of the car list confirms the rules (below).
+
+### Original [D: read from the code; the marked parts also V]
+
+**Recorded** (31 December 2026, [F2139](../log/F2139.md), private) [V]: Race Day, Midnight Touge, Haruna,
+Takumi Run, every car read from memory through seven starts, one of them for 105 s with the player's car standing on the grid.
+- Six cars: the player, the rival and four with status 4.
+- On the road at the start: 3, 1, 2, 2, 1, 2 and 2 cars (the table's chances give 1.9 on average).
+- They stand until GO, 6.6 s after the field, and drive off at once: 13 m/s after 2 s, 19 after 3 s. Top speeds 20.6 to
+  25.6 m/s. The second car of a pair, 5 m behind, waits until the first has gone.
+- New cars came in at the finish 22 s and 49 s after GO, once two of them 5.0 m apart, the second 0.9 m/s faster. The
+  first car of that pair drove off only 4.4 s after it appeared; why is not known.
+- They appear in the middle of the road, 1.7 to 3.1 m beside the lane that they then take.
+- One came to the player's standing car, stopped 15 m before it and waited there to the end, 57 s.
+- Pale paint without a livery; the headlights light the road and the player's car.
 
 - **Cars.** 0x668A70 adds four drivers on the liveries of the table
   `civilian_traffic`, in table order (0x663650, [VEHICLE_TUNING](VEHICLE_TUNING.md)).
@@ -353,6 +373,16 @@ and no place on the minimap.
   type `traffic` the opposite one. All ten Haruna routes ship a `traffic` line on
   both tracks, about 2.9 m from the left limit: the cars keep to the left lane and
   come toward the racers.
+- **What could keep the road empty** (read again for row 683, [F2140](../log/F2140.md)). None of these does:
+  - *The switch.* 0x663650 adds the cars only when the career's field builder is on (career +0x15E0). The one
+    place that writes it, 0x66AF30, turns it on when the career mode begins. The set-up reads the career in every
+    mode without asking whether it is there, so it is on in Race Day too [I].
+  - *The order of the reset.* 0x65B2C0 places the field, finds each car's place on the route (0x915B60) and only
+    then puts the first civilian cars out (0x408960). The player's place is known by then.
+  - *The staged intro.* Its pair hides all cars of status 4 (0x5BF620). Its end (0x598180) hides them once more and
+    then calls 0x408960, which draws new first cars.
+- **Three Race Day starts** of the original on 29 December 2026 (Takumi, Akina and City Run, pictures of the first few
+  hundred metres; private) show no civilian car either. The first one stands at least 300 m ahead, so this says little.
 - **Rules:** `touge_traffic` of the `midnight_touge` set in `ai/ai_choreographer.xml`.
   - At the start (0x406430) all cars leave the road, then a drawn number stands
     between 300 m ahead of the player and the finish. That stretch has 20 places,
@@ -397,5 +427,5 @@ and no place on the minimap.
   its own bank here: the limit of four models is not ported. The horn order stays without a sound.
 - AUTHORED: "the player sees it" is a rule on the two poses (ahead within 60 degrees
   and 300 m), so that a Flashback replays the same race; a car enters in its lane, not
-  in the middle of the road; the cars stand until GO; a car that lost a wheel does not
+  in the middle of the road; a car that lost a wheel does not
   come back; hitting a civilian car gives no penalty.

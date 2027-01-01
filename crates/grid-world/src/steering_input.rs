@@ -1,4 +1,5 @@
 //! Supplied input conditioning before the wheel coefficient writer.
+use grid_math::SimMath;
 use crate::Error;
 
 #[derive(Clone, Copy, Debug)]
@@ -28,8 +29,8 @@ pub fn condition(input: Input) -> Result<f32, Error> {
     if input.perturbation > 0. {
         let speed = (input.speed_scalar * 0.2).clamp(0., 1.);
         let gain = (input.perturbation + 1.) * 0.5;
-        let first = f64::from(input.phase_scalar * 8.).sin() as f32;
-        let second = f64::from(input.phase_scalar * 5.3).sin() as f32;
+        let first = f64::from(input.phase_scalar * 8.).sim_sin() as f32;
+        let second = f64::from(input.phase_scalar * 5.3).sim_sin() as f32;
         let product = first * second;
         let wave = if input.perturbation < 0.5 {
             -0.0 - product.abs()

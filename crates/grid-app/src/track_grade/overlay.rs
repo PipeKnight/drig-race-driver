@@ -1,7 +1,8 @@
 //! A picture laid into the race's scene right before its final merge, as the
 //! original draws its pause menu's letters: they get the scene's exposure,
 //! bloom, softening, colour balance and vignette (docs/PAUSE_MENU.md
-//! section 3). Nothing is drawn while [`Overlay`] holds no picture.
+//! section 3), and a knockout's tree page. Nothing is drawn while [`Overlay`]
+//! holds no picture.
 use super::{EffectUniform, RaceMerge};
 use bevy::{
     asset::uuid_handle,
@@ -33,9 +34,14 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 }
 ";
 
-/// The picture: linear colour, premultiplied by its alpha.
+/// The pictures: linear colour, premultiplied by its alpha.
 #[derive(Resource, Clone, Default, PartialEq, ExtractResource)]
-pub(crate) struct Overlay(pub Option<Handle<Image>>);
+pub(crate) struct Overlay {
+    /// The menu's letters (`metal_letters`).
+    pub letters: Option<Handle<Image>>,
+    /// A page of the front end's glyphs (`career_tree`), under the letters.
+    pub page: Option<Handle<Image>>,
+}
 
 pub(super) fn install(app: &mut App) {
     app.world_mut()
@@ -99,32 +105,33 @@ fn draw(
     mut ctx: RenderContext,
 ) {
     let target = view.into_inner();
-    let picture = overlay.as_ref().and_then(|o| o.0.as_ref()).and_then(|handle| images.get(handle));
-    let (Some(picture), Some(pipeline)) = (picture, pipeline) else {
+    let (Some(overlay), Some(pipeline)) = (overlay, pipeline) else {
         return;
     };
     let Some(shader) = cache.get_render_pipeline(pipeline.id).filter(|_| target.main_texture_format() == FORMAT) else {
         return;
     };
-    let group = ctx.render_device().create_bind_group(
-        "race overlay",
-        &cache.get_bind_group_layout(&pipeline.layout),
-        &BindGroupEntries::sequential((&picture.texture_view, &pipeline.sampler)),
-    );
-    let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
-        label: Some("race overlay"),
-        color_attachments: &[Some(RenderPassColorAttachment {
-            view: target.main_texture_view(),
-            depth_slice: None,
-            resolve_target: None,
-            ops: Operations { load: LoadOp::Load, store: StoreOp::Store },
-        })],
-        depth_stencil_attachment: None,
-        timestamp_writes: None,
-        occlusion_query_set: None,
-        multiview_mask: None,
-    });
-    pass.set_pipeline(shader);
-    pass.set_bind_group(0, &group, &[]);
-    pass.draw(0..3, 0..1);
+    for picture in [&overlay.page, &overlay.letters].into_iter().flatten().filter_map(|handle| images.get(handle)) {
+        let group = ctx.render_device().create_bind_group(
+            "race overlay",
+            &cache.get_bind_group_layout(&pipeline.layout),
+            &BindGroupEntries::sequential((&picture.texture_view, &pipeline.sampler)),
+        );
+        let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
+            label: Some("race overlay"),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: target.main_texture_view(),
+                depth_slice: None,
+                resolve_target: None,
+                ops: Operations { load: LoadOp::Load, store: StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(shader);
+        pass.set_bind_group(0, &group, &[]);
+        pass.draw(0..3, 0..1);
+    }
 }

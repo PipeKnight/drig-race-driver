@@ -20,7 +20,6 @@ use crate::{
     garage_world::{Shake, vibrations},
     hud_sound::{HudSink, Message},
     loading_screen::{BoardTiming, Progress, ProgressUpdate, SavedLens},
-    osd_scene,
     pause_menu::Labels,
 };
 
@@ -28,11 +27,6 @@ const NODE: &str = "screen/race_licence=race_licence";
 const PICTURES: [&str; 2] = ["frontend/b_garage.pssg", "frontend/b_persistent.pssg"];
 /// `l_zone_rewards` of flow.xml: the rewards after the statistics [D].
 const ZONE: &str = "zone_03";
-/// The share of the shadowed light on Race Licence, which lies on the open
-/// ground [M: pictures at 0.55 and 1 enclose the original's; 0.7 gives its
-/// brightness on the title, the bars and the boxes]. The count stands before
-/// the barrier, where the stand-in was measured, and agrees with it.
-const OPEN: f32 = 0.7;
 /// See `career_podium`.
 const LAYER: f32 = 1000.;
 /// The bars, in the order of their nodes `region_0` to `region_2` [D 0x53E1B0].
@@ -330,6 +324,8 @@ struct Course {
     fov: f32,
     vibrations: HashMap<String, crate::garage_world::Vibration>,
     shake: Option<Shake>,
+    /// What the guide says now.
+    line: Option<&'static str>,
 }
 
 impl Course {
@@ -533,6 +529,7 @@ impl Course {
             }
             self.rig.send(0, "new_licence_text_on");
             self.shake("licence_box_explode");
+            self.line = Some(licence.line());
             (self.stage, self.burst) = (Stage::Burst(self.rig.now), 0.);
         } else if self.count.done() {
             sounds.extend([stop(), Self::sample(FINISH)]);
@@ -713,6 +710,7 @@ fn prepare(root: &Path, assets: &WorldAssets<'_>, database: &pssg::Tree<'_>, lab
         fov,
         vibrations: vibrations(&render),
         shake: None,
+        line: None,
         rig,
     };
     course.rig.pose(all);
@@ -738,15 +736,6 @@ enum Part {
     Licences,
     /// The new licence's card with its flash.
     Card,
-}
-
-impl Part {
-    fn lit(self, constants: fe3d::Constants) -> fe3d::Constants {
-        match self {
-            Part::Count | Part::Burst => constants,
-            Part::Licences | Part::Card => constants.in_the_open(OPEN),
-        }
-    }
 }
 
 fn part(joints: &[Joint], at: usize) -> Part {
@@ -795,9 +784,7 @@ pub(crate) fn install(
 ) -> Loaded<BoardTiming> {
     let Prepared { course, art, images, fonts, numbers } = prepare(root, assets, database, labels, gain)?;
     let spec = &crate::fe_world::LOADING;
-    let cubes = osd::read_cubemaps(&assets.bundle)?;
-    let mut cube = osd_scene::cube(cubes.iter().find(|c| c.id == spec.reflection).ok_or("loading reflection missing")?);
-    cube.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+    let cube = crate::fe_world::reflection(&assets.bundle)?;
     let zone = crate::fe_world::Spec { zone: Some(ZONE), ..*spec };
     let lights = crate::fe_world::lights(&assets.scene, assets.params, &zone).ok_or("no lights for the rewards")?;
     let constants = lights.constants(None, None, 0.);
@@ -823,6 +810,7 @@ pub(crate) fn install(
             None => slot("TDiffuseMap"),
         };
         let handle = world.resource_mut::<Assets<fe3d::Fe3dMaterial>>().add(fe3d::Fe3dMaterial {
+            shadow: Handle::default(),
             cull_back_faces: false,
             solid: true,
             two_sided: !fe3d::one_sided(material),
@@ -882,6 +870,7 @@ fn draw(
     mut progress: ResMut<Progress>,
     mut page: ResMut<ReputationPage>,
     sink: Option<Res<HudSink>>,
+    mut voice: Option<ResMut<crate::guide_voice::GuideVoice>>,
     mut cameras: Query<(&mut WorldCamera, &mut SavedLens), Without<Drawn>>,
     mut pieces: Query<(&Drawn, &mut Transform, &mut Visibility, &mut Mesh3d, &MeshMaterial3d<fe3d::Fe3dMaterial>)>,
     mut materials: ResMut<Assets<fe3d::Fe3dMaterial>>,
@@ -910,6 +899,11 @@ fn draw(
             sink.send(sound);
         }
     }
+    if let Some(line) = page.course.line.take()
+        && let Some(voice) = &mut voice
+    {
+        voice.say(line);
+    }
     let [mut eye, mut target] = page.course.view(delta);
     if let Ok((mut camera, mut lens)) = cameras.get_mut(page.camera) {
         let ([from_eye, from_target], from_fov) = *page.from.get_or_insert_with(|| (camera.looks(clock.elapsed_secs()), lens.0));
@@ -929,7 +923,6 @@ fn draw(
         visibility.set_if_neq(sight);
         transform.set_if_neq(Transform::from_matrix(page.course.rig.worlds[piece.joint]));
         let values = page.course.rig.paint(&piece.paint, piece.joint);
-        let constants = piece.part.lit(constants);
         if materials.get(&material.0).is_some_and(|m| m.values != values || m.constants != constants)
             && let Some(mut material) = materials.get_mut(&material.0)
         {
@@ -987,13 +980,6 @@ mod tests {
     }
 
     #[test]
-    fn only_race_licence_lies_in_the_open() {
-        let plain = fe3d::Lights::default().constants(None, None, 0.);
-        let least = |part: Part| part.lit(plain).d3dir.w;
-        assert_eq!([Part::Count, Part::Burst, Part::Licences, Part::Card].map(least), [0., 0., OPEN, OPEN]);
-    }
-
-    #[test]
     fn the_lines_fit_the_number() {
         assert_eq!([225, 999, 1_000, 18_000, 99_999, 120_000, 2_000_000].map(digits), [3, 3, 4, 5, 5, 6, 6]);
     }
@@ -1012,13 +998,14 @@ mod tests {
         for piece in &art.pieces {
             assert!(piece.picture.as_ref().is_none_or(|name| images.contains_key(name)), "{:?}", piece.picture);
         }
-        let mut heard = Vec::new();
+        let (mut heard, mut lines) = (Vec::new(), Vec::new());
         let (mut t, mut stages) = (0f32, vec![(0., Stage::Pause)]);
         let bar = course.bars[1 + BARS.iter().position(|&r| r == Region::Europe).unwrap()].1;
         let mut shifts = Vec::new();
         while course.stage != Stage::Counted && t < 60. {
             course.step(1. / 60., true, false, &mut heard);
             t += 1. / 60.;
+            lines.extend(course.line.take().map(|line| (line, course.stage)));
             assert!(course.rig.worlds.iter().all(Mat4::is_finite));
             if stages.last().is_none_or(|s| std::mem::discriminant(&s.1) != std::mem::discriminant(&course.stage)) {
                 stages.push((t, course.stage));
@@ -1042,6 +1029,7 @@ mod tests {
         println!("tremble {:?} rest {:?}", swing(true), swing(false));
         assert!(swing(true).0 < -0.1 && swing(true).1 > 0.1);
         assert!(swing(false).0 > -0.12 && swing(false).1 < 0. && swing(false).1 - swing(false).0 < 0.01);
+        assert!(matches!(lines[..], [("New_licence_euro_b", Stage::Burst(_))]), "{lines:?}");
         // Pause 0.5, lines 0.6, count to the limit, 6.6 s of burst, the rest.
         assert_eq!(stages.len(), 6, "{stages:?}");
         assert!((times[2] - 1.1).abs() < 0.06 && (times[4] - times[3] - 6.6).abs() < 0.1 && (times[5] - times[4] - 4.4).abs() < 0.1, "{times:?}");
@@ -1156,6 +1144,7 @@ mod tests {
         for _ in 0..40 {
             course.step(1. / 60., false, true, &mut heard);
         }
+        assert!(course.line.is_none());
         assert!(course.stage == Stage::Leaving && course.rig.worlds[course.bars[1].1] != home);
     }
 }

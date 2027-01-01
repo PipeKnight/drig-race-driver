@@ -1,6 +1,9 @@
 //! Presentation samples, separate from the live solvers. A replay can seek
 //! either way without stepping the air field, advancing wakes or changing
 //! the pending cloth solve. Times here are fractional race ticks.
+//!
+//! A saved replay has no race behind it that left samples. The solvers run
+//! with it instead, wherever it plays for the first time ([`History::motion`]).
 use crate::{Driving, replay::Replay};
 use grid_tools::source_vehicle::DELTA;
 use std::collections::VecDeque;
@@ -14,6 +17,21 @@ pub(crate) fn live(driving: &Driving) -> f64 {
     driving
         .shown
         .scene_tick(driving.segment, driving.runtime.ticks)
+}
+
+/// The longest step after a jump ahead, and the first one, in seconds.
+const LONGEST: f64 = 0.1;
+const FIRST: f64 = 1. / 60.;
+
+/// What scene motion does in a frame of a replay.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Motion {
+    /// Shows the samples of this tick.
+    Show(f64),
+    /// Runs on by `dt` seconds, as in a race, and is sampled at `tick`.
+    Step { tick: f64, dt: f64 },
+    /// Stays where the solver is.
+    Hold,
 }
 
 struct Frame<T> {
@@ -30,6 +48,8 @@ pub(crate) struct History<T> {
     older: VecDeque<Frame<T>>,
     bytes: usize,
     budget: usize,
+    /// The tick the solver has reached in a saved replay.
+    reached: Option<f64>,
 }
 
 impl<T> Default for History<T> {
@@ -45,6 +65,7 @@ impl<T> History<T> {
             older: VecDeque::new(),
             bytes: 0,
             budget,
+            reached: None,
         }
     }
 
@@ -52,6 +73,30 @@ impl<T> History<T> {
         self.recent.clear();
         self.older.clear();
         self.bytes = 0;
+        self.reached = None;
+    }
+
+    /// The motion at the tick a replay shows; `None` in the race itself.
+    /// `saved` is a replay from a file.
+    pub(crate) fn motion(&mut self, playing: Option<f64>, saved: bool) -> Option<Motion> {
+        let tick = playing?;
+        if !saved {
+            return Some(Motion::Show(tick));
+        }
+        if self.reached == Some(tick) {
+            return Some(Motion::Hold);
+        }
+        let dt = match self.reached {
+            Some(reached) if tick > reached => ((tick - reached) * f64::from(DELTA)).min(LONGEST),
+            Some(_) if self.at(tick).is_some() => return Some(Motion::Show(tick)),
+            // The start, or a rewind past what the history still holds.
+            _ => {
+                self.clear();
+                FIRST
+            }
+        };
+        self.reached = Some(tick);
+        Some(Motion::Step { tick, dt })
     }
 
     pub(crate) fn record(&mut self, tick: f64, sample: impl FnOnce() -> (T, usize)) {
@@ -159,6 +204,38 @@ mod tests {
         h.clear();
         assert!(h.at(127.).is_none());
         assert_eq!(h.bytes, 0);
+    }
+
+    #[test]
+    fn a_saved_replay_runs_where_it_was_not_yet_and_shows_where_it_was() {
+        let mut h = History::new(4096);
+        assert_eq!(h.motion(None, true), None);
+        let go = |h: &mut History<u32>, tick: f64| {
+            let motion = h.motion(Some(tick), true).unwrap();
+            if let Motion::Step { tick, .. } = motion {
+                h.record(tick, || (tick as u32, 1));
+            }
+            motion
+        };
+        assert_eq!(go(&mut h, 10.), Motion::Step { tick: 10., dt: FIRST });
+        for t in 1..=100 {
+            let Motion::Step { tick, dt } = go(&mut h, 10. + f64::from(t)) else { panic!("{t}") };
+            assert_eq!(tick, 10. + f64::from(t));
+            assert!((dt - f64::from(DELTA)).abs() < 1e-9, "{dt}");
+        }
+        assert_eq!(go(&mut h, 110.), Motion::Hold);
+        // Back over the same ground nothing runs a second time.
+        assert_eq!(go(&mut h, 40.), Motion::Show(40.));
+        assert_eq!(go(&mut h, 109.), Motion::Show(109.));
+        assert_eq!(go(&mut h, 110.), Motion::Hold);
+        assert!(matches!(go(&mut h, 111.), Motion::Step { .. }));
+        // A jump ahead is one short step.
+        assert_eq!(go(&mut h, 9000.), Motion::Step { tick: 9000., dt: LONGEST });
+        // Before everything it still holds, it starts anew.
+        assert_eq!(go(&mut h, 2.), Motion::Step { tick: 2., dt: FIRST });
+        assert!(h.at(1.).is_none() && h.at(500.) == Some((&2, &2, 0.)));
+        // A replay of the running race only ever shows.
+        assert_eq!(h.motion(Some(2.), false), Some(Motion::Show(2.)));
     }
 
     #[test]

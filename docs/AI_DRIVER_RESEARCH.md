@@ -67,6 +67,13 @@ drift_speed (default max−5), +0x10 distance_modifier, +0x14 hold_time
 (default −1). Units are m/s (they are compared against speed and fed into the
 speed→distance tables).
 
+After the track has loaded, 0x793470 goes over every brake line [D]: a line whose
+hold_time is below 0 gets 1.5 s (0xCB0BC4), a class entry without a hold_time takes
+the line's, and every class entry takes the line's drift_speed. The derby routes
+(Detroit `route_8`, `route_9`), all Haruna routes and Yokohama docks `route_3` to
+`route_6` give no hold_time at all, so they hold 1.5 s [V for
+`route_8`: the driver's request record in ten recorded derbies].
+
 ### 1.3 Global `ai/` folder (inventory) [D]
 
 | File | Root | Content |
@@ -301,7 +308,7 @@ car's **brake** statistics table (grip = car state +0x144):
 - previous brake > 0 → throttle 0; request flag 0xAC → 1.
 - **Speed governor 0x77A4C0**: target = min(request desired speed,
   active-line target − thBrakeLineSpeedDrop 1.0, held last-line target for
-  hold_time 1.5 s after passing it). Error e = v − target:
+  hold_time 1.5 s after passing it, §1.2). Error e = v − target:
   e < −thTargetSpeedBig(1) → 1.0; e < −thTargetSpeedSmall(0.5) → goal
   thTargetMedium 0.4; |e| ≤ 0.5 → hold; 0.5 < e ≤ 1 → thTargetSmall 0.1;
   e > 1 → 0. Approach `cur + clamp(dt·thTargetMoveSpeed(4)·(goal−cur), ±|goal−cur|)`.

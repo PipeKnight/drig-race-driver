@@ -1,5 +1,6 @@
 //! Source caster/camber axes and history reset on an owned four-wheel context.
 //! The caller supplies copied source properties and raw local wheel positions.
+use grid_math::SimMath;
 use crate::{Error, spawn, vehicle_force};
 
 /// Whole selected 9C10B0 -> 9983E0. Context9A4 is the canonical owned self
@@ -28,7 +29,7 @@ pub fn initialize(
         let caster = f(if front { 0x103c } else { 0x1040 });
         let camber = f(if front { 0x1044 } else { 0x1048 });
         let side = if f(0x14e0 + i * 16) > 0. { 2. } else { -2. };
-        let axis = [camber * side, 1., f64::from(caster).tan() as f32, 0.];
+        let axis = [camber * side, 1., f64::from(caster).sim_tan() as f32, 0.];
         let squared =
             (axis[1] * axis[1] + axis[0] * axis[0]) + (axis[3] * axis[3] + axis[2] * axis[2]);
         let seed = spawn::reference_seed(squared, false)?;

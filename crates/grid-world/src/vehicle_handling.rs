@@ -382,7 +382,7 @@ fn calculate_owned(
         }
         next.damage_random_state = Some(random_state);
     }
-    let car = &mut next.vehicle;
+    let car = next.vehicle.tick_mut();
     // Separate owned mutable storage prevents aliases during the full update.
     let mut b = car[MUTABLE / 4..(MUTABLE + 0x460) / 4].to_vec();
     for i in 0..4 {
@@ -534,7 +534,7 @@ mod tests {
     fn fixture() -> State {
         let mut s = State {
             damage_random_state: None,
-            vehicle: vec![0; crate::vehicle_publication::VEHICLE_WORDS],
+            vehicle: vec![0; crate::vehicle_publication::VEHICLE_WORDS].into(),
             physical: [0; crate::vehicle_publication::PHYSICAL_WORDS],
         };
         s.vehicle[0x1620 / 4] = 4;

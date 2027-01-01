@@ -24,6 +24,7 @@ use grid_tools::flashback::{self as rules, Manager};
 use grid_tools::source_vehicle::player_reset::PlayerReset;
 use grid_tools::source_vehicle::{Controls, DELTA, Runtime, assists::Shift};
 use grid_formats::graphics_grade::Balance;
+use grid_world::vehicle_record::Record;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -203,7 +204,7 @@ fn cars_mut(driving: &mut crate::Driving) -> impl Iterator<Item = &mut Runtime> 
 }
 
 /// A car's vehicle words, deformation owner and solver rows.
-type Words = (Vec<u32>, Option<Vec<u32>>, Vec<grid_world::contact_rows::Row>);
+type Words = (Record, Option<Record>, Vec<grid_world::contact_rows::Row>);
 
 fn take_words(r: &mut Runtime) -> Words {
     (
@@ -348,10 +349,10 @@ impl Checkpoint {
             .chain(driving.opponents.iter_mut().flat_map(|o| o.multi.cars.iter_mut()));
         for (r, [vehicle, owner, rows]) in cars.zip(&self.packed) {
             if let Some(p) = vehicle {
-                r.state.car.owner.vehicle = p.unpack();
+                r.state.car.owner.vehicle = p.unpack().into();
             }
             if let (Some(d), Some(p)) = (r.deformation_registration.as_mut(), owner) {
-                d.owner = p.unpack();
+                d.owner = p.unpack().into();
             }
             if let Some(p) = rows {
                 let words = p.unpack();
@@ -514,6 +515,9 @@ pub struct Effects {
     /// vignetteBlendMode reach no shipped shader, so the ColourBalance and
     /// the flat vignette are the whole effect.
     pub terminal: Balance,
+    /// TerminalFX_02, which `StateTerminalDamageReplay` sets (0x57F530 [D]):
+    /// the final crash in slow motion. The values are FlashbackFX_01's.
+    pub crash_slow: Balance,
 }
 
 /// The effects as the file has them; [`Effects`] has the player's tint and
@@ -526,6 +530,7 @@ impl Effects {
         postprocess.filter_balance(&mut self.whiteout);
         postprocess.filter_balance(&mut self.flashback);
         postprocess.filter_balance(&mut self.terminal);
+        postprocess.filter_balance(&mut self.crash_slow);
         self
     }
 
@@ -535,6 +540,7 @@ impl Effects {
             whiteout: read_balance(bytes, "IG_whiteout")?,
             flashback: read_balance(bytes, "FlashbackFX_01")?,
             terminal: read_balance(bytes, "TerminalFX_01")?,
+            crash_slow: read_balance(bytes, "TerminalFX_02")?,
         })
     }
 
@@ -649,12 +655,13 @@ pub fn install(
         );
 }
 
-/// The wreck's `terminal_flash`/`terminal_fade` image on the viewer camera
-/// while no Flashback transition grades it; removed when they end.
+/// The wreck's `terminal_flash`/`terminal_fade` image on the viewer camera,
+/// and the slow final crash's, while no Flashback transition grades it; removed when they end.
 fn wreck_grade(
     post: Option<Res<crate::post_race::PostRace>>,
     flashback: Res<Flashback>,
     effects: Option<Res<Effects>>,
+    replay: Option<Res<crate::replay::Replay>>,
     cameras: Query<(Entity, Option<&crate::balance_pass::BalancePass>), With<crate::ViewerCamera>>,
     mut graded: Local<bool>,
     mut commands: Commands,
@@ -664,10 +671,13 @@ fn wreck_grade(
         *graded = false;
         return;
     }
-    let elapsed = post.as_ref().and_then(|p| p.wreck_transition());
-    let want = effects
-        .zip(elapsed)
-        .map(|(e, t)| crate::balance_pass::BalancePass::from(&e.wreck(t)));
+    let want = effects.and_then(|e| {
+        if replay.is_some_and(|r| r.crash_slow()) {
+            return Some(e.crash_slow);
+        }
+        post.as_ref().and_then(|p| p.wreck_transition()).map(|t| e.wreck(t))
+    });
+    let want = want.as_ref().map(crate::balance_pass::BalancePass::from);
     for (camera, current) in &cameras {
         match want {
             Some(w) if current != Some(&w) => {
@@ -824,6 +834,9 @@ fn target(world: &World) -> Result<u64, &'static str> {
     let session = replay.session.as_ref().ok_or("no replay")?;
     if session.kind != Kind::Instant {
         return Err("not an instant replay");
+    }
+    if session.opening.is_some() {
+        return Err("rewinding");
     }
     if !flashback.manager.available() {
         return Err("no flashbacks left");
@@ -1190,6 +1203,7 @@ mod transition_tests {
                 tint_amount: 0.3,
                 ..Balance::NEUTRAL
             },
+            crash_slow: Balance::NEUTRAL,
         }
     }
 
@@ -1266,6 +1280,7 @@ mod transition_tests {
         assert_eq!(e.terminal.contrast, 1.7403);
         assert_eq!(e.terminal.tint_amount, 1.);
         assert_eq!(e.terminal.vignette_amount, 0.3247);
+        assert_eq!(e.crash_slow, e.flashback);
         assert_eq!(e.wreck(0.), e.whiteout);
         assert_eq!(e.wreck(1.), e.terminal);
         assert_eq!(e.wreck(2.), Balance::NEUTRAL);

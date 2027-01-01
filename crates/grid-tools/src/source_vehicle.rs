@@ -7,7 +7,7 @@ use crate::{
     track::Track,
 };
 use grid_formats::{
-    binxml, car_collision, grid, handling_damage, jpk, pssg, tuning, vehicle, vehicle_properties,
+    binxml, car_collision, grid, handling_damage, jpk, tuning, vehicle, vehicle_properties,
 };
 use grid_world::{
     Error, grouped_physical_frame, impact_frame, rectangle_cull, spawn, suspension_prepare,
@@ -16,6 +16,7 @@ use grid_world::{
 use std::path::Path;
 
 pub mod assists;
+pub mod condition;
 pub mod multi;
 pub mod player_reset;
 #[cfg(test)]
@@ -69,8 +70,12 @@ pub struct Runtime {
     pub body_events: Option<grid_world::body_impact::Parameters>,
     /// Explicit selected source deformation ownership, never inferred from raw flags.
     pub deformation_enabled: bool,
+    /// The wheels' steering (cosine, sine) to draw instead of the simulated one:
+    /// another player's car (`crate::remote_car::Remote::show_steering`).
+    pub(crate) steering_shown: Option<[[f32; 2]; 4]>,
     pub deformation_registration: Option<grid_world::deformation_world::Registration>,
     initial_deformation_registration: Option<std::sync::Arc<grid_world::deformation_world::Registration>>,
+    rigid_dents: RigidDents,
     lap_course: Option<std::sync::Arc<grid_world::lap_timing::Course>>,
     pub lap: Option<grid_world::lap_timing::State>,
     initial_lap: Option<grid_world::lap_timing::State>,
@@ -106,6 +111,8 @@ pub struct Runtime {
     panel_nodes: Option<std::sync::Arc<crate::loose_panel::PanelNodes>>,
     /// The car's parts object: zone totals and part states (9EC9B0).
     parts: crate::loose_parts::Parts,
+    /// Driven by another program, which says what is broken (`condition`).
+    foreign: bool,
     /// Time each detached panel's body has been turned over (loose_panel::settle).
     panel_tipping: std::collections::BTreeMap<usize, crate::loose_panel::Tipping>,
 }
@@ -421,7 +428,7 @@ pub(crate) fn apply_placement(
 
 /// A car re-placed at rest: its car words, physical body and query cache.
 pub(crate) struct Placement {
-    vehicle: Vec<u32>,
+    vehicle: grid_world::vehicle_record::Record,
     physical: grid_world::contact_groups::Body,
     cache: rectangle_cull::Cache,
 }
@@ -596,8 +603,23 @@ impl Runtime {
         for (i, wheel) in wheels.iter_mut().enumerate() {
             (wheel.displacement, wheel.shift, wheel.camber) =
                 self.wheel_look(i).place(wheel.anchor[0], travel[i]);
+            wheel.steering = self.drawn_steering(i);
         }
         wheels
+    }
+
+    /// Wheel `i`'s cosine and sine of its steering as drawn.
+    pub fn drawn_steering(&self, i: usize) -> [f32; 2] {
+        let w = (0x1990 + i * 0x150 + 0x20) / 4;
+        let own = &self.state.car.owner.vehicle[w..w + 2];
+        self.steering_shown.map_or_else(|| [f32::from_bits(own[0]), f32::from_bits(own[1])], |shown| shown[i])
+    }
+
+    /// Draw the wheels as this steering command turns them without the steering
+    /// aid; `None`: as simulated. The physics does not read it.
+    pub(crate) fn show_steering(&mut self, command: Option<f32>) {
+        self.steering_shown =
+            command.and_then(|c| grid_world::vehicle_controls::wheels_steered(&self.state.car.owner.vehicle, self.pair, c).ok());
     }
 
     /// Load purchased source files directly. The selected assisted automatic
@@ -771,9 +793,7 @@ impl Runtime {
             }
         };
         let surfaces = Surfaces::read(&read(root, "surface_materials.xml", 16 * 1024 * 1024)?)?;
-        let grid_bytes = read(root, &route.file("grids.pssg"), 256 * 1024 * 1024)?;
-        let markers = pssg::read_tree(&grid_bytes)?;
-        let marker = grid::read_slot(&markers, slot.as_bytes(), route.subroute())?;
+        let marker = crate::start_grid::StartGrid::read(root, route)?.slot(slot)?;
         let front_extent = shape.bounds.max[2] + f32::from_bits(owner[0x1638 / 4]);
         let mut cache = rectangle_cull::Cache::default();
         let lateral = formation.lateral(&marker, shape.bounds.max[0])?;
@@ -839,17 +859,17 @@ impl Runtime {
         };
         let state = vehicle_world::from_registered(
             vehicle_manager::State {
-                frame: vehicle_force::Frame {
+                frame: Box::new(vehicle_force::Frame {
                     body: owner[..vehicle_force::BODY_WORDS].try_into().unwrap(),
                     view: [0; vehicle_force::VIEW_WORDS],
                     solver: [0; 884],
                     driven: car.driven,
                     material_multipliers: [None; 4],
                     diagnostics: [0.; 8],
-                },
+                }),
                 owner: vehicle_publication::State {
                     damage_random_state: Some(car.random_state),
-                    vehicle: owner,
+                    vehicle: owner.into(),
                     physical,
                 },
             },
@@ -873,8 +893,10 @@ impl Runtime {
             last_active_contacts: 0,
             body_events: None,
             deformation_enabled: false,
+            steering_shown: None,
             deformation_registration: None,
             initial_deformation_registration: None,
+            rigid_dents: RigidDents::default(),
             lap_course: None,
             lap: None,
             initial_lap: None,
@@ -882,6 +904,7 @@ impl Runtime {
             route: route.clone(),
             car: model.clone(),
             assists: assists::Assists::default(),
+            foreign: false,
             shift: None,
             ai_packet: None,
             props: None,
@@ -1053,7 +1076,7 @@ impl Runtime {
         }
         let mut next = self.state.clone();
         next.car.owner.vehicle =
-            field.initialize(root, self.car.stem(), &next.car.owner.vehicle)?;
+            field.initialize(root, self.car.stem(), &next.car.owner.vehicle)?.into();
         let mut staged_geometry = geometry.clone();
         next.car.owner = staged_geometry.publish_deformation(&next.car.owner, 0.)?;
         next.car
@@ -1135,6 +1158,7 @@ impl Runtime {
             bulk_calls: 0,
             records: 0,
             owner_toggle: false,
+            rigid: false,
         };
         self.initial_deformation_registration = Some(std::sync::Arc::new(registration.clone()));
         self.deformation_registration = Some(registration);
@@ -1144,15 +1168,20 @@ impl Runtime {
     /// Validated controls written to a staged copy of the car state.
     fn staged_controls(&self, controls: Controls) -> Result<vehicle_world::State, Error> {
         Ok(vehicle_world::State {
-            car: self.staged_car(controls)?,
+            car: self.staged_car(controls, None)?,
             world: self.state.world.clone(),
             shapes: self.state.shapes.clone(),
         })
     }
 
     /// [`Self::staged_controls`] for the car alone (the shared world owns
-    /// the bodies in [`multi::MultiRuntime`]).
-    fn staged_car(&self, controls: Controls) -> Result<vehicle_manager::State, Error> {
+    /// the bodies in [`multi::MultiRuntime`]), in the memory of `spare` if
+    /// there is one.
+    fn staged_car(
+        &self,
+        controls: Controls,
+        spare: Option<vehicle_manager::State>,
+    ) -> Result<vehicle_manager::State, Error> {
         if [controls.throttle, controls.brake]
             .iter()
             .any(|v| !v.is_finite() || !(0. ..=1.).contains(v))
@@ -1161,7 +1190,13 @@ impl Runtime {
         {
             return Err(Error("invalid driving controls"));
         }
-        let mut car = self.state.car.clone();
+        let mut car = match spare {
+            Some(mut spare) => {
+                spare.refill(&self.state.car);
+                spare
+            }
+            None => self.state.car.clone(),
+        };
         let steering = self.stage_driver(&mut car, controls.steering);
         if !(steering.is_finite() && (-1. ..=1.).contains(&steering)) {
             return Err(Error("invalid shaped steering command"));
@@ -1173,10 +1208,10 @@ impl Runtime {
             (0xe40, controls.brake),
             (0xe30, steering),
         ] {
-            car.owner.vehicle[o / 4] = v.to_bits();
+            car.owner.vehicle.front_mut()[o / 4] = v.to_bits();
             car.frame.body[o / 4] = v.to_bits();
         }
-        byte(&mut car.owner.vehicle, 0xe38, u8::from(controls.handbrake));
+        byte(car.owner.vehicle.front_mut(), 0xe38, u8::from(controls.handbrake));
         byte(&mut car.frame.body, 0xe38, u8::from(controls.handbrake));
         Ok(car)
     }
@@ -1412,16 +1447,16 @@ impl Runtime {
                 )?;
             }
             next.lift_sunk(&self.track, &mut state.world.groups.bodies, true)?;
-            let disabled = next.apply(&mut state.world, &mut state.shapes, self.ticks + 1)?;
+            let switched = next.apply(&mut state.world, &mut state.shapes, self.ticks + 1)?;
             // Appending links the car body (chain tail) to the first piece.
             state.car.owner.physical = state.world.groups.bodies[0];
-            props = Some((next, disabled));
+            props = Some((next, switched));
         }
         if let Some((geometry, next)) = rebuilt_geometry {
             *geometry = next;
         }
-        if let Some((next, disabled)) = props {
-            crate::dynamic_props::PropWorld::disable(&mut self.track, &disabled);
+        if let Some((next, switched)) = props {
+            crate::dynamic_props::PropWorld::switch(&mut self.track, &switched);
             self.props = Some(next);
         }
         self.last_active_contacts = output.active_contacts;
@@ -1715,6 +1750,12 @@ impl Runtime {
         broken: &[&'static str],
         shut: &[&'static str],
     ) -> [bool; 4] {
+        if self.foreign {
+            // Only a joint that broke in this world still takes its part.
+            self.parts.changes.clear();
+            self.parts.step_loose(&self.loose_parts, 0., 0., false, broken, &[]);
+            return [false; 4];
+        }
         let lost = self.decide_parts(impacts);
         let speed = f32::from_bits(self.state.car.owner.vehicle[0x1648 / 4]);
         let lid = self.panel_nodes.as_ref().is_some_and(|n| crate::loose_hinge::faces_wind("bonnet", n));
@@ -1790,6 +1831,7 @@ impl Runtime {
     pub fn reset(&mut self) {
         self.state = (*self.initial).clone();
         self.deformation_registration = self.initial_deformation_registration.as_deref().cloned();
+        self.rigid_dents = RigidDents::default();
         self.lap = self.initial_lap.clone();
         self.lap_events.clear();
         self.shift = None;
@@ -1897,7 +1939,7 @@ impl Runtime {
     /// and both velocities zero; the query cache is filled in by the caller.
     fn posed(
         physical: &grid_world::contact_groups::Body,
-        vehicle: Vec<u32>,
+        vehicle: grid_world::vehicle_record::Record,
         pose: [f32; 16],
     ) -> Result<Placement, Error> {
         // Linear +15C0 and angular +15D0: every lane zero (0xA69840/0xA69860).
@@ -1907,7 +1949,7 @@ impl Runtime {
     /// [`Self::posed`] with the given linear and angular velocity lanes.
     fn posed_moving(
         physical: &grid_world::contact_groups::Body,
-        mut vehicle: Vec<u32>,
+        mut vehicle: grid_world::vehicle_record::Record,
         pose: [f32; 16],
         linear: [f32; 4],
         angular: [f32; 4],
@@ -1973,6 +2015,11 @@ impl Runtime {
     ) -> Result<Placement, Error> {
         let mut placement =
             Self::posed_moving(physical, self.state.car.owner.vehicle.clone(), pose, linear, angular)?;
+        // The suspension takes the change since the saved pose and velocities
+        // (+0xB40, +0xB80) for wheel travel: save the new ones, as the
+        // vehicle manager does at the end of a tick (`vehicle_manager::repair`).
+        placement.vehicle.copy_within(0x15e0 / 4..0x1620 / 4, 0xb40 / 4);
+        placement.vehicle.copy_within(0x15c0 / 4..0x15e0 / 4, 0xb80 / 4);
         placement.cache = self.cache;
         Ok(placement)
     }
@@ -2321,14 +2368,14 @@ impl Runtime {
     /// clamped as 0x98F2D0 does) and each wheel's grip scale at wheel +0x80
     /// (0x408710), rear L/R, front L/R. Written for AI cars only.
     pub fn set_ai_pacing(&mut self, torque: f32, grip: [f32; 4]) {
-        self.state.car.owner.vehicle[0x1888 / 4] = torque.to_bits();
+        self.state.car.owner.vehicle.front_mut()[0x1888 / 4] = torque.to_bits();
         self.set_ai_grip(grip);
     }
 
     /// Only the wheel grip scales of [`Self::set_ai_pacing`] (headless runs
     /// without a race manager apply the AI request grips this way).
     pub fn set_ai_grip(&mut self, grip: [f32; 4]) {
-        let b = &mut self.state.car.owner.vehicle;
+        let b = self.state.car.owner.vehicle.front_mut();
         for (i, g) in grip.iter().enumerate() {
             b[(0x1990 + i * 0x150 + 0x80) / 4] = g.to_bits();
         }
@@ -2337,7 +2384,7 @@ impl Runtime {
     /// Inertia factor of the suspension step (vehicle +21C0, 0x98DC60).
     /// Written for AI cars only; every other car keeps the constructor's 1.
     pub fn set_ai_inertia(&mut self, factor: f32) {
-        self.state.car.owner.vehicle[0x21c0 / 4] = factor.to_bits();
+        self.state.car.owner.vehicle.front_mut()[0x21c0 / 4] = factor.to_bits();
     }
 
     /// Engine damage level (vehicle +CDFC, level 3 of 0x99A4D0).
@@ -2360,7 +2407,17 @@ impl Runtime {
     /// Tyre failure event 0x404200 on one wheel (RL, RR, FL, FR).
     pub fn blow_tyre(&mut self, wheel: usize) {
         let geometry = self.deformation_enabled;
-        self.write_vehicle(|b| deflate_wheel(b, wheel, geometry));
+        let dents = std::mem::take(&mut self.rigid_dents);
+        self.write_vehicle(|b| {
+            deflate_wheel(b, wheel, geometry);
+            if geometry {
+                let before = b.to_vec();
+                if dents.hide(b, &before, true).is_ok() {
+                    b[CENTRE_SHIFT].copy_from_slice(&before[CENTRE_SHIFT]);
+                }
+            }
+        });
+        self.rigid_dents = dents;
     }
 
     /// Edits the vehicle words between ticks; the frame keeps the car's body
@@ -2374,6 +2431,74 @@ impl Runtime {
         if let Some(registration) = &mut self.deformation_registration {
             registration.owner.clone_from(&car.owner.vehicle);
         }
+    }
+}
+
+/// First lattice node (vehicle +0x4880), 400 nodes of 80 bytes.
+const LATTICE: std::ops::Range<usize> = 0x4880 / 4..0x4880 / 4 + 400 * 20;
+/// The lattice's own shift (+0xC740), which the wheel damage check subtracts
+/// from a wheel's displacement.
+const CENTRE_SHIFT: std::ops::Range<usize> = 0xc740 / 4..0xc750 / 4;
+/// The words the wheel geometry update 0x9BB1E0 writes: displacement, angles
+/// and orientation; radius samples; deflated flags.
+const WHEEL_GEOMETRY: [std::ops::Range<usize>; 3] =
+    [0x1650 / 4..0x17a0 / 4, 0x30c / 4..0x3ac / 4, 0x22e0 / 4..0x22e4 / 4];
+
+/// What the car's lattice moved in ticks in which the car took its contacts as
+/// a rigid body (`Registration::rigid`). These dents show, but never bend a
+/// wheel, near or far.
+#[derive(Clone, Default)]
+struct RigidDents {
+    /// Per lattice node; empty while there were none.
+    nodes: Vec<[f32; 4]>,
+    shift: [f32; 4],
+}
+
+impl RigidDents {
+    /// Adds what the lattice moved from `before` to `after`.
+    fn add(&mut self, before: &[u32], after: &[u32]) {
+        if before[LATTICE] == after[LATTICE] {
+            return;
+        }
+        self.nodes.resize(400, [0.; 4]);
+        let moved = |after: u32, before: u32| f32::from_bits(after) - f32::from_bits(before);
+        let nodes = before[LATTICE].as_chunks::<20>().0.iter().zip(after[LATTICE].as_chunks::<20>().0);
+        for (dent, (before, after)) in self.nodes.iter_mut().zip(nodes) {
+            for (lane, dent) in dent.iter_mut().enumerate() {
+                *dent += moved(after[lane], before[lane]);
+            }
+        }
+        for (shift, at) in self.shift.iter_mut().zip(CENTRE_SHIFT) {
+            *shift += moved(after[at], before[at]);
+        }
+    }
+
+    /// Takes these dents out of what the wheels see in `b`: the centre shift
+    /// and, after the body was `rebuilt`, the wheel geometry, computed anew
+    /// from the wheel words of `before`. The lattice itself stays.
+    fn hide(&self, b: &mut [u32], before: &[u32], rebuilt: bool) -> Result<(), Error> {
+        if self.nodes.is_empty() {
+            return Ok(());
+        }
+        if rebuilt {
+            let mut view = b.to_vec();
+            for words in WHEEL_GEOMETRY {
+                view[words.clone()].copy_from_slice(&before[words]);
+            }
+            for (node, dent) in view[LATTICE].as_chunks_mut::<20>().0.iter_mut().zip(&self.nodes) {
+                for (word, dent) in node.iter_mut().zip(dent) {
+                    *word = (f32::from_bits(*word) - dent).to_bits();
+                }
+            }
+            let view = grid_world::wheel_deformation_state::calculate(&view)?;
+            for words in WHEEL_GEOMETRY {
+                b[words.clone()].copy_from_slice(&view[words]);
+            }
+        }
+        for (at, shift) in CENTRE_SHIFT.zip(self.shift) {
+            b[at] = (f32::from_bits(b[at]) - shift).to_bits();
+        }
+        Ok(())
     }
 }
 
@@ -2404,6 +2529,58 @@ fn deflate_wheel(b: &mut [u32], wheel: usize, geometry: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dents_taken_as_a_rigid_body_never_bend_a_wheel() {
+        // A 2 x 2 x 2 lattice around four wheels; its front nodes are pushed back.
+        let mut b = vec![0u32; 0x21000 / 4];
+        let mut set = |o: usize, v: f32| b[o / 4] = v.to_bits();
+        for i in 0..4 {
+            let w = 0x1990 + i * 0x150;
+            set(w, if i % 2 == 0 { -0.7 } else { 0.7 });
+            set(w + 8, if i < 2 { -1.3 } else { 1.3 });
+            for (at, v) in [(0xe0, 0.33), (0xf4, 0.33), (0xf8, 0.3)] {
+                set(w + at, v);
+            }
+        }
+        for (at, v) in [(0xc720, 5.), (0xc730, -2.5), (0xc734, -2.5), (0xc738, -2.5), (0xeefc, 1.), (0xd070, 25.), (0xe25c, 1.), (0xe260, 1.)] {
+            set(at, v);
+        }
+        for node in 0..8 {
+            for (lane, bit) in [(0, 1), (1, 2), (2, 4)] {
+                set(0x4880 + node * 80 + lane * 4, if node & bit == 0 { -2.5 } else { 2.5 });
+            }
+        }
+        b[0x1620 / 4] = 4;
+        b[0xc714 / 4..0xc720 / 4].fill(2);
+        byte(&mut b, 0xc7ad, 1);
+        let straight = grid_world::wheel_deformation_state::calculate(&b).unwrap();
+        let mut dented = straight.clone();
+        for node in 4..8 {
+            let z = 0x4880 / 4 + node * 20 + 2;
+            dented[z] = (f32::from_bits(dented[z]) - 0.4).to_bits();
+        }
+        dented[0xc748 / 4] = (-0.2f32).to_bits();
+        let mut dents = RigidDents::default();
+        dents.add(&straight, &dented);
+        let bent = grid_world::wheel_deformation_state::calculate(&dented).unwrap();
+        let mut kept = bent.clone();
+        dents.hide(&mut kept, &straight, true).unwrap();
+        let bend = |b: &[u32]| (0..4).map(|i| f32::from_bits(b[0x1658 / 4 + i * 4]).abs()).fold(0., f32::max);
+        assert!(bend(&bent) > 0.05, "{}", bend(&bent));
+        assert!((bend(&kept) - bend(&straight)).abs() < 1e-5, "{}", bend(&kept));
+        // The wheel damage check sees no shift either; the dents stay on the body.
+        assert_eq!(f32::from_bits(kept[0xc748 / 4]), 0.);
+        assert_eq!(kept[LATTICE], dented[LATTICE]);
+        // A later dent of a car that gives way does bend a wheel.
+        let mut again = dented.clone();
+        for node in 4..8 {
+            let z = 0x4880 / 4 + node * 20 + 2;
+            again[z] = (f32::from_bits(again[z]) - 0.4).to_bits();
+        }
+        dents.hide(&mut again, &straight, true).unwrap();
+        assert!((bend(&again) - bend(&bent)).abs() < 0.02, "{} {}", bend(&again), bend(&bent));
+    }
 
     #[test]
     fn a_blown_tyre_runs_on_the_deflated_radius_and_reports_once() {
@@ -2518,7 +2695,7 @@ mod tests {
         ] {
             let route = Route::new(path).unwrap();
             let bytes = read(root, &route.file("grids.pssg"), 256 << 20).unwrap();
-            let tree = pssg::read_tree(&bytes).unwrap();
+            let tree = grid_formats::pssg::read_tree(&bytes).unwrap();
             let half_width = half(stem);
             let mut formation = Formation::default();
             for slot in 0..8 {
@@ -3099,7 +3276,7 @@ mod tests {
         let geometry = runtime.prepare_body_geometry(root, &table).unwrap();
         runtime.body_events = Some(parameters);
         let trace = |r: &Runtime| {
-            let mut w = r.state.car.owner.vehicle.clone();
+            let mut w = r.state.car.owner.vehicle.to_vec();
             w.extend(r.state.car.owner.physical);
             w.extend(r.state.car.frame.body);
             w.extend(r.state.car.frame.view);
@@ -3886,7 +4063,7 @@ mod tests {
         // Bitwise trajectory projection: complete car/physical/frame buffers,
         // contact pools, solver rows/workspace, both RNGs and runtime metadata.
         let trace = |runtime: &Runtime| {
-            let mut words = runtime.state.car.owner.vehicle.clone();
+            let mut words = runtime.state.car.owner.vehicle.to_vec();
             words.extend(runtime.state.car.owner.physical);
             words.extend(runtime.state.car.frame.body);
             words.extend(runtime.state.car.frame.view);

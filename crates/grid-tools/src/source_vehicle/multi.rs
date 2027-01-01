@@ -15,7 +15,7 @@ pub use touches::Touch;
 
 use grid_world::{
     body_impact, contact_groups, deformation_callback_state, deformation_contact_limit,
-    deformation_world, physical_world, wheel_contacts,
+    deformation_world, near_cars, physical_world, wheel_contacts,
 };
 
 /// Private deformation parameters shared by every car (DF01).
@@ -38,11 +38,20 @@ pub struct MultiRuntime {
     statics: usize,
     initial_world: Arc<grouped_physical_frame::Output>,
     pub ticks: u64,
+    /// The player's car: the rivals' mass and the cars that give way in a
+    /// crash go by their place around it (`rival_mass`, `near_cars`). Always
+    /// 0 in the game; a race program may let another car stand in.
+    pub player: usize,
+    /// The rivals' mass scales for this kind of event.
+    pub rival_mass: grid_world::rival_mass::Rule,
     /// Track/prop/boundary body records and car-to-car records of the last tick.
     pub last_body_contacts: usize,
     pub last_car_contacts: usize,
     /// Active contact slots of the last tick (wheel, body and car records).
     last_active: usize,
+    /// Contacts of the last tick that another world solved
+    /// ([`Self::show_touch`]): the cars and the first one's side of it.
+    shown: Vec<([usize; 2], crate::body_impacts::Impact)>,
     /// Contact pool use since the start or the last reset.
     pub pool: PoolUse,
     /// Per car: the last tick's obstruction sum (see [`Self::obstruction`]).
@@ -65,6 +74,7 @@ pub struct MultiRuntime {
     retired: Vec<Option<Retirement>>,
     /// Cars retired by the last tick.
     newly_retired: Vec<usize>,
+    spares: Spares,
     /// Per car: a reset car that other cars pass through (the original's
     /// collision layer 0xE, 0x5EBF90; [`Self::set_ghost`]).
     ghost: Vec<bool>,
@@ -184,6 +194,32 @@ fn hold(body: &mut contact_groups::Body, held: &[u32; KINEMATIC_WORDS]) {
     body[KINEMATICS..KINEMATICS + KINEMATIC_WORDS].copy_from_slice(held);
 }
 
+/// Each car's state of the tick before the last, for its memory only: a tick
+/// works on a copy of the state (some 150 KB a car), and this is where the
+/// next copy goes.
+#[derive(Default)]
+struct Spares(Vec<std::sync::Mutex<Option<vehicle_manager::State>>>);
+
+impl Clone for Spares {
+    /// A checkpoint needs none.
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl Spares {
+    fn take(&self, car: usize) -> Option<vehicle_manager::State> {
+        self.0.get(car)?.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+
+    fn keep(&mut self, car: usize, state: vehicle_manager::State) {
+        if self.0.len() <= car {
+            self.0.resize_with(car + 1, Default::default);
+        }
+        *self.0[car].get_mut().unwrap_or_else(|e| e.into_inner()) = Some(state);
+    }
+}
+
 /// One car's vehicle stage, staged before the common advance.
 struct Staged {
     state: vehicle_manager::State,
@@ -195,6 +231,7 @@ struct Staged {
 
 /// Controls, track queries and the vehicle manager of one car against its
 /// body record from the previous world.
+#[allow(clippy::too_many_arguments)] // One call, from the step.
 fn vehicle_stage(
     car: &Runtime,
     base: &crate::body_geometry::BodyGeometry,
@@ -203,10 +240,11 @@ fn vehicle_stage(
     delta: f32,
     pool: &wheel_contacts::Pool,
     density: f32,
+    spare: Option<vehicle_manager::State>,
 ) -> Result<Staged, Error> {
-    let mut state = car.staged_car(controls)?;
+    let mut state = car.staged_car(controls, spare)?;
     state.owner.physical = physical;
-    state.owner.vehicle[0x21c4 / 4] = density.to_bits();
+    state.owner.vehicle.front_mut()[0x21c4 / 4] = density.to_bits();
     state
         .frame
         .body
@@ -234,6 +272,7 @@ fn vehicle_stage(
     let mut published = None;
     let mut registration = None;
     let manager = if car.deformation_enabled {
+        let vehicle = &car.state.car.owner.vehicle;
         // The body geometry is copied only when a publication rebuilds it.
         let mut rebuilt: Option<crate::body_geometry::BodyGeometry> = None;
         let mut manager = vehicle_manager::calculate_with_world_publication_staged(
@@ -246,10 +285,12 @@ fn vehicle_stage(
             query,
             material,
             &mut |owner, delta| {
-                let (geometry, next) = rebuilt
+                let (geometry, mut next) = rebuilt
                     .as_ref()
                     .unwrap_or(base)
                     .deformation_publication_owned(owner, delta)?;
+                // The wheel damage check follows inside the job.
+                car.rigid_dents.hide(next.vehicle.tick_mut(), vehicle, geometry.is_some())?;
                 if geometry.is_some() {
                     rebuilt = geometry;
                 }
@@ -257,6 +298,9 @@ fn vehicle_stage(
             },
         )?;
         published = rebuilt;
+        // The job read a centre shift without the far dents; this is the car's own.
+        let shift = super::CENTRE_SHIFT;
+        manager.job.state.owner.vehicle.tick_mut()[shift.clone()].copy_from_slice(&vehicle[shift]);
         if let Some(current) = &car.deformation_registration {
             registration = Some(deformation_world::Registration {
                 // Moved, not copied: the staged state's vehicle is not read
@@ -268,6 +312,7 @@ fn vehicle_stage(
                 bulk_calls: current.bulk_calls,
                 records: current.records,
                 owner_toggle: current.owner_toggle,
+                rigid: current.rigid,
             });
         }
         manager
@@ -562,6 +607,7 @@ impl MultiRuntime {
             last_body_contacts: 0,
             last_car_contacts: 0,
             last_active: 0,
+            shown: Vec::new(),
             pool: PoolUse::default(),
             obstructions: vec![[0.; 3]; n],
             body_counts: vec![0; n],
@@ -572,6 +618,9 @@ impl MultiRuntime {
             panel_tipping: Default::default(),
             retired: vec![None; n],
             newly_retired: Vec::new(),
+            player: 0,
+            rival_mass: grid_world::rival_mass::RACE,
+            spares: Spares::default(),
             sitting_out: vec![false; n],
             sat_out: vec![0; n],
             skipped: 0,
@@ -634,7 +683,12 @@ impl MultiRuntime {
         self.place_at_rest(i, point, heading)?;
         self.hidden[i] = false;
         self.cars[i].pair_directions = Default::default();
-        // Held still for long, its body may have fallen asleep.
+        self.wake(i);
+        Ok(())
+    }
+
+    /// Held still for long, a car's body may have fallen asleep.
+    fn wake(&mut self, i: usize) {
         if grouped_physical_frame::asleep(&self.world, i) {
             grouped_physical_frame::wake(&mut self.world, i);
             self.cars[i].state.car.owner.physical = self.world.groups.bodies[i];
@@ -642,7 +696,6 @@ impl MultiRuntime {
                 car.state.car.owner.physical[0x300 / 4] = self.world.groups.bodies[j][0x300 / 4];
             }
         }
-        Ok(())
     }
 
     /// Whether car `i` takes part in the step.
@@ -697,6 +750,22 @@ impl MultiRuntime {
     /// What the last tick left out because its shared step failed.
     pub fn contained(&self) -> Option<&Contained> {
         self.contained.as_ref()
+    }
+
+    /// Measurements: break the props whose template starts with `prefix`, in
+    /// catalog order, until at least `pieces` pieces are loose. Returns how
+    /// many the next tick makes.
+    pub fn break_props(&mut self, prefix: &str, pieces: usize) -> usize {
+        let Some(props) = &mut self.props else { return 0 };
+        let mut made = 0;
+        for b in 0..props.catalog.breakables.len() {
+            let entry = &props.catalog.breakables[b];
+            if made < pieces && entry.template.starts_with(prefix) && !entry.pieces.is_empty() {
+                made += entry.pieces.len();
+                props.queue_break(b);
+            }
+        }
+        made
     }
 
     /// Opt in to breakable route props before the first tick (see
@@ -818,6 +887,76 @@ impl MultiRuntime {
         )
     }
 
+    /// What the last tick's contacts between cars `i` and `other` did to car
+    /// `i`: the solved impulses of their records, without the friction between
+    /// them, and where they touched it, on its own axes. `None` when they did
+    /// not touch.
+    pub fn contact_push(&self, i: usize, other: usize) -> Option<(crate::contact_share::Push, [f32; 3])> {
+        let body = self.world.groups.bodies.get(i)?;
+        let f = |o: usize| f32::from_bits(body[o / 4]);
+        let contacts = &self.world.groups.contacts;
+        let tokens = [self.token(i), self.token(other)];
+        let (mut linear, mut torque, mut touched) = ([0f32; 3], [0f32; 3], false);
+        let (mut at, mut weight) = ([0f32; 3], 0f32);
+        for c in &contacts[..self.last_active.min(contacts.len())] {
+            if !tokens.contains(&c[0x28 / 4]) || !tokens.contains(&c[0x2c / 4]) {
+                continue;
+            }
+            let Some(hit) = crate::body_impacts::collect(std::slice::from_ref(c), tokens[0]).pop() else {
+                continue;
+            };
+            touched = true;
+            let push = hit.normal.map(|n| n * hit.impact);
+            let lever: [f32; 3] = std::array::from_fn(|k| hit.point[k] - f(0x1c0 + 4 * k));
+            // Also without an impulse there is a point.
+            let share = hit.impact.abs() + 1e-3;
+            weight += share;
+            for k in 0..3 {
+                at[k] += hit.point[k] * share;
+                let (m, n) = ((k + 1) % 3, (k + 2) % 3);
+                linear[k] += push[k] * f(0x3f4);
+                torque[k] += lever[m] * push[n] - lever[n] * push[m];
+            }
+        }
+        let angular =
+            std::array::from_fn(|r| (0..3).map(|k| torque[k] * f(0x110 + 16 * r + 4 * k)).sum::<f32>());
+        let pose = self.cars.get(i)?.pose();
+        let point = std::array::from_fn(|r| {
+            (0..3).map(|k| (at[k] / weight - pose[12 + k]) * pose[4 * r + k]).sum::<f32>()
+        });
+        touched.then_some((crate::contact_share::Push { linear, angular }, point))
+    }
+
+    /// Until the next tick, car `i` counts as touched by `other` at `point`
+    /// (on its own axes, m) for everything that shows or sounds a contact
+    /// ([`Self::contact_impacts`], [`Self::touches`]): `change` is what the
+    /// contact, solved in another world, did to its velocity. The physics
+    /// does not read it.
+    pub fn show_touch(&mut self, i: usize, other: usize, point: [f32; 3], change: [f32; 3]) {
+        let size = change.iter().map(|v| v * v).sum::<f32>().sqrt();
+        let (Some(car), Some(body)) = (self.cars.get(i), self.world.groups.bodies.get(i)) else { return };
+        let (pose, mass) = (car.pose(), f32::from_bits(body[0x3f0 / 4]));
+        // Less makes no sound.
+        if size < 0.01 || !(size * mass).is_finite() || other >= self.cars.len() || other == i {
+            return;
+        }
+        let impact = crate::body_impacts::Impact {
+            point: std::array::from_fn(|k| pose[12 + k] + (0..3).map(|r| point[r] * pose[4 * r + k]).sum::<f32>()),
+            normal: change.map(|v| v / size),
+            impact: size * mass,
+        };
+        self.shown.push(([i, other], impact));
+    }
+
+    /// [`Self::show_touch`] as car `i` has it: the impact and the other car.
+    fn shown_of(&self, i: usize) -> impl Iterator<Item = (crate::body_impacts::Impact, usize)> + '_ {
+        self.shown.iter().filter_map(move |&([a, b], impact)| match i {
+            _ if i == a => Some((impact, b)),
+            _ if i == b => Some((crate::body_impacts::Impact { normal: impact.normal.map(|n| -n), ..impact }, a)),
+            _ => None,
+        })
+    }
+
     /// [`Self::impacts`] with what each record touched: a route prop box,
     /// another car or other static geometry.
     pub fn contact_impacts(&self, i: usize) -> Vec<(crate::body_impacts::Impact, Contacted)> {
@@ -844,6 +983,7 @@ impl MultiRuntime {
                 };
                 Some((impact, contacted))
             })
+            .chain(self.shown_of(i).map(|(impact, other)| (impact, Contacted::Car(other))))
             .collect()
     }
 
@@ -888,6 +1028,7 @@ impl MultiRuntime {
         }
         self.ticks = 0;
         self.last_active = 0;
+        self.shown.clear();
         self.pool = PoolUse::default();
         self.last_body_contacts = 0;
         self.last_car_contacts = 0;
@@ -1014,6 +1155,30 @@ impl MultiRuntime {
             self.cars[i].moving_placement(&self.world.groups.bodies[i], pose, linear, angular)?;
         self.place(i, &placement.physical)?;
         self.cars[i].commit_placement(placement);
+        Ok(())
+    }
+
+    /// Give car `i` new linear and angular velocities and leave everything
+    /// else alone: 0xA69840 and 0xA69860 write only these lanes, and the
+    /// correction of a remote car (`crate::remote_car`) does so every tick. A
+    /// body asleep wakes up; a retired car is refused, it stays held.
+    pub fn set_velocities(&mut self, i: usize, linear: [f32; 3], angular: [f32; 3]) -> Result<(), Error> {
+        if i >= self.cars.len() || self.retired[i].is_some() {
+            return Err(Error("no racing car to steer"));
+        }
+        if linear.iter().chain(&angular).any(|v| !v.is_finite()) {
+            return Err(Error("invalid velocities"));
+        }
+        self.wake(i);
+        let car = &mut self.cars[i].state.car;
+        for k in 0..3 {
+            for (physical, vehicle, value) in [(0x220, 0x15c0, linear[k]), (0x210, 0x15d0, angular[k])] {
+                self.world.groups.bodies[i][physical / 4 + k] = value.to_bits();
+                car.owner.physical[physical / 4 + k] = value.to_bits();
+                car.owner.vehicle[vehicle / 4 + k] = value.to_bits();
+                car.frame.body[vehicle / 4 + k] = value.to_bits();
+            }
+        }
         Ok(())
     }
 
@@ -1198,6 +1363,20 @@ impl MultiRuntime {
             used: 0,
             shapes: self.statics,
         };
+        // The original's frame update of each car (0x9EE3E0) comes first: the
+        // rivals' mass from their place around the player.
+        let player = &self.cars[self.player];
+        let length = player.hull.max[2] - player.hull.min[2];
+        let words = &player.state.car.owner.vehicle;
+        let rule = self.rival_mass;
+        let scales: Vec<f32> = (self.cars.iter().enumerate())
+            .map(|(i, car)| {
+                if i == self.player { 1. } else { rule.scale(&car.state.car.owner.vehicle, words, length) }
+            })
+            .collect();
+        for (car, scale) in self.cars.iter_mut().zip(scales) {
+            car.state.car.owner.vehicle.front_mut()[0x1560 / 4] = scale.to_bits();
+        }
         // The manager's inter-car factor (0x9B2330) runs before the jobs on
         // the cars' words from the last tick: slipstream air density.
         let densities = grid_world::slipstream::densities(
@@ -1211,12 +1390,13 @@ impl MultiRuntime {
         let stages = {
             let taking_part: Vec<bool> =
                 (0..n).map(|i| self.takes_part(i) && !self.sitting_out[i]).collect();
-            let (cars, geometry, taking_part, previous, densities) = (
+            let (cars, geometry, taking_part, previous, densities, spares) = (
                 &self.cars,
                 &self.geometry,
                 &taking_part,
                 &previous,
                 &densities,
+                &self.spares,
             );
             crate::parallel::map(n, self.parallel, |i| {
                 taking_part[i].then(|| {
@@ -1228,6 +1408,7 @@ impl MultiRuntime {
                         previous.manager.parameters[0],
                         &blank,
                         densities[i],
+                        spares.take(i),
                     )
                 })
             })
@@ -1571,6 +1752,17 @@ impl MultiRuntime {
             Ok(out)
         };
         let advance_started = crate::perf::enabled().then(std::time::Instant::now);
+        // Only the cars nearest to the player give way; the others are rigid
+        // to the solver and their dents come on top.
+        let centers: Vec<[f32; 3]> = previous.groups.bodies[..n]
+            .iter()
+            .map(|b| std::array::from_fn(|k| f32::from_bits(b[0x1c0 / 4 + k])))
+            .collect();
+        for (registration, near) in registrations.iter_mut().zip(near_cars::give_way(self.player, &centers)) {
+            if let Some(registration) = registration {
+                registration.rigid = !near;
+            }
+        }
         let world = if registrations.iter().any(Option::is_some) {
             let mut owned: Vec<Option<&mut deformation_world::Registration>> =
                 registrations.iter_mut().map(Option::as_mut).collect();
@@ -1804,13 +1996,20 @@ impl MultiRuntime {
             // A held car's clock still runs with the race.
             car.ticks += 1;
             car.lap_events.clear();
-            let Some(state) = state else {
+            let Some(mut state) = state else {
                 continue;
             };
             if let Some(registration) = registrations[i].take() {
+                if registration.rigid {
+                    let before = &car.state.car.owner.vehicle;
+                    if !before.same_rest(&state.owner.vehicle) {
+                        car.rigid_dents.add(before, &state.owner.vehicle);
+                    }
+                }
                 car.deformation_registration = Some(registration);
             }
-            car.state.car = state;
+            state.owner.vehicle.seal();
+            self.spares.keep(i, std::mem::replace(&mut car.state.car, state));
             car.accumulate_dirt();
             car.cache = cache;
             if let Some(timed) = timed {
@@ -1828,11 +2027,11 @@ impl MultiRuntime {
             });
             self.newly_retired.push(i);
         }
-        if let Some((next, disabled)) = props_next {
-            if !disabled.is_empty() {
+        if let Some((next, switched)) = props_next {
+            if !switched.is_empty() {
                 let _disable_timer = crate::perf::Timer::start(crate::perf::Stage::PropDisable);
                 for car in &mut self.cars {
-                    crate::dynamic_props::PropWorld::disable(&mut car.track, &disabled);
+                    crate::dynamic_props::PropWorld::switch(&mut car.track, &switched);
                 }
             }
             self.props = Some(next);
@@ -1850,6 +2049,7 @@ impl MultiRuntime {
         self.last_body_contacts = body_contacts;
         self.last_car_contacts = car_contacts;
         self.last_active = active;
+        self.shown.clear();
         let former = self.props.as_ref().map_or(0, |p| {
             crate::dynamic_props::SLOTS_PER_PIECE * (p.pieces.len() + p.wheels.len())
         });
@@ -2021,6 +2221,8 @@ impl MultiRuntime {
 
 #[cfg(test)]
 mod tests {
+
+    use grid_math::SimMath;
     /// 0x4022F0: a broken barrier's 7000 kg rail blocks a car as a wall does,
     /// a 499 kg tyre bale, a formula car (550 kg) and anything moving do not;
     /// a contact without force adds nothing, and only the road is a floor.
@@ -2196,7 +2398,7 @@ mod tests {
                 eprintln!("pushed from {:?} to {:?}, car 0 {:?} {:?}, contacts {contacts}, retired {:?} {:?}", &start[12..15], &p[12..15],
                     &multi.cars[0].pose()[12..15], multi.cars[0].velocity(), multi.retirement(0).map(|r| r.error.0), multi.retirement(1).map(|r| r.error.0));
                 assert!(contacts > 0, "the car on the road is hit");
-                assert!((p[12] - start[12]).hypot(p[14] - start[14]) > 1., "and pushed");
+                assert!((p[12] - start[12]).sim_hypot(p[14] - start[14]) > 1., "and pushed");
                 // A hanging bonnet goes with it, a mirror that came off stays.
                 use crate::loose_parts::State;
                 assert!(multi.force_part(1, "bonnet", State::Loose).unwrap());
@@ -2222,7 +2424,7 @@ mod tests {
                     multi.tick(&[brake, drive]).unwrap();
                 }
                 let v = multi.cars[1].velocity();
-                assert!(v[0].hypot(v[2]) > 5., "it drives again {v:?}");
+                assert!(v[0].sim_hypot(v[2]) > 5., "it drives again {v:?}");
                 multi.reset();
                 assert!(multi.hidden(1));
             })
@@ -2715,6 +2917,17 @@ mod tests {
                 // holder's last rail; the outer posts are still static.
                 assert!(!props.statics.iter().any(|s| s.0 == x));
                 assert_eq!(props.statics.len(), 1);
+                // Only the post left standing collides as a route box, and it
+                // is still reported (drawn) at its place.
+                let &(section, post) = props.statics.iter().next().unwrap();
+                let standing = props.catalog.breakables[section].standing[post].clone();
+                let pose = props.catalog.breakables[section].pieces[post].pose;
+                let loosened = props.catalog.breakables[x].standing[post].clone();
+                assert!(!standing.is_empty() && !loosened.is_empty());
+                assert!(props.poses(multi.bodies()).contains(&(section, post, pose)));
+                let on = |multi: &MultiRuntime, k: usize| multi.cars[0].track().props().unwrap().enabled[k];
+                assert!(standing.iter().all(|&k| on(&multi, k)));
+                assert!(!loosened.iter().any(|&k| on(&multi, k)));
                 for _ in 0..300 {
                     multi.tick(&drive).unwrap();
                 }
@@ -2731,6 +2944,20 @@ mod tests {
                     eprintln!("{piece:?} moved {moved:.3}");
                     assert!(moved < 1.5, "{piece:?} {spawn:?} {now:?}");
                 }
+                // A car over the standing post touches it.
+                let at = std::array::from_fn(|k| pose[3][k]);
+                multi.place_at_rest(0, at, [0., 0., 1.]).unwrap();
+                let mut touched = false;
+                for _ in 0..30 {
+                    multi.tick(&drive).unwrap();
+                    let hits = &multi.dynamic_props().unwrap().hits;
+                    touched |= hits.iter().any(|h| standing.contains(&h.prop));
+                }
+                assert!(touched);
+                // A restart puts the section back and the post's boxes off.
+                let mut props = multi.props.take().unwrap();
+                props.reset(&mut [&mut multi.cars[0].track]).unwrap();
+                assert!(!standing.iter().any(|&k| on(&multi, k)));
             })
             .unwrap()
             .join()
@@ -3171,6 +3398,53 @@ mod tests {
                     } else {
                         assert!(y == under[1] && v == -1., "y {y} v {v}");
                     }
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// A car moved along its own ground keeps its wheel travel: the suspension
+    /// must not take the move for a bump and throw the car up.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS"]
+    fn a_moved_car_is_not_thrown_up() {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(|| {
+                let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
+                let root = Path::new(&root);
+                let read = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
+                let table = read("GRID_CONTACT_DIRECTIONS");
+                let events = Some(
+                    crate::body_impact_parameters::read(&read("GRID_BODY_EVENT_PARAMETERS")).unwrap(),
+                );
+                let route = Route::new("tracks/europe/nurburgring/route_1").unwrap().with_drift_flags();
+                let mut multi =
+                    MultiRuntime::lacetti_on(root, &route, &["slot_00", "slot_01"], &table, events).unwrap();
+                let brake = [Controls { brake: 1., ..Controls::default() }; 2];
+                for _ in 0..120 {
+                    multi.tick(&brake).unwrap();
+                }
+                // Sideways within the lane, then lifted by a metre: the ground
+                // under the first is the same, the second must simply fall.
+                for (side, lift) in [(1., 0.), (0., 1.)] {
+                    let mut pose = multi.cars[0].pose();
+                    for k in 0..3 {
+                        pose[12 + k] += side * pose[k];
+                    }
+                    pose[13] += lift;
+                    multi.set_moving_state(0, pose, [0.; 4], [0.; 4]).unwrap();
+                    let words = &multi.cars[0].state.car.owner.vehicle;
+                    assert_eq!(words[0xb40 / 4..0xb80 / 4], words[0x15e0 / 4..0x1620 / 4]);
+                    let height = pose[13];
+                    let mut top = height;
+                    for _ in 0..30 {
+                        multi.tick(&brake).unwrap();
+                        top = top.max(multi.cars[0].pose()[13]);
+                    }
+                    assert!(top - height < 0.05, "thrown up by {} m (side {side}, lift {lift})", top - height);
                 }
             })
             .unwrap()

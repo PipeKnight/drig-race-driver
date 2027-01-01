@@ -2542,7 +2542,7 @@ fn flash_origin(position: Vec3, [x, z]: [f32; 2], hands: near::Hands, random: &m
 }
 
 fn update_flash(
-    (prepared, clock): (Res<Prepared>, Res<CrowdClock>),
+    (prepared, clock, replay): (Res<Prepared>, Res<CrowdClock>, Option<Res<super::replay::Replay>>),
     (mut live, reactions): (ResMut<NearRuntime>, Res<near::recoil::History>),
     mut flashes: Option<ResMut<Flashes>>,
     mut cell_indices: Local<Vec<usize>>,
@@ -2571,8 +2571,14 @@ fn update_flash(
         // A Flashback cut abandons future effects along with future car state.
         flashes.cut(now);
     }
+    // A saved replay has no race behind it whose flashes it could show: the
+    // stands flash as it plays, and again the same on a rewind.
+    let saved = replay.is_some_and(|r| r.is_saved());
+    if saved && now - flashes.last_live_time > 1. {
+        flashes.last_live_time = now;
+    }
     let elapsed = (now - flashes.last_live_time) as f32;
-    if !clock.replaying && elapsed > 0. {
+    if (saved || !clock.replaying) && elapsed > 0. {
         flashes.last_live_time = now;
         let angle = match projection {
             Projection::Perspective(perspective)

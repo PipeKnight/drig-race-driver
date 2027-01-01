@@ -206,6 +206,8 @@ pub fn apply(body: &mut [u32; BODY_WORDS], delta: f32) -> Result<(), Error> {
 
 #[cfg(test)]
 mod tests {
+
+    use grid_math::SimMath;
     use super::*;
     fn fixture() -> [u32; BODY_WORDS] {
         let mut b = [0; BODY_WORDS];
@@ -297,7 +299,7 @@ mod tests {
         };
         assert!(run(false).iter().all(|&(x, z)| x == 0. && z == 0.));
         let tilts = run(true);
-        let largest = tilts.iter().map(|&(x, z)| x.hypot(z)).fold(0f32, f32::max);
+        let largest = tilts.iter().map(|&(x, z)| x.sim_hypot(z)).fold(0f32, f32::max);
         assert!(largest > 0.0001 && largest <= 0.0004 * 1.42, "{largest}");
         let moved = tilts.windows(2).filter(|w| w[0] != w[1]).count();
         assert!(moved > 200, "{moved}");

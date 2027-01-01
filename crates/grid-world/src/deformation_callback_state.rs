@@ -5,7 +5,7 @@
 use crate::{
     Error, collision_callback, contact_preparation, deformation_impact::Node,
     deformation_settle::Edge, impact_generation, impact_producer as kernel,
-    response_consumption as consumer, serial_callback,
+    response_consumption as consumer, serial_callback, vehicle_record::Record,
 };
 
 #[derive(Clone)]
@@ -28,7 +28,6 @@ pub struct Parameters {
     pub global_disabled: bool,
 }
 pub struct Output {
-    pub owner: Vec<u32>,
     pub physical: [u32; 0x424 / 4],
     pub contacts: Vec<[u32; 32]>,
     pub random_seed: u32,
@@ -48,12 +47,21 @@ fn set_byte(b: &mut [u32], at: usize, value: u8) {
     let shift = at % 4 * 8;
     b[at / 4] = (b[at / 4] & !(255 << shift)) | (u32::from(value) << shift);
 }
+fn put_byte(b: &mut Record, at: usize, value: u8) {
+    let shift = at % 4 * 8;
+    b.put(at / 4, (b[at / 4] & !(255 << shift)) | (u32::from(value) << shift));
+}
+fn put4(b: &mut Record, at: usize, value: [f32; 4]) {
+    for (i, value) in value.into_iter().enumerate() {
+        b.put(at / 4 + i, value.to_bits());
+    }
+}
 fn store(b: &mut [u32], at: usize, value: [f32; 4]) {
     b[at / 4..at / 4 + 4].copy_from_slice(&value.map(f32::to_bits));
 }
 
 pub fn calculate(
-    owner: &[u32],
+    owner: &mut Record,
     physical: &[u32; 0x424 / 4],
     contacts: &[[u32; 32]],
     settings: &[u32],
@@ -112,7 +120,8 @@ pub struct Role {
 }
 
 pub struct Shared<'a> {
-    pub owner: &'a [u32],
+    /// Written in place; untouched after an error.
+    pub owner: &'a mut Record,
     pub physical: &'a [u32; 0x424 / 4],
     /// Selected raw contacts, in callback order.
     pub contacts: &'a [[u32; 32]],
@@ -290,52 +299,51 @@ pub fn calculate_shared(input: Shared<'_>) -> Result<(Output, Option<consumer::O
         },
     })?;
     let mut out = Output {
-        owner: owner.to_vec(),
         physical: *physical,
         contacts: contacts.to_vec(),
         random_seed,
         handled: false,
         records: 0,
     };
+    if result.callback.producer.is_some() && result.consumption.is_none() {
+        return Err(Error("bulk callback omitted consumption"));
+    }
     if let Some(active) = result.callback.activation {
-        out.owner[0xc7a0 / 4] = 1;
-        out.owner[0xc754 / 4] = active.strength.to_bits();
-        store(&mut out.owner, 0xc760, active.point);
-        store(&mut out.owner, 0xc770, active.direction);
+        owner.put(0xc7a0 / 4, 1);
+        owner.put(0xc754 / 4, active.strength.to_bits());
+        put4(owner, 0xc760, active.point);
+        put4(owner, 0xc770, active.direction);
     }
     if let Some(r) = result.callback.producer {
         out.handled = true;
         out.records = r.generation.records.len();
         out.random_seed = r.body.random_seed;
         for (i, value) in r.generation.flags.into_iter().enumerate() {
-            set_byte(&mut out.owner, 0xc580 + i, value);
+            put_byte(owner, 0xc580 + i, value);
         }
         for (i, value) in r.generation.dirty.into_iter().enumerate() {
-            set_byte(&mut out.owner, 0xc7f0 + i, value);
+            put_byte(owner, 0xc7f0 + i, value);
         }
-        out.owner[0xc780 / 4] = r.generation.state.to_bits();
+        owner.put(0xc780 / 4, r.generation.state.to_bits());
         for (i, n) in r.grid.nodes.iter().enumerate() {
-            store(&mut out.owner, 0x4880 + i * 80, n.position);
-            store(&mut out.owner, 0x48b0 + i * 80, n.motion);
+            put4(owner, 0x4880 + i * 80, n.position);
+            put4(owner, 0x48b0 + i * 80, n.motion);
         }
         for (i, length) in r.grid.lengths.into_iter().enumerate() {
-            out.owner[(0x2300 + i * 8 + 4) / 4] = length.to_bits();
+            owner.put((0x2300 + i * 8 + 4) / 4, length.to_bits());
         }
-        store(&mut out.owner, 0xc740, r.grid.offset);
-        out.owner[0xc750 / 4] = r.grid.counter;
-        set_byte(&mut out.owner, 0xc7f0, u8::from(r.grid.dirty));
+        put4(owner, 0xc740, r.grid.offset);
+        owner.put(0xc750 / 4, r.grid.counter);
+        put_byte(owner, 0xc7f0, u8::from(r.grid.dirty));
         store(&mut out.physical, 0x210, r.body.angular);
         store(&mut out.physical, 0x220, r.body.linear);
         store(&mut out.physical, 0x380, r.response.accumulator);
         set_byte(&mut out.physical, 0x390, u8::from(r.response.dirty));
         for (i, value) in r.body.history.into_iter().enumerate() {
-            out.owner[(0x290 + i * 4) / 4] = value.to_bits();
+            owner.put((0x290 + i * 4) / 4, value.to_bits());
         }
-        out.owner[0x2e0 / 4] = r.body.history_extra.to_bits();
-        let consumed = result
-            .consumption
-            .as_ref()
-            .ok_or(Error("bulk callback omitted consumption"))?;
+        owner.put(0x2e0 / 4, r.body.history_extra.to_bits());
+        let consumed = result.consumption.as_ref().expect("checked above");
         for (c, &index) in out.contacts.iter_mut().zip(selected) {
             c[0x38 / 4] = consumed.contacts[index].accumulated.to_bits();
         }
@@ -348,7 +356,7 @@ mod tests {
     use super::*;
     #[test]
     fn disabled_bulk_retains_complete_opaque_owner_and_owned_seed() {
-        let mut owner = vec![0x7fc01234; 0xd230 / 4];
+        let mut owner = Record::from(vec![0x7fc01234; 0xd230 / 4]);
         owner[0xc710 / 4] = 0;
         owner[0xc7f8 / 4] = 0;
         set_byte(&mut owner, 0xc7af, 1);
@@ -371,8 +379,9 @@ mod tests {
             policy_table: [0.; 16],
             global_disabled: false,
         };
+        let before = owner.clone();
         let result = calculate(
-            &owner,
+            &mut owner,
             &physical,
             &[contact],
             &vec![0; 0x1050 / 4],
@@ -381,7 +390,7 @@ mod tests {
             0x12345678,
         )
         .unwrap();
-        assert_eq!(result.owner, owner);
+        assert_eq!(owner, before);
         assert_eq!(result.physical, physical);
         assert_eq!(result.contacts, vec![contact]);
         assert_eq!(result.random_seed, 0x12345678);
@@ -389,7 +398,7 @@ mod tests {
         owner[0xc7f8 / 4] = 1;
         assert!(
             calculate(
-                &owner,
+                &mut owner,
                 &physical,
                 &[contact],
                 &vec![0; 0x1050 / 4],
