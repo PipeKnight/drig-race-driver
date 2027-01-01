@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2180](log/F2180.md) | 2027-01-01 | Corner speed light in three colours |
 | [F2179](log/F2179.md) | 2026-12-31 | Every shader is compiled by a test, and capture runs fail on shader errors |
 | [F2178](log/F2178.md) | 2027-01-01 | Lost graphics device on Linux: no cure found, what the driver does during the stall |
 | [F2177](log/F2177.md) | 2027-01-01 | A contact's force is an impulse in kg m/s, and what ends a running drift |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2123](log/F2123.md) | 2026-12-30 | A career Midnight Touge runs as one |
 | [F2122](log/F2122.md) | 2026-12-29 | Extra content: five more routes, regional points and a reward for Realistic Damage |
 | [F2121](log/F2121.md) | 2026-12-28 | A won head-to-head gives the car the original never handed over |
-| [F2120](log/F2120.md) | 2026-12-31 | The scene behind the results is cut as in the original and sways slowly |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

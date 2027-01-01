@@ -259,6 +259,11 @@ impl SpeedAdvice {
     pub fn new(table: Option<Table>) -> Self {
         Self { table, distance: None, severity: 0. }
     }
+
+    /// The route has speeds for the player's class.
+    pub fn known(&self) -> bool {
+        self.table.is_some()
+    }
 }
 
 /// Each frame: locate the player, read the recommendation ahead and set

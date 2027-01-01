@@ -233,6 +233,7 @@ Of 4,872 texts, 1,022 have no user; 67 of 833 front end states are never reached
 - [O] Corner Speed Light and Rival Arrows in the HUD options, separate volumes for engine and headset, a page with race positions in the pause menu, damage icons, a screen calibration page that still speaks of the DiRT logo.
 
 - The light itself is not cut: the original shows its excessive-speed light beside the minimap (0x6BA460, [RACE_HUD.md](RACE_HUD.md)), and the port draws it. [I] Corner Speed Light was the switch for it. Rival Arrows has no picture and no rule in the files.
+- Corner Speed Light is back on Screen Setup under the game's name (row 843): the light is the original's by default, with the port's lamp in three colours as another value, drawn from zero ([RACE_HUD.md](RACE_HUD.md) section 6.11). The arrows follow.
 
 ### 6.6 Settings without an effect
 

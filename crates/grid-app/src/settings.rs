@@ -869,6 +869,8 @@ pub struct Settings {
     pub osd_drift_meter_all: Option<bool>,
     /// `[osd] heat_display`: tyre and brake temperatures, off by default.
     pub osd_heat_display: Option<bool>,
+    /// `[osd] corner_light`: the light beside the minimap.
+    pub osd_corner_light: Option<crate::corner_light::CornerLight>,
     /// `[osd] fps`: the frame-rate counter (default on Android only).
     pub osd_fps: Option<bool>,
     /// `[update] check`: `ask`, `on` or `off` (docs/UPDATES.md; None: the
@@ -1490,6 +1492,11 @@ impl Settings {
                 ("osd", "position") => self.osd_position = Some(on(&key, value).map_err(at)?),
                 ("osd", "minimap") => self.osd_minimap = Some(on(&key, value).map_err(at)?),
                 ("osd", "dials") => self.osd_dials = Some(on(&key, value).map_err(at)?),
+                ("osd", "corner_light") => {
+                    let light = crate::corner_light::CornerLight::parse(value);
+                    self.osd_corner_light =
+                        Some(light.ok_or_else(|| at("`corner_light` needs original, colours or off".into()))?)
+                }
                 ("osd", "hud_scale") => {
                     use crate::hud_layout::SCALE;
                     let v = value.trim_end_matches('%').trim().parse::<u8>().ok().filter(|v| SCALE.contains(v));
@@ -2104,6 +2111,7 @@ pub fn save_options(path: &Path, o: &crate::pause_menu::Options, tunes: bool) ->
             ("hud_margin_y", (o.hud.margin_y != original.margin_y).then(|| o.hud.margin_y.text())),
             ("drift_meter", o.drift_meter_all.then(|| "all".to_owned())),
             ("heat_display", o.heat_display.then(|| "on".to_owned())),
+            ("corner_light", (o.corner_light != Default::default()).then(|| o.corner_light.text().to_owned())),
             ("speed_units", Some(if o.mph { "mph" } else { "kph" }.into())),
         ],
     );
@@ -3003,7 +3011,9 @@ display_mode_hz = 30
         assert!(text.contains("hud_scale = 70") && !text.contains("hud_margin_y"), "{text}");
         // The drift meter's line is there only for the player's own choice.
         assert!(!text.contains("drift_meter") && !back.drift_meter_all, "{text}");
-        let all = crate::pause_menu::Options { drift_meter_all: true, ..o };
+        assert!(!text.contains("corner_light"));
+        assert_eq!(back.corner_light, crate::corner_light::CornerLight::Original);
+        let all = crate::pause_menu::Options { drift_meter_all: true, corner_light: crate::corner_light::CornerLight::Colours, ..o };
         save_options(&file, &all, false).unwrap();
         let kept = grid_formats::game_fs::read_to_string(&file).unwrap();
         // The heat extras and their display: lines only while they are on.
@@ -3018,6 +3028,9 @@ display_mode_hz = 30
         assert_eq!((hot_back.heat, hot_back.heat_display), (heat, true), "{hot_text}");
         save_options(&hot_file, &o, false).unwrap();
         assert!(!grid_formats::game_fs::read_to_string(&hot_file).unwrap().contains("realistic_"));
+        assert!(kept.contains("corner_light = colours"), "{kept}");
+        let read_back = crate::pause_menu::initial_options(&read(&kept), None);
+        assert_eq!(read_back.corner_light, crate::corner_light::CornerLight::Colours);
         assert!(kept.contains("drift_meter = all") && crate::pause_menu::initial_options(&read(&kept), None).drift_meter_all, "{kept}");
         std::fs::write(&file, &text).unwrap();
         // Advanced: the tunes replace the old items, the device stays.

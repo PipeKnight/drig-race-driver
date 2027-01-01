@@ -1698,3 +1698,21 @@ Tests: `everything_stands_on_the_grid_and_nothing_on_anything_else` runs every w
 seven shapes from 4:3 to 21:9, five camera holes, three sizes and six margins, and compares the places between the ways
 to steer; `touch_grid.rs` checks the lines above and the saved layouts; `the_fps_counter_stands_on_nothing` runs on the grid too.
 
+### 6.11 Corner speed light (AUTHORED, row 843)
+
+The game's texts name a HUD switch that no page shows, `osd_options_corner_light_toggle_title` (Corner Speed Light). The files
+hold no picture and no rule for it. The port's own one is in `corner_light.rs` and `corner_light.wgsl`; its row stands on Screen
+Setup and in PC Settings > System, with the game's name.
+
+- **Values:** Original (default), Three colours and Off, `[osd] corner_light`. Original is the original's red light of
+  section 6.4, unchanged; the port then draws nothing of its own.
+- **The light in three colours** stands in the place of the original's excessive-speed light (section 6.4) and replaces it while it
+  is on. It reads the same severity: green at 0, yellow with a sign up to 0.5 (5 m/s too fast), above that red and flashing with the
+  original's period. A better colour comes only when it holds for 0.25 s. Where the route or the class has no speeds (Bathurst,
+  Haruna) there is no lamp in either mode.
+- **Place.** It moves with the minimap (section 6.9), never over the edge of the screen, and gives way to touch buttons
+  (`Taken::beside`).
+
+Tests: `corner_light.rs` (`the_default_is_the_original`: the original's light by its own rule at every severity, nothing else in
+the world; the same words as the original's light; the shader compiles); `the_corner_light_stands_on_nothing` runs six shapes from
+5:4 to 21:9, all events, five sizes, four margins, without buttons and with every way to steer.

@@ -266,6 +266,7 @@ mod light_clusters;
 mod shadow_layout;
 mod sun_lists;
 mod hud_layout;
+mod corner_light;
 mod race_hud;
 mod race_osd;
 mod drift_osd;

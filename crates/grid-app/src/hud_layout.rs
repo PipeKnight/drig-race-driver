@@ -315,6 +315,14 @@ impl Places {
         let x = if right + width * p.scale <= strip { right } else { (aspect - dial[0] + GAP) * size.y / 2. };
         Vec2::new(x, self.corner_distances(Group::Dial, right, bottom, size).y)
     }
+
+    /// Where the point `at` of `group` (half screen heights at 100 % and
+    /// 16:9) stands on a screen of `aspect`, and the group's scale.
+    pub fn point(&self, group: Group, at: [f32; 2], aspect: f32) -> (Vec2, f32) {
+        let place = self.0[group as usize];
+        let b = on_screen(place, group, [at[0], at[1], at[0], at[1]], aspect, side_shift(aspect));
+        (Vec2::new(b[0], b[1]), place.scale)
+    }
 }
 
 /// What stands on the race screen now, groups and touch buttons, and the
@@ -322,6 +330,8 @@ impl Places {
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct Taken {
     boxes: Vec<Box4>,
+    /// The same without the minimap's group, where the corner light stands.
+    others: Vec<Box4>,
     aspect: f32,
     keep: Vec2,
     dial: Box4,
@@ -341,9 +351,11 @@ impl Taken {
         if buttons.is_some() {
             all.push((Group::Damage, damage(aspect)));
         }
-        let groups = all.into_iter().map(|(g, b)| on_screen(places[g as usize], g, b, aspect, side));
-        let buttons = buttons.unwrap_or_default().iter().map(|b| on_layout(b, aspect));
-        Self { boxes: groups.chain(buttons).collect(), aspect, keep, dial, scale, thumbs }
+        let groups = all.into_iter().map(|(g, b)| (g != Group::Minimap, on_screen(places[g as usize], g, b, aspect, side)));
+        let buttons = buttons.unwrap_or_default().iter().map(|b| (true, on_layout(b, aspect)));
+        let all: Vec<(bool, Box4)> = groups.chain(buttons).collect();
+        let others = all.iter().filter(|b| b.0).map(|b| b.1).collect();
+        Self { boxes: all.into_iter().map(|b| b.1).collect(), others, aspect, keep, dial, scale, thumbs }
     }
 
     /// The free place nearest to the dial's lower left corner for a box of
@@ -405,6 +417,32 @@ impl Taken {
             .filter(fits)
             .min_by(|b, c| far(b).total_cmp(&far(c)))
             .map(|b| Vec2::new((1. - b[2] / self.aspect) / 2., (1. - b[3]) / 2.))
+    }
+
+    /// What a camera hole or a rounded corner takes from the edges.
+    pub fn keep(&self) -> Vec2 {
+        self.keep
+    }
+
+    /// The middle nearest to `at` for a box of `size` that stands on nothing
+    /// but the minimap's group; `at` itself where there is none.
+    pub fn beside(&self, at: Vec2, size: Vec2) -> Vec2 {
+        let half = size / 2.;
+        let edge = Vec2::new(self.aspect, 1.) - self.keep - half + 1e-4;
+        let fits = |p: &Vec2| {
+            let b = [p.x - half.x, p.y - half.y, p.x + half.x, p.y + half.y];
+            p.x.abs() <= edge.x && p.y.abs() <= edge.y && !self.others.iter().any(|c| meet(&b, c))
+        };
+        if fits(&at) {
+            return at;
+        }
+        let xs = self.others.iter().flat_map(|b| [b[0] - GAP - half.x, b[2] + GAP + half.x]).chain([at.x]);
+        let ys: Vec<f32> =
+            self.others.iter().flat_map(|b| [b[1] - GAP - half.y, b[3] + GAP + half.y]).chain([at.y]).collect();
+        xs.flat_map(|x| ys.iter().map(move |y| Vec2::new(x, *y)))
+            .filter(fits)
+            .min_by(|p, q| p.distance(at).total_cmp(&q.distance(at)))
+            .unwrap_or(at)
     }
 }
 
@@ -998,6 +1036,74 @@ mod tests {
         scales.flat_map(|scale| {
             margins().flat_map(move |margin_x| margins().map(move |margin_y| HudLayout { scale, margin_x, margin_y }))
         })
+    }
+
+    /// Row 843: the corner speed light stands on nothing and nowhere outside
+    /// the screen, without and with touch buttons.
+    #[test]
+    fn the_corner_light_stands_on_nothing() {
+        use crate::corner_light::{LAMP, lamp_box};
+        use crate::touch_controls::{Mobile, Steering};
+        let layouts = || {
+            [50, 75, 100, 125, 150].into_iter().flat_map(|scale| {
+                [Margin::Original, Margin::Percent(0), Margin::Percent(3), Margin::Percent(20)]
+                    .map(|m| HudLayout { scale, margin_x: m, margin_y: m })
+            })
+        };
+        // All faults together: one run of the test tells them.
+        let faults = std::cell::RefCell::new(Vec::new());
+        let sound = |ok: bool, fault: String| {
+            if !ok {
+                faults.borrow_mut().push(fault);
+            }
+        };
+        let check = |p: &[Place; GROUPS], shown: Shown, aspect: f32, buttons: Option<&[Button]>, keep: Vec2, what: &str| {
+            let side = side_shift(aspect);
+            let taken = Taken::new(p, shown, aspect, side, buttons, keep);
+            // With no margin a box ends exactly at the screen's edge.
+            let inside = |b: &Box4| b[0] >= -aspect - 1e-4 && b[1] >= -1.0001 && b[2] <= aspect + 1e-4 && b[3] <= 1.0001;
+            let lamp = lamp_box(&Places(*p), &taken, aspect);
+            if let Some((scale, at)) = taken.near_dial(crate::heat_hud::SIZE) {
+                let (right, low, size) = (aspect * (1. - 2. * at.x), 2. * at.y - 1., crate::heat_hud::SIZE * scale);
+                sound(!meet(&lamp, &[right - size.x, low, right, low + size.y]), format!("lamp {lamp:.3?} on the heat display {what}"));
+            }
+            sound(inside(&lamp), format!("lamp {lamp:?} outside {what}"));
+            for (group, b) in boxes(shown).into_iter().filter(|b| b.0 != Group::Minimap) {
+                let on = on_screen(p[group as usize], group, b, aspect, side);
+                sound(!meet(&lamp, &on), format!("lamp {lamp:.3?} on {group:?} {what}"));
+            }
+            for b in buttons.unwrap_or_default() {
+                sound(!meet(&lamp, &on_layout(b, aspect)), format!("lamp {lamp:.3?} on a button {what}"));
+            }
+        };
+        for (middle, aspect) in EVENTS.into_iter().flat_map(|m| ASPECTS.map(|a| (m, a))) {
+            let shown = Shown { middle, long_laps: false };
+            for layout in layouts() {
+                let p = places(layout, shown, aspect, side_shift(aspect), None);
+                check(&p, shown, aspect, None, Vec2::ZERO, &format!("{layout:?} {middle:?} {aspect}"));
+            }
+        }
+        // As drawn for the owner at 16:9.
+        let still = Places::default();
+        assert_eq!(still.point(Group::Minimap, LAMP.0, 16. / 9.).0, Vec2::from(LAMP.0));
+        let tilt = crate::tilt::Settings { max_angle: 30., neutral: None, smoothing: 0.05 };
+        for steering in [Steering::Tilt(tilt), Steering::Drag, Steering::Buttons, Steering::Stick] {
+            for (mirrored, aspect) in [false, true].into_iter().flat_map(|m| ASPECTS.map(|a| (m, a))) {
+                let mobile = Mobile::new(crate::touch_controls::Setup { mirrored, ..steering.into() });
+                let buttons = mobile.buttons(aspect);
+                for (middle, layout) in EVENTS.into_iter().flat_map(|m| layouts().map(move |l| (m, l))) {
+                    let (shown, side) = (Shown { middle, long_laps: false }, side_shift(aspect));
+                    let screen = Screen { shown, aspect, side, keep: Vec2::ZERO };
+                    let stand = mobile.stand();
+                    let grid = stand.and_then(|s| screen.on_grid(layout, &s, &mobile.pictures(aspect, true)));
+                    let p = grid.unwrap_or_else(|| places_within(layout, shown, aspect, side, Some(&buttons), Vec2::ZERO));
+                    let what = format!("{steering:?} mirrored={mirrored} {layout:?} {middle:?} {aspect}");
+                    check(&p, shown, aspect, Some(&buttons), Vec2::ZERO, &what);
+                }
+            }
+        }
+        let faults = faults.into_inner();
+        assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults[..faults.len().min(40)].join("\n"));
     }
 
     const EVENTS: [Middle; 4] = [Middle::Race, Middle::TimeTrial, Middle::Touge, Middle::Drift];

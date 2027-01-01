@@ -509,6 +509,7 @@ pub(crate) fn install(app: &mut App, touge: Option<crate::touge_event::Format>) 
     let frame = frame.after(crate::flashback::update).after(crate::pause_menu::update).after(crate::post_race::update);
     if osd {
         app.add_systems(Update, ((crate::speed_advice::update, frame, crate::hud_layout::arrange, crate::race_osd::drive, crate::drift_osd::drive, crate::race_osd::minimap).chain(), crate::race_osd::place_help));
+        crate::corner_light::install(app);
         app.add_systems(Update, crate::name_tag::name_tags.after(crate::race_osd::minimap).after(crate::drive_present));
     } else {
         app.add_systems(Update, (spawn, frame, update).chain());
@@ -801,6 +802,8 @@ pub struct HudView {
     pub drift_meter_all: bool,
     /// The heat extras' display (heat_hud.rs).
     pub show_heat: bool,
+    /// The corner speed light (corner_light.rs).
+    pub corner_light: crate::corner_light::CornerLight,
     /// A drift event whose player has not scored a drift yet (0x6BD480).
     pub undrifted: bool,
     pub show_lap: bool,
@@ -989,6 +992,7 @@ fn frame(
         layout: options.hud,
         drift_meter_all: options.drift_meter_all,
         show_heat: options.heat_display,
+        corner_light: options.corner_light,
         hidden,
         stack,
         labels,

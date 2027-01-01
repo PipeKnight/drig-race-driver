@@ -10,6 +10,7 @@
 //! [I] value to time: speed and odometer digits at digit/6 s (the atlas
 //! steps of `speedo_N` and `odo_NN`), pedals and damage over `start` 0..1,
 //! the needle over its 3.333 s sweep, the red zone over `redzone` `start`.
+use crate::corner_light::CornerLight;
 use crate::osd_scene::Osd;
 use crate::race_hud::HudView;
 use bevy::prelude::*;
@@ -150,7 +151,8 @@ pub fn drive(
     drift_message(&view, &mut osd, &mut driver.hint, shown, dt);
     position_group(&view, &mut osd, &mut driver);
     dial(&view, &mut osd, &mut driver, dt);
-    brake_light(advice.map_or(0., |a| a.severity), &mut osd, &mut driver, dt);
+    let (severity, known) = advice.map_or((0., false), |a| (a.severity, a.known()));
+    brake_light(severity, view.corner_light, known, &mut osd, &mut driver, dt);
     // Central message box: the countdown number, then GO.
     if driver.countdown != view.countdown {
         if view.countdown.is_some() {
@@ -177,16 +179,21 @@ const BRAKE_LIGHT: &str = "brake_light";
 /// The minimap's excessive-speed brake light (0x6BA460, `speed_advice`):
 /// the severity seeks its animation, and the light flashes above
 /// `startflashSeverity`.
-fn brake_light(severity: f32, osd: &mut Osd, driver: &mut Driver, dt: f32) {
+fn brake_light(severity: f32, light: CornerLight, known: bool, osd: &mut Osd, driver: &mut Driver, dt: f32) {
     let duration = osd.duration(BRAKE_LIGHT);
     osd.seek(BRAKE_LIGHT, severity * duration);
-    let on = crate::speed_advice::flash(severity, &mut driver.brake_flash, dt);
+    let on = brake_light_on(severity, light, known, &mut driver.brake_flash, dt);
     osd.show(BRAKE_LIGHT, on);
     let flashing = severity > crate::speed_advice::START_FLASH_SEVERITY;
     if flashing && !driver.brake_flashing {
         println!("osd_brake flashing=true severity={severity:.2}");
     }
     driver.brake_flashing = flashing;
+}
+
+/// The original's rule, unless the switch has another light or none.
+pub(crate) fn brake_light_on(severity: f32, light: CornerLight, known: bool, timer: &mut f32, dt: f32) -> bool {
+    crate::speed_advice::flash(severity, timer, dt) && light.keeps_original(known)
 }
 
 const DRIFT_MESSAGE: &str = "object/drift_message=drift_message";

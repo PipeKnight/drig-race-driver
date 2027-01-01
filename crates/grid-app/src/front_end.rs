@@ -917,17 +917,17 @@ impl FrontEnd {
         self.open && matches!(self.screen, Screen::PcSettings | Screen::Settings(_) | Screen::Reset(_))
     }
 
-    /// The cursor stands on one of the HUD's own rows (its size and margins)
+    /// The cursor stands on one of the HUD's own rows (its size, margins and corner light)
     /// in PC Settings: the race shows its HUD beside the page, so that the
     /// player sees what the row does.
     pub(crate) fn previews_hud(&self) -> bool {
-        use crate::pause_menu::HUD;
+        use crate::pause_menu::{Field, HUD};
         let Screen::Settings(category) = self.screen else {
             return false;
         };
         self.open
             && matches!(pc_settings::entries(category).get(self.row),
-                Some(Entry::Row(Setting::Option(field))) if HUD.iter().any(|row| row.1 == *field))
+                Some(Entry::Row(Setting::Option(field))) if HUD.iter().any(|row| row.1 == *field) || *field == Field::CornerLight)
     }
 
     fn values(&self) -> Values {

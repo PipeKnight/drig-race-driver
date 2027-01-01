@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2180](F2180.md) | 2027-01-01 | Corner speed light in three colours |
 | [F2179](F2179.md) | 2026-12-31 | Every shader is compiled by a test, and capture runs fail on shader errors |
 | [F2178](F2178.md) | 2027-01-01 | Lost graphics device on Linux: no cure found, what the driver does during the stall |
 | [F2177](F2177.md) | 2027-01-01 | A contact's force is an impulse in kg m/s, and what ends a running drift |

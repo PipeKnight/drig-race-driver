@@ -18,6 +18,8 @@
 //!   places as a recording. Each line of FILE is `TICK POSE16 LINEAR4 ANGULAR4`,
 //!   in ascending ticks; the car takes that state before the tick and drives
 //!   freely on ticks without a line. Needs a race with opponents, like `start`.
+//! - `hud`: the race display stays in the pictures. With `GRID_AUTOPILOT=1` a
+//!   script needs no inputs, starts or paths.
 //! - `frames DIR`: new directory for `00000.png`...
 //! - `window FROM TO`: the ticks whose frames are saved.
 //! - `key TICK MODE X Y Z LX LY LZ SPEED`: camera keyframe. MODE `abs` puts
@@ -96,6 +98,8 @@ pub struct Cine {
     starts: Vec<Start>,
     paths: Vec<Path>,
     keys: Vec<Key>,
+    /// The race display stays (`hud`).
+    hud: bool,
     window: (u64, u64),
     directory: PathBuf,
     fps: f32,
@@ -111,6 +115,7 @@ impl Cine {
         };
         let fps = if headless { 0. } else { fps.ok_or("GRID_CINE needs --render-fps")? as f32 };
         let (mut controls, mut keys, mut window, mut directory) = (Vec::new(), Vec::new(), None, None);
+        let mut hud = false;
         let mut starts = Vec::<Start>::new();
         let mut paths = Vec::<Path>::new();
         for line in grid_formats::game_fs::read_to_string(&script)?.lines() {
@@ -130,6 +135,7 @@ impl Cine {
                 Some("path") if w.len() == 3 => {
                     paths.push(parse_path(w[1].parse()?, &grid_formats::game_fs::read_to_string(w[2])?)?);
                 }
+                Some("hud") => hud = true,
                 Some("frames") => directory = Some(PathBuf::from(w.get(1).ok_or("frames DIR")?)),
                 Some("window") if w.len() == 3 => window = Some((w[1].parse()?, w[2].parse()?)),
                 Some("key") if w.len() == 10 => {
@@ -152,8 +158,9 @@ impl Cine {
             }
         }
         let directory = directory.ok_or("GRID_CINE: no frames line")?;
-        if (controls.is_empty() && starts.is_empty() && paths.is_empty()) || keys.is_empty() {
-            return Err("GRID_CINE: needs inputs, starts or paths and at least one key".into());
+        let driven = crate::settings::diagnostics().autopilot;
+        if (!driven && controls.is_empty() && starts.is_empty() && paths.is_empty()) || keys.is_empty() {
+            return Err("GRID_CINE: needs inputs, starts, paths or the autopilot and at least one key".into());
         }
         keys.sort_by(|a, b| a.tick.total_cmp(&b.tick));
         let window = window.ok_or("GRID_CINE: no window line")?;
@@ -171,6 +178,7 @@ impl Cine {
             starts,
             paths,
             keys,
+            hud,
             window,
             directory,
             fps,
@@ -327,8 +335,10 @@ pub fn shoot(
         return;
     }
     // A clean picture: the HUD's root nodes stay hidden.
-    for mut visibility in &mut hud {
-        *visibility = Visibility::Hidden;
+    if !cine.hud {
+        for mut visibility in &mut hud {
+            *visibility = Visibility::Hidden;
+        }
     }
     if driving.shown_pose(0).is_none() {
         return;
@@ -414,6 +424,7 @@ mod tests {
             starts: Vec::new(),
             paths: Vec::new(),
             keys: vec![key(0., 1.), key(10., 0.25)],
+            hud: false,
             window: (0, 1),
             directory: dir.clone(),
             fps: 30.,
