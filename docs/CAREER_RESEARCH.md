@@ -138,7 +138,7 @@ offers the livery designer.
 
 A season is not a calendar.
 - The season object (profile +0x1620) holds up to five (kind, id) entries. An entry is added when an own
-  event or a driver offer finishes **while the team is active** (0x6427A0, 0x67BF2D).
+  event or a driver offer starts its first race **while the team is active** (0x6427A0, 0x67BF2D).
 - Season state (0x62C140):
 
   | Counted entries | Le Mans refused | State |
@@ -968,6 +968,8 @@ rules and compares amounts, slots, pool sizes and a digest of both ranking lists
 - **`REWARDS_SAVE`** holds the per-race records, the reputation pots {event, pot, minimum, first pot}, then the
   500 drivers and the teams (count, then 14 bytes each: id, value, place, change) and the update counter.
 - A race of an own event joins the season when it **starts**: the count is one higher on the loading screen.
+  0x67BDA0 adds it through 0x689660 and nothing takes it back [D]. The port adds it with the result, or when the
+  player abandons the event.
 - The offers of a won event arrive in the order third place, second place, first place.
 
 ### 16.2 The port against it

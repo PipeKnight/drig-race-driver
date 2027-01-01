@@ -76,12 +76,12 @@ pub(super) fn states(from: Option<&Place>, to: &Place, s: &Screen) -> Vec<&'stat
                 2 => all.push("speech_garage_two_unlock"),
                 _ => {}
             }
-            // `present_f_main_vehicle_speech`: the car a won head-to-head brings.
-            // The race leads here at once, or over the team's news. The scene
-            // of a car won has the line to itself.
-            let shown = |p: &Payout| s.scenes && matches!(p.rival_prize, Some(Prize::Car(_)));
+            // `present_f_main_vehicle_speech`: the car a won head-to-head brings,
+            // where no scene shows it. In the original no head-to-head gives a
+            // car, and the line is never spoken [V static].
             if from.is_none_or(|p| matches!(p, Page::Rewards(..)))
-                && s.rewarded.as_ref().is_some_and(|r| r.payout.head_to_head && r.first && !shown(&r.payout))
+                && !s.scenes
+                && s.rewarded.as_ref().is_some_and(|r| r.first && matches!(r.payout.rival_prize, Some(Prize::Car(_))))
             {
                 all.push("speech_vehicle_unlock");
             }
@@ -307,11 +307,11 @@ mod tests {
         assert!(walk(&s, None, at(0)).is_empty());
         assert_eq!(walk(&s, Some(at(0)), at(1)), ["speech_little_rep_remains", "speech_license_unlocks"]);
         assert_eq!(walk(&s, Some(at(1)), at(2)), ["speech_bank_account_reward"]);
-        // A won head-to-head is remarked on the way back to GRID World.
+        // A won head-to-head has no line of its own, as in the original.
         let payout = Payout { head_to_head: true, position: Some(0), ..Default::default() };
         s.rewarded = Some(Rewarded { payout, event: None, offer: None, first: true, licence: false });
         for from in [Some(at(2)), None] {
-            assert_eq!(walk(&s, from, Page::Home), ["speech_vehicle_unlock", "first_sponsor_speech", "speech_career_menu"]);
+            assert_eq!(walk(&s, from, Page::Home), ["first_sponsor_speech", "speech_career_menu"]);
         }
         // A car won has its scene and its line there, once.
         s.scenes = true;

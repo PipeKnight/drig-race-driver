@@ -5081,6 +5081,26 @@ impl Screen {
     }
 
     /// Writes the next race's profile.
+    /// Leaves the event in progress without a result. The original counts an
+    /// event or an offer for the season when its first race loads (0x67BDA0)
+    /// and never takes it back [D]; one stored here has started its race.
+    fn abandon(&mut self) -> Result<(), String> {
+        match std::fs::remove_file(self.dir.join(EVENT)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.to_string()),
+        }
+        if let Some(e) = self.current.take() {
+            self.career.count_in_season(e.offer.map_or(SeasonEntry::Event(e.event_id), SeasonEntry::DriverOffer));
+            self.save()?;
+        }
+        log_line!("drive_career version=1 event=abandoned season={}", self.career.season.len());
+        self.saved_unfinished = false;
+        self.page = self.landing(Page::Home);
+        self.cursor = 0;
+        Ok(())
+    }
+
     fn go(&self) -> Result<(), String> {
         let e = self.current.as_ref().ok_or("no event")?;
         write_next_profile(&self.dir, &self.cat, &self.labels, &self.career, e)
@@ -6774,19 +6794,7 @@ fn act(
             Ok(false)
         }
         Action::NextRace => screen.go().map(|()| true),
-        Action::Abandon => (|| {
-            match std::fs::remove_file(screen.dir.join(EVENT)) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.to_string()),
-            }
-            log_line!("drive_career version=1 event=abandoned");
-            screen.current = None;
-            screen.saved_unfinished = false;
-            screen.page = screen.landing(Page::Home);
-            screen.cursor = 0;
-            Ok(false)
-        })(),
+        Action::Abandon => screen.abandon().map(|()| false),
         Action::Continue => {
             screen.page = match std::mem::replace(&mut screen.page, Page::Home) {
                 Page::Rewards(pages, at) if at + 1 < pages.len() => Page::Rewards(pages, at + 1),
@@ -8829,7 +8837,18 @@ speech_wrecked_races = 0
         settings.apply(&format!("[game]\n{line}"), Path::new(".")).unwrap();
         let design = settings.team_livery.unwrap_or_else(|| panic!("{line:?}"));
         assert!(grid_formats::game_fs::is_file(root.join("cars/user_liveries/liveries").join(&design.pattern)), "{line}");
-        let _ = std::fs::remove_file(dir.join(EVENT));
+        // An event or an offer left without a result counts for the season
+        // (0x67BDA0).
+        s.career.season.clear();
+        for (left, count) in [(e, 1), (own, 2)] {
+            std::fs::write(dir.join(EVENT), left.write()).unwrap();
+            s.current = Some(left);
+            s.abandon().unwrap();
+            assert!(s.current.is_none() && !dir.join(EVENT).exists());
+            assert_eq!(s.career.season.len(), count);
+            assert_eq!(save::load(&dir.join(SAVE)).unwrap().season.len(), s.career.season.len());
+        }
+        s.career.season = vec![SeasonEntry::Event(0); 4];
         s.career.refuse_lemans();
         assert_eq!(s.landing(Page::Home), Page::SeasonEnd);
         // End Of Season leads through Driver Rankings and Team Rankings,

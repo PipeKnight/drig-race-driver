@@ -2351,6 +2351,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00685990		func	not ported	docs/FLASHBACK.md:279	F794	[D]		(registered at 0x679BE1 through 0x685990, and called by the race set-up 0x669700 at 0x669FD4),
 0x006877E0	leaderboard_median	func	crates/grid-tools/src/career/leaderboard.rs median3	docs/CAREER_RESEARCH.md §16		[V]		pivot of 0x68D820: nine elements above 40
 0x00689520	crowd_set_max_shadow	func	not ported	docs/SUN_SHADOWS.md#people-in-race-shadow-passes	F1824	[D]		stores crowd_max_shadow of lod_overrides.xml, read by the crowd submit as actor +0x540
+0x00689660	count_in_season_held	func	crates/grid-app/src/career_screen.rs abandon	docs/CAREER_RESEARCH.md		[D]		holds the entry and calls count_in_season 0x6427A0; its one caller is 0x67BDA0, when the first race loads
 0x0068A250	replay_collision_channel_new	func	crates/grid-app/src/replay/frame.rs:218 grid-app::replay::frame::Shot ; crates/grid-app/src/replay.rs:147 grid-app::replay::PendingShots	docs/AUDIO_RESEARCH.md:948 ; docs/REPLAY.md:207	F803	[O]	Shot frame_Shot	channel (0x68A250, +0x2234); docs/REPLAY.md 2.7.
 0x0068A460	replay_collision_channel_reset	func	not ported	docs/REPLAY.md:210	F803	[D]		stored messages through 0x693080 to the same subscribers; 0x68A460 resets it. The messages
 0x0068A580	replay_collision_channel_write	func	crates/grid-app/src/collision_sound.rs:265 grid-app::collision_sound::tick	docs/AUDIO_RESEARCH.md:949 ; docs/REPLAY.md:208	F803	[O]		(42D580 → 0x68A580).
