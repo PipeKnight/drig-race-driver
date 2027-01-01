@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2163](log/F2163.md) | 2027-01-01 | Phone render thread: where the Mali-G68's render thread goes; a per-frame mesh uniform cache is slower |
 | [F2162](log/F2162.md) | 2027-01-01 | Two scripted runs of one race line up the same cars |
 | [F2161](log/F2161.md) | 2027-01-01 | Interface text keeps the shape of the game's letters |
 | [F2160](log/F2160.md) | 2026-12-31 | Row 985: placed ornaments are built without the lighting code their light never uses, 0.5 to 1.3 ms less GPU time on the phone; Adreno phones draw directly |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2106](log/F2106.md) | 2026-12-30 | The results camera turns to the two cars, and the bars stay on |
 | [F2105](log/F2105.md) | 2026-12-30 | The original's music in menus, races and replays |
 | [F2104](log/F2104.md) | 2026-12-30 | The import list test counts only its own reads |
-| [F2103](log/F2103.md) | 2026-12-30 | The head-to-head and touge results against recordings |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
