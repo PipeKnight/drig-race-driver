@@ -142,12 +142,43 @@ fn generate_radiance_map(@builtin(global_invocation_id) global_id: vec3u) {
     textureStore(output_texture, coords, face, vec4f(radiance, 1.0));
 }
 
+#ifdef DRIG_INTEGRATE_SKY
+// Each lane loads one cell of the frozen sky for the whole 8x8 output tile.
+var<workgroup> sky_axes: array<vec3f, 64>;
+var<workgroup> sky_light: array<vec4f, 64>;
+
+fn diffuse_sky(normal: vec3f, lane: u32, mip: u32) -> vec3f {
+    let edge = textureDimensions(input_texture, mip).x;
+    var total = vec4f(0.0);
+    for (var base = 0u; base < 6u * edge * edge; base += 64u) {
+        let index = base + lane;
+        let face = index / (edge * edge);
+        let xy = vec2u(index % edge, (index / edge) % edge);
+        let dir = sample_cube_dir((vec2f(xy) + 0.5) / f32(edge), face);
+        // The solid angle per cube texel scales as (1 + u² + v²)^(-3/2).
+        let a = max(max(abs(dir.x), abs(dir.y)), abs(dir.z));
+        let color = textureLoad(input_texture, xy, face, mip).rgb;
+        sky_axes[lane] = dir;
+        sky_light[lane] = vec4f(color, 1.0) * (a * a * a);
+        workgroupBarrier();
+        for (var j = 0u; j < 64u; j++) {
+            total += sky_light[j] * max(dot(normal, sky_axes[j]), 0.0);
+        }
+        workgroupBarrier();
+    }
+    return total.rgb / total.w;
+}
+#endif
+
 @compute
 @workgroup_size(8, 8, 1)
 fn generate_irradiance_map(
     @builtin(global_invocation_id) global_id: vec3u,
 #ifdef DRIG_SPLIT_FACES
     @builtin(num_workgroups) groups: vec3u,
+#endif
+#ifdef DRIG_INTEGRATE_SKY
+    @builtin(local_invocation_index) lane: u32,
 #endif
 ) {
     let size = textureDimensions(output_texture).xy;
@@ -164,6 +195,16 @@ fn generate_irradiance_map(
         face = select(tile.x, 2u + tile.y, groups.y == 8u);
         coords = coords % size;
     }
+#ifdef DRIG_INTEGRATE_SKY
+    // Only 32x32 faces use this path. All lanes must reach the barriers
+    // before any per-pixel bounds check or early return.
+    if constants.mip_level > 0.0 {
+        let n = sample_cube_dir((vec2f(coords) + 0.5) * invSize, face);
+        let diffuse = diffuse_sky(n, lane, u32(constants.mip_level));
+        textureStore(output_texture, coords, face, vec4f(diffuse, 1.0));
+        return;
+    }
+#endif
 #else
     let coords = global_id.xy;
     let face = global_id.z;

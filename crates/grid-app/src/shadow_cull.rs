@@ -256,7 +256,7 @@ impl Plane {
 /// The six faces of a frustum slice from its corners in Bevy's order (near
 /// plane bottom right, top right, top left, bottom left, then the far plane),
 /// oriented so the slice's centre is inside.
-pub(crate) fn slice_planes(corners: &[Vec3A; 8]) -> [Plane; 6] {
+fn slice_planes(corners: &[Vec3A; 8]) -> [Plane; 6] {
     let centre = corners.iter().copied().sum::<Vec3A>() / 8.;
     let face = |a: usize, b: usize, c: usize| {
         let normal = (corners[b] - corners[a])
@@ -277,6 +277,57 @@ pub(crate) fn slice_planes(corners: &[Vec3A; 8]) -> [Plane; 6] {
         face(2, 3, 7),
         face(3, 0, 4),
     ]
+}
+
+/// Use the tighter hull by default on macOS, where the extra plane tests
+/// have been profiled. Preserve comparisons with a custom filter radius.
+pub(crate) fn caster_planes(corners: &[Vec3A; 8], light: Vec3A) -> Vec<Plane> {
+    static HULL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let hull = *HULL.get_or_init(|| {
+        crate::dev::var("GRID_SHADOW_SOFT").is_err()
+            && crate::dev::var("GRID_SHADOW_HULL").map_or(cfg!(target_os = "macos"), |v| v == "1")
+    });
+    build_planes(corners, light, hull)
+}
+
+/// Keep the faces that a sweep along the light cannot cross. An oblique
+/// sweep can clear two faces separately without ever entering the slice.
+/// Close those gaps with the silhouette of the slice projected along the sun.
+fn build_planes(corners: &[Vec3A; 8], light: Vec3A, hull: bool) -> Vec<Plane> {
+    let faces = slice_planes(corners);
+    let mut planes = Vec::with_capacity(if hull { 12 } else { 6 });
+    planes.extend(faces.iter().copied().filter(|p| !p.crossed_by(light)));
+    if !hull {
+        return planes;
+    }
+    let centre = corners.iter().copied().sum::<Vec3A>() / 8.;
+    let mut edge = |a: usize, b: usize, left: usize, right: usize| {
+        if faces[left].crossed_by(light) == faces[right].crossed_by(light) {
+            return;
+        }
+        let mut normal = (corners[b] - corners[a]).cross(light).normalize_or_zero();
+        if normal == Vec3A::ZERO {
+            return;
+        }
+        if normal.dot(centre - corners[a]) < 0. {
+            normal = -normal;
+        }
+        // Tilt slightly against the sweep to keep roundoff from flipping
+        // the sign. Support all eight corners after the tilt, with another
+        // three metres for the world filter in addition to the texel margin.
+        normal = (normal - light * 1e-6).normalize_or_zero();
+        let min = corners.iter().map(|p| normal.dot(*p)).fold(f32::INFINITY, f32::min);
+        planes.push(Plane { normal, w: 3. - min });
+    };
+    // Faces 0 and 1 are near and far. Face 2+i joins near edge
+    // (i, j) to its far counterpart. The last edge joins both rings.
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        edge(i, j, 0, 2 + i);
+        edge(i + 4, j + 4, 1, 2 + i);
+        edge(i, i + 4, 2 + i, 2 + (i + 3) % 4);
+    }
+    planes
 }
 
 /// Whether a box (centre, half axes in world space) swept from where it is
@@ -328,7 +379,7 @@ pub(crate) fn cull(
                 let corners = projection
                     .get_frustum_corners(-near, -far)
                     .map(|c| world_from_view.transform_point3a(c));
-                let planes = slice_planes(&corners);
+                let planes = caster_planes(&corners, light);
                 let margin = MARGIN_TEXELS * cascade.texel_size;
                 list.entities.retain(|entity| {
                     let Ok((aabb, transform, unculled)) = casters.get(*entity) else {
@@ -365,9 +416,9 @@ mod tests {
     }
 
     /// A unit cube slice from z=-1 to z=-3 (camera looking down -Z).
-    fn slice() -> [Plane; 6] {
+    fn corners() -> [Vec3A; 8] {
         let c = |x: f32, y: f32, z: f32| Vec3A::new(x, y, z);
-        slice_planes(&[
+        [
             c(1., -1., -1.),
             c(1., 1., -1.),
             c(-1., 1., -1.),
@@ -376,7 +427,11 @@ mod tests {
             c(1., 1., -3.),
             c(-1., 1., -3.),
             c(-1., -1., -3.),
-        ])
+        ]
+    }
+
+    fn slice() -> [Plane; 6] {
+        slice_planes(&corners())
     }
 
     const UNIT: [Vec3A; 3] = [
@@ -384,6 +439,41 @@ mod tests {
         Vec3A::new(0., 0.1, 0.),
         Vec3A::new(0., 0., 0.1),
     ];
+
+    #[test]
+    fn oblique_sweep_can_clear_each_face_but_miss_the_slice() {
+        let light = Vec3A::new(-1., -1., 0.).normalize();
+        let outside = Vec3A::new(20., 6., -2.);
+        assert!(reaches(&build_planes(&corners(), light, false), light, outside, &UNIT, 0.));
+        let planes = build_planes(&corners(), light, true);
+        assert!(!reaches(&planes, light, outside, &UNIT, 0.));
+        assert!(reaches(&planes, light, Vec3A::new(20., 20., -2.), &UNIT, 0.));
+        // A wide box can still reach the slice even if its centre misses.
+        assert!(reaches(&planes, light, outside, &[Vec3A::X * 14., UNIT[1], UNIT[2]], 0.));
+    }
+
+    #[test]
+    fn silhouette_preserves_all_corner_rays_and_margin() {
+        let mut points = corners();
+        for p in &mut points[4..] {
+            *p *= 60.;
+        }
+        for p in &mut points {
+            *p += Vec3A::new(2134., -58., 3086.);
+        }
+        for light in [Vec3A::NEG_Y, Vec3A::X, Vec3A::new(1., -2., 3.), Vec3A::new(-3., -2., -1.)] {
+            let light = light.normalize();
+            let planes = build_planes(&points, light, true);
+            for corner in points {
+                for distance in [0., 10., 500., 2000.] {
+                    let caster = corner - distance * light;
+                    for offset in [Vec3A::X, Vec3A::NEG_Y, Vec3A::Z] {
+                        assert!(reaches(&planes, light, caster + offset, &UNIT, 1.));
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn inside_box_reaches() {

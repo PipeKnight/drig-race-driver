@@ -70,6 +70,11 @@ impl CommandBufferTextureMemoryActions {
         !self.discards.is_empty()
     }
 
+    #[cfg(all(target_os = "macos", feature = "std"))]
+    pub(super) fn discarded_texture(&self, texture: &Arc<Texture>) -> bool {
+        self.discards.iter().any(|d| d.texture.is_equal(texture))
+    }
+
     pub(crate) fn discard(&mut self, discard: TextureSurfaceDiscard) {
         self.discards.push(discard);
     }

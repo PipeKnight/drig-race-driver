@@ -1067,6 +1067,20 @@ fn apply(
             scale.display = Some(display);
         }
     }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    if let Some(display) = scale.display {
+        use bevy::render::camera::DirectDisplay;
+        // Only the window-sized UI camera can bypass the final copy.
+        // Leave TAA, explicit Spatial and automatic fallback on their usual path.
+        if matches!(scale.metalfx, None | Some(crate::settings::MetalFx::Temporal))
+            && !previous.get(camera).is_ok_and(|(_, taa)| taa)
+            && crate::dev::var("GRID_METAL_DIRECT_DISPLAY").as_deref() != Ok("0")
+        {
+            commands.entity(display).insert(DirectDisplay);
+        } else {
+            commands.entity(display).remove::<DirectDisplay>();
+        }
+    }
     scale.image = Some(image);
     scale.render = size;
     // The UI is on the window camera, as when native.
@@ -1214,6 +1228,9 @@ pub fn install(app: &mut App, profile: &crate::settings::Settings) {
     crate::sky_filter::install(app);
     #[cfg(target_os = "macos")]
     {
+        app.add_plugins(bevy::render::extract_component::ExtractComponentPlugin::<
+            bevy::render::camera::DirectDisplay,
+        >::default());
         crate::spatial::install(app);
         app.add_systems(
             PostUpdate,

@@ -1,5 +1,6 @@
 //! Temporal can reconstruct the linear scene before Type2. The late path scales
 //! the final sRGB pass before the full-resolution UI camera.
+use crate::render_scale::{DisplayImage, SceneDisplay};
 use bevy::{
     anti_alias::smaa::Smaa,
     core_pipeline::{
@@ -13,11 +14,12 @@ use bevy::{
         camera::{MipBias, TemporalJitter},
         extract_component::{ExtractComponent, ExtractComponentPlugin},
         render_asset::RenderAssets,
-        render_resource::{Texture, TextureFormat, TextureId, TextureUsages},
+        render_resource::{OwnedBindingResource, Texture, TextureFormat, TextureId, TextureUsages},
         renderer::{RenderContext, ViewQuery},
         texture::GpuImage,
         view::ExtractedView,
     },
+    ui_render::{PreparedUiMaterial, prelude::MaterialNode},
 };
 use std::{
     ffi::c_void,
@@ -301,7 +303,29 @@ pub(crate) struct Early {
     done: Option<(Entity, u32)>,
 }
 
+// Read the actual UI material rather than a prediction from ready/active.
+// The main world can still be extracting the previous image during a cut.
+#[derive(Resource, Default)]
+struct DisplayBinding(Option<AssetId<SceneDisplay>>);
+
+fn extract_display(
+    shown: bevy::render::Extract<Query<&MaterialNode<SceneDisplay>, With<DisplayImage>>>,
+    mut binding: ResMut<DisplayBinding>,
+) {
+    binding.0 = shown.single().ok().map(|node| node.0.id());
+}
+
+fn current_grade<T: Eq>(
+    reset: bool,
+    ready: bool,
+    expected: Option<T>,
+    bound: Option<T>,
+) -> bool {
+    !reset && ready && expected.is_some() && expected == bound
+}
+
 struct LinearScene {
+    packed_id: Option<TextureId>,
     codes: Option<bevy::render::render_resource::TextureView>,
     output: TextureId,
     input_size: wgpu::Extent3d,
@@ -318,6 +342,9 @@ type Camera<'a> = (&'a Spatial, Option<&'a TemporalJitter>, &'a ExtractedView);
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct Reconstruct<'w, 's> {
     cameras: Query<'w, 's, Camera<'static>>,
+    display: Option<Res<'w, DisplayBinding>>,
+    materials: Option<Res<'w, RenderAssets<PreparedUiMaterial<SceneDisplay>>>>,
+    outputs: Query<'w, 's, &'static mut bevy::render::camera::ExtractedCamera>,
     gpu: Res<'w, RenderAssets<GpuImage>>,
     state: ResMut<'w, Early>,
     cache: Local<'s, LinearCache>,
@@ -351,11 +378,12 @@ impl Reconstruct<'_, '_> {
             None => None,
         };
         let size = output.texture.size();
-        let create = self
-            .cache
-            .0
-            .as_ref()
-            .is_none_or(|s| s.output != output.texture.id() || s.input_size != input.size());
+        let packed_id = packed.map(|gpu| gpu.texture.id());
+        let create = self.cache.0.as_ref().is_none_or(|s| {
+            s.output != output.texture.id()
+                || s.input_size != input.size()
+                || s.packed_id != packed_id
+        });
         if create {
             let resolved = ctx
                 .render_device()
@@ -385,6 +413,7 @@ impl Reconstruct<'_, '_> {
                     ..default()
                 });
             self.cache.0 = Some(LinearScene {
+                packed_id,
                 output: output.texture.id(),
                 input_size: input.size(),
                 scaler: Scaler::new(input, &resolved, true)?,
@@ -417,6 +446,35 @@ impl Reconstruct<'_, '_> {
                 size.width,
                 size.height
             );
+        }
+        // A successful early resolve writes its own display-sized target.
+        // Skip the ordinary output only when this frame's prepared UI binds
+        // that very image. Extraction restores output_mode on every frame.
+        static SKIP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *SKIP.get_or_init(|| {
+            cfg!(target_arch = "aarch64")
+                && crate::dev::var("GRID_METAL_SKIP_FALLBACK").as_deref() != Ok("0")
+        }) && pack
+            && scene.codes.is_some()
+            && fx.packed.as_ref().is_some_and(|p| p.active.load(Ordering::Acquire))
+            && let Some(display) = self.display.as_ref().and_then(|b| b.0)
+            && let Some(material) = self.materials.as_ref().and_then(|m| m.get(display))
+            && current_grade(
+                reset,
+                fx.temporal_ready(),
+                packed.map(|gpu| gpu.texture_view.id()),
+                material.bindings.0.iter().find_map(|(slot, binding)| match binding {
+                    OwnedBindingResource::TextureView(_, v) if *slot == 0 => Some(v.id()),
+                    _ => None,
+                }),
+            )
+            && let Ok(mut camera) = self.outputs.get_mut(entity)
+            && matches!(&camera.target,
+                Some(bevy::camera::NormalizedRenderTarget::Image(i)) if i.handle == fx.input)
+        {
+            static FIRST: std::sync::Once = std::sync::Once::new();
+            FIRST.call_once(|| println!("metalfx omitted_fallback_copy=true"));
+            camera.output_mode = bevy::camera::CameraOutputMode::Skip;
         }
         self.state.done = Some((entity, frame));
         scene.last = view.world_from_view;
@@ -584,6 +642,8 @@ pub(crate) fn install(app: &mut App) {
             render.add_systems(bevy::render::ExtractSchedule, paired_presentation);
         }
         render
+            .init_resource::<DisplayBinding>()
+            .add_systems(bevy::render::ExtractSchedule, extract_display)
             .init_resource::<Early>()
             .add_systems(Core3d, encode.after(upscaling));
     }
@@ -896,6 +956,23 @@ pub(crate) fn prepare_camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallback_copy_survives_cuts_unready_and_stale_bindings() {
+        for reset in [false, true] {
+            for ready in [false, true] {
+                for expected in [None, Some(1), Some(2)] {
+                    for bound in [None, Some(1), Some(2)] {
+                        let safe = matches!(
+                            (reset, ready, expected, bound),
+                            (false, true, Some(1), Some(1)) | (false, true, Some(2), Some(2))
+                        );
+                        assert_eq!(super::current_grade(reset, ready, expected, bound), safe);
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn prepass_overlap_follows_temporal_fallback_in_both_camera_modes() {

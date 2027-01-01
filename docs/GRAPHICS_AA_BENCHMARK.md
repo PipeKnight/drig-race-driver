@@ -201,6 +201,14 @@ If the checkout path contains spaces, set `CARGO_TARGET_DIR` to a path without s
 Otherwise the SDL3 linker search path can end at the first space. Pass the resulting executable to
 the benchmark with `--exe`.
 
+On macOS, keep the desktop session comparable between runs. The benchmark prints
+the total and on-screen Quartz window counts when available and notes if the Steam
+client is running. It reads only window IDs before timing begins. It never requests
+window titles or images. These observations do not invalidate runs. A large number
+of off-screen windows can make other apps' window queries expensive, even at low CPU
+load. See [the Metal controls](../log/G0522.md). Use a new `--out` directory for
+a different session so cached runs do not enter the comparison.
+
 ## Run
 
 ```sh

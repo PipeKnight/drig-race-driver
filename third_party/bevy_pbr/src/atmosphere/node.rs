@@ -19,8 +19,27 @@ use super::{
     GpuAtmosphereSettings,
 };
 
+// Only the sky-view and aerial-view tables depend on the camera or lights.
+// The first two LUTs are fully described by the atmosphere uniforms,
+// their sampling grids and the pipelines and resources actually bound.
+// A single entry fails closed when another probe takes over either output.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[derive(PartialEq)]
+pub struct StaticAtmosphere {
+    bindings: [bevy_render::render_resource::BindGroupId; 2],
+    kernels: [bevy_render::render_resource::ComputePipelineId; 2],
+    ground: bevy_math::Vec3,
+    radii: [f32; 2],
+    transform: bevy_math::Mat4,
+    sizes: [UVec2; 2],
+    samples: [u32; 3],
+}
+
 pub fn atmosphere_luts(
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    mut previous: bevy_ecs::system::Local<Option<StaticAtmosphere>>,
     view: ViewQuery<(
+        &GpuAtmosphere,
         &GpuAtmosphereSettings,
         &AtmosphereBindGroups,
         &DynamicUniformIndex<GpuAtmosphere>,
@@ -34,6 +53,7 @@ pub fn atmosphere_luts(
     mut ctx: RenderContext,
 ) {
     let (
+        _atmosphere,
         settings,
         bind_groups,
         atmosphere_uniforms_offset,
@@ -72,37 +92,59 @@ pub fn atmosphere_luts(
         compute_pass.dispatch_workgroups(workgroups_x, workgroups_y, 1);
     }
 
-    // Transmittance LUT
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    let reuse = {
+        let key = StaticAtmosphere {
+            bindings: [bind_groups.transmittance_lut.id(), bind_groups.multiscattering_lut.id()],
+            kernels: [transmittance_lut_pipeline.id(), multiscattering_lut_pipeline.id()],
+            ground: _atmosphere.ground_albedo,
+            radii: [_atmosphere.inner_radius, _atmosphere.outer_radius],
+            transform: _atmosphere.world_to_atmosphere,
+            sizes: [settings.transmittance_lut_size, settings.multiscattering_lut_size],
+            samples: [
+                settings.transmittance_lut_samples,
+                settings.multiscattering_lut_dirs,
+                settings.multiscattering_lut_samples,
+            ],
+        };
+        let hit = previous.as_ref() == Some(&key);
+        *previous = Some(key);
+        hit
+    };
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    let reuse = false;
 
-    luts_pass.set_pipeline(transmittance_lut_pipeline);
-    luts_pass.set_bind_group(
-        0,
-        &bind_groups.transmittance_lut,
-        &[
-            atmosphere_uniforms_offset.index(),
-            settings_uniforms_offset.index(),
-        ],
-    );
+    if !reuse {
+        // Transmittance LUT
+        luts_pass.set_pipeline(transmittance_lut_pipeline);
+        luts_pass.set_bind_group(
+            0,
+            &bind_groups.transmittance_lut,
+            &[
+                atmosphere_uniforms_offset.index(),
+                settings_uniforms_offset.index(),
+            ],
+        );
 
-    dispatch_2d(&mut luts_pass, settings.transmittance_lut_size);
+        dispatch_2d(&mut luts_pass, settings.transmittance_lut_size);
 
-    // Multiscattering LUT
+        // Multiscattering LUT
+        luts_pass.set_pipeline(multiscattering_lut_pipeline);
+        luts_pass.set_bind_group(
+            0,
+            &bind_groups.multiscattering_lut,
+            &[
+                atmosphere_uniforms_offset.index(),
+                settings_uniforms_offset.index(),
+            ],
+        );
 
-    luts_pass.set_pipeline(multiscattering_lut_pipeline);
-    luts_pass.set_bind_group(
-        0,
-        &bind_groups.multiscattering_lut,
-        &[
-            atmosphere_uniforms_offset.index(),
-            settings_uniforms_offset.index(),
-        ],
-    );
-
-    luts_pass.dispatch_workgroups(
-        settings.multiscattering_lut_size.x,
-        settings.multiscattering_lut_size.y,
-        1,
-    );
+        luts_pass.dispatch_workgroups(
+            settings.multiscattering_lut_size.x,
+            settings.multiscattering_lut_size.y,
+            1,
+        );
+    }
 
     // Sky View LUT
 

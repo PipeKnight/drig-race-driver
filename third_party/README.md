@@ -344,6 +344,15 @@ Test: `crates/grid-app/tests/pass_name.rs`.
     from empty again and freed: pass commands for `set_bind_group`, `set_pipeline`, draws and
     dispatches, and `TextureUsageScope::set_size` sized to the device's highest texture index.
     No wgpu release up to 31.0.1 changes either path.
+- DRIG patch (G537), Apple silicon Macs with Metal. In `src/metal_staging.rs`,
+  `src/device/resource.rs`, `src/device/queue.rs` and `src/resource.rs`, retain retired
+  staging buffers per device for `Queue::write_buffer`. Round the backing allocation to a
+  size class and copy exactly the requested range. Never lend pooled memory to public
+  mappings or texture uploads. The existing queue submission lifetime determines
+  when a buffer is safe to reuse. The idle pool is under 20 MiB per device. Use
+  `GRID_METAL_STAGING_POOL=0` before device creation to disable it. On upgrade, check
+  the submission retirement path and Metal shared storage semantics, then run
+  `grid-app`'s `metal_upload_ranges` tests including ignored GPU readbacks.
 - Upgrading wgpu: drop the patch if upstream stops re-merging and re-registering a bind group already
   used in the pass; otherwise copy the new release here and re-apply the marked changes
   (`grep -rn "DRIG patch" third_party/wgpu-core`). After any change here, the coordinator refreshes
@@ -387,9 +396,20 @@ Test: `crates/grid-app/tests/pass_name.rs`.
     then compute specular lighting and publish the complete diffuse map. The two-frame fallback
     still finishes the last two faces at publication. Run the ignored `environment_map_switch`
     test on Metal to check that both paths keep partial updates private and match a whole update.
+    On Apple silicon, [G539](../log/G0539.md) also uses the frozen 16×16 mip of the 512×512
+    atmosphere cube for diffuse integration. An 8×8 tile shares reads across its output
+    pixels. The sky's image handle must resolve to the actual input texture. Authored
+    cubes keep the original filter. Set `GRID_METAL_INTEGRATE_SKY=0` in a developer
+    build to compare. The Metal test checks directional response, uniform light and
+    staged publication using a known six-face input.
     [Controls and measurements](../docs/GRAPHICS_ARCHITECTURE.md#desktop-sky-cache-and-split-lighting-updates).
   - `src/render/mod.rs`: declares the module. `Cargo.toml`: `wgpu` dependency (the key holds wgpu
     handles).
+  - `src/atmosphere/node.rs` (G543) reuses the transmittance and multiscattering
+    tables on Apple silicon Macs when both F905 bind groups, both compute pipelines,
+    the atmosphere and the integration settings match the previous invocation.
+    The view-dependent tables still update every frame. See [G543](../log/G0543.md)
+    for the Metal readback checks and timing results.
   - `src/atmosphere/resources.rs` and `src/atmosphere/environment.rs` (F905):
     `prepare_atmosphere_bind_groups` and `prepare_atmosphere_probe_bind_groups` create their bind
     groups (LUTs, sky, environment cubemap) through the cache instead of six new ones per frame.

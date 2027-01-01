@@ -1538,6 +1538,9 @@ pub(crate) fn attach(
         static_emissive += usize::from(extension.light.night.w < 0.);
         night_emissive += usize::from(extension.light.night.w > 0.5);
         glass += usize::from(extension.glass);
+        if extension.glass && crate::object_samples::panes::enabled() {
+            commands.entity(entity).insert(crate::object_samples::panes::Pane);
+        }
         fixed_count += usize::from(extension.light.night.z < -1.5);
         reflective_ao += usize::from(extension.light.night.w == 0.
             && !extension.glass && extension.normal.is_none() && extension.ao.is_some() && extension.cube.is_some());

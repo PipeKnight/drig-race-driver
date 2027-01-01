@@ -755,13 +755,29 @@ fn fragment(
     }
     var sun_shadow = 1.0;
     if shadow_light != ROAD_NO_LIGHT && (needs_ordinary || (infield_matches && day_mask < 0.0)) {
-        let view_z = dot(vec4(
-            view.view_from_world[0].z,
-            view.view_from_world[1].z,
-            view.view_from_world[2].z,
-            view.view_from_world[3].z
-        ), pbr.world_position);
-        sun_shadow = fetch_directional_shadow(shadow_light, pbr.world_position, pbr.world_normal, view_z, pbr.frag_coord.xy);
+#ifdef GRID_SHARE_DAY_SHADOW
+        // At dawn and dusk the two lighting models shade the same receiver.
+        // Reuse the Day visibility on the daylight side of the transition.
+        // The negative mask sentinel includes probes and uncovered pixels.
+        let reuse = select(0.0, shared_infield.flags.y,
+            day_mask >= 0.0 && infield.fog.w > 0.0);
+#else
+        let reuse = 0.0;
+#endif
+        if reuse >= 1.0 {
+            sun_shadow = day_mask;
+        } else {
+            let view_z = dot(vec4(
+                view.view_from_world[0].z,
+                view.view_from_world[1].z,
+                view.view_from_world[2].z,
+                view.view_from_world[3].z
+            ), pbr.world_position);
+            sun_shadow = fetch_directional_shadow(shadow_light, pbr.world_position, pbr.world_normal, view_z, pbr.frag_coord.xy);
+            if reuse > 0.0 {
+                sun_shadow = mix(sun_shadow, day_mask, reuse);
+            }
+        }
         // Bevy's directional loop takes it from here (GRID_SUN_SHADOW_GIVEN).
         grid_sun_shadow_light = shadow_light;
         grid_sun_shadow = sun_shadow;

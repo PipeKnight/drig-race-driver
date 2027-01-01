@@ -16,7 +16,7 @@
 //! `GRID_SUN_LISTS=0` keeps the four systems (comparisons).
 use crate::cockpit::{focus_lod::ComponentCaster, ownership::{ExteriorCaster, FocusCaster}};
 use crate::pipeline_warmup::WarmSpecimen;
-use crate::shadow_cull::{reaches, slice_planes, Plane, MARGIN_TEXELS};
+use crate::shadow_cull::{caster_planes, reaches, Plane, MARGIN_TEXELS};
 use crate::shadow_layout::CarCasters;
 use crate::source_light_trial::SourceSun;
 use crate::source_trees::{ShadowTwin, TwinOf};
@@ -383,8 +383,7 @@ fn slices(
             let corners = projection
                 .get_frustum_corners(-near, -far)
                 .map(|c| world_from_view.transform_point3a(c));
-            let mut planes = slice_planes(&corners).to_vec();
-            planes.retain(|p| !p.crossed_by(light));
+            let planes = caster_planes(&corners, light);
             Some(Slice { planes, margin: MARGIN_TEXELS * cascade.texel_size })
         })
         .collect()

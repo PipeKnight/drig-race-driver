@@ -489,6 +489,41 @@ def wait_quiet(config, patience, calm):
         time.sleep(3)
 
 
+def mac_window_counts():
+    """Count Quartz IDs once before the benchmark. Never ask for window descriptions."""
+    try:
+        cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        create = cg.CGWindowListCreate
+        create.argtypes, create.restype = [ctypes.c_uint32, ctypes.c_uint32], ctypes.c_void_p
+        count, release = cf.CFArrayGetCount, cf.CFRelease
+        count.argtypes, count.restype = [ctypes.c_void_p], ctypes.c_long
+        release.argtypes, release.restype = [ctypes.c_void_p], None
+
+        def size(options):
+            ids = create(options, 0)  # kCGNullWindowID
+            if not ids:  # no GUI session
+                return None
+            try:
+                return count(ids)
+            finally:
+                release(ids)
+
+        return size(0), size(1)  # kCGWindowListOptionAll, kCGWindowListOptionOnScreenOnly
+    except (OSError, AttributeError):
+        return None, None
+
+
+def mac_session_note(processes, counts):
+    total, visible = counts
+    parts = []
+    if total is not None and visible is not None:
+        parts.append(f"{total} window IDs, {visible} on screen")
+    if any(name == "steam_osx" for name, _, _ in processes.values()):
+        parts.append("Steam running")
+    return "Mac session: " + ", ".join(parts) if parts else ""
+
+
 def power_problem():
     if SYSTEM != "darwin":
         return None
@@ -871,6 +906,12 @@ def self_test(config):
                    "  500     1   0:00.00 (bash)\n  501     1   0:00.01 \nnonsense\n  502     1 1-02:00:01 x\n")
     assert rows == {1: ("launchd", 0, 12.34), 412: ("windowserver", 1, 7383.5), 500: ("(bash)", 1, 0.0),
                     501: ("?", 1, 0.01), 502: ("x", 1, 93601.0)}, rows
+    client = read_ps("  123 1 0:00.00 /Applications/Steam.app/Contents/MacOS/steam_osx")
+    helper = read_ps("  123 1 0:00.01 /Applications/Steam.app/steam_osx_helper")
+    assert mac_session_note(client, (3975, 24)) == "Mac session: 3975 window IDs, 24 on screen, Steam running"
+    assert mac_session_note(helper, (23, 0)) == "Mac session: 23 window IDs, 0 on screen"
+    assert mac_session_note(client, (None, None)) == "Mac session: Steam running"
+    assert not mac_session_note({}, (None, 12))
     # Missed by one look, then there again with its whole life of 900 s: only the 1 s since the first look counts.
     shots = [(0.0, None, {5: ("a", 1, 899.0), 6: ("b", 1, 1.0)}), (1.0, None, {6: ("b", 1, 1.0)}),
              (2.0, None, {5: ("a", 1, 900.0), 6: ("b", 1, 1.0)})]
@@ -990,6 +1031,8 @@ def main():
     receipt.write_text(json.dumps(stamp), encoding="utf-8")
     if not options.any_machine and (problem := power_problem()):
         parser.error(problem)
+    if SYSTEM == "darwin" and (note := mac_session_note(snapshot()[2], mac_window_counts())):
+        print(note, flush=True)
     keep_awake()
     todo = [s for _, _, keys, scenes in work for s in scenes for _ in keys] * passes
     print(f"{len(todo)} runs, about {minutes(config, todo):.0f} minutes. Do not touch the keyboard, the mouse or other "

@@ -29,6 +29,11 @@ pub(super) fn install(app: &mut App) {
         #[cfg(target_os = "macos")]
         if crate::dev::var("GRID_METAL_STAGE_SKY").as_deref() != Ok("0") {
             render.insert_resource(bevy::pbr::generate::StageSky);
+            #[cfg(target_arch = "aarch64")]
+            if crate::dev::var("GRID_METAL_INTEGRATE_SKY").as_deref() != Ok("0") {
+                render.insert_resource(bevy::pbr::generate::IntegrateSky);
+                println!("metal_sky_cache integrate=true");
+            }
         }
         render
             .init_resource::<Race>()
@@ -144,7 +149,7 @@ impl<K: PartialEq, I: PartialEq> History<K, I> {
             return Some(ProbeStep::Whole);
         };
         let source = std::mem::replace(&mut h.previous, now.clone());
-        // Keep the entire reference kernel and map resolution. Bound the
+        // Keep the map resolution and refresh schedule. Bound the
         // source displacement even at a cut. The atmospheric basis uses
         // position and a world axis, never camera orientation. Temporal
         // still rejects its own image history independently at a cut.

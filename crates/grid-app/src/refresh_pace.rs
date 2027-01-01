@@ -267,6 +267,10 @@ pub struct Pacer {
     block_len: [u32; 9],
     /// Focused MetalFX Temporal window with paired presentation available.
     protect_pair: bool,
+    /// Consecutive healthy seconds after a paired clock dropped to vsync.
+    pair_recovery: u32,
+    /// Consecutive seconds above the target during the first retry.
+    pair_headroom: u32,
 }
 
 impl Pacer {
@@ -305,8 +309,22 @@ impl Pacer {
         // Losing a half-refresh target also stops scheduling Metal
         // drawables for the entire backoff. Keep the existing clock
         // through a marginal GPU stretch when CPU work still fits.
-        let keep_pair = self.protect_pair && refresh_hz == 120. && n == 2
-            && mean_ms < 20. && work_ms < 15.;
+        let pair_fits = self.protect_pair && refresh_hz == 120. && mean_ms < 20. && work_ms < 15.;
+        let keep_pair = pair_fits && n == 2;
+        // A short overload can disable scheduled presentation for 20–160 s.
+        // Retry only after sustained headroom on plain vsync. Keep at least
+        // a quarter of the growing backoff if previous retries failed.
+        if pair_fits && n == 1 && !self.open(2) && !self.fits(1, mean_ms / KEEPS_UP) {
+            self.pair_recovery += 1;
+            self.pair_headroom = if mean_ms <= 16. { self.pair_headroom + 1 } else { 0 };
+            if self.pair_recovery >= UP_SECONDS && self.blocked[2] <= self.block_len[2] * 3 / 4 {
+                self.blocked[2] = 0;
+                self.pair_recovery = 0;
+            }
+        } else {
+            self.pair_recovery = 0;
+            self.pair_headroom = 0;
+        }
         let holds = keep_pair || (self.fits(n, mean_ms / KEEPS_UP) && (n == 1 || self.fits(n, work_ms / OVERRUN)));
         if !holds {
             self.early = 0;
@@ -321,14 +339,26 @@ impl Pacer {
                     self.fits(m, work_ms * SLOWER)
                 }
             };
-            let slower = divisors(refresh_hz).find(|&m| m > n && self.open(m) && fits_slower(m));
+            // After a single overload, count the second consecutive fast
+            // second as the first vote. Require the same headroom through
+            // the confirming vote. Never unblock the pair on a failed vote.
+            let first_retry = self.block_len[2] == BACKOFF_SECONDS && self.pair_headroom >= 2;
+            let slower = divisors(refresh_hz).find(|&m| {
+                m > n && (self.open(m) || (m == 2 && first_retry)) && fits_slower(m)
+            });
             // Frames slower than every even pace fall back to plain vsync.
             match slower.or((n > 1).then_some(1)) {
                 Some(m) => {
                     self.late += 1;
-                    if self.late >= DOWN_SECONDS {
+                    // On 120 Hz Metal a brief rise in CPU p90 can break a
+                    // working pair for 20 s or more. Give a near-target
+                    // second one last observation. Never extend a third miss.
+                    let grace = self.protect_pair && refresh_hz == 120. && n == 2
+                        && self.late == DOWN_SECONDS && mean_ms <= 17.5 && work_ms <= 20.;
+                    if self.late >= DOWN_SECONDS && !grace {
                         self.late = 0;
                         self.block(n);
+                        self.blocked[m as usize] = 0;
                         self.n = m;
                     }
                 }
@@ -364,6 +394,9 @@ pub struct RefreshPace {
     due: Option<Instant>,
     last: Option<Instant>,
     slept: Duration,
+    /// Wall time inside the previous pacing sleep, including wake-up delay.
+    /// The pacer continues to use the requested delay for its decisions.
+    sleep_elapsed: Duration,
     second: Option<Instant>,
     intervals: Vec<f32>,
     work: Vec<f32>,
@@ -382,6 +415,7 @@ impl RefreshPace {
             due: None,
             last: None,
             slept: Duration::ZERO,
+            sleep_elapsed: Duration::ZERO,
             second: None,
             intervals: Vec::with_capacity(256),
             work: Vec::with_capacity(256),
@@ -389,6 +423,11 @@ impl RefreshPace {
             sustained_waits: cfg!(target_os = "macos")
                 && crate::dev::var("GRID_METAL_PACE_WAITS").as_deref() != Ok("0"),
         }
+    }
+
+    /// Last limiter sleep and the part that exceeded the request.
+    pub(crate) fn sleep_times(&self) -> (Duration, Duration) {
+        (self.sleep_elapsed, self.sleep_elapsed.saturating_sub(self.slept))
     }
 
     /// A fixed cap (`None`: none); the lower of it and the pace applies.
@@ -515,9 +554,13 @@ pub(crate) fn pace(
         })
     };
     let sleep = state.frame(Instant::now(), crate::frame_split::last_acquire_ms(), refresh_hz, vsync);
-    if !sleep.is_zero() {
+    state.sleep_elapsed = if sleep.is_zero() {
+        Duration::ZERO
+    } else {
+        let start = Instant::now();
         std::thread::sleep(sleep);
-    }
+        start.elapsed()
+    };
 }
 
 impl RefreshPace {
@@ -782,6 +825,17 @@ mod tests {
     }
 
     #[test]
+    fn limiter_wakeup_delay_is_only_the_excess_over_the_request() {
+        let mut pace = RefreshPace::new(Mode::Off, None, Limit::Off);
+        assert_eq!(pace.sleep_times(), (Duration::ZERO, Duration::ZERO));
+        pace.slept = Duration::from_millis(8);
+        pace.sleep_elapsed = Duration::from_millis(10);
+        assert_eq!(pace.sleep_times(), (Duration::from_millis(10), Duration::from_millis(2)));
+        pace.sleep_elapsed = Duration::from_millis(7);
+        assert_eq!(pace.sleep_times(), (Duration::from_millis(7), Duration::ZERO));
+    }
+
+    #[test]
     fn frame_work_leaves_out_sleep_and_drawable_wait() {
         assert_eq!(frame_work(16.5, 6.5, 0.), 10.);
         assert_eq!(frame_work(25., 1., 10.), 14.);
@@ -910,6 +964,76 @@ mod tests {
         p.n = 1;
         for _ in 0..4 {
             assert_eq!(p.second(120., 22., 10.), 1);
+        }
+    }
+
+    #[test]
+    fn paired_retry_needs_sustained_headroom_and_respects_repeated_overloads() {
+        let mut p = Pacer { refresh_hz: 120., n: 2, protect_pair: true, ..default() };
+        for delay in [5, 10, 20, 40, 40] {
+            assert_eq!(run(&mut p, 120., 2, 19., 22.), 120.);
+            assert_eq!(run(&mut p, 120., delay, 18., 12.), 120.);
+            assert_eq!(p.second(120., 18., 12.), 2);
+            assert!(!p.open(1));
+        }
+    }
+
+    #[test]
+    fn pair_recovery_does_not_count_busy_or_unprotected_seconds() {
+        let mut p = Pacer { refresh_hz: 120., n: 2, protect_pair: true, ..default() };
+        assert_eq!(run(&mut p, 120., 2, 19., 22.), 120.);
+        for (mean, work, protect) in [(20., 12., true), (17., 15., true), (17., 10., false), (8., 7., true)] {
+            let mut other = p;
+            assert_eq!(run(&mut other, 120., 4, 17., 12.), 120.);
+            other.protect_pair = protect;
+            assert_eq!(other.second(120., mean, work), 1);
+            other.protect_pair = true;
+            assert_eq!(run(&mut other, 120., 5, 17., 12.), 120.);
+            assert_eq!(other.second(120., 17., 12.), 2);
+        }
+    }
+
+    #[test]
+    fn first_pair_retry_needs_three_fast_seconds_including_confirmation() {
+        let mut p = Pacer { refresh_hz: 120., n: 2, protect_pair: true, ..default() };
+        assert_eq!(run(&mut p, 120., 2, 19., 22.), 120.);
+        assert_eq!(p.second(120., 14.7, 9.), 1);
+        assert_eq!(p.second(120., 16., 12.), 1);
+        assert_eq!(p.second(120., 15., 10.), 2);
+        assert_eq!(run(&mut p, 120., 2, 19., 22.), 120.);
+        assert_eq!(run(&mut p, 120., 10, 14., 9.), 120.);
+        assert_eq!(p.second(120., 14., 9.), 2);
+    }
+
+    #[test]
+    fn fast_pair_retry_requires_uninterrupted_headroom() {
+        let mut p = Pacer { refresh_hz: 120., n: 2, protect_pair: true, ..default() };
+        assert_eq!(run(&mut p, 120., 2, 19., 22.), 120.);
+        for (mean, work, protect) in [(16.1, 10., true), (15., 15., true), (15., 10., false), (8., 7., true)] {
+            let mut other = p;
+            assert_eq!(run(&mut other, 120., 2, 14., 10.), 120.);
+            other.protect_pair = protect;
+            assert_eq!(other.second(120., mean, work), 1);
+            other.protect_pair = true;
+            assert_eq!(run(&mut other, 120., 2, 14., 10.), 120.);
+            assert_eq!(other.second(120., 14., 10.), 2);
+        }
+    }
+
+    #[test]
+    fn paired_clock_survives_two_marginal_cpu_seconds_but_not_three() {
+        let start = Pacer { refresh_hz: 120., n: 2, protect_pair: true, ..default() };
+        let mut p = start;
+        assert_eq!(run(&mut p, 120., 2, 17.03, 18.49), 60.);
+        assert_eq!(p.second(120., 16.67, 12.), 2);
+        assert!(p.open(2));
+        assert_eq!(run(&mut p, 120., 2, 17.5, 20.), 60.);
+        assert_eq!(p.second(120., 17.03, 18.49), 1);
+        assert_eq!(p.blocked[2], BACKOFF_SECONDS);
+
+        for (protected, mean, work) in [(false, 17.03, 18.49), (true, 17.51, 19.), (true, 17., 20.01)] {
+            let mut other = Pacer { protect_pair: protected, ..start };
+            assert_eq!(run(&mut other, 120., 2, mean, work), 120.);
         }
     }
 

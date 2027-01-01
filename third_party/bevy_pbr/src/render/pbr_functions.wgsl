@@ -626,6 +626,40 @@ fn apply_pbr_lighting(
         let enable_diffuse = true;
 #endif  // LIGHTMAP
 
+#ifdef STANDARD_MATERIAL_DIFFUSE_TRANSMISSION
+        // Front and transmitted diffuse use opposite normals. Gate each
+        // lobe separately so an unlit front never removes backlighting.
+        var front_lit = true;
+        var back_lit = true;
+#ifdef GRID_SKIP_ZERO_DIRECTIONAL
+#ifndef STANDARD_MATERIAL_CLEARCOAT
+#ifndef DIRECTIONAL_LIGHT_SHADOW_MAP_DEBUG_CASCADES
+        let facing = dot(lighting_input.layers[LAYER_BASE].N, (*light).direction_to_light.xyz);
+        front_lit = facing > 0.0;
+        back_lit = facing < 0.0;
+#endif
+#endif
+#endif
+        if front_lit {
+#else
+#ifdef GRID_SKIP_ZERO_DIRECTIONAL
+#ifndef DIRECTIONAL_LIGHT_SHADOW_MAP_DEBUG_CASCADES
+        // Both BRDFs multiply by saturate(N.L). Check the same layer
+        // normals as directional_light before fetching any shadows.
+        // Transmission has its own shadow test on the opposite side.
+        let toward_light = (*light).direction_to_light.xyz;
+        if dot(lighting_input.layers[LAYER_BASE].N, toward_light) <= 0.0 {
+#ifdef STANDARD_MATERIAL_CLEARCOAT
+            if dot(lighting_input.layers[LAYER_CLEARCOAT].N, toward_light) <= 0.0 {
+                continue;
+            }
+#else
+            continue;
+#endif
+        }
+#endif
+#endif
+#endif
         var shadow: f32 = 1.0;
         if ((in.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u
                 && (view_bindings::lights.directional_lights[i].flags & mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u) {
@@ -647,6 +681,16 @@ fn apply_pbr_lighting(
 #endif
 #endif
 
+#ifdef GRID_SKIP_ZERO_DIRECTIONAL
+#ifndef STANDARD_MATERIAL_DIFFUSE_TRANSMISSION
+#ifndef DIRECTIONAL_LIGHT_SHADOW_MAP_DEBUG_CASCADES
+        // The visibility below weights only this directional contribution.
+        if shadow == 0.0 {
+            continue;
+        }
+#endif
+#endif
+#endif
         var light_contrib = lighting::directional_light(i, &lighting_input, enable_diffuse);
 
 #ifdef DIRECTIONAL_LIGHT_SHADOW_MAP_DEBUG_CASCADES
@@ -662,6 +706,10 @@ fn apply_pbr_lighting(
 #endif
 
 #ifdef STANDARD_MATERIAL_DIFFUSE_TRANSMISSION
+        }
+        if !back_lit {
+            continue;
+        }
         // NOTE: We use the diffuse transmissive color, the second Lambertian lobe's calculated
         // world position, inverted normal and view vectors, and the following simplified
         // values for a fully diffuse transmitted light contribution approximation:

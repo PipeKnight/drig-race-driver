@@ -20,9 +20,12 @@ use bevy::render::RenderApp;
 
 mod common;
 
+// Mip 1 and the diffuse map are both 32 x 32, so both readbacks use full rows.
+const SIDE: u32 = 64;
+
 fn cube(color: [u8; 4]) -> Image {
     let mut image = Image::new_fill(
-        Extent3d { width: 16, height: 16, depth_or_array_layers: 6 },
+        Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: 6 },
         TextureDimension::D2,
         &color,
         TextureFormat::Rgba8UnormSrgb,
@@ -74,7 +77,7 @@ fn environment_map_switch_gives_new_bind_groups() {
             images.add({
                 // Distinct face colours make a duplicated or misplaced face visible.
                 let mut src = cube([200, 40, 40, 255]);
-                let (faces, _) = src.data.as_mut().unwrap().as_chunks_mut::<{ 16 * 16 * 4 }>();
+                let (faces, _) = src.data.as_mut().unwrap().as_chunks_mut::<{ (SIDE * SIDE * 4) as usize }>();
                 for (i, face) in faces.iter_mut().enumerate() {
                     for pixel in face.as_chunks_mut::<4>().0 {
                         pixel[1] = 40 * i as u8;
@@ -137,32 +140,92 @@ fn environment_map_switch_gives_new_bind_groups() {
     assert!(all_new(&groups_b, &groups_back), "switch back: all bind groups new");
 
     #[cfg(target_os = "macos")]
-    check_staged_faces(&mut app, camera);
+    check_staged_faces(&mut app, camera, false);
+}
+
+// A real atmosphere probe, with a known input instead of a moving sky.
+// Without an Atmosphere component no render pass overwrites the fixture.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "needs a Metal adapter"]
+fn sky_integration_preserves_energy_direction_and_staging() {
+    let mut app = App::new();
+    app.add_plugins(common::headless_plugins().disable::<bevy::log::LogPlugin>());
+    while app.plugins_state() == PluginsState::Adding {
+        bevy::tasks::tick_global_task_pools_on_main_thread();
+    }
+    app.finish();
+    app.cleanup();
+
+    app.sub_app_mut(RenderApp)
+        .insert_resource(bevy::pbr::generate::StageSky);
+
+    app.sub_app_mut(RenderApp)
+        .insert_resource(bevy::pbr::generate::IntegrateSky);
+    let target = app
+        .world_mut()
+        .resource_mut::<Assets<Image>>()
+        .add(Image::new_target_texture(
+            64,
+            64,
+            TextureFormat::Rgba8UnormSrgb,
+            None,
+        ));
+    let camera = app
+        .world_mut()
+        .spawn((
+            Camera3d::default(),
+            RenderTarget::Image(target.into()),
+            bevy::light::AtmosphereEnvironmentMapLight::default(),
+        ))
+        .id();
+    for _ in 0..120 {
+        app.update();
+        if probe(&mut app).is_some() {
+            break;
+        }
+    }
+    let handle = app
+        .world()
+        .get::<GeneratedEnvironmentMapLight>(camera)
+        .unwrap()
+        .environment_map
+        .clone();
+    {
+        let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+        let mut image = images.get_mut(&handle).unwrap();
+        assert_eq!(image.texture_descriptor.size.width, 512);
+        image.texture_descriptor.usage |= wgpu::TextureUsages::COPY_DST;
+        for (i, pixel) in image.data.as_mut().unwrap().as_chunks_mut::<8>().0.iter_mut().enumerate() {
+            // Half floats. Red is one everywhere. Green is one only on +X.
+            let green = if i < 512 * 512 { 0x3c } else { 0 };
+            pixel.copy_from_slice(&[0, 0x3c, 0, green, 0, 0, 0, 0x3c]);
+        }
+    }
+    check_staged_faces(&mut app, camera, true);
 }
 
 // G482. Exercise the real pipeline with an empty public cube between two
 // complete updates. A missing face, a premature copy or a stale partial
 // result must be visible in the readback.
 #[cfg(target_os = "macos")]
-fn check_staged_faces(app: &mut App, camera: Entity) {
+fn check_staged_faces(app: &mut App, camera: Entity, integrated: bool) {
     use bevy::pbr::generate::{ProbeStep, downsampling_system};
     use bevy::render::renderer::{RenderDevice, RenderQueue};
     use bevy::render::{Render, RenderSystems};
 
     // Only the test needs readback. A 32-pixel RGBA16F row is exactly 256 bytes.
     const SIZE: usize = 6 * 32 * 256;
-    let diffuse = app
-        .world()
-        .get::<bevy::light::EnvironmentMapLight>(camera)
-        .unwrap()
-        .diffuse_map
-        .clone();
-    app.world_mut()
-        .resource_mut::<Assets<Image>>()
-        .get_mut(&diffuse)
-        .unwrap()
-        .texture_descriptor
-        .usage |= wgpu::TextureUsages::COPY_SRC;
+    let light = app.world().get::<bevy::light::EnvironmentMapLight>(camera).unwrap();
+    let handles = [light.diffuse_map.clone(), light.specular_map.clone()];
+    for handle in handles {
+        app.world_mut()
+            .resource_mut::<Assets<Image>>()
+            .get_mut(&handle)
+            .unwrap()
+            .texture_descriptor
+            .usage |= wgpu::TextureUsages::COPY_SRC;
+    }
     let layout = wgpu::TexelCopyBufferLayout {
         offset: 0,
         bytes_per_row: Some(256),
@@ -172,8 +235,9 @@ fn check_staged_faces(app: &mut App, camera: Entity) {
         let w = app.sub_app_mut(RenderApp).world_mut();
         let mut query = w.query::<(&RenderEnvironmentMap, &GeneratorBindGroups)>();
         let (map, groups) = query.iter(w).next()?;
-        let tex = &map.diffuse_map.texture;
-        if !tex.usage().contains(wgpu::TextureUsages::COPY_SRC) {
+        let diffuse = &map.diffuse_map.texture;
+        let specular = &map.specular_map.texture;
+        if ![diffuse, specular].iter().all(|tex| tex.usage().contains(wgpu::TextureUsages::COPY_SRC)) {
             return None;
         }
         let id = groups.staging_id()?;
@@ -181,25 +245,32 @@ fn check_staged_faces(app: &mut App, camera: Entity) {
         let queue = w.resource::<RenderQueue>();
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: SIZE as u64,
+            size: (2 * SIZE) as u64,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let mut encoder = device.create_command_encoder(&default());
-        encoder.copy_texture_to_buffer(
-            tex.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout,
-            },
-            tex.size(),
-        );
+        let mut mip = specular.as_image_copy();
+        mip.mip_level = 1;
+        let extent = diffuse.size();
+        for (src, offset) in [(diffuse.as_image_copy(), 0), (mip, SIZE as u64)] {
+            encoder.copy_texture_to_buffer(
+                src,
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout { offset, ..layout },
+                },
+                extent,
+            );
+        }
         queue.submit([encoder.finish()]);
         buffer.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let bytes = buffer.slice(..).get_mapped_range().to_vec();
         if clear {
-            queue.write_texture(tex.as_image_copy(), &vec![0; SIZE], layout, tex.size());
+            for dst in [diffuse.as_image_copy(), mip] {
+                queue.write_texture(dst, &vec![0; SIZE], layout, extent);
+            }
         }
         Some((id, bytes))
     };
@@ -214,7 +285,28 @@ fn check_staged_faces(app: &mut App, camera: Entity) {
                 .all(|p| p[0] != 0 || p[1] != 0)
                 .then_some((id, bytes))
         })
-        .expect("complete diffuse map after pipeline compilation");
+        .expect("complete diffuse and specular maps after pipeline compilation");
+
+    if integrated {
+        let pixels = &expected.1[..SIZE];
+        let f16 = |offset: usize| u16::from_le_bytes([pixels[offset], pixels[offset + 1]]);
+        for i in (0..SIZE).step_by(8) {
+            assert!(f16(i).abs_diff(0x3c00) <= 2, "uniform red must stay one");
+            assert_eq!(f16(i + 4), 0, "blue must stay zero");
+        }
+        let center = 8 * (16 * 32 + 16) + 2;
+        assert!(f16(center) > 0x3800, "most light from +X reaches +X");
+        assert_eq!(f16(center + 32 * 32 * 8), 0, "no +X light reaches -X");
+        // Adjacent to the face centre, symmetry of the quadrature makes
+        // mirrored normals agree. Independent random samples would differ.
+        for y in 0..32 {
+            for x in 0..16 {
+                let left = f16(8 * (y * 32 + x) + 2);
+                let right = f16(8 * (y * 32 + 31 - x) + 2);
+                assert!(left.abs_diff(right) <= 2, "asymmetric light at {x},{y}");
+            }
+        }
+    }
 
     use ProbeStep::*;
     // Run the paired path first, with no older partial cube to mask a missing face.
@@ -233,11 +325,11 @@ fn check_staged_faces(app: &mut App, camera: Entity) {
             app.update();
             let (id, staged) = read(app, false).unwrap();
             assert_eq!(id, expected.0);
-            assert!(staged.iter().all(|&b| b == 0), "partial diffuse map was visible");
+            assert!(staged.iter().all(|&b| b == 0), "partial diffuse or specular update was visible");
         }
         app.update();
         let (id, published) = read(app, private_frames == 3).unwrap();
         assert_eq!(id, expected.0);
-        assert!(published == expected.1, "all six faces must match the full filter byte for byte");
+        assert!(published == expected.1, "all six faces of both maps must match the full filter byte for byte");
     }
 }

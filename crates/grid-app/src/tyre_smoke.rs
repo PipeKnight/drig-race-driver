@@ -351,6 +351,10 @@ pub(crate) fn install(
             .add_systems(FixedUpdate, tick.after(super::drive_tick));
             match mode {
                 SmokeOrder::Groups => {
+                    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+                        app.init_resource::<Coverage>()
+                            .add_plugins(bevy::render::extract_resource::ExtractResourcePlugin::<Coverage>::default());
+                    }
                     app.add_systems(
                         PostUpdate,
                         draw.after(TransformSystems::Propagate)
@@ -728,7 +732,77 @@ fn seen(state: &mut TyreSmoke, camera: &GlobalTransform, part_of_tick: Option<f3
         .collect()
 }
 
+#[derive(Resource, Clone, Default, bevy::render::extract_resource::ExtractResource)]
+pub(crate) struct Coverage(Arc<[[[f32; 3]; 4]]>);
+
+impl Coverage {
+    pub(crate) fn rect(world: &World, view: Entity, size: UVec2) -> Option<URect> {
+        let quads = &world.get_resource::<Self>()?.0;
+        let view = world.get::<bevy::render::view::ExtractedView>(view)?;
+        let clip = view.clip_from_world.unwrap_or_else(|| {
+            view.clip_from_view * view.world_from_view.to_matrix().inverse()
+        });
+        Self::project(quads, clip, size)
+    }
+
+    fn project(quads: &[[[f32; 3]; 4]], clip: Mat4, size: UVec2) -> Option<URect> {
+        if quads.is_empty() {
+            return None;
+        }
+        let mut lo = size.as_vec2();
+        let mut hi = Vec2::ZERO;
+        // Only the grouped path has a single identity transform. Project
+        // actual quad corners, including the plane-aligned sprites.
+        for &p in quads.iter().flatten() {
+            let v = clip * Vec3::from_array(p).extend(1.);
+            if !v.is_finite() || v.w < 0.1 {
+                return None;
+            }
+            let ndc = Vec2::new(v.x, -v.y) / v.w;
+            let xy = (ndc * 0.5 + 0.5) * size.as_vec2();
+            lo = lo.min(xy);
+            hi = hi.max(xy);
+        }
+        // Half-resolution rasterization, four-tap footprint, 3x3 depth
+        // fallback and camera jitter, in full-resolution pixels.
+        let min = (lo.floor() - 8.).as_uvec2().min(size);
+        let max = (hi.ceil() + 8.).as_uvec2().min(size);
+        (min.cmplt(max).all() && (min != UVec2::ZERO || max != size))
+            .then_some(URect { min, max })
+    }
+}
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+
+    #[test]
+    fn coverage_inverts_y_and_pads_the_half_resolution_filter() {
+        let q = [[-0.5, 0.75, 0.5], [0.0, 0.75, 0.5], [0.0, 0.25, 0.5], [-0.5, 0.25, 0.5]];
+        let size = UVec2::new(1024, 512);
+        assert_eq!(Coverage::project(&[q], Mat4::IDENTITY, size), Some(URect::new(248, 56, 520, 200)));
+        let edge = [[1.1, -0.5, 0.5]; 4];
+        assert_eq!(Coverage::project(&[q, edge], Mat4::IDENTITY, size), Some(URect::new(248, 56, 1024, 392)));
+    }
+
+    #[test]
+    fn coverage_falls_back_if_a_corner_is_unsafe_or_the_union_fills_the_view() {
+        let size = UVec2::new(1512, 945);
+        let mut quad = [[0., 0., -3.]; 4];
+        assert_eq!(Coverage::project(&[], Mat4::IDENTITY, size), None);
+        let lens = Mat4::perspective_infinite_reverse_rh(1.0, 1.6, 0.1);
+        assert!(Coverage::project(&[quad], lens, size).is_some());
+        for z in [0., 1., -0.01, f32::NAN] {
+            quad[2][2] = z;
+            assert_eq!(Coverage::project(&[quad], lens, size), None);
+        }
+        let across = [[-2., -2., 0.], [2., -2., 0.], [2., 2., 0.], [-2., 2., 0.]];
+        assert_eq!(Coverage::project(&[across], Mat4::IDENTITY, size), None);
+    }
+}
+
 fn draw(
+    mut coverage: Option<ResMut<Coverage>>,
     mut state: ResMut<TyreSmoke>,
     shown: Shown,
     mut visibility: Query<&mut Visibility>,
@@ -753,6 +827,9 @@ fn draw(
             .iter()
             .map(|s| on_sheet(sprite_quad(s, right, up, library.frame_uv(s.texture, s.frame)), s.texture))
             .collect();
+        if let Some(coverage) = &mut coverage {
+            coverage.0 = quads.iter().map(|q| q.positions).collect();
+        }
         state.quads[0].update(&quads, [0, 1, 2, 0, 2, 3], &state.meshes[0], &mut meshes, &stream);
         // Among other blended meshes the smoke stands at the middle of its
         // sprites; in the reduced buffer it comes after all of them.

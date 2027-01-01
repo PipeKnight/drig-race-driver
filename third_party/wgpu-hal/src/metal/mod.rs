@@ -519,6 +519,8 @@ unsafe impl Sync for Surface {}
 
 #[derive(Debug)]
 pub struct SurfaceTexture {
+    #[cfg(target_os = "macos")]
+    waited_until: Option<f64>,
     texture: Texture,
     // Useful for UI-intensive applications that are sensitive to
     // window resizing.
@@ -633,6 +635,7 @@ impl crate::Queue for Queue {
                     unsafe { texture.drawable.addPresentedHandler(block2::RcBlock::as_ptr(&block)) };
                     let now = objc2_quartz_core::CACurrentMediaTime();
                     let mut times = history.lock();
+                    times.acquired(id, texture.waited_until);
                     times.deadline(id, now)
                 });
                 #[cfg(target_os = "macos")]

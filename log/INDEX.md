@@ -2063,6 +2063,37 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G546](G0546.md) | 2027-01-01 | Bound the Apple silicon smoke scene copy and composite to the sprite footprint |
+| [G545](G0545.md) | 2026-12-31 | Keep paired Metal presentation through a short CPU overrun |
+| [G543](G0543.md) | 2026-12-31 | Reuse view-independent atmosphere tables on Apple silicon |
+| [G542](G0542.md) | 2026-12-31 | Resume paired Metal presentation sooner after a brief overload |
+| [G541](G0541.md) | 2026-12-31 | Skip the unlit side of foliage on Apple silicon |
+| [G540](G0540.md) | 2026-12-31 | Skip zero directional light contributions on Apple silicon |
+| [G539](G0539.md) | 2026-12-31 | Integrate diffuse sky lighting from the frozen mip chain on Apple silicon |
+| [G538](G0538.md) | 2026-12-30 | Bound per-sample scenery glass copies on Apple silicon |
+| [G537](G0537.md) | 2026-12-30 | Reuse retired Metal upload buffers for full queue writes on Apple silicon |
+| [G536](G0536.md) | 2026-12-30 | Share the sampled lens resolve pass with centre depth on Apple silicon |
+| [G535](G0535.md) | 2026-12-29 | Keep discarded lamp attachments in tile memory on Apple silicon |
+| [G534](G0534.md) | 2026-12-29 | Recognize repeated Metal delays when returning to scheduled presentation |
+| [G533](G0533.md) | 2026-12-29 | Share the Day shadow mask during road lighting transitions on Apple Silicon |
+| [G532](G0532.md) | 2026-12-28 | Measure Metal submission variants and recurrent display gaps |
+| [G531](G0531.md) | 2026-12-28 | Recover the 60 Hz Metal clock when two frames take five refreshes |
+| [G530](G0530.md) | 2026-12-28 | Reuse vehicle strip masks in the macOS screen contact pass |
+| [G529](G0529.md) | 2026-12-28 | Recheck fullscreen presentation with Steam after a fresh macOS login |
+| [G528](G0528.md) | 2026-12-28 | Cull sun casters outside the projected camera slice on macOS |
+| [G527](G0527.md) | 2026-12-28 | Let AppKit manage fullscreen menus without growing the hidden window list |
+| [G526](G0526.md) | 2026-12-28 | Keep limiter sleep out of main CPU workload measurements |
+| [G525](G0525.md) | 2026-12-28 | Keep only the garage timing counters that Watch uses |
+| [G524](G0524.md) | 2026-12-28 | Recover Metal timing after the compositor releases the window |
+| [G523](G0523.md) | 2026-12-28 | Avoid redundant MetalFX display copies on Apple Silicon |
+| [G522](G0522.md) | 2026-12-28 | Measure WindowServer query cost across Metal presentation modes |
+| [G521](G0521.md) | 2026-12-27 | Diagnose periodic macOS display stalls during Metal races |
+| [G520](G0520.md) | 2026-12-26 | Break repeated long and short Metal display intervals on macOS |
+| [G519](G0519.md) | 2026-12-26 | Reduce Metal submissions and stage the first rough sky mip |
+| [G518](G0518.md) | 2026-12-26 | Gather the DAY shadow tent and share scene depth on macOS |
+| [G517](G0517.md) | 2026-12-26 | Skip directional caster lists for the scaled display camera |
+| [G516](G0516.md) | 2026-12-26 | Measure ProMotion pacing and Washington light shafts on Metal |
+| [G515](G0515.md) | 2026-12-25 | Warm the fallback draws of damaged lamps on Metal |
 | [G514](G0514.md) | 2026-12-25 | Bound Metal drawable waits for scaled SMAA without VSync |
 | [G513](G0513.md) | 2026-12-25 | Reuse sky lighting on Metal without an upscaler |
 | [G512](G0512.md) | 2026-12-25 | Measure fullscreen SMAA and MetalFX on Apple M4 at fixed half resolution |

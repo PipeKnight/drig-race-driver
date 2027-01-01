@@ -575,6 +575,7 @@ impl Frame {
         context: &mut RenderContext,
         cache: &PipelineCache,
         target: &ViewTarget,
+        region: Option<URect>,
     ) -> Result<(), &'static str> {
         let pipeline = cache
             .get_render_pipeline(self.compose)
@@ -584,11 +585,16 @@ impl Frame {
             if !scene.usage().contains(TextureUsages::COPY_SRC) {
                 return Err("reduced smoke cannot copy the scene");
             }
-            context.command_encoder().copy_texture_to_texture(
-                scene.as_image_copy(),
-                before.texture.as_image_copy(),
-                self.viewport.to_extents(),
-            );
+            let mut src = scene.as_image_copy();
+            let mut dst = before.texture.as_image_copy();
+            let mut size = self.viewport;
+            if let Some(area) = region {
+                src.origin.x = area.min.x;
+                src.origin.y = area.min.y;
+                dst.origin = src.origin;
+                size = area.size();
+            }
+            context.command_encoder().copy_texture_to_texture(src, dst, size.to_extents());
         }
         let colours = [Some(target.get_color_attachment())];
         let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
@@ -602,6 +608,9 @@ impl Frame {
         let size = self.viewport.as_vec2();
         pass.set_viewport(0., 0., size.x, size.y, 0., 1.);
         pass.set_render_pipeline(pipeline);
+        if let Some(area) = region {
+            pass.set_scissor_rect(area.min.x, area.min.y, area.width(), area.height());
+        }
         pass.set_bind_group(0, &self.compose_group, &[]);
         pass.draw(0..3, 0..1);
         Ok(())

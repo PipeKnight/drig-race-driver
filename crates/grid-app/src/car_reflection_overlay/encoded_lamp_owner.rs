@@ -112,7 +112,11 @@ struct SampleTransfer {
     backing: Option<opaque_backing::Pipelines>,
 }
 
-type Variants = HashMap<(CachedRenderPipelineId, Kind, u32), CachedRenderPipelineId>;
+#[derive(Default)]
+struct Variants {
+    encoded: HashMap<(CachedRenderPipelineId, Kind, u32), CachedRenderPipelineId>,
+    centre_depth: HashMap<CachedRenderPipelineId, CachedRenderPipelineId>,
+}
 
 #[derive(Default)]
 struct Cache {
@@ -132,6 +136,7 @@ struct SampleScratch {
     depth_copy: Texture,
     depth_source: TextureView,
     depth_lanes: TextureView,
+    centre_discard: Option<[TextureView; 2]>,
     code: TextureView,
     mask: TextureView,
 }
@@ -946,6 +951,50 @@ struct Counts {
     windscreens: usize,
 }
 
+// Only the two-sample lens resolve needs the centre depth without colour.
+// Retain the single-sample vertex path (including its original raster phase).
+// The cover shader never alpha-tests the lens, even at zero opacity.
+fn centre_depth_descriptor(mut desc: RenderPipelineDescriptor) -> Option<RenderPipelineDescriptor> {
+    let fragment = desc.fragment.as_mut()?;
+    let has = |name| fragment.shader_defs.iter()
+        .any(|def| matches!(def, ShaderDefVal::Bool(key, true) if key == name));
+    if fragment.shader.id() != super::SHADER.id()
+        || !has("GRID_LINEAR_LAMP_COVER") || !has("GRID_ENCODED_LAMP_COVER")
+        || has("GRID_CABIN_BASIC") || has("GRID_COCKPIT_PRIORITY")
+        || desc.multisample.count != 1 || desc.multisample.alpha_to_coverage_enabled
+        || desc.depth_stencil.as_ref()?.depth_write_enabled != Some(true)
+    {
+        return None;
+    }
+    desc.label = Some("grid_lamp_centre_depth".into());
+    fragment.shader_defs.push("GRID_LENS_CENTRE_DEPTH".into());
+    fragment.entry_point = Some("centre_depth".into());
+    fragment.targets = vec![Some(ColorTargetState {
+        format: MAIN, blend: None, write_mask: ColorWrites::empty(),
+    })];
+    Some(desc)
+}
+
+fn prepare_centre_depth(
+    centre: &mut SortedRenderPhase<Transparent3d>,
+    pipelines: &PipelineCache,
+    variants: &Variants,
+) -> bool {
+    // Never mix pipelines for the scratch targets and the scene attachment.
+    let cached = &variants.centre_depth;
+    if !centre.items.values().all(|item| {
+        cached.get(&item.pipeline).and_then(|id| pipelines.get_render_pipeline(*id)).is_some()
+    }) {
+        return false;
+    }
+    for item in centre.items.values_mut() {
+        item.pipeline = cached[&item.pipeline];
+    }
+    static FIRST: std::sync::Once = std::sync::Once::new();
+    FIRST.call_once(|| println!("lamp_centre_depth fused=true"));
+    true
+}
+
 fn get_encoded_pipeline(
     pipelines: &PipelineCache,
     variants: &mut Variants,
@@ -954,7 +1003,7 @@ fn get_encoded_pipeline(
     samples: u32,
 ) -> Result<CachedRenderPipelineId, &'static str> {
     let key = (original, kind, samples);
-    let id = if let Some(id) = variants.get(&key) {
+    let id = if let Some(id) = variants.encoded.get(&key) {
         *id
     } else {
         let descriptor = encoded_descriptor(
@@ -964,7 +1013,19 @@ fn get_encoded_pipeline(
         )
         .ok_or("cover descriptor differs")?;
         let id = pipelines.queue_render_pipeline(descriptor);
-        variants.insert(key, id);
+        variants.encoded.insert(key, id);
+        // Compile in parallel with the paired lens. Waiting until the first
+        // sampled draw adds a warm-up frame and shifts Temporal's jitter.
+        if cfg!(all(target_os = "macos", target_arch = "aarch64"))
+            && kind == Kind::Optics && samples == 2 && metal_optical_batch()
+            && crate::dev::var("GRID_METAL_LENS_DEPTH").as_deref() != Ok("0")
+            && let Some(&centre) = variants.encoded.get(&(original, kind, 1))
+            && let Some(depth) = centre_depth_descriptor(
+                pipelines.get_render_pipeline_descriptor(centre).clone(),
+            )
+        {
+            variants.centre_depth.insert(centre, pipelines.queue_render_pipeline(depth));
+        }
         id
     };
     pipelines.get_render_pipeline(id).ok_or("encoded pipeline pending or failed")?;
@@ -1232,6 +1293,19 @@ fn lane_clears() -> bool {
     })
 }
 
+// A Load following Discard forces wgpu to initialize the whole target
+// before the pass. On Apple silicon keep discarded outputs in tile memory
+// and leave the reusable centre colour and mask untouched.
+fn transient_lanes() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = cfg!(all(target_os = "macos", target_arch = "aarch64"))
+            && crate::dev::var("GRID_METAL_LAMP_TRANSIENT").as_deref() != Ok("0");
+        println!("lamp_transient_lanes version=1 on={on}");
+        on
+    })
+}
+
 fn attachment(view: &TextureView, clear: bool) -> RenderPassColorAttachment<'_> {
     RenderPassColorAttachment {
         view,
@@ -1419,10 +1493,24 @@ fn sample_scratch(device: &RenderDevice, extent: Extent3d) -> SampleScratch {
     );
     let view = |label, format| scratch_texture(device, extent, label, format, 2, USAGE)
         .create_view(&TextureViewDescriptor::default());
+    let tile = |label, format, samples| {
+        scratch_texture(
+            device, extent, label, format, samples,
+            TextureUsages::RENDER_ATTACHMENT | TextureUsages::TRANSIENT,
+        ).create_view(&TextureViewDescriptor::default())
+    };
     SampleScratch {
         depth_source: depth_copy.create_view(&TextureViewDescriptor::default()),
         depth_copy,
-        depth_lanes: view("lamp depth lanes", DEPTH),
+        depth_lanes: if transient_lanes() {
+            tile("lamp depth lanes", DEPTH, 2)
+        } else {
+            view("lamp depth lanes", DEPTH)
+        },
+        centre_discard: transient_lanes().then(|| [
+            tile("lamp centre discard colour", CODE, 1),
+            tile("lamp centre discard mask", MASK, 1),
+        ]),
         code: view("lamp RGB10A2 lanes", CODE),
         mask: view("lamp touched lanes", MASK),
     }
@@ -1581,7 +1669,7 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
             samples: has_lanes.then(|| sample_scratch(device, extent)),
         });
     }
-    let Cache { scratch, backing: backing_state, .. } = &mut *state;
+    let Cache { scratch, backing: backing_state, variants } = &mut *state;
     let scratch = scratch.as_ref().expect("complete scratch allocation");
     let seed_group = ctx.render_device().create_bind_group(
         "lamp seed",
@@ -1755,7 +1843,7 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                 }
                 result
             }
-            Span::Cover { centre, lanes, rects, decal } => {
+            Span::Cover { mut centre, lanes, rects, decal } => {
                 let rect = if clip {
                     transfer_area(&rects, bounds.full, batch_scaled)
                 } else {
@@ -1789,7 +1877,7 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                         depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                             view: &targets.depth_lanes,
                             depth_ops: Some(Operations {
-                                load: if lane_clears() { LoadOp::Clear(0.0) } else { LoadOp::Load },
+                                load: if lane_clears() || transient_lanes() { LoadOp::Clear(0.0) } else { LoadOp::Load },
                                 store: StoreOp::Discard,
                             }),
                             stencil_ops: None,
@@ -1819,15 +1907,27 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                         return true;
                     }
                 }
-                let result = if decal && sampled.is_some() {
-                    // The descriptor guarantees zero depth writes. Resolve
-                    // the sampled colour once, without a second decal blend.
+                let fused = if sampled.is_some() {
+                    gpu.samples.as_ref().and_then(|sample| sample.fused)
+                } else {
+                    gpu.fused
+                };
+                let combined = fused.filter(|_| batch_scaled)
+                    .and_then(|id| pipelines.get_render_pipeline(id));
+                let depth_first = combined.is_some() && sampled.is_some() && !decal
+                    && prepare_centre_depth(&mut centre, pipelines, variants);
+                let result = if depth_first || (decal && sampled.is_some()) {
+                    // Replay lens depth in the resolve below. Sampled decals
+                    // write no depth and must not be blended a second time.
                     Ok(())
                 } else {
                     // With sample lanes the resolve reads their colour and mask.
                     // The centre pass contributes only depth in that case.
-                    let mut code = attachment(&scratch.code, lane_clears());
-                    let mut mask = attachment(&scratch.mask, lane_clears());
+                    let discard = sampled.and_then(|(_, (targets, ..))| targets.centre_discard.as_ref());
+                    let (mut code, mut mask) = match discard {
+                        Some([code, mask]) => (attachment(code, true), attachment(mask, true)),
+                        None => (attachment(&scratch.code, lane_clears()), attachment(&scratch.mask, lane_clears())),
+                    };
                     if sampled.is_some() {
                         code.ops.store = StoreOp::Discard;
                         mask.ops.store = StoreOp::Discard;
@@ -1858,14 +1958,12 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                         };
                     // Resolve only writes colour. With no backing replay between the
                     // two draws, keep the target open for the adjacent stock range.
-                    let fused = if sampled.is_some() {
-                        gpu.samples.as_ref().and_then(|sample| sample.fused)
-                    } else {
-                        gpu.fused
+                    let adjacent = match pending.peek() {
+                        Some((_, Span::Stock { ranges, .. })) => Some(ranges),
+                        _ => None,
                     };
-                    if batch_scaled
-                        && let Some((_, Span::Stock { ranges, .. })) = pending.peek()
-                        && let Some(combined) = fused.and_then(|id| pipelines.get_render_pipeline(id))
+                    if let Some(combined) = combined
+                        && (depth_first || adjacent.is_some())
                     {
                         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                             label: Some("lamp resolve and adjacent transparent draws"),
@@ -1873,10 +1971,19 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                             depth_stencil_attachment: Some(input.depth.get_attachment(StoreOp::Store)),
                             ..default()
                         });
+                        if depth_first
+                            && let Err(error) = centre.render(&mut pass, input.world, input.view_entity)
+                        {
+                            drop(pass);
+                            timed.end(ctx.command_encoder());
+                            gpu.failed.store(true, Ordering::Relaxed);
+                            error!("lamp centre depth replay failed: {error:?}");
+                            return true;
+                        }
                         pass.set_render_pipeline(combined);
                         pass.set_bind_group(0, bindings, &[]);
                         draw_seed(&mut pass, rect, extent);
-                        for range in ranges {
+                        for range in adjacent.into_iter().flatten() {
                             if let Err(error) = input.phase.render_range(
                                 &mut pass, input.world, input.view_entity, range.clone(),
                             ) {
@@ -1888,7 +1995,7 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                             }
                         }
                         drop(pass);
-                        pending.next();
+                        if adjacent.is_some() { pending.next(); }
                     } else {
                         transfer(ctx, label, pipeline, bindings, input.target.get_color_attachment(), rect);
                     }
@@ -2195,6 +2302,55 @@ fn backing_scissor_covers_every_sampled_span_and_falls_back_to_full() {
     assert_eq!(backing_rect(&[span(true, vec![a]), span(true, Vec::new())], full), None);
     assert_eq!(backing_rect(&[span(true, vec![a]), span(true, vec![full])], full), None);
     assert_eq!(backing_rect(&[stock()], full), None);
+}
+
+#[test]
+fn lens_centre_depth_preserves_raster_and_never_tints_scene_colour() {
+    let native = BlendState::ALPHA_BLENDING.color;
+    let stock = RenderPipelineDescriptor {
+        depth_stencil: Some(DepthStencilState {
+            format: DEPTH,
+            depth_compare: Some(CompareFunction::GreaterEqual),
+            depth_write_enabled: Some(true),
+            stencil: default(),
+            bias: default(),
+        }),
+        fragment: Some(FragmentState {
+            shader: super::SHADER,
+            shader_defs: vec!["GRID_LINEAR_LAMP_COVER".into(), "VISIBILITY_RANGE_DITHER".into()],
+            targets: vec![Some(ColorTargetState {
+                format: MAIN,
+                blend: Some(BlendState { color: native, alpha: native }),
+                write_mask: ColorWrites::ALL,
+            })],
+            ..default()
+        }),
+        ..default()
+    };
+    assert!(centre_depth_descriptor(stock.clone()).is_none());
+    let lanes = encoded_descriptor(stock.clone(), Kind::Optics, 2).unwrap();
+    assert!(centre_depth_descriptor(lanes).is_none());
+    let centre = encoded_descriptor(stock, Kind::Optics, 1).unwrap();
+    let depth = centre_depth_descriptor(centre.clone()).unwrap();
+    assert_eq!(depth.depth_stencil, centre.depth_stencil);
+    assert_eq!(depth.vertex.shader_defs, centre.vertex.shader_defs);
+    assert_eq!(depth.multisample.count, 1);
+    let fragment = depth.fragment.unwrap();
+    assert_eq!(fragment.entry_point.as_deref(), Some("centre_depth"));
+    assert!(fragment.shader_defs.contains(&"VISIBILITY_RANGE_DITHER".into()));
+    assert!(fragment.shader_defs.contains(&"GRID_LENS_CENTRE_DEPTH".into()));
+    assert_eq!(fragment.targets.len(), 1);
+    let target = fragment.targets[0].as_ref().unwrap();
+    assert_eq!(target.format, MAIN);
+    assert!(target.write_mask.is_empty());
+    assert_eq!(target.blend, None);
+
+    let mut cabin = centre.clone();
+    cabin.fragment.as_mut().unwrap().shader_defs.push("GRID_CABIN_BASIC".into());
+    assert!(centre_depth_descriptor(cabin).is_none());
+    let mut read_only = centre;
+    read_only.depth_stencil.as_mut().unwrap().depth_write_enabled = Some(false);
+    assert!(centre_depth_descriptor(read_only).is_none());
 }
 
 #[test]

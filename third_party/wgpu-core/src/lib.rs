@@ -72,6 +72,8 @@ mod conv;
 // DRIG patch (row 469): per-frame command census, `GRID_WGPU_CMD_STATS=1`.
 #[cfg(feature = "std")]
 pub(crate) mod drig_cmd_stats;
+#[cfg(all(target_os = "macos", target_arch = "aarch64", feature = "std"))]
+mod metal_staging;
 pub mod device;
 pub mod error;
 pub mod global;

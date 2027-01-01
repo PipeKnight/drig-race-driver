@@ -50,8 +50,8 @@ const MARKER: &str = "// GRID_NIGHT_LIGHTS_V1";
 const VEHICLE_RECEIVER: Handle<Shader> = uuid_handle!("57bd7a25-6e17-4ec5-8512-787dec08b00f");
 /// The Bevy 0.19.1 sources the patch was written against (source_projector.rs
 /// pins the same pair).
-// The vendored pbr_functions.wgsl with the issue 102 guards (light loops, given sun shadow).
-const FUNCTIONS_SHA256: &str = "9196da2813b0c0209bd9f8bf087191701644037b037e499d9cdf9dc93984acb1";
+// Vendored light-loop guards, shared road shadow and Apple silicon directional culling.
+const FUNCTIONS_SHA256: &str = "0876a879d147b8a9e7e457229f28fcd5c86896fa2c01090d3a42861aa254212c";
 const LIGHTING_SHA256: &str = "ec609c97f380d1d18d180763ffffb253a1349a4ab4739435bccf7ca829f4c8b2";
 /// Lights further than this from the camera in x or z are not drawn (0x72C460).
 const CULL: f32 = 500.;

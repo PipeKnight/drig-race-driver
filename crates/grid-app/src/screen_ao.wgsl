@@ -23,7 +23,26 @@ struct Volume {
 @group(0) @binding(1) var ao_atlas: texture_2d_array<f32>;
 @group(0) @binding(2) var ao_sampler: sampler;
 @group(0) @binding(3) var<uniform> view: View;
-@group(0) @binding(4) var<uniform> volumes: array<Volume, 20>;
+// The same ground_ao::Volumes buffer as the road material. These
+// conservative masks already include the margin around each car.
+struct Volumes {
+    items: array<Volume, 20>,
+    strips: vec4f,
+    columns: array<vec4u, 8>,
+    rows: array<vec4u, 8>,
+}
+@group(0) @binding(4) var<uniform> volumes: Volumes;
+
+#ifdef GRID_SCREEN_AO_STRIPS
+fn candidates(world: vec4f) -> u32 {
+    let cell = (world.xz - volumes.strips.xy) * volumes.strips.zw;
+    if any(cell < vec2f(0.0)) || any(cell >= vec2f(32.0)) {
+        return 0u;
+    }
+    let at = vec2u(cell);
+    return volumes.columns[at.x >> 2u][at.x & 3u] & volumes.rows[at.y >> 2u][at.y & 3u];
+}
+#endif
 
 fn vehicle_fade(uv: vec2<f32>, bytes: u32) -> f32 {
     if bytes == 0xffffffffu {
@@ -48,8 +67,17 @@ fn screen_ao(@builtin(position) fragment: vec4f) -> @location(0) vec4f {
     let position = view.world_from_clip * vec4f(uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), depth, 1.0);
     let world = vec4f(position.xyz / position.w, 1.0);
     var occlusion = 1.0;
+#ifdef GRID_SCREEN_AO_STRIPS
+    // Visit survivors in slot order. Rounding after each multiplication
+    // makes reordering overlapping cars observable in the UNORM8 mask.
+    var cars = candidates(world);
+    while cars != 0u {
+        let index = firstTrailingBit(cars);
+        cars &= cars - 1u;
+#else
     for (var index = 0u; index < 20u; index += 1u) {
-        let volume = volumes[index];
+#endif
+        let volume = volumes.items[index];
         if volume.controls.y == 0.0 {
             continue;
         }

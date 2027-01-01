@@ -585,13 +585,7 @@ impl Queue {
         // Platform validation requires that the staging buffer always be
         // freed, even if an error occurs. All paths from here must call
         // `device.pending_writes.consume`.
-        let mut staging_buffer = StagingBuffer::new(&self.device, data_size)?;
-
-        let staging_buffer = {
-            profiling::scope!("copy");
-            staging_buffer.write(data);
-            staging_buffer.flush()
-        };
+        let staging_buffer = StagingBuffer::stage_write(&self.device, data_size, data)?;
 
         let snatch_guard = self.device.snatchable_lock.read();
         let mut pending_writes = self.pending_writes.lock();
@@ -1347,7 +1341,19 @@ impl Queue {
                         // DRIG patch (F943): with `GRID_WGPU_LAZY_TRANSIT=1` the Transit command
                         // buffer is opened by the first step below that records into it, and is
                         // left out when none does.
-                        if !crate::command::lazy_transit() {
+                        // Metal transitions emit no commands. Still open Transit on
+                        // demand for real buffer or texture initialization below.
+                        #[cfg(all(target_os = "macos", feature = "std"))]
+                        let implicit_transitions = {
+                            static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+                            self.device.backend() == wgt::Backend::Metal
+                                && *ENABLED.get_or_init(|| {
+                                    std::env::var("GRID_METAL_IMPLICIT_TRANSITIONS").as_deref() != Ok("0")
+                                })
+                        };
+                        #[cfg(not(all(target_os = "macos", feature = "std")))]
+                        let implicit_transitions = false;
+                        if !implicit_transitions && !crate::command::lazy_transit() {
                             if let Err(e) = baked.encoder.ensure_transit_open() {
                                 break 'error Err(e.into());
                             }
@@ -1374,6 +1380,7 @@ impl Queue {
                             &mut trackers,
                             &baked.trackers,
                             &snatch_guard,
+                            implicit_transitions,
                         ) {
                             break 'error Err(e.into());
                         }

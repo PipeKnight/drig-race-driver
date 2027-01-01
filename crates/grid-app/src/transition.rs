@@ -1091,6 +1091,18 @@ pub fn window(app: &mut App, mut window: Window) -> Window {
         window.visible = false;
     }
     add_window_show(app);
+    native_window(window)
+}
+
+/// Apply this at creation even for a windowed start. The user can enter
+/// fullscreen later. On macOS, let AppKit manage the menu bar and Dock.
+/// Forcing both hidden before winit toggles fullscreen left an extra hidden
+/// WindowServer window per launch on macOS 15.7.7. Keep native fullscreen
+/// itself, including Game Mode and the requested display resolution.
+pub(crate) fn native_window(mut window: Window) -> Window {
+    if cfg!(target_os = "macos") {
+        window.borderless_game = false;
+    }
     window
 }
 
@@ -1419,6 +1431,17 @@ mod tests {
             app.update();
             let visible = app.world().get::<Window>(shown).unwrap().visible;
             assert_eq!(visible, frame >= SHOW_FRAME, "frame {frame}");
+        }
+    }
+
+    #[test]
+    fn native_fullscreen_preserves_mode_and_initial_visibility() {
+        use bevy::window::WindowMode;
+        for mode in [WindowMode::Windowed, WindowMode::BorderlessFullscreen(MonitorSelection::Current)] {
+            let opened = native_window(Window { mode, visible: false, ..default() });
+            assert_eq!(opened.mode, mode);
+            assert!(!opened.visible);
+            assert_eq!(opened.borderless_game, !cfg!(target_os = "macos") && Window::default().borderless_game);
         }
     }
 
