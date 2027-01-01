@@ -1473,7 +1473,10 @@ fn adjust_height(
     let work_ms = std::mem::take(&mut work.ms);
     // A garage at twice the size has its own watch ([`watch_supersampling`]).
     let loading = fade.is_some_and(|f| f.loading);
-    let covered = warmup.is_some_and(|w| !w.ready()) || scale.supersampled;
+    // Frames at the resting rate are late on purpose (rest_pace.rs).
+    let covered = warmup.is_some_and(|w| !w.ready())
+        || scale.supersampled
+        || pace.as_ref().is_some_and(|p| p.resting());
     if scale.height != RenderHeight::Auto || scale.hold || scale.screen.y == 0 {
         return;
     }
@@ -1919,6 +1922,58 @@ mod tests {
     /// A frame bound by the pixel count: `ms` at 720 rows.
     fn pixel_bound(ms: f32) -> impl Fn(u32) -> f32 {
         move |rows| ms * (rows as f32 / 720.).powi(2)
+    }
+
+    /// The late frames of a rest (rest_pace.rs) take no rows away: the player
+    /// comes back to the height they left. Late frames without a rest do.
+    #[test]
+    fn a_rest_keeps_the_rows() {
+        use crate::refresh_pace::{Limit, Mode, RefreshPace};
+        // Whether the rows left the ceiling over `seconds` of frames of `ms`.
+        fn moved(app: &mut App, ms: u64, seconds: u64) -> bool {
+            let mut moved = false;
+            for _ in 0..seconds * 1000 / ms {
+                let mut time = app.world_mut().resource_mut::<Time<Real>>();
+                let now = time.last_update().unwrap_or_else(std::time::Instant::now);
+                time.update_with_instant(now + std::time::Duration::from_millis(ms));
+                app.update();
+                let d = app.world().resource::<RenderScale>().dynamic.as_ref().unwrap();
+                moved |= d.rows != d.ceiling;
+            }
+            moved
+        }
+        let race = || {
+            let (floor, ceiling) = auto_range(1080, 1.);
+            let mut app = App::new();
+            app.insert_resource(RenderScale {
+                height: RenderHeight::Auto,
+                screen: UVec2::new(2400, 1080),
+                scale_factor: 1.,
+                render: UVec2::new(1600, 720),
+                supersampled: false,
+                dynamic: Some(Dynamic::new(floor, ceiling)),
+                hold: false,
+                heat: None,
+                #[cfg(target_os = "macos")]
+                metalfx: None,
+                image: None,
+                display: None,
+                upscaler: Upscaler::default(),
+                temporal: false,
+            })
+            .init_resource::<Work>()
+            .init_resource::<Time<Real>>()
+            .insert_resource(RefreshPace::new(Mode::Off, None, Limit::Off))
+            .add_systems(Update, adjust_height);
+            app
+        };
+        let mut app = race();
+        assert!(!moved(&mut app, 17, 1));
+        app.world_mut().resource_mut::<RefreshPace>().set_rest(Some(30.));
+        assert!(!moved(&mut app, 33, 60));
+        app.world_mut().resource_mut::<RefreshPace>().set_rest(None);
+        assert!(!moved(&mut app, 17, 1), "the race goes on with the same rows");
+        assert!(moved(&mut race(), 33, 60), "without a rest the same frames ask for fewer");
     }
 
     #[test]

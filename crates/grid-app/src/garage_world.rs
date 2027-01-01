@@ -436,6 +436,21 @@ impl GarageCamera {
         self.playback.is_some()
     }
 
+    /// Nothing but its slow sway moves it: no way between zones or pages, no
+    /// presentation, shake or fade. The player's free look settles too.
+    pub(crate) fn settled(&self) -> bool {
+        if let Some(look) = &self.look {
+            return look.at_rest() && !self.skipping && self.fade.done();
+        }
+        !self.moving()
+            && self.blends.is_empty()
+            && !self.presenting
+            && !self.held_dark
+            && self.flight.is_none()
+            && self.shake.is_none()
+            && self.fade.done()
+    }
+
     pub(crate) fn beam(&self) -> f32 {
         self.beam.at(self.now)
     }
@@ -1050,6 +1065,23 @@ mod tests {
                 near(podium.advance(0.75), select);
             }
         }
+    }
+
+    /// The sway alone leaves the camera settled; a way to another zone does not.
+    #[test]
+    #[ignore = "needs GRID_GAME_ROOT"]
+    fn the_camera_settles_after_a_way_between_zones() {
+        let install = PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let (_, mut garage) = prepare_preview(&install, 4).unwrap();
+        garage.advance(0.1);
+        assert!(garage.settled());
+        assert!(garage.enter_zone(2, false));
+        garage.advance(0.1);
+        assert!(!garage.settled());
+        (0..200).for_each(|_| {
+            garage.advance(0.1);
+        });
+        assert!(garage.settled());
     }
 
     #[test]

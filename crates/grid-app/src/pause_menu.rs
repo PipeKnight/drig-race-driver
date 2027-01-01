@@ -1907,16 +1907,23 @@ pub fn update(
 /// [`PauseMenu::step`], so it takes the player's path.
 /// `GRID_PAUSE_RETIRE_AT=S` does the same with Retire from Race, and
 /// `GRID_PAUSE_RESET_AT=S` opens the menu, presses Reset Vehicle and confirms; it can
-/// be set together with one of the others.
+/// be set together with one of the others. `GRID_PAUSE_AT=S` opens the menu
+/// and leaves it open.
 #[derive(Default)]
 pub struct RestartScript {
     at: Option<Option<(f32, Link, Confirm)>>,
     stage: u8,
     reset: Option<Option<f32>>,
+    open: Option<Option<f32>>,
 }
 
 impl RestartScript {
     fn drive(&mut self, menu: &mut PauseMenu, nav: &mut Nav, now: f32) {
+        let open = self.open.get_or_insert_with(|| crate::dev::var("GRID_PAUSE_AT").ok()?.parse().ok());
+        if open.is_some_and(|at| now >= at) {
+            nav.pause |= !menu.open;
+            *open = None;
+        }
         let reset = self.reset.get_or_insert_with(|| {
             crate::dev::var("GRID_PAUSE_RESET_AT").ok()?.parse().ok()
         });

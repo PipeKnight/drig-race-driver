@@ -94,7 +94,7 @@ Leaving a settings screen autosaves the profile (`*_st_*_autosave`) [D].
   - lists wrap (`wrapV="true"`); left/right toggle combo boxes, which wrap too.
 - **Scripts for research runs:** `GRID_PAUSE_RESTART_AT=S`, `GRID_PAUSE_RETIRE_AT=S` and
   `GRID_PAUSE_RESET_AT=S` open the menu at S seconds and press Restart, Retire from Race or
-  Reset Vehicle by the player's path.
+  Reset Vehicle by the player's path. `GRID_PAUSE_AT=S` opens it and leaves it open.
 - **Retire from Race in a Freestyle run without a time limit** (Custom Race) is that run's
   finish: it goes to the score and the results as if the time were up.
 - **Continue / Back** resumes. The race continues exactly where it stopped [V].

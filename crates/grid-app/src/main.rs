@@ -283,6 +283,7 @@ mod spatial;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod sky_filter;
 mod refresh_pace;
+mod rest_pace;
 mod replay;
 mod replay_effects;
 mod replay_sound;

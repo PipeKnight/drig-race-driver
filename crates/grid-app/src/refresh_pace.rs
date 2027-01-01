@@ -416,6 +416,8 @@ pub struct RefreshPace {
     limit: Limit,
     /// A phone: rates below 60 are made even ([`even_hz`]).
     even: bool,
+    /// The rate while nobody touches a paused race (rest_pace.rs).
+    rest_hz: Option<f32>,
     pacer: Pacer,
     refresh_hz: Option<f32>,
     due: Option<Instant>,
@@ -437,6 +439,7 @@ impl RefreshPace {
             cap_hz,
             limit,
             even: crate::mobile::enabled(),
+            rest_hz: None,
             pacer: Pacer::default(),
             refresh_hz: None,
             due: None,
@@ -457,6 +460,16 @@ impl RefreshPace {
     /// protection's rehearsal on a desktop.
     pub fn set_cap(&mut self, hz: Option<f32>) {
         self.cap_hz = hz;
+    }
+
+    /// The resting rate, `None` once the player is back (rest_pace.rs).
+    pub(crate) fn set_rest(&mut self, hz: Option<f32>) {
+        self.rest_hz = hz;
+    }
+
+    /// Frames come slower than they could, at the resting rate.
+    pub(crate) fn resting(&self) -> bool {
+        self.rest_hz.is_some()
     }
 
     /// The player's cap; the Video screen changes it live (front_end.rs).
@@ -486,9 +499,9 @@ impl RefreshPace {
     }
 
     /// The rate frames are held to: the lowest of the cap, the player's
-    /// limit and the pace, `None` at plain vsync.
+    /// limit, the resting rate and the pace, `None` at plain vsync.
     pub fn target_hz(&self) -> Option<f32> {
-        let capped = [self.cap_hz, self.limit.hz(self.refresh_hz)].into_iter().flatten().reduce(f32::min);
+        let capped = [self.cap_hz, self.limit.hz(self.refresh_hz), self.rest_hz].into_iter().flatten().reduce(f32::min);
         let capped = capped.map(|hz| if self.even { even_hz(hz, self.refresh_hz) } else { hz });
         [capped, self.pace_hz()].into_iter().flatten().reduce(f32::min)
     }
@@ -616,7 +629,11 @@ impl RefreshPace {
         vsync: impl FnOnce() -> bool,
     ) -> Duration {
         let state = self;
-        if let Some(last) = state.last {
+        // Resting frames tell nothing about the rate the race can hold: the
+        // pace stays as it was for the player's return.
+        if let Some(last) = state.last
+            && state.rest_hz.is_none()
+        {
             let interval = (now - last).as_secs_f32() * 1000.;
             if interval < HITCH_MS {
                 state.intervals.push(interval);
@@ -656,6 +673,7 @@ impl RefreshPace {
                         );
                     }
                 }
+                _ if state.rest_hz.is_some() => {}
                 _ => state.pacer = Pacer::default(),
             }
             state.intervals.clear();
@@ -737,6 +755,15 @@ mod tests {
         // Heat protection's cap, and the lower of it and the player's.
         assert_eq!(pace(Some(120.), Some(40.), Limit::Off), 40.);
         assert_eq!(pace(Some(120.), Some(30.), forty), 30.);
+        // At rest (rest_pace.rs) 30 under a limit of 40, on the same display
+        // mode, and 40 again; the dynamic height goes on working for 40.
+        let mut resting = RefreshPace { even: true, ..RefreshPace::new(Mode::Auto, Some(60.), forty) };
+        resting.refresh_hz = Some(120.);
+        resting.set_rest(Some(30.));
+        assert_eq!((resting.target_hz(), resting.chosen_hz()), (Some(30.), Some(40.)));
+        assert_eq!(resting.phone_limit().map(|(hz, _)| hz), Some(40.));
+        resting.set_rest(None);
+        assert_eq!(resting.target_hz(), Some(40.));
         // The rate that the dynamic height works for: the player's limit only.
         let limit = |refresh, limit| {
             let mut pace = RefreshPace { even: true, ..RefreshPace::new(Mode::Auto, Some(30.), limit) };
@@ -1096,6 +1123,30 @@ mod tests {
         p.set_limit(Limit::Hz(30));
         p.cap_hz = Some(60.);
         assert_eq!(p.target_hz(), Some(30.));
+    }
+
+    /// The resting rate holds while it is set and leaves the pace alone.
+    #[test]
+    fn rest_keeps_the_pace_for_the_return() {
+        let mut p = RefreshPace::new(Mode::On, None, Limit::Off);
+        let mut now = Instant::now();
+        let mut run = |p: &mut RefreshPace, seconds: f32| {
+            let (start, mut frames) = (now, 0);
+            while (now - start).as_secs_f32() < seconds {
+                // Too slow for 120 Hz, easily fast enough for 60.
+                now += Duration::from_millis(11);
+                now += p.frame(now, 0., || Some(120.), || true);
+                frames += 1;
+            }
+            frames as f32 / (now - start).as_secs_f32()
+        };
+        run(&mut p, 6.);
+        assert_eq!(p.pace_hz(), Some(60.));
+        p.set_rest(Some(30.));
+        assert!((run(&mut p, 5.) - 30.).abs() < 0.5);
+        assert_eq!(p.pace_hz(), Some(60.));
+        p.set_rest(None);
+        assert!((run(&mut p, 4.) - 60.).abs() < 1.);
     }
 
     #[test]

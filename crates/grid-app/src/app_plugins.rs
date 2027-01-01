@@ -207,6 +207,7 @@ pub(crate) fn add_run_plugins(
         // [video] refresh_pacing: frames paced to an even share of the
         // display's refresh, under Android's fixed cap (refresh_pace.rs).
         refresh_pace::install(app, profile.video_refresh_pacing(), android_cap(profile), profile.video_fps_limit());
+        rest_pace::install(app);
         // Window size from the native surface, optional refresh-rate hint.
         #[cfg(target_os = "android")]
         android_display::install(app, profile.video_refresh_hz());

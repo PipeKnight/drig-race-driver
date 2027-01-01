@@ -138,6 +138,16 @@ cannot rise while the protection acts.
 The phone executor is testing a static 30 cap and `sustainedPerformanceMode` in parallel; the governor is the
 dynamic counterpart (60 cap while cool, 30 when hot).
 
+### At rest (`rest_pace.rs`, [F2214](../log/F2214.md))
+
+Two seconds after the last input a paused race, the garage and the flat menus run at 30 frames a second, on phones only. `GRID_REST_HZ`
+sets another rate, 0 none. Owner's phone: Race Day 1.47 -> 0.82 busy cores, a paused race 1.84 -> 1.60. Log lines: `rest_pace on=`,
+`rest_pace woken frames_ms=` (30 frames after the return) and `rest_pace waits reason=` (what prevents a rest).
+
+While driving at 60 (Linux, phone preset, Donington with 12 cars): 0.68-0.71 busy cores, of these 0.29 the task pool of six, 0.20 the main
+thread, 0.18 the render thread. No thread spins. With the extraction on the main thread too (`GRID_EXTRACT_SERIAL=1`) 0.62, with half the
+thread switches.
+
 ## 5. Ranked candidates
 
 Filled from the phone's A/B pairs (section 6); rank = measured phone gain.

@@ -479,6 +479,13 @@ impl Look {
         Self { around, goal, now: goal, over, left: 1., settle, moved: false }
     }
 
+    /// Whether it has come to rest where the player wants it.
+    pub(crate) fn at_rest(&self) -> bool {
+        const LEFT: f32 = 1e-3;
+        let arrived = self.now.iter().zip(self.goal).all(|(now, goal)| (goal - now).abs() < LEFT);
+        arrived && (!self.moved || self.left == 0.)
+    }
+
     /// Follows the player for one frame.
     pub(crate) fn step(&mut self, steer: Steer, dt: f32) -> Pose {
         self.moved |= !steer.still();
@@ -645,8 +652,10 @@ mod tests {
             assert!(outside(&around, pose.eye) && !room.touches(pose.eye), "{pose:?}");
             last = pose;
         }
+        assert!(!look.at_rest());
         (0..60).for_each(|_| last = look.step(Steer::default(), DT));
         let rest = look.step(Steer::default(), 5.);
+        assert!(look.at_rest());
         assert!(rest.eye.distance(last.eye) < 1e-3, "it stays");
         assert!(rest.up.distance(Vec3::Y) < 1e-3, "level");
     }
@@ -819,7 +828,7 @@ mod tests {
                 camera.step(DT);
                 camera.steer(Steer::default(), DT);
             });
-            assert!(camera.presenting() && camera.bright() && camera.seen().eye.distance(last.eye) < 1e-3);
+            assert!(camera.presenting() && camera.settled() && camera.bright() && camera.seen().eye.distance(last.eye) < 1e-3);
             // At any moment on the way.
             for at in (0..frames).step_by(20) {
                 let mut camera = open();

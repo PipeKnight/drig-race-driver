@@ -2766,6 +2766,7 @@ fn plain_menu_app(profile: &crate::settings::Settings, hosted: bool) -> App {
         crate::android_cap(profile),
         profile.video_fps_limit(),
     );
+    crate::rest_pace::install_menu(&mut app);
     #[cfg(target_os = "android")]
     crate::android_display::install(&mut app, profile.video_refresh_hz());
     app.insert_resource(ClearColor(Color::srgb(0.055, 0.07, 0.095)))

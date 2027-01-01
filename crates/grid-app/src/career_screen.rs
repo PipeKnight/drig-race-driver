@@ -6051,6 +6051,7 @@ pub fn screen_app(args: &[String], hosted: bool) -> Result<App, Box<dyn std::err
             crate::android_cap(&profile),
             profile.video_fps_limit(),
         );
+        crate::rest_pace::install_menu(&mut app);
         app.insert_resource(ClearColor(Color::srgb(0.055, 0.07, 0.095)))
             .add_systems(Startup, spawn_camera);
         app
