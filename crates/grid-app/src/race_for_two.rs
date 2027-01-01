@@ -148,11 +148,11 @@ impl Menu {
         }
     }
 
-    /// Left and right do not change this row: the host's choice, a name, or an
-    /// address, which is typed.
+    /// Left and right do not change this row: the host's choice, a name, an
+    /// address, which is typed, or a row that only opens something.
     pub(super) fn fixed(&self, index: usize) -> bool {
         self.page != Page::DriverAids
-            && self.rows().get(index).is_some_and(|row| *row == Row::Address || !self.usable(*row))
+            && self.rows().get(index).is_some_and(|row| matches!(row, Row::Address | Row::Update | Row::Replays) || !self.usable(*row))
     }
 
     /// Continue on the first page: whether Race Options may open.
@@ -491,6 +491,16 @@ mod tests {
                 assert_eq!(any, key == HOST && page == Page::Options, "{key} {page:?}");
             }
         }
+    }
+
+    /// A row that only opens something: an arrow would promise a choice.
+    #[test]
+    fn the_replays_and_an_update_have_no_arrows() {
+        let mut m = menu(HOST);
+        m.choice.key = m.catalog.types.iter().map(|t| t.key.clone()).find(|key| key != JOIN && key != HOST).unwrap();
+        (m.page, m.replays, m.update_row) = (Page::Selection, true, Some("v9".into()));
+        let fixed: Vec<Row> = (0..m.rows().len()).filter(|&i| m.fixed(i)).map(|i| m.rows()[i]).collect();
+        assert_eq!(fixed, [Row::Update, Row::Replays]);
     }
 
     #[test]
