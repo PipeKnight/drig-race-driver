@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2151](log/F2151.md) | 2027-01-01 | Correction to F2142: why the staged hit into the rear wheel is harder now |
 | [F2150](log/F2150.md) | 2026-12-30 | A race for two in Race Day: host it or join it by address |
 | [F2149](log/F2149.md) | 2026-12-28 | Two programs drive one race over a network connection |
 | [F2148](log/F2148.md) | 2026-12-28 | Two game windows race each other from the lights to the results |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2094](log/F2094.md) | 2026-12-31 | Row 751: CPU-written buffers in host memory, measured and rejected for boards with Resizable BAR |
 | [F2093](log/F2093.md) | 2026-12-29 | No career race can be driven again from its results |
 | [F2092](log/F2092.md) | 2026-12-30 | A present that stalls 12 s loses the graphics device on Linux: what is known |
-| [F2091](log/F2091.md) | 2026-12-30 | A drift driver who is out scores nothing, and an event given up shows no pages |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
