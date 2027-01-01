@@ -547,10 +547,11 @@ pub(crate) fn draw_into_scene_reduced<'w>(
     }
     let cache = world.resource::<PipelineCache>();
     proof.open_replay()?;
+    let region = crate::tyre_smoke::Coverage::rect(world, view, capability.viewport);
     let ok = reduced.reduce_depth(context, cache).is_ok() && {
         let mut pass = reduced.smoke_pass(context);
         owned.render(&mut pass, world, view).is_ok()
-    } && reduced.compose(context, cache, target).is_ok();
+    } && reduced.compose(context, cache, target, region).is_ok();
     proof.finish(ok)
 }
 

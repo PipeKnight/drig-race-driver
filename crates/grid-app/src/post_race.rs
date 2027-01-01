@@ -2490,7 +2490,7 @@ fn present_page(
         Some(tree) => tree.prompts(&labels).map(|prompts| Page { prompts, ..frame("") }),
         None => post.page(&labels),
     };
-    let page = page.filter(|_| !(art && post.stage == Stage::Wreck)).or_else(|| hint.map(&frame));
+    let page = page.filter(|_| !(art && post.stage == Stage::Wreck)).or_else(|| hint.map(frame));
     painter.show(Owner::Page, page, actions.map(|a| a.menu_device()).unwrap_or_default());
 }
 

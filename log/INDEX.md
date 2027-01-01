@@ -2033,6 +2033,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [G546](G0546.md) | 2027-01-01 | Bound the Apple silicon smoke scene copy and composite to the sprite footprint |
 | [G545](G0545.md) | 2026-12-31 | Keep paired Metal presentation through a short CPU overrun |
 | [G543](G0543.md) | 2026-12-31 | Reuse view-independent atmosphere tables on Apple silicon |
 | [G542](G0542.md) | 2026-12-31 | Resume paired Metal presentation sooner after a brief overload |
