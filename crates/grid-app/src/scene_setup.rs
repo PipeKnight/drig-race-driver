@@ -353,7 +353,8 @@ pub(crate) fn setup(
                         0.0
                     },
                     alpha_mode: if name.starts_with("trees/") {
-                        AlphaMode::Mask(source_trees::leaf_cut())
+                        // `tree_fog` cuts trees with the original's light once more.
+                        AlphaMode::Mask(source_trees::leaf_cut(true))
                     } else if name.starts_with("objects/")
                         || name.starts_with("interior/alpha/")
                     {

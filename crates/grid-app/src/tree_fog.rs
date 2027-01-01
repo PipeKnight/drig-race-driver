@@ -106,10 +106,13 @@ pub(crate) enum SourceLight {
 
 impl SourceLight {
     /// `GRID_TREE_LIGHT=engine` keeps the engine's lighting, for review.
-    /// A phone keeps it where day turns to night: that shader holds both kinds
-    /// of light and has not run on one. `GRID_TREE_LIGHT=source` tries it.
+    /// A phone takes the original's by day in its plain look too: the engine's
+    /// lighting over all those leaves hung the Adreno 740 for half a second at a
+    /// time (row 903). It keeps the engine's where day turns to night: that
+    /// shader holds both kinds of light and has not run on one.
+    /// `GRID_TREE_LIGHT=source` tries it.
     fn choose(light: Option<Light>, enhanced: bool, night: Mode, phone: bool, switch: Option<&str>) -> Self {
-        if light.is_none() || !enhanced || switch == Some("engine") {
+        if light.is_none() || !(enhanced || phone) || switch == Some("engine") {
             return Self::Engine;
         }
         match night {
@@ -354,6 +357,9 @@ fn attach(
             let mut base = standard.get(&material.0).expect("tree material ready").clone();
             let casts = standard.add(caster(&base));
             base.fog_enabled &= range == Vec4::ZERO;
+            if let (true, AlphaMode::Mask(_)) = (route.source != SourceLight::Engine, base.alpha_mode) {
+                base.alpha_mode = AlphaMode::Mask(crate::source_trees::leaf_cut(false));
+            }
             let tree = found.get(name.as_str()).cloned().unwrap_or_default();
             let normals = tree.normal.and_then(|key| normals.get(&key).cloned());
             let surface = Vec4::new(tree.wrap, tree.density, f32::from(tree.kind as u8), f32::from(u8::from(normals.is_some())));
@@ -466,6 +472,9 @@ mod tests {
         let choose = |light, enhanced, night, switch| SourceLight::choose(light, enhanced, night, false, switch);
         let phone = |night, switch| SourceLight::choose(light, true, night, true, switch);
         assert_eq!(phone(Mode::None, None), SourceLight::Day);
+        assert_eq!(SourceLight::choose(light, false, Mode::None, true, None), SourceLight::Day, "a phone's plain look");
+        assert_eq!(SourceLight::choose(light, false, Mode::None, true, Some("engine")), SourceLight::Engine);
+        assert_eq!(SourceLight::choose(light, false, Mode::Timeline, true, None), SourceLight::Engine);
         assert_eq!(phone(Mode::Timeline, None), SourceLight::Engine);
         assert_eq!(phone(Mode::Timeline, Some("source")), SourceLight::DayAndNight);
         assert_eq!(choose(light, true, Mode::None, None), SourceLight::Day);

@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2183](F2183.md) | 2027-01-01 | The phone's trees take the original's light by day, and the freezes stop |
 | [F2182](F2182.md) | 2027-01-01 | Every level of a graphics row draws something |
 | [F2181](F2181.md) | 2027-01-01 | A chosen shadow level works on phones, and what else the graphics menu does there |
 | [F2180](F2180.md) | 2027-01-01 | Corner speed light in three colours |

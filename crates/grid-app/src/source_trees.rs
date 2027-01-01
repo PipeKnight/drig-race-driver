@@ -136,9 +136,17 @@ fn crown_normals(positions: &[[f32; 3]], shift: Vec2, own: Mat4) -> Vec<[f32; 3]
 
 /// The alpha below which a full tree's texel is not drawn. The original draws
 /// twice the alpha as coverage (`dp2add_sat oC0.w, r1.w, v2.y`), half of the
-/// samples at 0.25. `GRID_LEAF_CUT` sets it for review, in hundredths.
-pub(crate) fn leaf_cut() -> f32 {
-    crate::dev::var("GRID_LEAF_CUT").ok().and_then(|v| v.parse::<u8>().ok()).map_or(0.25, |cut| f32::from(cut) / 100.)
+/// samples at 0.25. A phone keeps its cut of 0.5 where its trees carry the
+/// engine's whole lighting: over the larger leaves that hung the Adreno 740 for
+/// half a second at a time (row 903). `GRID_LEAF_CUT` sets it for review, in
+/// hundredths.
+pub(crate) fn leaf_cut(engine_light: bool) -> f32 {
+    let usual = usual_leaf_cut(engine_light, crate::mobile::enabled());
+    crate::dev::var("GRID_LEAF_CUT").ok().and_then(|v| v.parse::<u8>().ok()).map_or(usual, |cut| f32::from(cut) / 100.)
+}
+
+fn usual_leaf_cut(engine_light: bool, phone: bool) -> f32 {
+    if engine_light && phone { 0.5 } else { 0.25 }
 }
 
 pub fn append(
@@ -554,6 +562,13 @@ pub fn append(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Row 903: the engine's lighting and the larger leaves never meet on a phone.
+    #[test]
+    fn only_a_phone_with_the_engines_light_keeps_the_smaller_leaves() {
+        assert_eq!(usual_leaf_cut(true, true), 0.5);
+        assert!([(true, false), (false, true), (false, false)].iter().all(|&(engine, phone)| usual_leaf_cut(engine, phone) == 0.25));
+    }
 
     #[test]
     #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]

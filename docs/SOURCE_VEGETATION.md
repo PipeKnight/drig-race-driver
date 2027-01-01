@@ -329,7 +329,10 @@ Washington 5 %, all others below 2 %.
 Port: `tree_fog::Light` (follows the clock), `day_lit` in `tree_fog.wgsl`, used by
 `tree_fogged.wgsl` and `tree_cards.wgsl`; `tree_fog::shaded_points` and `Shade` for the five points,
 handed to the shaders as the mesh tag. At Le Mans leaves change over to the shadow map as soon as
-the night has a share in the picture; phones keep the engine's lighting there, because that shader
+the night has a share in the picture. On the desktop the plain look keeps the engine's lighting; a
+phone takes the original's by day, because the engine's over all the leaves hung its GPU (row 903).
+At Le Mans and on forced nights phones keep the engine's lighting, and with it the leaves' old cut
+of 0.5 (`source_trees::leaf_cut`). At Le Mans the reason is that the other shader
 has not run on one (`GRID_TREE_LIGHT=source` tries it). A forced night keeps the engine's lighting, which
 `night_lights.wgsl` replaces. `GRID_TREE_LIGHT=engine` draws trees with the engine's lighting, for
 review.
