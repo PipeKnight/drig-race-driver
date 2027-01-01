@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2162](F2162.md) | 2027-01-01 | Two scripted runs of one race line up the same cars |
+| [F2161](F2161.md) | 2027-01-01 | Interface text keeps the shape of the game's letters |
 | [F2160](F2160.md) | 2026-12-31 | Row 985: placed ornaments are built without the lighting code their light never uses, 0.5 to 1.3 ms less GPU time on the phone; Adreno phones draw directly |
 | [F2159](F2159.md) | 2027-01-01 | Tracks of GRID Autosport and GRID 2: what the files share and what the engine lacks |
 | [F2158](F2158.md) | 2027-01-01 | Race for two over a real line between two networks, in real time: touches and a bad line |

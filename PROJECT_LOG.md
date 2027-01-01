@@ -205,6 +205,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2162](log/F2162.md) | 2027-01-01 | Two scripted runs of one race line up the same cars |
+| [F2161](log/F2161.md) | 2027-01-01 | Interface text keeps the shape of the game's letters |
 | [F2160](log/F2160.md) | 2026-12-31 | Row 985: placed ornaments are built without the lighting code their light never uses, 0.5 to 1.3 ms less GPU time on the phone; Adreno phones draw directly |
 | [F2159](log/F2159.md) | 2027-01-01 | Tracks of GRID Autosport and GRID 2: what the files share and what the engine lacks |
 | [F2158](log/F2158.md) | 2027-01-01 | Race for two over a real line between two networks, in real time: touches and a bad line |
@@ -263,8 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2105](log/F2105.md) | 2026-12-30 | The original's music in menus, races and replays |
 | [F2104](log/F2104.md) | 2026-12-30 | The import list test counts only its own reads |
 | [F2103](log/F2103.md) | 2026-12-30 | The head-to-head and touge results against recordings |
-| [F2102](log/F2102.md) | 2026-12-28 | Replay buttons have the original's sounds |
-| [F2101](log/F2101.md) | 2026-12-30 | Leaving the results darkens the screen in the Transition mix |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

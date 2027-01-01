@@ -615,7 +615,8 @@ pub(crate) fn model_offset(runtime: &grid_tools::source_vehicle::Runtime) -> Mat
     ))
 }
 
-/// Grid-fill seed of a series event: GRID_SERIES_SEED, else the clock
+/// Grid-fill seed of a series event: GRID_SERIES_SEED, else `profile`
+/// (`ai_seed::field` fills it in a run that must repeat), else the clock
 /// (docs/SERIES.md "Grid fill").
 pub(crate) fn series_seed(profile: Option<u32>) -> u32 {
     crate::dev::var("GRID_SERIES_SEED")

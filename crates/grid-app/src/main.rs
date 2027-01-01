@@ -759,7 +759,7 @@ pub(crate) fn hosted_garage_app(
 fn scene_app(
     args: Vec<String>,
     hosted: bool,
-    profile: settings::Settings,
+    mut profile: settings::Settings,
     hosted_garage: Option<(Route, garage_world::GarageCamera, garage_world::HostedMenu)>,
 ) -> Result<Option<App>, Box<dyn std::error::Error>> {
     let _memory_tag = mem_report::enter(mem_report::Tag::Scene);
@@ -807,6 +807,8 @@ fn scene_app(
     }) = scene_args::parse(args, &profile)? else {
         return Ok(None);
     };
+    // Before the first draw of the field: a scripted race repeats (crate::ai_seed).
+    profile.series_seed = ai_seed::field(profile.series_seed, settings::diagnostics().ai_seed, drive_ticks.is_some());
     let root = game_root(root)?;
     println!("game_root path={}", root.display());
     let saved_replay = profile.saved_replay.as_deref().map(replay::file::open).transpose()?;
