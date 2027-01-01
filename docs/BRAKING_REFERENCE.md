@@ -361,7 +361,7 @@ stores: +0x1880, +0x1884, +0x1888, +0x1864 = 1.0 (0xCAF888); +0x187C = 9999.0 (0
 for +0x18C4, +0x189C, +0x18A0, +0x18A4, +0x1F60, +0x1894, +0x1890, +0x185C, +0x1878, +0x1898,
 +0x1868, +0x18C0, +0x1858 and bytes +0x1860/+0x1861. Ported 1:1 as `Car::reset_engine`, called
 by the source runtime after `configure_handling` (the verified cold constructor itself is
-unchanged; the rest of `A09CE0` is not ported here).
+unchanged). The rest of `A09CE0(1)` runs at a reset during a race (RESET_AND_RESPAWN_RESEARCH.md section 7, point 8).
 
 **Result [V]:** front-axle drivetrain residual (Nm, BA on, port / run 5): 6.6 / 9.2 at onset
 (4th), 38 / 43 at 0.6 s, 126 / 133 at 1.2 s (2nd), 162 / 175 at 1.6 s, 522 / 546 at 2.0 s (1st);
@@ -485,6 +485,6 @@ captures").**
 
 1. Repeat a BA-off live run with the extended capture, and runs at a second onset speed;
    compare idle +E34 from rest.
-2. Port the rest of the original car reset `A09CE0` where it differs from the port's state.
+2. ~~Port the rest of the original car reset `A09CE0`.~~ Done for the reset during a race ([F2186](../log/F2186.md)).
 3. Retry the default setup (`local/driving/setup-F372/setup-wiring-v3.patch`, with the wall-test
    re-baseline from v2) on top of the engine reset.

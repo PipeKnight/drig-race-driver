@@ -2619,6 +2619,7 @@ fn an_attached_caliper_steers_and_travels_without_the_spin() {
         phase: 0.,
         shift: 0.,
         camber: 0.,
+        wobble: 0.,
         deformation_translation: [0.; 3],
         deformation_orientation: identity,
     };
@@ -2635,6 +2636,13 @@ fn an_attached_caliper_steers_and_travels_without_the_spin() {
     // The spin does not reach the caliper.
     assert!(caliper.abs_diff_eq(caliper_motion(grid_tools::source_vehicle::WheelPose { phase: -0.7, ..turned }), 1e-6));
     assert!(!caliper.abs_diff_eq(wheel_motion(turned), 1e-3));
+    // A damaged wheel's wobble shakes the caliper with its wheel (row 354).
+    let shaken = grid_tools::source_vehicle::WheelPose { wobble: 0.1, ..turned };
+    assert!(!caliper_motion(shaken).abs_diff_eq(caliper, 1e-3));
+    let spin = Mat4::from_translation(Vec3::from_array(still.anchor))
+        * Mat4::from_rotation_x(turned.phase)
+        * Mat4::from_translation(-Vec3::from_array(still.anchor));
+    assert!((caliper_motion(shaken) * spin).abs_diff_eq(wheel_motion(shaken), 1e-6));
     // It travels with the wheel centre and turns by the steering yaw about it.
     let anchor = Vec3::from_array(still.anchor);
     assert!(caliper.transform_point3(anchor).abs_diff_eq(anchor + Vec3::Y * 0.04, 1e-6));

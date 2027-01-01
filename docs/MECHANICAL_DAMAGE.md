@@ -58,7 +58,7 @@ Wheel/landing impacts use `min/maxLandAccToCauseDamage` (0.8 / 8.5). Each compon
 The suspension "spring loss" word (+3C8 + 0x18·wheel) is written by 9C5B90 but has no reader: a sweep of
 every instruction for car offsets D1B8/D1D0/D1E8/D200 finds none, the verified copier 9BD7F0 does not copy
 it, and the mutable-relative `+3C8` hits are in other objects [D, linear sweep `scan-01.json`]. The
-per-wheel wobble angle +3D0 (car D1C0 + 0x18·wheel) is read by 9FBCB3 in the wheel presentation.
+per-wheel wobble angle +3D0 (car D1C0 + 0x18·wheel) is read by 9FBCB3 in the wheel presentation ([DRAWN_WHEELS](DRAWN_WHEELS.md) "The placement", ported).
 
 ## 3. The damage option (FUN_00654C20) [D]
 

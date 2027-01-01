@@ -177,7 +177,7 @@ pub fn kick(strength: Option<f32>, seed: u32) -> V3 {
 fn rows(m: &[f32; 16]) -> Matrix {
     std::array::from_fn(|r| std::array::from_fn(|c| m[r * 4 + c]))
 }
-fn product(a: &Matrix, b: &Matrix) -> Matrix {
+pub(crate) fn product(a: &Matrix, b: &Matrix) -> Matrix {
     std::array::from_fn(|r| std::array::from_fn(|c| (0..4).map(|k| a[r][k] * b[k][c]).sum()))
 }
 fn translation(v: V3) -> Matrix {
@@ -190,14 +190,12 @@ fn translation(v: V3) -> Matrix {
 }
 
 /// Car-model rest space to car space for wheel `w` (row vectors): the
-/// presentation's wheel motion (anchor, suspension, deformation, steering,
-/// spin phase).
+/// presentation's wheel motion (anchor, suspension, spin and the hub,
+/// [`WheelPose::hub`]).
 pub fn wheel_motion(w: &WheelPose) -> Matrix {
     let centre: V3 = std::array::from_fn(|j| {
         w.anchor[j] + w.deformation_translation[j] + w.axis[j] * w.displacement
     });
-    let yaw = w.steering[1].sim_atan2(w.steering[0]);
-    let (sy, cy) = yaw.sim_sin_cos();
     let (sx, cx) = w.phase.sim_sin_cos();
     let rx = [
         [1., 0., 0., 0.],
@@ -205,14 +203,8 @@ pub fn wheel_motion(w: &WheelPose) -> Matrix {
         [0., -sx, cx, 0.],
         [0., 0., 0., 1.],
     ];
-    let ry = [
-        [cy, 0., -sy, 0.],
-        [0., 1., 0., 0.],
-        [sy, 0., cy, 0.],
-        [0., 0., 0., 1.],
-    ];
     let mut m = translation(w.anchor.map(|v| -v));
-    for next in [rx, ry, w.deformation_orientation, translation(centre)] {
+    for next in [rx, w.hub(), translation(centre)] {
         m = product(&m, &next);
     }
     m

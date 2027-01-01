@@ -363,8 +363,11 @@ Checks (2026-11-09, release, the Lacetti from `slot_00`, flipped on its roof on 
    (9BA420, [BONUS_CODES](BONUS_CODES.md)); +0xDE4 is the HUD's Boost (RACE_HUD.md).
 7. The original's overlap test uses the car's phantom (car+0xDCC/+0xDD0); the port tests
    the car's world bodies against the other cars' bodies (`overlaps_other_car`) [I].
-8. The rest of 0xA09CE0(1) before the placement (3.3): brake temperature, tyre histories
-   and engine state are kept (backlog row 3).
+8. ~~The rest of 0xA09CE0(1) before the placement (3.3)~~: ported ([F2186](../log/F2186.md)) as
+   `reset_lines::reset_car`, called by `player_reset::place`. The brakes go back to 293.15 K (recorded on 31 December 2026: from 297 K, in the tick of the reset [V]); engine, gearbox,
+   controls, wheels with their tyre history, suspension and the body's drawn sway are as at the start. The wheel
+   travel is 0 when the car is put on the ground. Damage, deformation, flat tyres and lost wheels stay. The suspension
+   axes and the car's box (0xA01960) are not computed again: they follow from the car's properties.
 
 ## 8. A car wedged against tyre stacks (Washington, F620)
 

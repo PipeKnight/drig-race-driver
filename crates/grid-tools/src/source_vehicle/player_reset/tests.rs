@@ -499,6 +499,11 @@ fn a_refused_solo_tick_is_recovered_on_the_reset_line() {
             pose[12] += 2e5;
             car.set_pose_at_rest(pose);
         };
+        for i in 0..4 {
+            let hot = (0x1990 + i * 0x150 + 0x13c) / 4;
+            car.state.car.owner.vehicle[hot] = 800f32.to_bits();
+            car.state.car.frame.body[hot] = 800f32.to_bits();
+        }
         lost(&mut car);
         let error = car.tick_with_body_geometry(GO, &geometry).unwrap_err();
         println!("refused: {error}");
@@ -506,6 +511,8 @@ fn a_refused_solo_tick_is_recovered_on_the_reset_line() {
         let r = reset.recover(&mut car, Some(&line), tick).unwrap();
         check_placed(&car, &r, false);
         assert_eq!(car.state.car.owner.vehicle[0xcdf0 / 4..0xce30 / 4], damage[..]);
+        // The car reset 0xA09CE0(1) before the placement.
+        assert_eq!(car.brake_temperatures(), [293.15; 4]);
         assert_eq!(reset.job, None);
         // Drives on: placed at rest in the gear it had (the reset job's
         // controls-off tail is skipped), so it pulls away slower than after

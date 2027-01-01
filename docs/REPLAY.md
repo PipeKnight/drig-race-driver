@@ -589,7 +589,8 @@ and no screen (docs/CUT_CONTENT.md 6.1). Format, folder and limits are AUTHORED.
 - **Old files.** The frames hold states, so changed physics or AI cannot change a saved race. What can
   break is the reading: `frame::VERSION` numbers the byte layout. A change to what `Encoder::encode`
   writes needs a new number, and the decoder has to go on reading the old ones. The test
-  `a_file_of_version_1_still_plays` reads a file kept in the repository (synthetic cars). A file of a
+  `a_file_of_version_1_still_plays` reads a file kept in the repository (synthetic cars). Version 2 adds
+  the wobble of damaged wheels ([F2187](../log/F2187.md)) to frames that have one. A file of a
   newer version is refused with that reason.
 - **Limits.** A Pro Touge replay holds the last leg only, as the live one does. Files are not promised
   to work in another version of DRIG than the one that wrote them or a later one. A mod car or mod

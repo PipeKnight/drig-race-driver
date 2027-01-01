@@ -474,7 +474,7 @@ pub fn list(dir: &Path) -> Vec<Listed> {
 pub(super) mod tests {
     use super::{
         super::{
-            frame::{Decoder, Encoder, Snapshot, tests::snapshot},
+            frame::{Decoder, Encoder, Snapshot, tests::{snapshot, wobbling}},
             stream::Limits,
         },
         *,
@@ -489,6 +489,10 @@ pub(super) mod tests {
 
     /// A race of `n` frames, recorded as `Replay::record` does.
     pub fn race(n: u64, spool: Option<PathBuf>, memory: usize) -> Stream {
+        race_of(snapshot, n, spool, memory)
+    }
+
+    fn race_of(snapshot: fn(u64) -> Snapshot, n: u64, spool: Option<PathBuf>, memory: usize) -> Stream {
         let mut stream = Stream::new(Limits { memory, chunk: 15_000, spool: 1 << 30 }, spool);
         let mut encoder = Encoder::default();
         for k in 0..n {
@@ -624,22 +628,32 @@ pub(super) mod tests {
     }
 
     /// The files of released versions stay readable. This one was written by
-    /// the test itself when frame version 1 was made (synthetic cars, no game
-    /// data). If it fails after a change to `frame.rs`, the bytes of a frame
+    /// this test when frame version 1 was made (synthetic cars, no game data).
+    /// If it or the next one fails after a change to `frame.rs`, the bytes of a frame
     /// have changed: raise `frame::VERSION`, keep the old reading for the old
     /// number, and add a file of the new version here.
     #[test]
     fn a_file_of_version_1_still_plays() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/replay/saved/v1.drigreplay");
-        if std::env::var_os("GRID_WRITE_REPLAY_SAMPLE").is_some() {
-            let live = race(70, None, 40_000);
-            write(&path, &meta(&live), &side(), live.export().unwrap()).unwrap();
-        }
         let mut saved = open(&path).unwrap();
         assert_eq!(saved.side, side());
         assert_eq!(saved.meta.scene["game.route"], "tracks/a/b/route_0");
         let frames = all(&mut saved.stream);
         assert!(frames.len() > super::super::frame::KEY_INTERVAL);
         assert!(frames.iter().all(|f| *f == snapshot(f.tick)));
+    }
+
+    /// Version 2: a wheel wobbles. `GRID_WRITE_REPLAY_SAMPLE` writes the file.
+    #[test]
+    fn a_file_of_version_2_still_plays() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/replay/saved/v2.drigreplay");
+        if std::env::var_os("GRID_WRITE_REPLAY_SAMPLE").is_some() {
+            let live = race_of(wobbling, 70, None, 40_000);
+            write(&path, &meta(&live), &side(), live.export().unwrap()).unwrap();
+        }
+        let mut saved = open(&path).unwrap();
+        let frames = all(&mut saved.stream);
+        assert!(frames.iter().any(|f| f.cars[0].geometry[2].look.wobble != 0.));
+        assert!(frames.iter().all(|f| *f == wobbling(f.tick)));
     }
 }

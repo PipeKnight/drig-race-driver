@@ -1316,13 +1316,17 @@ pub fn props(world: &grid_tools::dynamic_props::PropWorld, bodies: &[grid_world:
 
 /// The live presentation's caliper transform from a replayed wheel.
 fn caliper_motion(wheel: &Wheel, geometry: &WheelGeometry) -> Mat4 {
-    wheel_motion(&Wheel { phase: 0., ..*wheel }, geometry)
+    crate::caliper_motion(wheel_pose(wheel, geometry))
 }
 
 /// The live presentation's wheel transform from a replayed wheel.
 pub fn wheel_motion(wheel: &Wheel, geometry: &WheelGeometry) -> Mat4 {
+    crate::wheel_motion(wheel_pose(wheel, geometry))
+}
+
+fn wheel_pose(wheel: &Wheel, geometry: &WheelGeometry) -> grid_tools::source_vehicle::WheelPose {
     let (displacement, shift, camber) = geometry.look.place(geometry.anchor[0], wheel.road);
-    crate::wheel_motion(grid_tools::source_vehicle::WheelPose {
+    grid_tools::source_vehicle::WheelPose {
         anchor: geometry.anchor,
         axis: geometry.axis,
         displacement,
@@ -1330,9 +1334,10 @@ pub fn wheel_motion(wheel: &Wheel, geometry: &WheelGeometry) -> Mat4 {
         phase: wheel.phase,
         shift,
         camber,
+        wobble: geometry.look.tilt(wheel.spin),
         deformation_translation: geometry.deformation_translation,
         deformation_orientation: geometry.deformation_orientation,
-    })
+    }
 }
 
 pub fn install(

@@ -207,9 +207,8 @@ Decompilations of 9D9F80, 9A8BB0, 9DC270, 7E9D60, 9B9A90 and 9BA2B6 (entry 9B9DA
   therefore not merged into its car's batch (`car_batch`): on an opponent it is one of the batch's extras and
   follows the car's level of detail. After a loss, a caliper that does not fly holds the car-local motion of
   the loss tick (`LostWheel::caliper_hub`), as 9FA6E0 stops posing that wheel's nodes.
-- Not ported: 9FBCB3 in the same block turns the posed node by the wheel's damage wobble angle (+3D0, car
-  D1C0 + 0x18 i; MECHANICAL_DAMAGE.md section 2), so a damaged wheel's caliper (or wheel, without a caliper)
-  shakes. The port draws no wobble (backlog row 354).
+- 9FBCB3 in the same block tilts the hub by the wheel's damage wobble (row 354): [DRAWN_WHEELS](DRAWN_WHEELS.md)
+  "The placement". `WheelPose::hub` is the one rotation for caliper, disc, rim and tyre, live and in the replay.
 - Log line `drive_wheel_detached car= tick= wheel= impact_strength=`; the HUD says
   "Lost the front-left wheel; controls disabled; R resets".
 

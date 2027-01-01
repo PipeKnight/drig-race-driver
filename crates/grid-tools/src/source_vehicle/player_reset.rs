@@ -297,12 +297,30 @@ impl PlayerReset {
     }
 }
 
-/// The placement (0x612C90 event 4): the car at rest on the line at
+/// The placement (0x612C90 event 4): the car reset 0xA09CE0(1)
+/// ([`Runtime::reset_car`]), then the car at rest on the line at
 /// `distance`, stepped back [`reset_lines::OVERLAP_STEP`] along the line
 /// while it overlaps another car, at most [`reset_lines::OVERLAP_TRIES`]
 /// tries (the last one stands: the car is a ghost until clear). A retired
-/// player is refused.
+/// player is refused. A failed placement changes nothing.
 pub fn place(
+    player: &mut Runtime,
+    shared: Option<&mut MultiRuntime>,
+    line: &ResetLine,
+    distance: f32,
+) -> Result<Reset, Error> {
+    let car = &player.state.car;
+    let before = (car.owner.vehicle.clone(), car.frame.body);
+    player.reset_car();
+    let result = place_reset(player, shared, line, distance);
+    if result.is_err() {
+        let car = &mut player.state.car;
+        (car.owner.vehicle, car.frame.body) = before;
+    }
+    result
+}
+
+fn place_reset(
     player: &mut Runtime,
     shared: Option<&mut MultiRuntime>,
     line: &ResetLine,

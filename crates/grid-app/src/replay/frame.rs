@@ -406,8 +406,8 @@ const WORN_WORD: usize = TOUCHING_WORD + 2;
 const WORDS: usize = WORN_WORD + 1;
 /// The layout of a frame's bytes. Saved replays (file.rs) keep frames, so a
 /// change to what [`Encoder::encode`] writes needs a new number, and
-/// [`decode`] has to go on reading the old ones.
-pub const VERSION: u32 = 1;
+/// [`decode`] has to go on reading the old ones. 2: [`HAS_WOBBLE`].
+pub const VERSION: u32 = 2;
 type Words = [u32; WORDS];
 const MASK: usize = WORDS.div_ceil(8);
 /// The mask a key frame leaves: no delta mask can equal it.
@@ -418,6 +418,9 @@ pub const KEY_INTERVAL: usize = 64;
 const KEY_FRAME: u8 = 0;
 const DELTA_FRAME: u8 = 1;
 const HAS_DIRT: u8 = 0x80;
+/// Each wheel geometry written out in this frame ends with its wobble. A frame
+/// without a wobbling wheel keeps the layout of version 1.
+const HAS_WOBBLE: u8 = 0x40;
 /// Steps of a [`Touch`]'s normal and of its velocities and strengths (m/s).
 const NORMAL_STEPS: f32 = 16384.;
 const SPEED_STEPS: f32 = 128.;
@@ -761,7 +764,8 @@ impl Encoder {
         let mut w = Writer::default();
         w.u64(snapshot.tick);
         let frame_type = if key { KEY_FRAME } else { DELTA_FRAME };
-        w.u8(frame_type | if has_dirt { HAS_DIRT } else { 0 });
+        let has_wobble = snapshot.cars.iter().flat_map(|car| &car.geometry).any(|g| g.look.wobble != 0.);
+        w.u8(frame_type | if has_dirt { HAS_DIRT } else { 0 } | if has_wobble { HAS_WOBBLE } else { 0 });
         w.u8(u8::try_from(snapshot.cars.len()).expect("at most 255 cars"));
         self.geometry.resize(snapshot.cars.len(), None);
         self.deformation.resize(snapshot.cars.len(), None);
@@ -809,6 +813,9 @@ impl Encoder {
                         w.f32s(&[g.look.limit, g.look.camber]);
                         w.f32s(&g.look.up);
                         w.f32s(&g.look.down);
+                        if has_wobble {
+                            w.f32(g.look.wobble);
+                        }
                     }
                     self.geometry[i] = Some((car.geometry, number));
                 }
@@ -914,7 +921,7 @@ impl Encoder {
 
 /// The frame's bytes are a key frame.
 fn is_key(bytes: &[u8]) -> bool {
-    bytes.get(8).is_some_and(|kind| kind & !HAS_DIRT == KEY_FRAME)
+    bytes.get(8).is_some_and(|kind| kind & !(HAS_DIRT | HAS_WOBBLE) == KEY_FRAME)
 }
 
 /// Parses one frame's shared items; `None` for malformed bytes. The
@@ -923,7 +930,7 @@ pub fn decode(bytes: &[u8]) -> Option<Frame> {
     let mut r = Reader(bytes);
     let tick = r.u64()?;
     let frame_type = r.u8()?;
-    let key = match frame_type & !HAS_DIRT {
+    let key = match frame_type & !(HAS_DIRT | HAS_WOBBLE) {
         KEY_FRAME => true,
         DELTA_FRAME => false,
         _ => return None,
@@ -954,7 +961,10 @@ pub fn decode(bytes: &[u8]) -> Option<Frame> {
                     *row = r.f32s()?;
                 }
                 let [limit, camber] = r.f32s()?;
-                g.look = WheelLook { limit, camber, up: r.f32s()?, down: r.f32s()? };
+                g.look = WheelLook { limit, camber, wobble: 0., up: r.f32s()?, down: r.f32s()? };
+                if frame_type & HAS_WOBBLE != 0 {
+                    g.look.wobble = r.f32()?;
+                }
             }
             Shared::Inline(out)
         };
@@ -1457,7 +1467,7 @@ pub(crate) mod tests {
                 axis: [0., 1., 0.],
                 deformation_translation: [0.; 3],
                 deformation_orientation: Mat4::IDENTITY.to_cols_array_2d(),
-                look: WheelLook { limit: 0.05, up: [0.5, 0., 0.5], down: [0.5, 0., 0.2], camber: -0.02 },
+                look: WheelLook { limit: 0.05, up: [0.5, 0., 0.5], down: [0.5, 0., 0.2], camber: -0.02, wobble: 0. },
             }; 4],
             deformation: None,
             lost: [None; 4],
@@ -1735,6 +1745,28 @@ pub(crate) mod tests {
         }
         assert_eq!(zigzag(1), 2);
         assert_eq!(zigzag(u32::MAX), 1);
+    }
+
+    /// [`snapshot`] with a damaged wheel from tick 20 on.
+    pub(crate) fn wobbling(tick: u64) -> Snapshot {
+        let mut s = snapshot(tick);
+        if tick >= 20 {
+            s.cars[0].geometry[2].look.wobble = 0.225;
+        }
+        s
+    }
+
+    #[test]
+    fn a_wobbling_wheel_marks_its_frames() {
+        let mut encoder = Encoder::default();
+        let frames: Vec<_> = (0..40).map(|n| encoder.encode(&wobbling(n), n as u32)).collect();
+        let mut decoder = Decoder::default();
+        for (n, bytes) in frames.iter().enumerate() {
+            assert_eq!(bytes[8] & HAS_WOBBLE != 0, n >= 20, "frame {n}");
+            assert_eq!(is_key(bytes), n == 0, "frame {n}");
+            let s = decoder.snapshot(n, read(&frames)).unwrap();
+            assert_eq!(bits(&s), bits(&wobbling(n as u64)), "frame {n}");
+        }
     }
 
     #[test]

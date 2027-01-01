@@ -781,26 +781,27 @@ pub(crate) fn wheel_joint(joint: &[u8]) -> Option<usize> {
 /// command or integrate a second wheel clock. Deformation uses the owned whole
 /// wheel kernel; this render composition remains an independent presentation.
 pub(crate) fn wheel_motion(wheel: grid_tools::source_vehicle::WheelPose) -> Mat4 {
+    hub_motion(&wheel)
+        * Mat4::from_rotation_x(wheel.phase)
+        * Mat4::from_translation(-Vec3::from_array(wheel.anchor))
+}
+
+/// The hub's place and rotation: everything of a wheel but its spin.
+fn hub_motion(wheel: &grid_tools::source_vehicle::WheelPose) -> Mat4 {
     let anchor = Vec3::from_array(wheel.anchor);
     let center = anchor
         + Vec3::from_array(wheel.deformation_translation)
         + Vec3::from_array(wheel.axis) * wheel.displacement
         + Vec3::X * wheel.shift;
-    let yaw = wheel.steering[1].atan2(wheel.steering[0]);
-    Mat4::from_translation(center)
-        * Mat4::from_cols_array_2d(&wheel.deformation_orientation)
-        * Mat4::from_rotation_y(yaw)
-        * Mat4::from_rotation_z(wheel.camber)
-        * Mat4::from_rotation_x(wheel.phase)
-        * Mat4::from_translation(-anchor)
+    Mat4::from_translation(center) * Mat4::from_cols_array_2d(&wheel.hub())
 }
 
-/// The brake caliper's motion on its car: the wheel's steering yaw, lean and
-/// suspension travel without the spin. 9FA6E0's attached branch turns the
+/// The brake caliper's motion on its car: the wheel's steering yaw, lean,
+/// wobble and suspension travel without the spin. 9FA6E0's attached branch turns the
 /// caliper node (0x33 + i) by atan(+19BC / +19B8) and moves it with the wheel
 /// centre, on every car (row 184, docs/WHEEL_DETACHMENT.md section 5).
 pub(crate) fn caliper_motion(wheel: grid_tools::source_vehicle::WheelPose) -> Mat4 {
-    wheel_motion(grid_tools::source_vehicle::WheelPose { phase: 0., ..wheel })
+    hub_motion(&wheel) * Mat4::from_translation(-Vec3::from_array(wheel.anchor))
 }
 
 /// A car part's motion on its car from the wheel and caliper motions of the

@@ -140,6 +140,7 @@ mod tests {
                 phase: 0.,
                 shift: 0.,
                 camber: 0.,
+                wobble: 0.,
                 deformation_translation: [0.; 3],
                 deformation_orientation: bevy::prelude::Mat4::IDENTITY.to_cols_array_2d(),
             });

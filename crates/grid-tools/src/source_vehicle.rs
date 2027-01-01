@@ -153,8 +153,46 @@ pub struct WheelPose {
     /// car's length ([`WheelLook`]); 0 in the physical pose.
     pub shift: f32,
     pub camber: f32,
+    /// How far a damaged wheel's hub tilts now ([`WheelLook::tilt`]); 0 in the
+    /// physical pose.
+    pub wobble: f32,
     pub deformation_translation: [f32; 3],
     pub deformation_orientation: [[f32; 4]; 4],
+}
+
+fn sin_cos(angle: f32) -> (f32, f32) {
+    (f64::from(angle).sim_sin() as f32, f64::from(angle).sim_cos() as f32)
+}
+
+impl WheelPose {
+    /// The hub's rotation in the car (row vectors), which the caliper, disc,
+    /// rim and tyre share (0x9FA6E0). In order: the bend of a damaged wheel,
+    /// the lean, the wobble, the steering yaw. The wheel spins inside the hub.
+    ///
+    /// The wobble tilts the hub about its upright axis turned about the axle
+    /// by half the wheel's angle, so it comes round once in two turns.
+    pub fn hub(&self) -> [[f32; 4]; 4] {
+        let (lean, upright) = sin_cos(self.camber);
+        let leaning = [[upright, lean, 0., 0.], [-lean, upright, 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]];
+        let [cos, sin] = self.steering;
+        let length = cos.sim_hypot(sin);
+        let (cos, sin) = if length > 0. { (cos / length, sin / length) } else { (1., 0.) };
+        let steered = [[cos, 0., -sin, 0.], [0., 1., 0., 0.], [sin, 0., cos, 0.], [0., 0., 0., 1.]];
+        let mut hub = crate::loose_wheel::product(&self.deformation_orientation, &leaning);
+        if self.wobble != 0. {
+            let (along, up) = sin_cos(self.phase * 0.5);
+            let [x, y, z] = [along * sin, up, along * cos];
+            let (s, c) = sin_cos(self.wobble);
+            let t = 1. - c;
+            hub = crate::loose_wheel::product(&hub, &[
+                [c + x * x * t, z * s + x * y * t, x * z * t - y * s, 0.],
+                [x * y * t - z * s, c + y * y * t, x * s + y * z * t, 0.],
+                [y * s + x * z * t, y * z * t - x * s, c + z * z * t, 0.],
+                [0., 0., 0., 1.],
+            ]);
+        }
+        crate::loose_wheel::product(&hub, &steered)
+    }
 }
 
 /// How far a car lets a drawn wheel follow its suspension (0x9FA6E0, read
@@ -172,12 +210,15 @@ pub struct WheelLook {
     /// The lean at no travel (wheel +0xEC with car +0x1320 front, +0x131C
     /// rear); negative leans the top inwards.
     pub camber: f32,
+    /// The wobble (rad) that the wheel's damage gives it (car +0xD1C0 +
+    /// 0x18 * i, the handling damage's `maxWobbleAngle` at the most).
+    pub wobble: f32,
 }
 
 impl Default for WheelLook {
     /// A wheel that follows its suspension upright.
     fn default() -> Self {
-        Self { limit: f32::MAX, up: [0.; 3], down: [0.; 3], camber: 0. }
+        Self { limit: f32::MAX, up: [0.; 3], down: [0.; 3], camber: 0., wobble: 0. }
     }
 }
 
@@ -191,17 +232,20 @@ impl WheelLook {
         let camber = self.camber - lean * travel;
         if x >= 0. { (travel, -inwards, -camber) } else { (travel, inwards, camber) }
     }
+
+    /// How far the hub of a damaged wheel tilts at `spin` rad/s: the whole
+    /// wobble up to 2 rad/s, a fifth of it from 30 rad/s on (0x9FBCB3).
+    pub fn tilt(&self, spin: f32) -> f32 {
+        self.wobble * ((1. - (spin.abs() - 2.) * (1. / 28.)).clamp(0., 1.) * 0.8 + 0.2)
+    }
 }
 
 /// The height of [`Runtime::lean_heights`] for a drawn wheel of `radius` whose
 /// rim spans `width` along the axle from the wheel's centre (0x9FA6E0).
 fn lean_height(wheel: &WheelPose, radius: f32, width: [f32; 2]) -> Option<f32> {
-    let turn = |angle: f32| (f64::from(angle).sim_sin() as f32, f64::from(angle).sim_cos() as f32);
-    let (lean, upright) = turn(wheel.camber);
-    // How far the bent axle of the leaning wheel points up. The hub carries
-    // the bend, not the wheel spinning on it: every car has a caliper node.
-    let bent = wheel.deformation_orientation[0];
-    let up = bent[0] * lean + bent[1] * upright;
+    // How far the wheel's axle points up. The hub carries it, not the wheel
+    // spinning on it: every car has a caliper node.
+    let up = wheel.hub()[0][1];
     // The rim's lower edge: along the axle to the side that points down, then
     // the radius straight down in the wheel's plane.
     let edge = if up < 0. { width[1] } else { width[0] };
@@ -244,7 +288,7 @@ fn accumulate_dirt(old: f32, delta: f32, vehicle: &[u32], rate: impl Fn(u32) -> 
 /// travel inwards on either side, and the top leans in.
 #[test]
 fn a_drawn_wheel_stops_at_its_limit_and_goes_inwards() {
-    let look = WheelLook { limit: 0.05, up: [0.5, 0.2, 0.5], down: [0.3, 0., 0.1], camber: -0.02 };
+    let look = WheelLook { limit: 0.05, up: [0.5, 0.2, 0.5], down: [0.3, 0., 0.1], camber: -0.02, wobble: 0. };
     let near = |a: (f32, f32, f32), b: (f32, f32, f32)| {
         (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6 && (a.2 - b.2).abs() < 1e-6
     };
@@ -306,6 +350,7 @@ fn a_leaning_wheel_stands_on_the_edge_of_its_rim() {
         phase,
         shift: 0.,
         camber,
+        wobble: 0.,
         deformation_translation: [0.; 3],
         deformation_orientation: orientation,
     };
@@ -323,6 +368,48 @@ fn a_leaning_wheel_stands_on_the_edge_of_its_rim() {
         let turned = lean_height(&wheel(0., phase, bent), 0.33, [-0.12, 0.03]).unwrap();
         assert!((turned - expected(0.05, 0.12)).abs() < 1e-6);
     }
+}
+
+/// By hand from 0x9FBCB3: the tilt falls with the spin, goes round with half
+/// the wheel's angle, and the axle leans by all of it when it points up.
+#[test]
+fn a_damaged_wheel_wobbles_once_in_two_turns() {
+    use std::f32::consts::{PI, TAU};
+    let look = WheelLook { wobble: 0.225, ..Default::default() };
+    for (spin, part) in [(0., 1.), (-2., 1.), (16., 0.6), (-30., 0.2), (200., 0.2)] {
+        assert!((look.tilt(spin) - 0.225 * part).abs() < 1e-6, "{spin}");
+    }
+    assert_eq!(WheelLook::default().tilt(0.), 0.);
+    let at = |phase: f32, yaw: f32| WheelPose {
+        anchor: [0.8, 0., 1.],
+        axis: [0., 1., 0.],
+        displacement: 0.,
+        steering: [yaw.sim_cos(), yaw.sim_sin()],
+        phase,
+        shift: 0.,
+        camber: 0.,
+        wobble: 0.2,
+        deformation_translation: [0.; 3],
+        deformation_orientation: std::array::from_fn(|i| std::array::from_fn(|j| f32::from(i == j))),
+    };
+    let axle = |phase| -> [f32; 3] { at(phase, 0.).hub()[0][..3].try_into().unwrap() };
+    let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5);
+    let (s, c) = 0.2_f32.sim_sin_cos();
+    // Sideways, up, the other way, down, and round again after two turns.
+    for (phase, expected) in [(0., [c, 0., -s]), (PI, [c, s, 0.]), (TAU, [c, 0., s]), (3. * PI, [c, -s, 0.]), (2. * TAU, [c, 0., -s])] {
+        assert!(near(axle(phase), expected), "{phase} {:?}", axle(phase));
+    }
+    // It stays a rotation in a bend, and an axle pointing up moves the car.
+    let hub = at(1.3, 0.5).hub();
+    for i in 0..3 {
+        for j in 0..3 {
+            let dot: f32 = (0..3).map(|k| hub[i][k] * hub[j][k]).sum();
+            assert!((dot - f32::from(i == j)).abs() < 1e-5);
+        }
+    }
+    let height = |phase| lean_height(&at(phase, 0.), 0.33, [-0.12, 0.03]).unwrap();
+    assert!(height(0.).abs() < 1e-6);
+    assert!((height(PI) - (0.33 - 0.33 * c - 0.12 * s)).abs() < 1e-6);
 }
 
 /// Purchased cars stand at the original's recorded heights (+0x140 of the
@@ -617,6 +704,7 @@ impl Runtime {
                 phase: f(w + 0x110),
                 shift: 0.,
                 camber: 0.,
+                wobble: 0.,
                 deformation_translation: std::array::from_fn(|a| {
                     if self.deformation_enabled {
                         f(0x1650 + i * 16 + a * 4)
@@ -651,8 +739,9 @@ impl Runtime {
             up: row(curves),
             down: row(curves + 12),
             camber: f(0x1990 + i * 0x150 + 0xec) + f(camber),
+            wobble: f(0xd1c0 + i * 0x18),
         };
-        let words = look.up.iter().chain(&look.down).chain([&look.limit, &look.camber]);
+        let words = look.up.iter().chain(&look.down).chain([&look.limit, &look.camber, &look.wobble]);
         if words.into_iter().all(|v| v.is_finite()) { look } else { WheelLook::default() }
     }
 
@@ -710,8 +799,10 @@ impl Runtime {
         let travel = self.road_travel();
         let mut wheels = self.wheels();
         for (i, wheel) in wheels.iter_mut().enumerate() {
-            (wheel.displacement, wheel.shift, wheel.camber) =
-                self.wheel_look(i).place(wheel.anchor[0], travel[i]);
+            let look = self.wheel_look(i);
+            (wheel.displacement, wheel.shift, wheel.camber) = look.place(wheel.anchor[0], travel[i]);
+            wheel.wobble =
+                look.tilt(f32::from_bits(self.state.car.owner.vehicle[(0x1990 + i * 0x150 + 0x104) / 4]));
             wheel.steering = self.drawn_steering(i);
         }
         wheels
@@ -2106,6 +2197,15 @@ impl Runtime {
         }
         self.commit_placement(placement);
         Ok(())
+    }
+
+    /// The car reset of the original's reset job before its placement
+    /// ([`grid_world::reset_lines::reset_car`]): brakes, tyres, engine,
+    /// gearbox and suspension as at the start, damage kept.
+    pub(crate) fn reset_car(&mut self) {
+        let car = &mut self.state.car;
+        grid_world::reset_lines::reset_car(car.owner.vehicle.front_mut());
+        car.frame.body.copy_from_slice(&car.owner.vehicle[..vehicle_force::BODY_WORDS]);
     }
 
     /// The placement of [`Self::place_at_rest`] for the physical record

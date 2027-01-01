@@ -205,6 +205,8 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2187](log/F2187.md) | 2026-12-31 | Damaged wheels wobble |
+| [F2186](log/F2186.md) | 2026-12-31 | A car reset renews the car but not its damage |
 | [F2185](log/F2185.md) | 2026-12-30 | Open wheels have their boxes in contacts |
 | [F2184](log/F2184.md) | 2026-12-30 | A leaning wheel lifts its car a few millimetres |
 | [F2183](log/F2183.md) | 2027-01-01 | The phone's trees take the original's light by day, and the freezes stop |
@@ -263,8 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2130](log/F2130.md) | 2026-12-29 | The drift meter fills as fast as the original's |
 | [F2129](log/F2129.md) | 2026-12-29 | The cars that stand in the race intro smoke |
 | [F2128](log/F2128.md) | 2026-12-29 | Replay views from the car move between samples |
-| [F2127](log/F2127.md) | 2026-12-29 | Race Day's Midnight Touge ends like the original |
-| [F2126](log/F2126.md) | 2026-12-30 | Names at a Haruna night stand in its dark light |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

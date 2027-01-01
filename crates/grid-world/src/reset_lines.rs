@@ -142,6 +142,80 @@ pub fn stop_drivetrain(words: &mut [u32]) {
     clear_suspension_history(words);
 }
 
+fn set_byte(words: &mut [u32], offset: usize, value: u8) {
+    let shift = offset % 4 * 8;
+    let word = &mut words[offset / 4];
+    *word = *word & !(0xff << shift) | u32::from(value) << shift;
+}
+
+/// 293.15 K, the temperature that a brake starts with (0x997690).
+pub const COLD_BRAKE: f32 = f32::from_bits(0x4392_9333);
+
+/// The car reset 0xA09CE0(1) on the car words, which the reset job runs
+/// before its placement (0x612C90 event 4): the engine (0x996C70), the
+/// controls, the gearbox (0x996B70), every wheel with its tyre's history and
+/// its brake's heat (0x997690), the suspension context (0x9C10B0) and the
+/// timers and drawn sway of the body are as at the start of a race. Damage,
+/// deformation, flat tyres and the properties stay: only 0xA09CE0(0) renews
+/// them. The suspension's axes and the car's box (0xA01960) are left out,
+/// since they follow from properties that have not changed.
+pub fn reset_car(words: &mut [u32]) {
+    let one = 1f32;
+    for (offset, value) in [
+        // 0x996C70
+        (0x1880, one), (0x1884, one), (0x18c4, 0.), (0x189c, 0.), (0x18a0, 0.), (0x18a4, 0.),
+        (0x1f60, 0.), (0x1894, 0.), (0x1890, 0.), (0x185c, 0.), (0x1878, 0.), (0x187c, 9999.),
+        (0x1888, one), (0x1898, 0.), (0x1868, 0.), (0x1864, one),
+        // The controls, and 0x996B70
+        (0xe34, 0.), (0xe1c, 0.), (0xe20, 0.), (0xe30, 0.), (0xe3c, 0.), (0xe40, 0.),
+        (0x1980, 0.), (0x1974, one), (0x1978, 0.), (0x197c, 0.),
+        // The body's timers and scales
+        (0x2e4, f32::MAX), (0x1f14, 10.), (0x2e8, 0.), (0x1f10, 0.), (0x159c, 0.), (0x21c4, one),
+        (0xe00, 0.), (0x1f18, 0.), (0x1f1c, 0.), (0x1f20, one), (0x1f6c, 0.), (0x1f40, 0.),
+        (0x1f44, 0.), (0x1648, 0.), (0x1568, 0.), (0x2214, one), (0x1f00, 0.), (0x2e0, 0.),
+        (0xe74, 0.), (0x1f7c, 2.),
+    ] {
+        set(words, offset, value);
+    }
+    for (offset, value) in [
+        (0xe48, 10), (0xe2c, 0), (0x18c0, 0), (0x1858, 0), (0x196c, 1), (0x1988, 0), (0x1598, 2),
+    ] {
+        words[offset / 4] = value;
+    }
+    for offset in [
+        0x1860, 0x1861, 0xe18, 0xe24, 0xe28, 0xe38, 0xe44, 0x18c8, 0x1984, 0x198c, 0x1970, 0x1971,
+        0x1972, 0x1f0c, 0x1f28, 0xe04, 0x1f48, 0x1f49, 0x1f4a, 0x1f4b,
+    ] {
+        set_byte(words, offset, 0);
+    }
+    set_byte(words, 0x198d, 1);
+    // The two rings of ten speeds, the rings' sums, the last velocity, the
+    // four wheel timers, and the five step times.
+    for (from, to) in [(0x290, 0x2b8), (0x2b8, 0x2e0), (0x50, 0x60), (0x1fc0, 0x1fd0), (0x1f4c, 0x1f5c), (0x3ac, 0x3c0)] {
+        words[from / 4..to / 4].fill(0);
+    }
+    // The chassis motion that the body is drawn with: none.
+    for i in 0..16 {
+        set(words, 0x10 + i * 4, if i % 5 == 0 { 1. } else { 0. });
+    }
+    for i in 0..(words[0x1620 / 4] as usize).min(4) {
+        let w = 0x1990 + i * 0x150;
+        for field in [
+            0xb0, 0xb4, 0x78, 0x84, 0x88, 0x8c, 0x90, 0x40, 0x30, 0x110, 0x104, 0x118, 0xbc, 0xa4, 0x9c,
+            0xa0, 0xac, 0x94, 0x98, 0x6c, 0xb8, 0xa8, 0x24, 0x38, 0x2c, 0xc0, 0xc4, 0xc8, 0xd0, 0xd8, 0xdc,
+            0x10, 0x14, 0x18, 0x1c, 0x11c, 0x120, 0x124, 0x128, 0x134, 0x138, 0x3c, 0x140, 0x144, 0x148,
+        ] {
+            words[(w + field) / 4] = 0;
+        }
+        for field in [0x20, 0x28, 0xd4, 0x74] {
+            set(words, w + field, 1.);
+        }
+        set(words, w + 0x13c, COLD_BRAKE);
+        set_byte(words, w + 0xfd, 0);
+    }
+    clear_suspension_history(words);
+}
+
 /// 0x9983E0, which 0x9145D0 runs when it puts the placed car back into the
 /// world (0x9AD330, right after the pose setter): the suspension context at
 /// +0x3D0 forgets the floors and bumps of the last step (+0x68/+0x6C,
@@ -709,6 +783,40 @@ mod tests {
         stop_drivetrain(&mut words);
         assert_eq!(words[0x196c / 4], 1);
         assert_eq!(get(&words, 0x1894), 230.);
+    }
+
+    #[test]
+    fn a_car_reset_cools_the_brakes_and_forgets_the_drive() {
+        let old = 0x4120_4142u32;
+        let mut words = vec![old; 0xd240 / 4];
+        words[0x1620 / 4] = 4;
+        reset_car(&mut words);
+        for i in 0..4 {
+            let w = 0x1990 + i * 0x150;
+            assert_eq!(get(&words, w + 0x13c), 293.15, "brake {i} is cold");
+            // Spin, travel and its speed, tyre history.
+            for field in [0x104, 0x40, 0x3c, 0x11c, 0x120, 0x124, 0x128, 0x140] {
+                assert_eq!(words[(w + field) / 4], 0, "{field:#x}");
+            }
+            // The wheel's place, radius, load share and wear stay; of the
+            // word at +0xFC only the second byte goes.
+            for field in [0x0, 0x4, 0x8, 0xe0, 0xec, 0x7c, 0x80, 0x10c] {
+                assert_eq!(words[(w + field) / 4], old, "{field:#x}");
+            }
+            assert_eq!(words[(w + 0xfc) / 4], old & !0xff00);
+            // Flat and lost wheels stay so.
+            assert_eq!(words[(0x22e0 + i) / 4], old);
+        }
+        // First gear asked for, engine at rest, no pending shift.
+        assert_eq!((words[0x196c / 4], get(&words, 0x1894), words[0xe48 / 4]), (1, 0., 10));
+        assert_eq!((words[0x1970 / 4], words[0x198c / 4]), (old & 0xff00_0000, old & 0xffff_0000 | 0x100));
+        // The body stands straight on its chassis.
+        assert_eq!(std::array::from_fn(|i| get(&words, 0x10 + i * 4)), [1f32, 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.]);
+        // Pose, velocities, mass, the deformed wheel mounts and the handling
+        // damage stay.
+        for offset in [0x15c0, 0x15d0, 0x15e0, 0x1630, 0x15a0, 0x1650, 0x1690, 0xc7f0, 0xcdf0, 0xd1c0] {
+            assert_eq!(words[offset / 4], old, "{offset:#x}");
+        }
     }
 
     fn square(closed: bool, reversed: bool) -> TrackerLine {
