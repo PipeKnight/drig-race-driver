@@ -35,15 +35,17 @@ pub struct RaceSettings {
     pub traction_control: bool,
     pub steering_assist: bool,
     pub braking_assist: bool,
-    /// Realistic damage. Loaded from `rewards.xml` but never read by the
-    /// bonus code, so it earns nothing [V], despite the menu help text.
+    /// Realistic damage. Its points are loaded from `rewards.xml` but never read
+    /// by the bonus code, so it earns nothing [V], despite the menu help text;
+    /// with extra content it earns them.
     /// The Full Rep achievement needs it (0x5C47B0).
     pub realistic_damage: bool,
 }
 
 /// The reputation bonus factor F (career +0x3E74) [V 0x64A3F0]:
 /// `0.01 × (assist points + floor(rep_bonus_factor × 100 + 0.5))`, in f32.
-/// `surfaceAssist` and `realisticDamage` are never read [V].
+/// `surfaceAssist` and `realisticDamage` are never read [V]; extra content reads
+/// the second, as the menu's help text promises (row 844).
 pub fn bonus_factor(catalogue: &Catalogue, rank_id: i32, settings: &RaceSettings) -> f32 {
     let r = &catalogue.assist_rewards;
     let mut points = 0;
@@ -64,6 +66,9 @@ pub fn bonus_factor(catalogue: &Catalogue, rank_id: i32, settings: &RaceSettings
     }
     if !settings.braking_assist {
         points += r.braking_assist;
+    }
+    if settings.realistic_damage && catalogue.extras {
+        points += r.realistic_damage;
     }
     let difficulty = catalogue
         .difficulty(rank_id, settings.star_level)

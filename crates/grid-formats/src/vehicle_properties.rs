@@ -1,5 +1,6 @@
 //! Complete decoded Standard property layout, compared against the original decoder.
 //! CSV framing, live ownership and car construction are separate operations.
+use grid_math::SimMath;
 use crate::{Error, Result, fail, tuning::Row, vehicle_properties_fields::DIRECT};
 
 #[derive(Clone)]
@@ -153,7 +154,7 @@ pub fn read(row: &Row<'_>, metadata: u32) -> Result<Properties> {
     for offset in [0x34c, 0x350] {
         out.set(
             offset,
-            (f64::from(out.get(offset)).powf(exponent) as f32) * 60.,
+            (f64::from(out.get(offset)).sim_powf(exponent) as f32) * 60.,
         )?;
     }
     if drive == 1 {
@@ -217,9 +218,9 @@ pub fn read(row: &Row<'_>, metadata: u32) -> Result<Properties> {
         },
     )?;
     out.set(0x19c, (1. - n(269)?) as f32)?;
-    out.set(0x504, (n(58)? * degrees).sin() as f32)?;
+    out.set(0x504, (n(58)? * degrees).sim_sin() as f32)?;
     for (o, c) in [(0x1b8, 133), (0x1bc, 134)] {
-        out.set(o, (n(c)? * degrees).tan() as f32)?;
+        out.set(o, (n(c)? * degrees).sim_tan() as f32)?;
     }
     for (offset, column) in [
         (0x4d1, 311),

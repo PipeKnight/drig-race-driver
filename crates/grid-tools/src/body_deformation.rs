@@ -264,6 +264,8 @@ impl Field {
 
 #[cfg(test)]
 mod tests {
+
+    use grid_math::SimMath;
     use super::*;
 
     fn owner() -> Vec<u32> {
@@ -308,7 +310,7 @@ mod tests {
         let points: Vec<[f32; 4]> = (0..40)
             .map(|i| {
                 let f = i as f32;
-                [f * 0.07 - 0.9, (f * 0.37).sin() * 2., f * 0.031, 1.]
+                [f * 0.07 - 0.9, (f * 0.37).sim_sin() * 2., f * 0.031, 1.]
             })
             .collect();
         let probes = Field::read(&owner).unwrap().probes(&points).unwrap();

@@ -20,8 +20,8 @@ pub mod team_mates;
 pub use data::{Catalogue, Event, LiveryChoices, Region};
 pub use rules::{Classified, Entrant, Flashbacks, RaceResult, RaceSettings};
 pub use state::{
-    RaceOptions,
-    Career, GarageScene, LeaderboardHire, Payout, SeasonEntry, SeasonState, SeasonTotals, SponsorPay, TeamLivery, apply_driver_offer,
+    OffRoad, RaceOptions,
+    Career, GarageScene, LeaderboardHire, Payout, Prize, SeasonEntry, SeasonState, SeasonTotals, SponsorPay, TeamLivery, apply_driver_offer,
     apply_event, apply_event_in_classes, apply_knockout, apply_retired_event,
 };
 
@@ -219,6 +219,7 @@ mod tests {
                 },
             )]),
             sponsors: BTreeMap::new(),
+            off_road_offer: None,
             driver_offers: BTreeMap::from([(12, offer)]),
             teams: BTreeMap::new(),
             team_types: BTreeMap::from([(5, 2)]),
@@ -328,6 +329,11 @@ mod tests {
         };
         let f = rules::bonus_factor(&c, 2, &hard);
         assert_eq!(rules::reputation_bonus(40000, f), 32000);
+        // It adds its 5 points with extra content.
+        let extras = Catalogue { extras: true, ..c.clone() };
+        assert_eq!(rules::reputation_bonus(40000, rules::bonus_factor(&extras, 2, &hard)), 34000);
+        let normal = RaceSettings { realistic_damage: false, ..hard };
+        assert_eq!(rules::bonus_factor(&extras, 2, &normal), f);
         // Star 0 with every aid on: -20 points.
         let easy = RaceSettings {
             star_level: 0,
@@ -522,6 +528,44 @@ mod tests {
             apply_event(&cat, &mut c, 7, &races, &plain()).unwrap();
         }
         assert_eq!(c.reputation_pots[&7], 100);
+    }
+
+    /// The extra sponsor of an off-road past comes with the first others, once.
+    #[test]
+    fn an_off_road_past_brings_one_sponsor_more() {
+        let mut cat = tiny();
+        let own = SponsorOffer { id: OFF_ROAD_OFFER, money_reward: 9000, ..cat.sponsor_offer(73).unwrap().clone() };
+        cat.off_road_offer = Some(own);
+        let win = [result(&[P, ai(1)]), result(&[P, ai(1)])];
+        let lost = [result(&[ai(1), ai(2), ai(3), ai(4), P]), result(&[ai(1), ai(2), ai(3), ai(4), P])];
+        for (extras, past) in [(true, OffRoad::Unasked), (true, OffRoad::No), (false, OffRoad::Yes)] {
+            cat.extras = extras;
+            let mut c = Career { off_road: past, ..founded() };
+            assert_eq!(apply_event(&cat, &mut c, 7, &win, &plain()).unwrap().new_sponsor_offers, [73, 72, 71]);
+            assert_eq!(c.off_road, past);
+        }
+        for past in [OffRoad::Yes, OffRoad::Noted] {
+            cat.extras = true;
+            let mut c = Career { off_road: past, ..founded() };
+            assert!(apply_event(&cat, &mut c, 7, &lost, &plain()).unwrap().new_sponsor_offers.is_empty());
+            assert_eq!(c.off_road, past, "no sponsor yet, so none more");
+            let p = apply_event(&cat, &mut c, 7, &win, &plain()).unwrap();
+            assert_eq!(p.new_sponsor_offers, [73, 72, 71, OFF_ROAD_OFFER]);
+            // The original's rule still puts the best of the event's own on the car.
+            assert_eq!((c.major_sponsor, c.off_road), (Some(71), OffRoad::Sponsor));
+            c.place_sponsor(OFF_ROAD_OFFER, Some(0)).unwrap();
+            assert_eq!(save::read(&save::write(&c).unwrap()).unwrap(), c);
+            assert!(apply_event(&cat, &mut c, 7, &win, &plain()).unwrap().new_sponsor_offers.is_empty());
+            // Without extra content the car keeps it.
+            cat.extras = false;
+            assert_eq!(cat.sponsor_offer(OFF_ROAD_OFFER).unwrap().money_reward, 9000);
+        }
+        // Each step has its number in the save, and each line leads on.
+        for (step, past) in OffRoad::ALL.into_iter().enumerate() {
+            assert_eq!(past as usize, step);
+            assert!(past.line().is_none_or(|(_, next)| next as usize == step + 1));
+        }
+        assert!(!save::write(&founded()).unwrap().contains("off_road"));
     }
 
     /// The sponsor designer (F808): the available list best first, place,
@@ -1039,6 +1083,68 @@ mod tests {
         assert_eq!(c.cars.iter().map(|c| c.vehicle_id).collect::<Vec<_>>(), [43]);
         let p = apply_event(&cat, &mut c, 78, &win, &plain()).unwrap();
         assert!(p.unlocked_cars.is_empty(), "owned cars stay as they are");
+    }
+
+    /// The prize table is an extra: off, a win pays as the original; on, the
+    /// first win gives the car and its scene, or the sum when the car is there.
+    #[test]
+    fn the_first_win_over_a_rival_gives_the_car_with_extra_content_only() {
+        let mut cat = tiny();
+        cat.head_to_head_rewards = BTreeMap::from([(69, (43, 750_000))]);
+        let (win, lost) = ([result(&[P, ai(1)])], [result(&[ai(1), P])]);
+        let car_ids = |c: &Career| c.cars.iter().map(|c| c.vehicle_id).collect::<Vec<_>>();
+        let mut c = founded();
+        let p = apply_event(&cat, &mut c, 69, &win, &plain()).unwrap();
+        assert_eq!((p.rival_prize, p.money(), c.car_won), (None, 500_000, None));
+        assert!(c.cars.is_empty());
+
+        cat.extras = true;
+        let p = apply_event(&cat, &mut c, 69, &win, &plain()).unwrap();
+        assert_eq!(p.rival_prize, None, "won before: no prize after the fact");
+        let mut c = founded();
+        let p = apply_event(&cat, &mut c, 69, &lost, &plain()).unwrap();
+        assert_eq!((p.rival_prize, c.car_won), (None, None));
+        let p = apply_event(&cat, &mut c, 69, &win, &plain()).unwrap();
+        assert_eq!((p.rival_prize, p.money()), (Some(Prize::Car(43)), 500_000));
+        assert_eq!((car_ids(&c), c.car_won), (vec![43], Some(43)));
+        let back = save::read(&save::write(&c).unwrap()).unwrap();
+        assert_eq!(back.car_won, Some(43), "the scene waits in the save");
+        c.scene_shown(GarageScene::CarWon);
+        assert_eq!(c.car_won, None);
+        assert!(!save::write(&c).unwrap().contains("car_won"));
+        let p = apply_event(&cat, &mut c, 69, &win, &plain()).unwrap();
+        assert_eq!((p.rival_prize, p.money(), car_ids(&c)), (None, 500_000, vec![43]), "once");
+
+        // The team has the car already, on show or set aside.
+        for parked in [false, true] {
+            let mut c = founded();
+            c.money = 60_000;
+            c.buy_car(&cat, 43).unwrap();
+            if parked {
+                std::mem::swap(&mut c.cars, &mut c.parked_cars);
+            }
+            let before = c.money;
+            let p = apply_event(&cat, &mut c, 69, &win, &plain()).unwrap();
+            assert_eq!(p.rival_prize, Some(Prize::Money { vehicle_id: 43, amount: 750_000 }));
+            assert_eq!((p.money(), c.money - before, c.car_won), (1_250_000, 1_250_000, None));
+        }
+    }
+
+    /// Every head-to-head has a prize car that the game sells: none is lost when
+    /// extra content is turned off. Only two can be won in another model than
+    /// the prize; the others pay the sum.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT pointing to purchased resources"]
+    fn every_head_to_head_has_a_prize_car_on_sale() {
+        let cat = catalogue();
+        let rivals: Vec<_> = cat.events.values().filter(|e| e.head_to_head && cat.head_to_head_rewards.contains_key(&e.id)).collect();
+        assert_eq!((rivals.len(), cat.head_to_head_rewards.len()), (10, 10));
+        for (car, sum) in cat.head_to_head_rewards.values() {
+            assert!(cat.vehicles[car].purchasable && *sum > 0, "{car}");
+        }
+        let stem = |id: &i32| &cat.vehicles[id].stem;
+        let gives = |e: &&&Event| e.vehicles.iter().any(|v| stem(v) != stem(&cat.head_to_head_rewards[&e.id].0));
+        assert_eq!(rivals.iter().filter(gives).map(|e| e.id).collect::<Vec<_>>(), [71, 79]);
     }
 
     #[test]

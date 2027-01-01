@@ -183,8 +183,8 @@ const DEFS: [Def; 4] = [
     Def {
         screen: "screen/post_race_stats=post_race_stats",
         // `Anim!96`'s event `post_race_stats_cam` [setcamera, Goto 1.333,
-        // complete] places camera1 and the screen; the screen lies left of
-        // the view's centre at that frame, the car beside it [D].
+        // complete] places camera1 and the screen [D]. [M] With the race's
+        // lens this is the original's size at 1920x1080.
         camera_event: "post_race_stats_cam",
         rows: "",
         header: "",
@@ -379,6 +379,12 @@ fn sponsors_def(s: &SponsorUpdate) -> Def {
     }
 }
 
+/// The node of the sponsor page and its enter event.
+pub(crate) fn sponsor_screen(s: &SponsorUpdate) -> (&'static str, &'static str) {
+    let def = sponsors_def(s);
+    (def.screen, def.play[0])
+}
+
 const SPONSOR_ROWS: &str = "gadget/sponsor_objective=";
 /// The order the gadgets turn up in: the left column, then the right one
 /// (table 0xCC3CF4) [D].
@@ -390,7 +396,7 @@ const REVEAL_PAUSE: f32 = 0.4;
 /// When gadget `row` of `rows` starts to turn up and its place in the
 /// order; `event` is its event's length. Every pause starts when the gadget
 /// before it is done (0x53EB80) [D].
-fn reveal(row: usize, rows: usize, event: f32) -> (f32, usize) {
+pub(crate) fn reveal(row: usize, rows: usize, event: f32) -> (f32, usize) {
     let turn = REVEAL_ORDER.iter().filter(|&&r| r < rows).position(|&r| r == row).unwrap_or(0);
     (REVEAL_PAUSE + turn as f32 * (REVEAL_PAUSE + event), turn)
 }
@@ -399,9 +405,9 @@ fn reveal(row: usize, rows: usize, event: f32) -> (f32, usize) {
 /// 0x5136F0) [D].
 const ROW_ARROW: &str = "{30}component/leaderboard_arrow=arrow";
 
-/// How far behind its place a loading table's part sorts: the front end
-/// blends without a depth test, and the far side of the tilted panel sorts
-/// behind the panel's centre. First the panel's face, then its frame, then
+/// How far behind its place a loading table's part is blended: depth hides what
+/// lies behind, but the pieces are drawn by their centres, and the far side of
+/// the tilted panel sorts behind the panel's centre. First the panel's face, then its frame, then
 /// the rows' bars and the scroll bar, then the flags, then text.
 fn table_layer(item: &Item, backdrop: bool) -> f32 {
     match (&item.shape, item.gate) {
@@ -589,7 +595,7 @@ struct Gate {
     variant: Variant,
     row: bool,
     header: bool,
-    player_only: bool,
+    bar: bool,
     scrollbar: bool,
     /// What the scroll bar runs in.
     track: bool,
@@ -621,8 +627,9 @@ fn gate(names: &[&str], def: &Def) -> Gate {
         variant,
         row,
         header: !def.header.is_empty() && any(def.header),
-        // The row cursor pill; the drift statistics' pills are always lit.
-        player_only: row && any("null=track_info_pill"),
+        // The bar under a row, the light one of the cursor under the player's;
+        // the drift statistics' are always lit.
+        bar: row && any("null=track_info_pill"),
         scrollbar: any("null=scrollbar"),
         track: any("{+1}null=scrollbar_bg"),
         badge: def.rows == DEFS[0].rows && row && (image_flag || any("library/le_mans_class=class")),
@@ -911,7 +918,6 @@ fn visible(gate: &Gate, slot: Option<usize>, board: &Board) -> bool {
     variant
         && !gate.hidden
         && row.is_none_or(|r| r < rows)
-        && (!gate.player_only || (row.is_some() && row == player))
         && (!(gate.scrollbar || gate.track) || rows > shown)
         && gate.chrome_scroll.is_none_or(|scroll| scroll == (rows > shown))
         && gate.page.is_none_or(|big| board.view.stat.as_ref().is_some_and(|p| p.big == big))
@@ -1094,8 +1100,6 @@ struct MaterialDef {
     backdrop: bool,
     /// Its back faces are not drawn.
     one_sided: bool,
-    /// Of a text: its solid letters hide their own far sides.
-    solid: bool,
     values: fe3d::Values,
     /// 1 for the sharp reflection cube, 0 for the soft one.
     sharp: bool,
@@ -1532,8 +1536,7 @@ fn layout_items(
             let name = |n: &str| m.texture(n).map(str::to_owned);
             materials.push(MaterialDef {
                 backdrop,
-                one_sided: fe3d::one_sided(m),
-                solid: node.text.is_some(),
+                one_sided: node.text.is_some() || fe3d::one_sided(m),
                 values,
                 sharp: m.texture("TR1").is_some_and(|t| t.contains("sharp")),
                 dirt: name("TDirt1"),
@@ -2189,9 +2192,9 @@ fn loading_tables_bind_shipped_columns_and_assets() {
         layers.dedup();
         let flags = layout.items.iter().any(|i| i.gate.badge);
         assert_eq!(layers, if flags { vec![-3e4, -2e4, -1.5e4, -1e4, -5e3, 0.] } else { vec![-3e4, -2e4, -1.5e4, -1e4, 0.] });
-        assert!(layout.items.iter().filter(|i| i.gate.row && matches!(i.shape, Shape::Static(_))).all(|i| i.gate.player_only || i.gate.badge));
+        assert!(layout.items.iter().filter(|i| i.gate.row && matches!(i.shape, Shape::Static(_))).all(|i| i.gate.bar || i.gate.badge));
         // The bar of a row is dark, and the player's light.
-        let bar = layout.items.iter().find(|i| i.gate.player_only).unwrap();
+        let bar = layout.items.iter().find(|i| i.gate.bar).unwrap();
         let [player, other] = layout.materials[bar.material].states.map(|state| state.unwrap());
         assert!(player.x > 0.5 && (other.x - 0.1).abs() < 0.01, "{player:?} {other:?}");
         // The panel follows the rows, with and without a scroll bar.
@@ -2234,13 +2237,12 @@ fn loading_tables_bind_shipped_columns_and_assets() {
         assert!(total_shift(layout, board, &fonts).length() < 60.);
     }
     let kept = LoadingLayout {
-        slots: layouts[3].slots.clone(), motions: layouts[3].motions.clone(), event: 0.2,
+        slots: layouts[3].slots.clone(), motions: layouts[3].motions.clone(),
         reveals: (0..3).map(|row| reveal(row, 3, 0.2)).collect(),
     };
     let own: Vec<_> = kept.motions.iter().enumerate().filter(|(_, m)| m.row).map(|(i, _)| i).collect();
     // Sponsors 0 and 2 stand in the left column and turn up before 1.
     assert_eq!(kept.reveals.iter().map(|r| r.1).collect::<Vec<_>>(), [0, 2, 1]);
-    assert_eq!((kept.revealed(0.5), kept.revealed(0.7), kept.revealed(5.)), (0, 1, 3));
     assert_eq!(kept.offset(&own, 0, Play::Enter, 0.3), None);
     assert!(kept.offset(&own, 0, Play::Enter, 0.45).unwrap().z > 1., "it flies in from the camera");
     assert!(kept.offset(&own, 0, Play::Enter, 0.7).unwrap().length() < 0.01);
@@ -2265,11 +2267,7 @@ pub(crate) fn install_loading_boards(
     flags.dedup();
     row_images.extend(textures_any_case(&assets.bundle, &flags)?);
     let fonts = layout_fonts(root, &layouts)?;
-    let spec = &crate::fe_world::LOADING;
-    let cubes = osd::read_cubemaps(&assets.bundle).map_err(|e| e.to_string())?;
-    let cube = cubes.iter().find(|c| c.id == spec.reflection).ok_or("loading reflection missing")?;
-    let mut cube = osd_scene::cube(cube);
-    cube.texture_descriptor.format = TextureFormat::Rgba8Unorm;
+    let cube = crate::fe_world::reflection(&assets.bundle)?;
     let zones: Vec<_> = cues
         .into_iter()
         .map(|cue| {
@@ -2318,8 +2316,8 @@ pub(crate) fn install_loading_boards(
             }
             for row in 0..if item.gate.row { rows } else { 1 } {
                 let player = item.gate.row && Some(row + 1) == board.player_row();
-                // The other rows of a table wear the cursor's dark state [M].
-                if sponsors && item.gate.player_only && !player {
+                // The other rows of a table have the bar in its dark state [M].
+                if sponsors && item.gate.bar && !player {
                     continue;
                 }
                 let layer = if sponsors { 0. } else { table_layer(item, layout.materials[item.material].backdrop) };
@@ -2330,11 +2328,12 @@ pub(crate) fn install_loading_boards(
                         values.colour = colour.extend(values.colour.w);
                     }
                     let handle = world.resource_mut::<Assets<Fe3dMaterial>>().add(Fe3dMaterial {
+                        shadow: Handle::default(),
                         two_sided: false,
                         cull_back_faces: m.one_sided,
                         // The panel hides the inner sides of its frame by depth, as
                         // every in-game `feig3d_*` pass does [D].
-                        solid: m.solid || !sponsors,
+                        solid: true,
                         sort_bias: layer,
                         reflection: reflection.clone(),
                         dirt: texture(&m.dirt),
@@ -2370,48 +2369,46 @@ pub(crate) fn install_loading_boards(
                     material = materials.add(own);
                     board_materials.push(material.clone());
                 }
-                // The total has one mesh for each sum it reaches.
                 let value = matches!(item.shape, Shape::Text { field: Field::Sponsor(SponsorText::Value), .. });
-                for step in 0..=if value { rows } else { 0 } {
-                    let height = rows.saturating_sub(1).min(item.chrome_world.len().saturating_sub(1));
-                    let mut place = pile * item.chrome_world.get(height).copied().unwrap_or(item.world);
-                    let mut travel = Vec3::ZERO;
-                    if item.gate.scrollbar {
-                        (place, travel) = thumb(place, &item.bounds, visible, rows);
-                    }
-                    let mesh = match &item.shape {
-                        Shape::Static(mesh) => fe3d::mesh(mesh, &item.bounds, item.family),
-                        Shape::Text { layout: text_layout, field } => {
-                            // The sum adds up in the order the gadgets turn up.
-                            let text = match board {
-                                LoadingBoard::Sponsors(s) if value => s.currency.text(
-                                    reveals.iter().zip(&s.lines).filter(|((_, turn), _)| *turn < step).map(|(_, l)| l.money).sum(),
-                                ),
-                                _ => board.text(*field, row),
-                            };
-                            if text.is_empty() {
-                                continue;
-                            }
-                            if value {
-                                place = Mat4::from_translation(total_shift(&layout, board, &fonts)) * place;
-                            }
-                            let mesh = osd_scene::text_mesh(&fonts[&text_layout.font], &text, text_layout, &item.bounds);
-                            fe3d::mesh(&mesh, &item.bounds, item.family)
+                let height = rows.saturating_sub(1).min(item.chrome_world.len().saturating_sub(1));
+                let mut place = pile * item.chrome_world.get(height).copied().unwrap_or(item.world);
+                let mut travel = Vec3::ZERO;
+                if item.gate.scrollbar {
+                    (place, travel) = thumb(place, &item.bounds, visible, rows);
+                }
+                let mesh = match &item.shape {
+                    Shape::Static(mesh) => fe3d::mesh(mesh, &item.bounds, item.family),
+                    Shape::Text { layout: text_layout, field } => {
+                        // `sponsor_effects` lets the total run.
+                        let text = match board {
+                            LoadingBoard::Sponsors(s) if value => s.currency.text(s.lines.iter().map(|l| l.money).sum()),
+                            _ => board.text(*field, row),
+                        };
+                        if text.is_empty() {
+                            continue;
                         }
-                    };
-                    let mesh = world.resource_mut::<Assets<Mesh>>().add(mesh);
-                    world.spawn((
-                        LoadingItem {
-                            board: index,
-                            row: item.gate.row.then_some(row),
-                            world: place,
-                            motion: item.motion.clone(),
-                            travel,
-                            step: value.then_some(step),
-                        },
-                        Mesh3d(mesh), MeshMaterial3d(material.clone()),
-                        Transform::from_matrix(place), Visibility::Hidden,
-                    ));
+                        if value {
+                            place = Mat4::from_translation(total_shift(&layout, board, &fonts)) * place;
+                        }
+                        let mesh = osd_scene::text_mesh(&fonts[&text_layout.font], &text, text_layout, &item.bounds);
+                        fe3d::mesh(&mesh, &item.bounds, item.family)
+                    }
+                };
+                let mesh = world.resource_mut::<Assets<Mesh>>().add(mesh);
+                let mut drawn = world.spawn((
+                    LoadingItem {
+                        board: index,
+                        row: item.gate.row.then_some(row),
+                        world: place,
+                        motion: item.motion.clone(),
+                        travel,
+                    },
+                    Mesh3d(mesh), MeshMaterial3d(material.clone()),
+                    Transform::from_matrix(place), Visibility::Hidden,
+                ));
+                if let (true, Shape::Text { layout, .. }) = (value, &item.shape) {
+                    let layout = layout.clone();
+                    drawn.insert(crate::sponsor_effects::Total { board: index, layout, bounds: item.bounds, family: item.family });
                 }
             }
         }
@@ -2419,7 +2416,6 @@ pub(crate) fn install_loading_boards(
             slots: if sponsors { layout.slots } else { (0..visible).map(|row| layout.pitch * row as f32).collect() },
             motions: layout.motions,
             reveals,
-            event,
         });
     }
     app.insert_resource(LoadingLayouts {
@@ -2456,8 +2452,6 @@ struct LoadingItem {
     motion: Vec<usize>,
     /// How far each scrolled row moves it (the scroll bar).
     travel: Vec3,
-    /// Shown while this many sponsors have turned up.
-    step: Option<usize>,
 }
 
 #[derive(Resource)]
@@ -2478,16 +2472,9 @@ struct LoadingLayout {
     motions: Vec<Motion>,
     /// Per sponsor, when it turns up and its turn ([`reveal`]).
     reveals: Vec<(f32, usize)>,
-    /// How long a sponsor takes to turn up.
-    event: f32,
 }
 
 impl LoadingLayout {
-    /// How many sponsors have turned up `t` seconds into the page.
-    fn revealed(&self, t: f32) -> usize {
-        self.reveals.iter().filter(|(start, _)| t >= start + self.event).count()
-    }
-
     /// The offset of a row's item `t` seconds into `play`; `None` before a
     /// sponsor's gadget turns up.
     fn offset(&self, motion: &[usize], row: usize, play: Play, t: f32) -> Option<Vec3> {
@@ -2501,6 +2488,11 @@ impl LoadingLayout {
             Some(sum + m.offset(frame))
         })
     }
+}
+
+/// Gives `handles` the light of the page on show, as the pages' own have it.
+pub(crate) fn light_with_the_page(app: &mut App, handles: Vec<Handle<Fe3dMaterial>>) {
+    app.world_mut().resource_mut::<LoadingLayouts>().materials.extend(handles);
 }
 
 fn update_loading_boards(
@@ -2534,10 +2526,6 @@ fn update_loading_boards(
         let shown = (Some(item.board) == current).then_some(()).and_then(|()| {
             let row = item.row.map_or(Some(0), |row| row.checked_sub(progress.scroll()))?;
             let slot = if item.row.is_some() { *layout.slots.get(row)? } else { Vec3::ZERO };
-            let revealed = if play == Play::Exit { layout.reveals.len() } else { layout.revealed(t) };
-            if item.step.is_some_and(|step| step != revealed) {
-                return None;
-            }
             Some(slot + item.travel * progress.scroll() as f32 + layout.offset(&item.motion, item.row.unwrap_or(0), play, t)?)
         });
         let Some(offset) = shown else {
@@ -2702,7 +2690,8 @@ struct LiveScreen {
     /// values when unanimated).
     materials: Vec<[Handle<Fe3dMaterial>; 4]>,
     camera: Transform,
-    fov_degrees: f32,
+    /// Its eye and the target the sway goes round.
+    round: (Vec3, Vec3),
     near: f32,
     far: f32,
     motions: Vec<Motion>,
@@ -2834,9 +2823,10 @@ fn spawn(
         .iter()
         .map(|m| {
             let authored = Fe3dMaterial {
-                two_sided: false,
+                shadow: Handle::default(),
+                two_sided: !m.one_sided,
                 cull_back_faces: m.one_sided,
-                solid: m.solid,
+                solid: true,
                 sort_bias: if m.backdrop { f32::NEG_INFINITY } else { 0. },
                 reflection: if m.sharp { sharp.clone() } else { soft.clone() },
                 dirt: texture(&m.dirt),
@@ -2941,7 +2931,7 @@ fn spawn(
             items: l.items.clone(),
             materials: handles,
             camera: Transform::from_translation(l.pose.eye).looking_at(l.pose.target, Vec3::Y),
-            fov_degrees: l.pose.fov_degrees,
+            round: (l.pose.eye, l.pose.target),
             near: l.near,
             far: l.far,
             motions: l.motions.clone(),
@@ -2979,6 +2969,33 @@ fn spawn(
     ready.0 = true;
 }
 
+/// The race around a board: its camera with the picture's effect, and the
+/// track's own reflection map.
+type Around<'w, 's> = (
+    Query<'w, 's, (Option<&'static crate::track_grade::TrackGrade>, &'static GlobalTransform), With<crate::ViewerCamera>>,
+    Option<Res<'w, crate::car_reflections::SceneryEnvironment>>,
+);
+
+/// The shader's constants of a board in the race: it mirrors the track around
+/// the player's camera (reflection mode 3 of 0x4DCFA0, as in the pause menu)
+/// [D], and the race's colour balance covers it [M]. Every piece sees one point
+/// of the dirt and pattern maps, as the pause menu does [M]: no board of the
+/// original has scratches in San Francisco, Washington's streets and Detroit.
+/// Nurburgring, Milan and Washington's park have faint ones; what decides that
+/// is open.
+fn in_the_race(mut constants: fe3d::Constants, board: Quat, viewer: Quat, scenery: bool, balance: Option<(Vec3, Vec3)>) -> fe3d::Constants {
+    constants.letters.y = 1.;
+    if scenery {
+        constants.letters.x = 1.;
+        constants.turn = (viewer * board.inverse()).into();
+    }
+    if let Some((balance, tint)) = balance {
+        constants.grade = balance.extend(1.);
+        constants.grade_tint = tint.extend(0.);
+    }
+    constants
+}
+
 /// The art camera, apart from the art meshes.
 type ArtCamera<'w, 's> =
     Query<'w, 's, (&'static mut Camera, &'static mut Transform, &'static mut Projection), (With<ResultsCamera>, Without<Art>)>;
@@ -2993,6 +3010,8 @@ fn update(
     mut art: Query<(&mut Art, &mut Visibility, &mut Mesh3d, &mut MeshMaterial3d<Fe3dMaterial>, &mut Transform)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<Fe3dMaterial>>,
+    (viewer, scenery): Around,
+    mut sway: Option<ResMut<crate::post_race::ResultsCamera>>,
 ) {
     let Some(mut live) = live else {
         return;
@@ -3058,7 +3077,7 @@ fn update(
         if let Ok((_, mut transform, mut projection)) = cameras.get_mut(live.camera) {
             transform.set_if_neq(current.camera);
             if let Projection::Perspective(p) = projection.as_mut() {
-                p.fov = board_fov(board.screen, current.fov_degrees.to_radians(), p.aspect_ratio);
+                p.fov = board_fov(board.screen, p.aspect_ratio);
                 p.near = current.near;
                 p.far = current.far;
             }
@@ -3135,6 +3154,19 @@ fn update(
         );
         live.board = Some(board.clone());
     }
+    // The results' camera sways, and the scene behind them with it.
+    if board.screen == Screen::Results
+        && let Some(sway) = &mut sway
+    {
+        if sway.board.is_none() {
+            let round = live.screens[board.screen as usize].round;
+            log_line!("results_art sway eye={} target={}", round.0, round.1);
+            sway.board = Some(round);
+        }
+        if let (Some(at), Ok((_, mut transform, _))) = (sway.board_camera(), cameras.get_mut(live.camera)) {
+            transform.set_if_neq(at);
+        }
+    }
     // The screen's own slides.
     if let Some((play, t)) = live.play {
         let current = &live.screens[board.screen as usize];
@@ -3162,11 +3194,21 @@ fn update(
     }
     live.pulse.advance(dt, live.lights.g_rate);
     let constants = live.lights.constants(Some(&live.camera_world), None, live.pulse.value(live.lights.g_swing)).on_a_clear_picture();
+    let (graded, turned) = viewer.iter().next().map_or((None, Quat::IDENTITY), |(grade, at)| (grade, at.rotation()));
+    // Their light keeps to the resting view: a sway would change every material
+    // in every frame, for nothing one could see.
+    let turned = sway.filter(|_| board.screen == Screen::Results).map_or(turned, |sway| sway.rotation);
+    let board = Quat::from_mat4(&live.camera_world);
+    let constants = in_the_race(constants, board, turned, scenery.is_some(), graded.map(|grade| grade.overlay_balance()));
+    let mirror = scenery.map(|scenery| scenery.0.clone());
     for h in live.screens.iter().flat_map(|s| &s.materials).flatten().chain(live.badge_materials.values()) {
         if let Some(mut m) = materials.get_mut(h)
-            && m.constants != constants
+            && (m.constants != constants || mirror.as_ref().is_some_and(|mirror| m.reflection != *mirror))
         {
             m.constants = constants;
+            if let Some(mirror) = &mirror {
+                m.reflection = mirror.clone();
+            }
         }
     }
 }
@@ -3195,25 +3237,24 @@ fn after_race_focal(aspect: f32) -> f32 {
     race_focal() * strip(aspect) / strip(1.25)
 }
 
-fn board_fov(screen: Screen, vertical_fov: f32, aspect: f32) -> f32 {
+fn board_fov(screen: Screen, aspect: f32) -> f32 {
     let lens = |focal: f32| 2. * (0.5 / focal).atan();
     match screen {
-        Screen::Results | Screen::DriftScoreboard => lens(after_race_focal(aspect)),
+        Screen::Results | Screen::DriftScoreboard | Screen::Stats => lens(after_race_focal(aspect)),
         // [M] Uncut at 2560x1440, like the race behind it and the pause menu.
         Screen::Wreck => lens(race_focal()),
-        Screen::Stats => vertical_fov,
     }
 }
 
 /// Half the width of a screen's board in heights of its picture, and its
 /// centre in widths, both with a little room [M, the original at 2560x1440;
-/// the statistics: the port at 2400x1080].
+/// the statistics at 1920x1080].
 fn board_half(screen: Screen, aspect: f32) -> (f32, f32) {
     match screen {
         Screen::Results => (0.505 * after_race_focal(aspect), 0.505),
         Screen::DriftScoreboard => (0.495 * after_race_focal(aspect), 0.505),
         Screen::Wreck => (0.475 * race_focal(), 0.53),
-        Screen::Stats => (0.765, 0.51),
+        Screen::Stats => (0.49 * after_race_focal(aspect), 0.51),
     }
 }
 
@@ -3320,8 +3361,7 @@ fn resize(
     {
         p.aspect_ratio = size.x as f32 / size.y as f32;
         if let Some(board) = &live.board {
-            let fov = live.screens[board.screen as usize].fov_degrees.to_radians();
-            p.fov = board_fov(board.screen, fov, p.aspect_ratio);
+            p.fov = board_fov(board.screen, p.aspect_ratio);
         }
     }
 }
@@ -3418,7 +3458,7 @@ mod tests {
         assert!(gate(&["scroller_v_manual=centre_face"], R).hidden);
         assert!(!gate(&["null=scrollbar", "scroller_v_manual=centre_face"], R).hidden);
         let g = gate(&["null=track_info_pill", "component/leaderboards_cursor_alt=cursor", ROW], R);
-        assert!(g.player_only);
+        assert!(g.bar);
         // The drift scoreboard: its rows, content and always-lit statistic pills.
         let row = ["text=amount", "null=online_leaderboard", "library_simple=content", "gadget/drift_list_items=0", "stacker_top=list"];
         let g = gate(&row, D);
@@ -3426,7 +3466,7 @@ mod tests {
         assert_eq!(field(&row, &g, D), Some(Field::Cell(Column::Amount)));
         assert!(gate(&["null=x", "gadget/drift_list_items=3"], D).hidden);
         assert!(!gate(&["null=anim_dummy", "object/h_pill_group=undefined"], D).hidden);
-        assert!(!gate(&["null=track_info_pill", "component/drift_cursor_half=avg_speed"], D).player_only);
+        assert!(!gate(&["null=track_info_pill", "component/drift_cursor_half=avg_speed"], D).bar);
         let half = ["text=drift_type", "component/drift_cursor_half=avg_speed", "screen/drift_scoreboard=drift_scoreboard"];
         assert_eq!(field(&half, &gate(&half, D), D), Some(Field::Stat(3, false)));
         let total = ["text=score", "component/drift_cursor_total=total"];
@@ -3517,14 +3557,15 @@ mod tests {
 
     #[test]
     fn visibility_by_variant_row_and_player() {
-        let race = Gate { hidden: false, variant: Variant::Race, row: true, header: false, player_only: false, scrollbar: false, track: false, badge: false, chrome_scroll: None, page: None };
+        let race = Gate { hidden: false, variant: Variant::Race, row: true, header: false, bar: false, scrollbar: false, track: false, badge: false, chrome_scroll: None, page: None };
         let b = board(5, 2, false);
         assert!(visible(&race, Some(4), &b));
         assert!(!visible(&race, Some(5), &b), "past the last car");
         assert!(!visible(&race, Some(0), &board(5, 2, true)), "race cells in a drift event");
-        let pill = Gate { player_only: true, variant: Variant::Any, ..race };
+        let pill = Gate { bar: true, variant: Variant::Any, ..race };
         assert!(visible(&pill, Some(2), &b));
-        assert!(!visible(&pill, Some(1), &b));
+        assert!(visible(&pill, Some(1), &b), "the dark bar of the other rows");
+        assert!(!visible(&pill, Some(5), &b), "past the last car");
         let bar = Gate { scrollbar: true, row: false, variant: Variant::Any, ..race };
         assert!(!visible(&bar, None, &b));
         assert!(visible(&bar, None, &board(20, 2, false)));
@@ -3597,10 +3638,27 @@ mod tests {
         assert_eq!(text_of(Field::Stat(1, false), None, &b), "drift_time label");
         assert_eq!(text_of(Field::Stat(6, true), None, &b), "total value");
         assert_eq!(text_of(Field::Cell(Column::DriftType), Some(2), &b), "r2c0");
-        let row = Gate { hidden: false, variant: Variant::Any, row: true, header: false, player_only: false, scrollbar: false, track: false, badge: false, chrome_scroll: None, page: None };
+        let row = Gate { hidden: false, variant: Variant::Any, row: true, header: false, bar: false, scrollbar: false, track: false, badge: false, chrome_scroll: None, page: None };
         assert!(visible(&row, Some(2), &b) && !visible(&row, Some(3), &b));
-        let cursor = Gate { player_only: true, ..row };
-        assert!(!visible(&cursor, Some(0), &b), "no player row on the scoreboard");
+        let cursor = Gate { bar: true, ..row };
+        assert!(visible(&cursor, Some(0), &b) && !visible(&cursor, Some(3), &b), "a bar under every row there is");
+    }
+
+    /// What a board mirrors lies where the player's camera sees it: straight
+    /// ahead of the board's own camera is straight ahead of the player's.
+    #[test]
+    fn a_board_mirrors_the_track_around_the_player() {
+        let plain = fe3d::Lights::default().constants(None, None, 0.);
+        let [board, viewer] = [Quat::from_rotation_y(0.4), Quat::from_rotation_y(-2.) * Quat::from_rotation_x(0.1)];
+        let balance = (Vec3::new(1.2, 0.01, 0.7), Vec3::new(1., 0.9, 0.8));
+        let c = in_the_race(plain, board, viewer, true, Some(balance));
+        let turn = Quat::from_vec4(c.turn);
+        assert!((turn * (board * Vec3::NEG_Z)).abs_diff_eq(viewer * Vec3::NEG_Z, 1e-5));
+        assert_eq!((c.letters.x, c.letters.y, c.grade, c.grade_tint), (1., 1., Vec4::new(1.2, 0.01, 0.7, 1.), Vec4::new(1., 0.9, 0.8, 0.)));
+        let none = in_the_race(plain, board, viewer, false, None);
+        let mut clean = plain;
+        clean.letters.y = 1.;
+        assert!(none == clean, "without the track's map and effect a board only loses the scratches");
     }
 
     /// The stats page glyphs: `chunky` text 6/5/4 and `norm_01` text 1/2/3
@@ -3677,7 +3735,7 @@ mod tests {
         let l = &p.layouts[Screen::Wreck as usize];
         println!("pose {:?} items {} motions {} skipped {:?}", l.pose, l.items.len(), l.motions.len(), l.skipped);
         let aspect = 16. / 9.;
-        let to_clip = Mat4::perspective_rh(board_fov(Screen::Wreck, 0., aspect), aspect, l.near, l.far)
+        let to_clip = Mat4::perspective_rh(board_fov(Screen::Wreck, aspect), aspect, l.near, l.far)
             * Mat4::look_at_rh(l.pose.eye, l.pose.target, Vec3::Y);
         let area = |world: Mat4, bounds: &[f32; 6]| {
             corners(bounds).fold([Vec2::INFINITY, Vec2::NEG_INFINITY], |[lo, hi], c| {
@@ -3748,6 +3806,20 @@ mod tests {
         }
         println!("ndc lo {lo:.2} hi {hi:.2}");
         assert!((l.pose.time - 4. / 3.).abs() < 1e-3, "the event's frame");
+        // [M] The original at 1920x1080: "01:27.86" from 0.185 to 0.81 of the
+        // width, 0.43 to 0.56 of the height.
+        let value = l.items.iter().find(|i| i.gate.page == Some(false) && matches!(&i.shape, Shape::Text { field: Field::Line(1), .. })).unwrap();
+        let Shape::Text { layout, .. } = &value.shape else { unreachable!() };
+        let letters = osd_scene::text_mesh(&p.fonts[&layout.font], "01:27.86", layout, &value.bounds);
+        let proj = Mat4::perspective_rh(board_fov(Screen::Stats, 16. / 9.), 16. / 9., l.near, l.far);
+        let (mut from, mut to) = (Vec2::MAX, Vec2::MIN);
+        for q in &letters.positions {
+            let q = proj * view * value.world.transform_point3(Vec3::from_array(*q)).extend(1.);
+            let q = Vec2::new(0.5 + 0.5 * q.x / q.w, 0.5 - 0.5 * q.y / q.w);
+            (from, to) = (from.min(q), to.max(q));
+        }
+        println!("value from {from:.3} to {to:.3}");
+        assert!((to.x - from.x - 0.624).abs() < 0.02 && (0.5 * (to.x + from.x) - 0.498).abs() < 0.015, "{from} {to}");
         assert!(lo.cmpge(Vec2::splat(-1.)).all() && hi.cmple(Vec2::ONE).all(), "inside the view");
         assert!(hi.x - lo.x > 0.25 && hi.y - lo.y > 0.1, "drawn at a readable size");
     }
@@ -3809,9 +3881,8 @@ mod tests {
             "each personal scoreboard centre face is behind the headings and statistics",
         );
         let view = Mat4::look_at_rh(l.pose.eye, l.pose.target, Vec3::Y);
-        let authored_fov = l.pose.fov_degrees.to_radians();
         for aspect in [1.25, 4. / 3., 1.6, 16. / 9., 21. / 9.] {
-            let fov = board_fov(Screen::DriftScoreboard, authored_fov, aspect);
+            let fov = board_fov(Screen::DriftScoreboard, aspect);
             let proj = Mat4::perspective_rh(fov, aspect, l.near, l.far);
             let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
             for it in &l.items {
@@ -3882,7 +3953,7 @@ mod tests {
         assert!(states.iter().any(|s| near(s[0], 0.6) && near(s[1], 0.1)), "the cursor pill lights on the player's row");
         // Where the art lands on the Results frame, including a 5:4 window.
         let view = Mat4::look_at_rh(l.pose.eye, l.pose.target, Vec3::Y);
-        let lens = |aspect: f32| Mat4::perspective_rh(board_fov(Screen::Results, 0., aspect), aspect, l.near, l.far);
+        let lens = |aspect: f32| Mat4::perspective_rh(board_fov(Screen::Results, aspect), aspect, l.near, l.far);
         // [M] The frame of the original's board is 0.645 of a 16:9 picture
         // wide and 1028 of 1280 pixels at 5:4.
         for (aspect, wide) in [(16. / 9., 0.645f32), (1.25, 1028. / 1280.)] {

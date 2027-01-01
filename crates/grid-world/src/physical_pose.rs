@@ -182,6 +182,8 @@ fn outputs(
 
 #[cfg(test)]
 mod tests {
+
+    use grid_math::SimMath;
     use super::*;
     const IDENTITY: Matrix = [
         [1., 0., 0., 0.],
@@ -217,7 +219,7 @@ mod tests {
         let out = calculate(&v).unwrap();
         let turn = crate::pose::rotation([0., 1., 0., 0.], 100.).unwrap();
         assert_eq!(out.corrected[..3], turn[..3]);
-        assert!((out.corrected[0][0] - 100f32.cos()).abs() < 1e-5);
+        assert!((out.corrected[0][0] - 100f32.sim_cos()).abs() < 1e-5);
         v.angular = [f32::MAX, f32::MAX, 0., 0.];
         assert!(calculate(&v).is_err());
     }

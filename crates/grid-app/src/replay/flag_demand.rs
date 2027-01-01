@@ -83,6 +83,25 @@ pub(super) struct History {
 }
 
 impl History {
+    /// The archived samples for a saved replay; none when their start was lost.
+    pub(super) fn save(&self) -> Vec<(u64, u64)> {
+        if self.prefix_missing {
+            return Vec::new();
+        }
+        self.samples.iter().map(|s| (s.tick, s.demand.0.into())).collect()
+    }
+
+    /// The samples of a race whose last tick is `end`.
+    pub(super) fn load(saved: &[(u64, u64)], end: u64) -> Self {
+        let mut history = Self::default();
+        for &(tick, bits) in saved {
+            history.archive(Sample { tick, demand: Demand(bits as u8 & 15) });
+        }
+        history.archived_through = (!saved.is_empty()).then_some(end);
+        history.live = history.samples.back().map(|&sample| Stamped { segment: 0, sample });
+        history
+    }
+
     /// A finished live render selection at tick T supplies demand from
     /// fixed tick T+1. Multiple presentations at T may publish; the last wins.
     #[allow(

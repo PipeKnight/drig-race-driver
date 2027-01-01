@@ -20,7 +20,6 @@ use crate::{
     garage_world::{Shake, vibrations},
     hud_sound::{HudSink, Message},
     loading_screen::{BoardTiming, Progress, ProgressUpdate, SavedLens},
-    osd_scene,
     pause_menu::Labels,
 };
 
@@ -28,11 +27,6 @@ const NODE: &str = "screen/race_licence=race_licence";
 const PICTURES: [&str; 2] = ["frontend/b_garage.pssg", "frontend/b_persistent.pssg"];
 /// `l_zone_rewards` of flow.xml: the rewards after the statistics [D].
 const ZONE: &str = "zone_03";
-/// The share of the shadowed light on Race Licence, which lies on the open
-/// ground [M: pictures at 0.55 and 1 enclose the original's; 0.7 gives its
-/// brightness on the title, the bars and the boxes]. The count stands before
-/// the barrier, where the stand-in was measured, and agrees with it.
-const OPEN: f32 = 0.7;
 /// See `career_podium`.
 const LAYER: f32 = 1000.;
 /// The bars, in the order of their nodes `region_0` to `region_2` [D 0x53E1B0].
@@ -744,15 +738,6 @@ enum Part {
     Card,
 }
 
-impl Part {
-    fn lit(self, constants: fe3d::Constants) -> fe3d::Constants {
-        match self {
-            Part::Count | Part::Burst => constants,
-            Part::Licences | Part::Card => constants.in_the_open(OPEN),
-        }
-    }
-}
-
 fn part(joints: &[Joint], at: usize) -> Part {
     let around = |test: &dyn Fn(&Joint) -> bool| std::iter::successors(Some(at), |&i| (i > 0).then(|| joints[i].owner)).any(|i| test(&joints[i]));
     if joints[joints[at].owner].glyph.contains("pill_explosion") {
@@ -799,9 +784,7 @@ pub(crate) fn install(
 ) -> Loaded<BoardTiming> {
     let Prepared { course, art, images, fonts, numbers } = prepare(root, assets, database, labels, gain)?;
     let spec = &crate::fe_world::LOADING;
-    let cubes = osd::read_cubemaps(&assets.bundle)?;
-    let mut cube = osd_scene::cube(cubes.iter().find(|c| c.id == spec.reflection).ok_or("loading reflection missing")?);
-    cube.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+    let cube = crate::fe_world::reflection(&assets.bundle)?;
     let zone = crate::fe_world::Spec { zone: Some(ZONE), ..*spec };
     let lights = crate::fe_world::lights(&assets.scene, assets.params, &zone).ok_or("no lights for the rewards")?;
     let constants = lights.constants(None, None, 0.);
@@ -827,6 +810,7 @@ pub(crate) fn install(
             None => slot("TDiffuseMap"),
         };
         let handle = world.resource_mut::<Assets<fe3d::Fe3dMaterial>>().add(fe3d::Fe3dMaterial {
+            shadow: Handle::default(),
             cull_back_faces: false,
             solid: true,
             two_sided: !fe3d::one_sided(material),
@@ -939,7 +923,6 @@ fn draw(
         visibility.set_if_neq(sight);
         transform.set_if_neq(Transform::from_matrix(page.course.rig.worlds[piece.joint]));
         let values = page.course.rig.paint(&piece.paint, piece.joint);
-        let constants = piece.part.lit(constants);
         if materials.get(&material.0).is_some_and(|m| m.values != values || m.constants != constants)
             && let Some(mut material) = materials.get_mut(&material.0)
         {
@@ -994,13 +977,6 @@ mod tests {
         let (tree, bundle) = (pssg::read_tree(&database).unwrap(), pssg::read_tree(&bundle).unwrap());
         let assets = WorldAssets { scene: osd::read_scene(&tree).unwrap(), bundle, params: "" };
         prepare(&root, &assets, &tree, &Labels::load(&root), gain).unwrap()
-    }
-
-    #[test]
-    fn only_race_licence_lies_in_the_open() {
-        let plain = fe3d::Lights::default().constants(None, None, 0.);
-        let least = |part: Part| part.lit(plain).d3dir.w;
-        assert_eq!([Part::Count, Part::Burst, Part::Licences, Part::Card].map(least), [0., 0., OPEN, OPEN]);
     }
 
     #[test]

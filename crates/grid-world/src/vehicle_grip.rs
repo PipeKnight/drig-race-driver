@@ -1,5 +1,6 @@
 //! Whole selected suspension-to-grip wrapper. Tyre table is inactive; world
 //! queries and source material ownership are supplied by the caller.
+use grid_math::SimMath;
 use crate::{
     Error, contact_ray, grip_history,
     suspension_prepare::{Contact, State},
@@ -199,7 +200,7 @@ pub fn apply(
         let load = s.f(w + 0x138) / denominator;
         let mut grip = history.grip;
         if load >= 0. {
-            grip = (((load as f64).powf(s.f(0x12a8) as f64) as f32) / load) * grip;
+            grip = (((load as f64).sim_powf(s.f(0x12a8) as f64) as f32) / load) * grip;
         }
         if s.words[0x1558 / 4] & 255 != 0 {
             grip = (1. - s.f(if i < 2 { 0x1174 } else { 0x1170 })) * grip;

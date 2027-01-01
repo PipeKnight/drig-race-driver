@@ -8,6 +8,25 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2134](F2134.md) | 2026-12-27 | Race replays can be saved and watched later |
+| [F2133](F2133.md) | 2026-12-31 | An off-road past brings the engineer's two unused lines and a sponsor |
+| [F2132](F2132.md) | 2026-12-27 | The same race gives the same result on Windows and Linux |
+| [F2131](F2131.md) | 2026-12-29 | The final crash in slow motion |
+| [F2130](F2130.md) | 2026-12-29 | The drift meter fills as fast as the original's |
+| [F2129](F2129.md) | 2026-12-29 | The cars that stand in the race intro smoke |
+| [F2128](F2128.md) | 2026-12-29 | Replay views from the car move between samples |
+| [F2127](F2127.md) | 2026-12-29 | Race Day's Midnight Touge ends like the original |
+| [F2126](F2126.md) | 2026-12-30 | Names at a Haruna night stand in its dark light |
+| [F2125](F2125.md) | 2026-12-29 | Closing scenes keep their black bars |
+| [F2124](F2124.md) | 2026-12-30 | Every race intro goes through a short black to the start |
+| [F2123](F2123.md) | 2026-12-30 | A career Midnight Touge runs as one |
+| [F2122](F2122.md) | 2026-12-29 | Extra content: five more routes, regional points and a reward for Realistic Damage |
+| [F2121](F2121.md) | 2026-12-28 | A won head-to-head gives the car the original never handed over |
+| [F2120](F2120.md) | 2026-12-31 | The scene behind the results is cut as in the original and sways slowly |
+| [F2119](F2119.md) | 2026-12-31 | The letters of the loading screen cast shadows, and its lamp stands where the original's does |
+| [F2118](F2118.md) | 2026-12-31 | The boards after a race mirror the track, as in the original |
+| [F2117](F2117.md) | 2026-12-31 | The sponsor pages have their dust, shake, sounds and a running total |
+| [F2116](F2116.md) | 2026-12-31 | The present that loses the graphics device is counted for each device, not each swapchain |
 | [F2115](F2115.md) | 2026-12-31 | Trees lit as in the original, leaves cut at a quarter, sheared scenery upright |
 | [F2114](F2114.md) | 2026-12-31 | A race can stand still at its start on Linux: two cases, no cause yet |
 | [F2113](F2113.md) | 2026-12-31 | A car on another class's brake lines lifts at full lock |

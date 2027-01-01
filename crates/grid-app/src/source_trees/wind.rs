@@ -2,7 +2,8 @@
 //! across its draws. Only the colour pass receives the resulting vertex offsets.
 use super::{Attributes, quality_distances};
 use crate::{
-    Driving, ViewerCamera, ornament_lod, replay::Replay, route_cloth_live::ActiveWind, wind_history,
+    Driving, ViewerCamera, ornament_lod, replay::Replay, route_cloth_live::ActiveWind,
+    wind_history::{self, Motion as Course},
 };
 use bevy::prelude::*;
 use grid_formats::tree_placements::{Prototype, Trees};
@@ -350,14 +351,18 @@ pub(super) fn update(
     let Ok(camera) = camera.single() else { return };
     let segment = driving.as_ref().map_or(0, |d| d.segment);
     if segment == forest.segment {
-        let tick = wind_history::playing(replay.as_deref());
-        forest.show(tick);
-        if tick.is_some()
-            || driving
-                .as_ref()
-                .is_some_and(|d| d.paused || d.failure.is_some())
-        {
-            return;
+        let saved = replay.as_ref().is_some_and(|r| r.is_saved());
+        let motion = forest.history.motion(wind_history::playing(replay.as_deref()), saved);
+        forest.show(if let Some(Course::Show(tick)) = motion { Some(tick) } else { None });
+        match motion {
+            Some(Course::Step { tick, dt }) => {
+                forest.step(segment, camera.translation, dt, |point, t| field.foliage(point, t));
+                forest.record(tick);
+                return;
+            }
+            Some(_) => return,
+            None if driving.as_ref().is_some_and(|d| d.paused || d.failure.is_some()) => return,
+            None => {}
         }
     }
     let dt = forest.fixed_delta.unwrap_or_else(|| time.delta_secs_f64());

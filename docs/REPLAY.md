@@ -127,7 +127,7 @@ Keys [D] (preset 0 / pad preset 4):
 | Replay Previous / Next Lap | F4 / F5 | — |
 | Replay Prev / Next Camera | F7 / F8 | LB / RB |
 | Replay Jump In (Flashback) | F12 | X |
-| Replay Save | S | — (no consumer found, §3.2) |
+| Replay Save | S | X after a race (the original reads it nowhere; an extra, §3.4) |
 | Replay Exit | Escape | Y, Start |
 | Slow motion, frame step back / forward | F6, comma / period (AUTHORED) | — |
 
@@ -171,6 +171,26 @@ From `flow.bin` and `states.bin` [D]:
   shipped crash replay therefore shows Effect_0000, where `terminal_fade` left it. The terminal
   rewind variants (0x596C90: 0xE6DFF8 + 0.6 s + 2.0 s)
   are used by no flow node [O]; §6.
+- **The final crash in slow motion** (`terminal_damage_slowmo_replay`, `slowmo="true"` at +0x2C; no
+  flow node uses it) [D]:
+  - Its rewind is `terminal_replay_rewind_forslow` [I: by its name]. 0x596C90 rewinds from now by the
+    time of the wait at the wreck (0xE6DFF8), 2 s for the two picture transitions before it, and
+    0.6 s (0xDB4FE8): to 0.6 s before the crash [I: if the transitions count race seconds].
+  - The enter 0x57F530 sets the effect name TerminalFX_02, the replay camera and the director's
+    TERMINAL flag, and mode 4 of the replay controller (mode 3 without `slowmo`). Both modes take
+    the ordinary replay input (0x6BA130).
+  - Each frame 0x57F770 sets the time scale (0x91CEE0, the player's shuttle) to 0.1 (0xDB4FF0) while the replay time is more than
+    1 s (0xDB4FE0) before the end of the window, then to 1.
+  - The link check 0x57F630 returns `terminal_damage_menu` (action 0x20), `jump_in` (0x1C, when a
+    Flashback is allowed), `loop` at the end of the window (+0xA11), and `interact` when the controller has
+    gone to mode 2, which pauses the player (0x9440F0(2)) and drops the effect. Who sets mode 2 was
+    not traced.
+  - The exit 0x57F5C0 clears the TERMINAL flag and moves the start of the window to 10 s before the crash.
+  - TerminalFX_02 has the values of FlashbackFX_01 (FLASHBACK.md §2.5) [O].
+  - Port: Slow Motion, the last button of the wreck menu (row 835), only with `[game] extra_content` on. `player::Player::crash`
+    plays from 0.6 s before the crash at a tenth of the speed, the last second at full speed, and
+    repeats. Any playback control pauses it and gives the ordinary crash replay with its whole window;
+    a change of camera does not (AUTHORED). `flashback::wreck_grade` draws the effect.
 
 ### 2.6 Replay cameras
 
@@ -455,7 +475,7 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
 - Car lamps (row 770, F1882): `lamp_signals::runtime::project` takes the brake and reversing lamps
   from the shown frame, between two samples in proportion (33 ms; the lamps' own fade takes 35 ms), so a
   pause, a rewind and slow motion need no state. The main lamps are lit as the replay's time of day
-  asks (LE_MANS.md 3.4).
+  asks (LE_MANS.md 3.4). A saved replay (section 3.4) does the same, though the race behind it never ran.
 - Contact effects (row 761, F1882): `contact_sparks::replayed` runs the race's rules once for
   every tick the replay plays, on the recorded contacts near the replay's camera, and the rims of
   flat wheels from the recorded wheels. A step back, a jump of more than 60 ticks and the end of the
@@ -514,6 +534,55 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
 - Next/Previous Camera cycle: director, then the car's `replay_*` views, then its race views
   (AUTHORED order). The original's cycle has no `replay_*` views: director, the car's non-hidden
   views, director (row 377; [CAMERA_VIEWS.md](CAMERA_VIEWS.md) §2).
+
+### 3.4 Saved replays (`replay/file.rs`, `replay/scene.rs`, `replay/save.rs`, `replay/theatre.rs`)
+
+An extra, only with `[game] extra_content = on`: the original draws a save button in every replay
+bar and binds Replay Save to S, but nothing reads the action, and its "Replay Theatre" has texts
+and no screen (docs/CUT_CONTENT.md 6.1). Format, folder and limits are AUTHORED.
+
+- **Saving.** S (pad: X, whose Jump In does nothing there) while the whole-race replay plays after
+  the race or the results show. The button strip of the results has a second button "Save replay"
+  (pad X, Ctrl, mouse or touch), which then tells how it went with the original's texts. The stream hands over its frames (`Stream::export`); a thread
+  compresses and writes them, so the race flow goes on. Leaving the race waits for the thread. The
+  next race may start recording at once: it takes another spool file while the old one is still read.
+- **Where.** `<data dir>/replays/YYYY-MM-DD_HH-MM-SS_<track>.drigreplay` (UTC). The file is written
+  as `.part` and renamed when complete. The folder holds at most 2 GiB; a full folder or disk refuses
+  the save, and nothing is deleted by itself.
+- **Format.** `DRIGRPLY`, a container version, then sections with a tag, a length and a CRC-32:
+  `META` (JSON: date, version, length, place, time, scene), `SIDE` (JSON: lap starts, director zones,
+  marshals' cues, the tick of GO, from which the time of day and the headlights of Le Mans are
+  counted, and the crashes the stands react to), `INDX` (number of the first frame, then tick, chunk and length of every frame), one `CHNK` per chunk of the
+  recording, deflated on its own, and `END `. A reader skips unknown tags. A file without `END ` or
+  with a wrong checksum is reported as damaged.
+- **Scene.** The settings keys that build the race again, with every choice written out: route and
+  direction, discipline, laps, each car, livery, driver and name, the grid place, the team livery and
+  the damage option. A field drawn by chance is saved as the cars that raced. A file can set only the
+  keys in `scene::KEYS`; the viewer's picture, sound and control settings stay. When the scene is
+  built, its cars are compared with the recorded ones.
+- **Replay Theatre.** A row of that name on the Race Day page opens the list, newest first: track and
+  date, and for the chosen race the car, place, time, length and size, and what the folder holds.
+  Select plays, Button 3 deletes after a question. A file that cannot be played stays in the list
+  with the reason. After the replay the list opens again. The page does not know who opened it, so an
+  Extras menu (backlog row 809) can offer it too.
+- **Playing.** `--saved-replay FILE`. The race loads as usual but never runs: the full replay opens
+  under black, once the scene can be drawn, and Replay Exit leaves the race. No start show, results,
+  records or career.
+- **What no file holds.** A live replay shows samples the race left of the wind on flags, trees and
+  banners, of the camera flashes in the stands and of the smoke. A saved one runs these as it plays,
+  with the recorded cars, and shows the same again after a rewind (`wind_history::History::motion`).
+  Cloth near the replay's camera moves too, not only what stands before the player's car.
+  So a flag waves differently from the race, and smoke is computed for the replay's camera: it thins
+  with the distance from the camera, so near a trackside camera it is denser than what a live replay
+  takes over from the race.
+- **Old files.** The frames hold states, so changed physics or AI cannot change a saved race. What can
+  break is the reading: `frame::VERSION` numbers the byte layout. A change to what `Encoder::encode`
+  writes needs a new number, and the decoder has to go on reading the old ones. The test
+  `a_file_of_version_1_still_plays` reads a file kept in the repository (synthetic cars). A file of a
+  newer version is refused with that reason.
+- **Limits.** A Pro Touge replay holds the last leg only, as the live one does. Files are not promised
+  to work in another version of DRIG than the one that wrote them or a later one. A mod car or mod
+  livery that is gone cannot be shown.
 
 ## 4. Tests
 
@@ -609,7 +678,7 @@ returned focus for cloth visibility. A race restart clears the histories.
   Crashed message sets the Crashed mix.
 - Tyre smoke, skid marks and wheel debris are replayed (`replay_effects.rs`), since F796 damage
   parts, glass, lights and shards, since F1882 the car lamps and the contact effects.
-- Replay Save has no consumer in the PC executable (§3.2).
+- Replay Save has no consumer in the PC executable (§3.2); the port saves replays as an extra (§3.4).
 - Terminal-damage replay (round 3, corrected in round 4): the wreck screen's Replay runs a
   terminal session (`Replay::request_terminal`): the director takes each zone's first `TERMINAL`
   camera (0x93F770 compares 8 characters; 0x93F840 passes both to 0x93C9D0, which shows it while

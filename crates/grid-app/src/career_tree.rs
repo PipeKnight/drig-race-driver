@@ -600,6 +600,7 @@ fn open(world: &mut World, viewer: Entity, prepared: Prepared) {
         let material = &materials[&piece.material];
         let slot = |param: &str| material.texture(param).and_then(|name| images.get(name)).cloned().unwrap_or_default();
         let handle = world.resource_mut::<Assets<fe3d::Fe3dMaterial>>().add(fe3d::Fe3dMaterial {
+            shadow: Handle::default(),
             cull_back_faces: false,
             solid: true,
             two_sided: !fe3d::one_sided(material),

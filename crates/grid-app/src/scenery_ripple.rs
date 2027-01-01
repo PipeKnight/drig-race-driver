@@ -1,7 +1,7 @@
 //! Wind-driven model-space deformation for weighted scenery, distinct from
 //! simulated route cloth. See docs/STATIC_OBJECT_MATERIALS.md, Scenery ripple motion.
 
-use crate::{Driving, mesh_stream, replay::Replay, route_cloth_motion::wind::Field, wind_history};
+use crate::{Driving, mesh_stream, replay::Replay, route_cloth_motion::wind::Field, wind_history::{self, Motion}};
 use bevy::{
     camera::{
         primitives::Aabb,
@@ -244,7 +244,8 @@ fn animate(
     mut shape: ResMut<Shape>,
 ) {
     let segment = driving.as_ref().map_or(0, |d| d.segment);
-    let playing = wind_history::playing(replay.as_deref());
+    let saved = replay.as_ref().is_some_and(|r| r.is_saved());
+    let motion = breeze.history.motion(wind_history::playing(replay.as_deref()), saved);
     let controls = if segment != breeze.segment {
         breeze.segment = segment;
         breeze.elapsed = 0.;
@@ -252,18 +253,23 @@ fn animate(
         breeze.history.clear();
         breeze.playback = None;
         None
-    } else if let Some(tick) = playing {
+    } else if let Some(Motion::Show(tick)) = motion {
         if breeze.playback.replace(tick) == Some(tick) {
             return;
         }
         breeze.history.at(tick).map(|(a, b, u)| a.between(b, u))
     } else {
         let restore = breeze.playback.take().is_some();
-        let dt = breeze.fixed_delta.unwrap_or_else(|| time.delta_secs_f64());
+        let (dt, held) = match motion {
+            Some(Motion::Step { dt, .. }) => (dt, false),
+            Some(_) => (0., true),
+            None => (
+                breeze.fixed_delta.unwrap_or_else(|| time.delta_secs_f64()),
+                driving.as_ref().is_some_and(|d| d.paused || d.failure.is_some()),
+            ),
+        };
         if std::mem::take(&mut breeze.first)
-            || driving
-                .as_ref()
-                .is_some_and(|d| d.paused || d.failure.is_some())
+            || held
             || !dt.is_finite()
             || dt <= 0.
         {
@@ -286,9 +292,8 @@ fn animate(
             if let Some(d) = driving
                 && replay.is_some()
             {
-                breeze
-                    .history
-                    .record(wind_history::live(&d), || (controls, 0));
+                let tick = if let Some(Motion::Step { tick, .. }) = motion { tick } else { wind_history::live(&d) };
+                breeze.history.record(tick, || (controls, 0));
             }
             Some(controls)
         }

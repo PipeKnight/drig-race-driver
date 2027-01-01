@@ -107,6 +107,9 @@ Different from the original:
 - The hint on a tier takes the highest open tier of the region, as the port has one page for all of them [I].
 - The two lines of the bracket (row 575) have no page to belong to.
 
+With extra content the page's own lines may be followed by a recording that no message names
+(`GuideVoice::afterwards`): the off-road lines of [CUT_CONTENT.md](CUT_CONTENT.md) section 5.2.
+
 ## 6. Not established
 
 - The team mates' compared value, and the flags marked [I] above.

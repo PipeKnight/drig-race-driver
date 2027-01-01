@@ -349,6 +349,11 @@ impl Warmup {
         self.bounded
     }
 
+    #[cfg(test)]
+    pub(crate) fn done() -> Self {
+        Self { phase: Phase::Done, ..default() }
+    }
+
     /// A slow warm-up in its first phase.
     #[cfg(test)]
     pub(crate) fn slow(finished: usize, waiting: usize) -> Self {

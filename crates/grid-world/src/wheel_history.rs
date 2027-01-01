@@ -1,5 +1,6 @@
 //! Supplied production wheel history/grip calculation.
 //! Offset-qualified fields have observed arithmetic roles, not established units.
+use grid_math::SimMath;
 use crate::{Error, tyre_grip};
 
 #[derive(Clone, Copy, Debug)]
@@ -196,8 +197,8 @@ pub fn calculate_angled(
             w.history[2] = (w.history[2] - decrease).max(0.);
         }
         // Original double trigonometric returns are converted before vector arithmetic.
-        let sine = (angle as f64).sin() as f32;
-        let cosine = (angle as f64).cos() as f32;
+        let sine = (angle as f64).sim_sin() as f32;
+        let cosine = (angle as f64).sim_cos() as f32;
         let direction =
             std::array::from_fn(|i| cosine * b.direction[i] - sine * second_body_axis[i]);
         let alignment_dot = dot(direction, input.normal);

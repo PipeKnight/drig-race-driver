@@ -312,6 +312,8 @@ pub(crate) fn points_witness(
 
 #[cfg(test)]
 mod tests {
+
+    use grid_math::SimMath;
     use super::*;
     use crate::collision_mesh::Mesh;
 
@@ -438,13 +440,13 @@ mod tests {
             half: [39.98, 0.459, 0.0428],
             margin: 0.01,
         };
-        let yaw = u[2].atan2(u[0]);
+        let yaw = u[2].sim_atan2(u[0]);
         let mut checked = 0;
         let mut worst = (1f32, 0f32);
         let mut failed = Vec::new();
         for k in 0..41 {
             let angle = yaw + (k as f32 - 20.) * 0.015;
-            let (sin, cos) = angle.sin_cos();
+            let (sin, cos) = angle.sim_sin_cos();
             let x = [cos, 0., -sin, 0.];
             let z = [sin, 0., cos, 0.];
             let extent = dot(x, n).abs() + dot(z, n).abs();
@@ -502,7 +504,7 @@ mod tests {
             for k in 0..sides {
                 let a = std::f32::consts::TAU * (k as f32 + 0.5 * (r % 2) as f32) / sides as f32;
                 let dent = if (r + 3 * k) % 5 < 2 { 0.2 } else { 0. };
-                points.push([(0.95 - dent) * t.sin() * a.cos(), (0.65 - dent) * t.sin() * a.sin(), (dent - 2.3) * t.cos(), 1.]);
+                points.push([(0.95 - dent) * t.sim_sin() * a.sim_cos(), (0.65 - dent) * t.sim_sin() * a.sim_sin(), (dent - 2.3) * t.sim_cos(), 1.]);
             }
         }
         let (first, last) = (points.len(), points.len() + 1);
@@ -548,7 +550,7 @@ mod tests {
             for j in 0..7 {
                 let pose = |d: f32| {
                     let (yaw, pitch) = (i as f32 * 0.157, j as f32 * 0.3 - 0.9);
-                    turned(yaw * 3., pitch * 0.5, [d * yaw.cos() * pitch.cos(), d * pitch.sin(), d * yaw.sin() * pitch.cos()])
+                    turned(yaw * 3., pitch * 0.5, [d * yaw.sim_cos() * pitch.sim_cos(), d * pitch.sim_sin(), d * yaw.sim_sin() * pitch.sim_cos()])
                 };
                 for d in [1.2, 1.6, 2., 2.4, 2.8, 3.2] {
                     let without = contacts(&plain, pose(d), &shape, &query, 16).unwrap();
@@ -570,13 +572,13 @@ mod tests {
             directions: std::array::from_fn(|i| {
                 let y = 1. - 2. * (i as f32 + 0.5) / 44.;
                 let (r, a) = ((1. - y * y).sqrt(), 2.399_963 * i as f32);
-                [r * a.cos(), y, r * a.sin(), 0.]
+                [r * a.sim_cos(), y, r * a.sim_sin(), 0.]
             }),
         }
     }
 
     fn turned(yaw: f32, pitch: f32, origin: [f32; 3]) -> Matrix {
-        let ((s, c), (sp, cp)) = (yaw.sin_cos(), pitch.sin_cos());
+        let ((s, c), (sp, cp)) = (yaw.sim_sin_cos(), pitch.sim_sin_cos());
         [[c, 0., -s, 0.], [s * sp, cp, c * sp, 0.], [s * cp, -sp, c * cp, 0.], [origin[0], origin[1], origin[2], 1.]]
     }
 

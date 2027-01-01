@@ -236,23 +236,28 @@ impl History {
 }
 
 pub(in crate::crowd_billboards) fn record(
-    feed: Res<Feed>,
+    mut feed: ResMut<Feed>,
     driving: Res<crate::Driving>,
     prepared: Res<Prepared>,
     mut history: ResMut<History>,
 ) {
     let tick = driving.runtime.ticks;
     history.advance(driving.segment, tick);
-    if feed.broadcasts().is_empty() {
-        return;
+    // A saved race brings all of its waves; the shown clock picks one.
+    let saved = feed.bypass_change_detection().take_saved();
+    for wave in saved.chunk_by(|a, b| a.0 == b.0) {
+        let points = wave.iter().map(|(_, p)| Vec3::from_array(*p)).collect();
+        admit(&mut history, &prepared, driving.segment, wave[0].0, points);
     }
+    if !feed.broadcasts().is_empty() {
+        let points = feed.broadcasts().iter().map(|r| Vec3::from_array(r.position)).collect();
+        admit(&mut history, &prepared, driving.segment, tick, points);
+    }
+}
+
+fn admit(history: &mut History, prepared: &Prepared, segment: u64, tick: u64, points: Vec<Vec3>) {
     // One broadcast can include several cars. The static-wall flag filters
     // audio only. Reserve a slot only where a placement is actually in range.
-    let points: Vec<_> = feed
-        .broadcasts()
-        .iter()
-        .map(|r| Vec3::from_array(r.position))
-        .collect();
     let mut touched = BTreeMap::new();
     for row in prepared.rows.iter().chain(&prepared.skin_only) {
         if let Some(bank) = prepared.actors[row.material]
@@ -274,8 +279,7 @@ pub(in crate::crowd_billboards) fn record(
             },
         ) {
             println!(
-                "crowd_recoil segment={} tick={tick} group={group} variants={} duration={duration:.3}",
-                driving.segment,
+                "crowd_recoil segment={segment} tick={tick} group={group} variants={} duration={duration:.3}",
                 bank.clips.len()
             );
         }

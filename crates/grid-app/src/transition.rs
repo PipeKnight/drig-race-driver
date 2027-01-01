@@ -172,6 +172,11 @@ impl Fade {
         self.seconds = 0.;
     }
 
+    /// The screen has not been shown yet (a race: loading or warming up).
+    pub(crate) fn starting(&self) -> bool {
+        self.start.is_some()
+    }
+
     pub fn fade_to_clear(&mut self, speed: Speed, reason: &str) {
         self.loading = false;
         self.play(TO_CLEAR, speed, "fade_to_clear", reason);

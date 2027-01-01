@@ -14,6 +14,7 @@
 //! - The random numbers come from the global Mersenne Twister, reseeded with
 //!   the leaderboards' own counter at every update, so the save holds the
 //!   lists and the counter (0x64A660) [V].
+use grid_math::SimMath;
 use super::data::Catalogue;
 use crate::series::Mt;
 use std::collections::BTreeMap;
@@ -319,9 +320,9 @@ pub fn targets(catalogue: &Catalogue) -> BTreeMap<i32, (u32, u32)> {
     }
     for &(id, rank) in &catalogue.team_leaderboard {
         let t = (n.wrapping_sub(rank) as f64 / n as f32 as f64) as f32;
-        let shape = (t as f64).powf(s.bias as f64) as f32;
+        let shape = (t as f64).sim_powf(s.bias as f64) as f32;
         let exponent = (s.top_curve - s.bot_curve) * shape + s.bot_curve;
-        let mut e = (t as f64).powf(exponent as f64) as f32 * (max - min) + min;
+        let mut e = (t as f64).sim_powf(exponent as f64) as f32 * (max - min) + min;
         if catalogue.le_mans_teams.contains(&id) {
             e *= 0.8;
         }
@@ -544,7 +545,7 @@ mod tests {
         // Team 1: t = 3/4, s = t^0.5, exp = 11 s + 1; E = t^exp · (10e6 − 30e3) + 30e3.
         let tt = 0.75f64;
         let s = tt.sqrt();
-        let e = tt.powf(11.0 * s + 1.0) * (10_000_000.0 - 30_000.0) + 30_000.0;
+        let e = tt.sim_powf(11.0 * s + 1.0) * (10_000_000.0 - 30_000.0) + 30_000.0;
         let (e1, r1) = t[&1];
         assert!((e1 as f64 - e).abs() < 2.0, "{e1} vs {e}");
         let r = (0.2 + (0.05 - 0.2) * s) * e;
@@ -552,7 +553,7 @@ mod tests {
         // The Le Mans team 2 earns 0.8 of its curve.
         let tt = 0.5f64;
         let s = tt.sqrt();
-        let e = (tt.powf(11.0 * s + 1.0) * (10_000_000.0 - 30_000.0) + 30_000.0) * 0.8;
+        let e = (tt.sim_powf(11.0 * s + 1.0) * (10_000_000.0 - 30_000.0) + 30_000.0) * 0.8;
         assert!((t[&2].0 as f64 - e).abs() < 2.0);
     }
 

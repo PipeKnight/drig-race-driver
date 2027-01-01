@@ -8,6 +8,7 @@
 //! 0.02 on each side of a cut [D]. Extents: 0x9EFB30 reads the `m_cs_*`
 //! attributes, 0x9E2030 replaces them by the mesh's bounds and by segment
 //! queries through the mesh [D].
+use grid_math::SimMath;
 use crate::body_geometry::FloorLift;
 use grid_formats::{
     binxml::Document,
@@ -308,7 +309,7 @@ fn corners(planes: &[Plane]) -> (Vec<V>, Vec<[u32; 3]>) {
         let up = cross(n, across);
         let angle = |r: usize| {
             let v = sub(distinct[r], centre);
-            dot(v, up).atan2(dot(v, across))
+            dot(v, up).sim_atan2(dot(v, across))
         };
         ring.sort_by(|&a, &b| angle(a).total_cmp(&angle(b)));
         // The mesh builder (0xB44E80) turns its normals around, so the
@@ -477,7 +478,7 @@ mod tests {
         }
         // Four faces meet at the top of a pyramid, turned so that nothing is
         // exact.
-        let (s, c) = 0.7f32.sin_cos();
+        let (s, c) = 0.7f32.sim_sin_cos();
         let pyramid: Vec<V> = [[-1., 0., -1.], [1., 0., -1.], [1., 0., 1.], [-1., 0., 1.], [0., 1.3, 0.]]
             .iter()
             .map(|p| [p[0] * c - p[1] * s, p[0] * s + p[1] * c + 0.3, p[2] - 2.1])

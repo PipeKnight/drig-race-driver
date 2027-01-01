@@ -461,6 +461,7 @@ pub(crate) fn install(app: &mut App, path: &Path, room: &str, content: &Content<
         let texture = |name: &str| images.get(name).cloned().unwrap_or_default();
         let slot = |param: &str| material.texture(param).map_or_else(Handle::default, texture);
         let make = || fe3d::Fe3dMaterial {
+            shadow: Handle::default(),
             cull_back_faces: false,
             solid: true,
             two_sided: !fe3d::one_sided(material),
@@ -556,7 +557,7 @@ mod tests {
         career.cars.clear();
         let content = Content::new(&career, &catalogue, &labels, career.team_name.clone());
         let name = |scene: GarageScene| scene.licence().and_then(|(region, rank)| box_name(region, rank)).unwrap();
-        let scenes: Vec<_> = GarageScene::ALL[5..].iter().map(|&s| (name(s), s.animation())).collect();
+        let scenes: Vec<_> = GarageScene::ALL[6..].iter().map(|&s| (name(s), s.animation())).collect();
         for room in ["garage_01", "garage_02", "garage_03"] {
             let Prepared { mut podium, pieces, pans, .. } = prepare(&root, room, &content, &scenes).unwrap();
             let words = |b: &str| {

@@ -6,6 +6,7 @@
 //! a segment and a box 0x7BC370, the post push 0x7BCDA0 and the pole's turn
 //! (the CRT acos 0xBF4067 and the axis-angle matrix 0x772670). Verified
 //! against the original in-process (tools/validate_phantom_post.py, FPP1).
+use grid_math::SimMath;
 use crate::{
     Error, contact_groups,
     sse_approx::{rcp, rsqrt},
@@ -347,7 +348,7 @@ pub fn sweep(post: &mut Post, shape: &Box, start: V4, bounds: [V4; 2]) -> Option
 /// 0xBF4067 as 0x7BD240 calls it: the CRT acos of the cosine widened to a
 /// double (CVTSS2SD), narrowed back (CVTSD2SS).
 pub fn angle(cosine: f32) -> f32 {
-    (f64::from(cosine)).acos() as f32
+    (f64::from(cosine)).sim_acos() as f32
 }
 
 /// 0x772670: the rotation by `angle` about the unit `axis` as row-vector
@@ -604,11 +605,11 @@ mod tests {
             let r = axis_angle(angle, [0., 0., 1., 0.]);
             let a = angle - turns * std::f32::consts::TAU;
             assert!(
-                (r[1][0] + a.sin()).abs() < 1e-5 && (r[1][1] - a.cos()).abs() < 1e-5,
+                (r[1][0] + a.sim_sin()).abs() < 1e-5 && (r[1][1] - a.sim_cos()).abs() < 1e-5,
                 "{r:?}"
             );
             assert!(
-                (r[0][1] - a.sin()).abs() < 1e-5
+                (r[0][1] - a.sim_sin()).abs() < 1e-5
                     && (r[2][2] - 1.).abs() < 1e-6
                     && r[3] == [0., 0., 0., 1.]
             );

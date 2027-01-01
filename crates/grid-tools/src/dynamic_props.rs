@@ -16,6 +16,7 @@
 //! `unported`. Pieces sleep and park (docs/BODY_SLEEPING.md). A cylinder piece
 //! is round against the world, the cars and other cylinder or box pieces
 //! (F549); box against box keeps an authored face-axis test.
+use grid_math::SimMath;
 use crate::{
     body_geometry::{BodyGeometry, HULL_MARGIN}, contact_surfaces::Surfaces, entity_geometry::Props, route::Route,
     track::Track,
@@ -526,7 +527,7 @@ fn hull(primitive: Primitive) -> (Vec<[f32; 4]>, Vec<[u32; 3]>) {
             for y in [-0.5 * height, 0.5 * height] {
                 for i in 0..n {
                     let a = std::f32::consts::TAU * i as f32 / n as f32;
-                    points.push([radius * a.cos(), y, radius * a.sin(), 1.]);
+                    points.push([radius * a.sim_cos(), y, radius * a.sim_sin(), 1.]);
                 }
             }
             let mut triangles = Vec::new();
@@ -1256,8 +1257,8 @@ pub fn explosion_velocity(position: [f32; 3], e: [f32; 4]) -> [f32; 4] {
     let tau = f32::from_bits(0x40c90fd8);
     let theta = draw(0x4c7732e2, 0x14f7) * f32::from_bits(0x39435fec) * tau;
     let phi = draw(0x4b4a2bcd, 0xc54) * f32::from_bits(0x39a61fcc) * tau;
-    let (sp, cp) = (phi.sin(), phi.cos());
-    let r = [theta.cos() * sp, theta.sin() * sp, cp, 0.];
+    let (sp, cp) = (phi.sim_sin(), phi.sim_cos());
+    let r = [theta.sim_cos() * sp, theta.sim_sin() * sp, cp, 0.];
     let projection = dot3(r, unit);
     let magnitude = length * s * 0.25;
     std::array::from_fn(|k| (r[k] - projection * unit[k]) * magnitude + e[k] * s)
@@ -4569,7 +4570,7 @@ impl PropPursuit {
             self.travelled += ((position[0] - p[0]).powi(2) + (position[2] - p[2]).powi(2)).sqrt();
         }
         self.last = Some(position);
-        let speed = f64::from(velocity[0]).hypot(f64::from(velocity[2]));
+        let speed = f64::from(velocity[0]).sim_hypot(f64::from(velocity[2]));
         if broken_at.is_some_and(|t| tick > t + 30) {
             return crate::source_vehicle::Controls {
                 brake: if speed > 0.5 { 1. } else { 0. },
@@ -4602,7 +4603,7 @@ impl PropPursuit {
         crate::source_vehicle::Controls {
             throttle: if speed < self.speed { 1. } else { 0. },
             brake: if speed > self.speed + 3. { 0.5 } else { 0. },
-            steering: (1.5 * x.atan2(z)).clamp(-1., 1.) as f32,
+            steering: (1.5 * x.sim_atan2(z)).clamp(-1., 1.) as f32,
             ..Default::default()
         }
     }
@@ -4760,7 +4761,7 @@ mod tests {
         }
         // A shape turned 30 degrees about y gives products of inertia; the
         // principal axes give them back as a diagonal in a proper rotation.
-        let (s, c) = 30f32.to_radians().sin_cos();
+        let (s, c) = 30f32.to_radians().sim_sin_cos();
         let mut turned = at(0.5, 0.2, -0.1);
         turned[0] = [c, 0., -s, 0.];
         turned[2] = [s, 0., c, 0.];
@@ -4912,13 +4913,13 @@ mod tests {
         let directions = std::array::from_fn(|i| {
             let (y, a) = (1. - (i as f32 + 0.5) / 22., i as f32 * 2.399_963);
             let r = (1. - y * y).sqrt();
-            [r * a.cos(), y, r * a.sin(), 0.]
+            [r * a.sim_cos(), y, r * a.sim_sin(), 0.]
         });
         let query = convex_distance::ContactSettings { margin, directions };
         // Yaw, then a lean of `lean` towards the heading `way`.
         let placed = |yaw: f32, lean: f32, way: f32, at: [f32; 3]| -> Matrix {
-            let up = [lean.sin() * way.cos(), lean.cos(), lean.sin() * way.sin()];
-            let s = [yaw.cos(), 0., yaw.sin()];
+            let up = [lean.sim_sin() * way.sim_cos(), lean.sim_cos(), lean.sim_sin() * way.sim_sin()];
+            let s = [yaw.sim_cos(), 0., yaw.sim_sin()];
             let d = s[0] * up[0] + s[2] * up[2];
             let x: [f32; 3] = std::array::from_fn(|j| s[j] - d * up[j]);
             let l = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt();
@@ -4937,9 +4938,9 @@ mod tests {
                 let (way, yaw) = (i as f32 * 0.061, i as f32 * 0.37);
                 let (lean, slide) = (0.35 + 0.1 * (i % 7) as f32 / 6., 0.02 * (i % 5) as f32);
                 let sunk = 0.05 + 0.03 * (i % 4) as f32;
-                let y = half_height * (1. + lean.cos()) + radius * lean.sin() - sunk;
+                let y = half_height * (1. + lean.sim_cos()) + radius * lean.sim_sin() - sunk;
                 let lower = placed(yaw * 1.7, 0.03, way + 1., [0.; 3]);
-                let upper = placed(yaw, lean, way, [slide * way.sin(), y, slide * way.cos()]);
+                let upper = placed(yaw, lean, way, [slide * way.sim_sin(), y, slide * way.sim_cos()]);
                 let shape = RoundShape::Cylinder(CylinderShape { matrix: lower, radius, half_height, margin });
                 let hull = convex_distance::Hull::Cylinder { radius, half_height };
                 let hits = round_contacts::pair_contacts(hull, upper, &shape, &query, capacity).unwrap();
@@ -4970,7 +4971,7 @@ mod tests {
         let directions = std::array::from_fn(|i| {
             let (y, a) = (1. - (i as f32 + 0.5) / 22., i as f32 * 2.399_963);
             let r = (1. - y * y).sqrt();
-            [r * a.cos(), y, r * a.sin(), 0.]
+            [r * a.sim_cos(), y, r * a.sim_sin(), 0.]
         });
         let query = convex_distance::ContactSettings { margin: shape.shell, directions };
         for overlap in [-0.05f32, -0.035, -0.01, 0.02, 0.1] {

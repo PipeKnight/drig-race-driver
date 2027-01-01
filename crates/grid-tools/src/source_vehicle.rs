@@ -1986,6 +1986,11 @@ impl Runtime {
     ) -> Result<Placement, Error> {
         let mut placement =
             Self::posed_moving(physical, self.state.car.owner.vehicle.clone(), pose, linear, angular)?;
+        // The suspension takes the change since the saved pose and velocities
+        // (+0xB40, +0xB80) for wheel travel: save the new ones, as the
+        // vehicle manager does at the end of a tick (`vehicle_manager::repair`).
+        placement.vehicle.copy_within(0x15e0 / 4..0x1620 / 4, 0xb40 / 4);
+        placement.vehicle.copy_within(0x15c0 / 4..0x15e0 / 4, 0xb80 / 4);
         placement.cache = self.cache;
         Ok(placement)
     }

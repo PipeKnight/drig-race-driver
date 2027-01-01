@@ -179,7 +179,7 @@ The career's touge and drift layouts (F1370; Skyline and Viper, CD01/BP01/DF01 a
 | 6 | 1:21.696, +1.808 | 1:22.272, +4.496 |
 | 7 | 0:58.672, +2.032 | 0:55.488, +2.608 |
 
-Routes 5, 6 and 7 join `route::HARUNA_RACED` (the touge layouts), and all four join `series::SURVEYED_ROUTES` (the drift layouts; route 0 runs forwards only).
+Routes 5, 6 and 7 join `route::HARUNA_RACED` (the touge layouts; since F2122 also Race Day's 2, 3 and 8, for the career events with extra content), and all four join `series::SURVEYED_ROUTES` (the drift layouts; route 0 runs forwards only).
 
 Before F406, route 1 forwards ended with car 1 stopped after its first sector at (875.9, −803.4) and classified DNF at the tick limit. Both cars' runs had started (`Started` 0.16 s).
 
@@ -224,7 +224,7 @@ Cars that finish drive on past the end of the road; terminal damage there happen
 
 ## 6. Open
 
-- Midnight Touge: verify the direction draw and the civilian traffic (§8) against a live start. No recording of the original shows either.
+- Midnight Touge: verify the direction draw and the civilian traffic (§8) against a live start. The one recording of the original shows no civilian car (§8).
 - `resetlines.cqtc` is read since F806: crossing a final boundary disqualifies the car. The original has no other below-world reset; a car that falls where no boundary exists keeps falling.
 - The app race and freestyle runs were measured before F406 and not rerun.
 - Freestyle HUD and timer display, and a scored arena run in the app; the arenas have no player auto-reset (no AI line).
@@ -340,6 +340,12 @@ There was no car contact in either event, so no penalties.
 
 Four civilian cars (`tra`) drive toward the racers. They have no standing, no lap
 and no place on the minimap.
+
+The career has them like Race Day: the original asks for the touge state alone, which the race setup sets by
+the format. A player's [career guide](https://www.gamepressure.com/racedrivergrid/j-speed-rookie-i/z8130d) (read 30 December 2026) reports a few civilian
+cars in some of these races and none in others. The one recording, a career race of 90 s with a picture every
+1.3 s (30 December 2026, private), shows none; by the rules below that is rare (1 to 2 %, at most 12 %), so the
+number of cars may still be read wrongly (row 683).
 
 ### Original [D: read from the code; no run or recording shows it]
 

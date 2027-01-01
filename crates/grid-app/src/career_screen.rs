@@ -32,7 +32,7 @@ use grid_tools::career::knockout::{self, Knockout};
 use grid_tools::career::podium::box_name;
 use grid_tools::career::rules::Standing;
 use grid_tools::career::{
-    Career, Catalogue, Classified, Entrant, Flashbacks, GarageScene, Payout, RaceResult, RaceSettings, Region,
+    Career, Catalogue, Classified, Entrant, Flashbacks, GarageScene, Payout, Prize, RaceResult, RaceSettings, Region,
     SeasonEntry, SeasonState, SeasonTotals, TeamLivery, apply_driver_offer, apply_event_in_classes, apply_knockout, apply_retired_event,
     save,
 };
@@ -380,7 +380,10 @@ pub fn with_competition_format(profile: String, format: i32, race: &EventRace, s
         6 => set(touge(profile), "drive", "discipline", Some("pro_touge")),
         // [I] the original draws the direction (StateMidnightTouge: 2 →
         // reverse, 3 → forwards; docs/TOUGE.md); AUTHORED seeded draw.
-        7 => set(touge(profile), "game", "subroute", Some(if seed & 1 == 1 { "1" } else { "0" })),
+        7 => {
+            let p = set(touge(profile), "game", "subroute", Some(if seed & 1 == 1 { "1" } else { "0" }));
+            set(p, "drive", "discipline", Some("midnight_touge"))
+        }
         _ => profile,
     }
 }
@@ -450,6 +453,18 @@ pub fn track_routes(db: &grid_formats::database::Database) -> BTreeMap<i32, Stri
 /// A layout the port has raced (the rule of `Series::supported_layouts`).
 pub fn surveyed(route: &str) -> bool {
     grid_tools::series::route_supported(route)
+}
+
+/// An event's name in the player's language. The game has no text for its ten
+/// head-to-heads, only for their kind, which extra content shows instead of the
+/// internal name.
+fn event_name(cat: &Catalogue, labels: &Labels, event: &grid_tools::career::Event) -> String {
+    let named = |key: &str, other: &str| Some(labels.get(key)).filter(|t| *t != key).unwrap_or(other).to_owned();
+    if cat.extras && event.head_to_head {
+        named("cpodium_h2h_title", "Head-to-head")
+    } else {
+        named(&format!("db_{}", event.name), &event.name)
+    }
 }
 
 /// The open events this port can run, in tier then event order.
@@ -533,10 +548,8 @@ pub fn offers(
         if races.len() < event.num_competitions as usize {
             continue;
         }
-        let key = format!("db_{}", event.name);
-        let text = labels.get(&key);
-        let mut label = if text == key { event.name.clone() } else { text.to_owned() };
-        if event.head_to_head {
+        let mut label = event_name(cat, labels, event);
+        if event.head_to_head && !cat.extras {
             label = format!("Head-to-head: {label}");
         }
         out.push(Offer {
@@ -1816,6 +1829,9 @@ pub fn payout_text(cat: &Catalogue, p: &Payout, c: &Career) -> PayoutText {
         lines.push(format!("Prize Money: {}", money(p.prize)));
         lines.push(format!("Flashback Bonus: {}", money(p.flashback_bonus)));
         bank_rows.extend([p.prize, p.flashback_bonus]);
+        if let Some(Prize::Money { amount, .. }) = p.rival_prize {
+            lines.push(format!("Prize instead of the car: {}", money(amount)));
+        }
     } else if offer || p.position.is_none() && p.prize == 0 && p.sponsor_money == 0 {
         // A driver offer pays its own lines (bank_rewards_do_*) [D]; the
         // team win row stays, with nothing in it [V 27 December 2026].
@@ -2425,6 +2441,9 @@ enum Page {
     /// The update question over the main menu (docs/UPDATES.md), as on Race
     /// Day: asked once per run in `ask` mode, No selected.
     UpdateAsk,
+    /// Before the first race, with extra content: whether the player raced
+    /// off-road before (row 832). The game has no text for it [AUTHORED].
+    OffRoadAsk,
     /// Exit in the main menu asks first (`pc_exit_prompt_*`), as on Race Day.
     ExitAsk,
     /// The screens after an event, in the original's order, and the one
@@ -2515,6 +2534,8 @@ enum Action {
     Enter(Entry),
     /// The career's first race.
     FirstRace,
+    /// The answer to [`Page::OffRoadAsk`], then the first race.
+    OffRoad(bool),
     /// The next value of an options row.
     Step(Choice),
     /// Buys a new car (Select Car: Buy New).
@@ -2659,7 +2680,7 @@ impl Page {
     fn popup(&self) -> bool {
         matches!(
             self,
-            Page::LiveryUndo(_) | Page::SponsorNone(_) | Page::ConfirmSkipLeMans | Page::SellConfirm(_) | Page::SellEbayConfirm(..) | Page::SponsorClear(_) | Page::MateHire(_) | Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk
+            Page::LiveryUndo(_) | Page::SponsorNone(_) | Page::ConfirmSkipLeMans | Page::SellConfirm(_) | Page::SellEbayConfirm(..) | Page::SponsorClear(_) | Page::MateHire(_) | Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::OffRoadAsk | Page::ExitAsk
         )
     }
 
@@ -2672,7 +2693,7 @@ impl Page {
 
     /// A No/Yes popup over the main menu (zone 1 or GRID World's home).
     fn saved_event_prompt(&self) -> bool {
-        matches!(self, Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk)
+        matches!(self, Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::OffRoadAsk | Page::ExitAsk)
     }
 }
 
@@ -2805,7 +2826,7 @@ impl Screen {
             Page::ConfirmSkipLeMans => Page::LeMans,
             Page::SellConfirm(i) | Page::SellEbay(i, _) => Page::Car(*i),
             Page::SellEbayConfirm(i, terms) => Page::SellEbay(*i, *terms),
-            Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::ExitAsk => Page::Home,
+            Page::ResumeEvent | Page::DiscardEvent | Page::UpdateAsk | Page::OffRoadAsk | Page::ExitAsk => Page::Home,
             // The founded team's first name and look lead on to GRID World.
             Page::Livery(_) | Page::TeamMate if self.on_way_in => Page::Home,
             Page::MateHire(_) => Page::TeamMate,
@@ -2931,7 +2952,7 @@ impl Screen {
                 .current
                 .as_ref()
                 .and_then(|e| self.cat.event(e.event_id))
-                .map_or("Event".into(), |ev| self.text(&format!("db_{}", ev.name), &ev.name)),
+                .map_or("Event".into(), |ev| event_name(&self.cat, &self.labels, ev)),
             Page::Rewards(pages, at) => pages.get(*at).map_or_else(String::new, |p| p.title.clone()),
             Page::SeasonEnd => self.text("season_end_info_title", "End Of Season"),
             Page::SeasonStart => self.text("season_start_info_title", "Start Of Season"),
@@ -2943,6 +2964,7 @@ impl Screen {
             Page::ResumeEvent => self.text("confirm_load_saved_event_title", "Unfinished Event"),
             Page::DiscardEvent => self.text("confirm_discard_saved_event_title", "Retire from event?"),
             Page::UpdateAsk => "Updates".into(),
+            Page::OffRoadAsk => "Your Past".into(),
             Page::ExitAsk => self.text("pc_exit_prompt_title", "Exit Game"),
             Page::TeamName(_) => self.text(self.name_key(true), "Team Name"),
             Page::Livery(_) => self.text("livery_designer_title", "Team Branding"),
@@ -3124,7 +3146,7 @@ impl Screen {
         if self.driver_offers.is_empty() {
             return None;
         }
-        let settings = options::race_settings(self.career.race_options, &self.aids.values());
+        let settings = self.chosen_settings(self.career.race_options);
         let star = self.career.race_options.star_level;
         let open = match self.page {
             Page::OfferDetails(i) => Some(i),
@@ -3356,6 +3378,12 @@ impl Screen {
             (false, true) => "keyboard_title_edit_team_name_pc_title",
             (false, false) => "keyboard_title_edit_team_name_pc_subtitle",
         }
+    }
+
+    /// What beginning the career does: the first race, or a question before it.
+    fn begin(&self) -> Action {
+        let asks = self.cat.extras && self.career.off_road == grid_tools::career::OffRoad::Unasked;
+        if asks { Action::Go(Page::OffRoadAsk) } else { Action::FirstRace }
     }
 
     /// Whether the career opens on Driver Offers in place of GRID World:
@@ -3671,7 +3699,7 @@ impl Screen {
         let pending = self.lemans_pending();
         match &self.page {
             Page::Home if !self.career.first_race_done => {
-                rows.push((self.text("main_menu_career_button_subtitle_race", "Begin your career"), Action::FirstRace));
+                rows.push((self.text("main_menu_career_button_subtitle_race", "Begin your career"), self.begin()));
                 rows.push((self.text("career_menu_buttontext_back", "Main Menu"), Action::Quit));
                 return rows;
             }
@@ -4036,6 +4064,12 @@ impl Screen {
                     (self.text("overlay_popup_generic_accept", "Yes"), Action::Quit),
                 ];
             }
+            Page::OffRoadAsk => {
+                return vec![
+                    (self.text("overlay_popup_generic_decline", "No"), Action::OffRoad(false)),
+                    (self.text("overlay_popup_generic_accept", "Yes"), Action::OffRoad(true)),
+                ];
+            }
             Page::UpdateAsk => {
                 return vec![
                     (self.text("overlay_popup_generic_decline", "No"), Action::UpdateAnswer(false)),
@@ -4364,6 +4398,7 @@ impl Screen {
             },
             format!("{}:", self.text("cpodium_details_raceinfo_tab", "Race Info")),
         ];
+        lines.splice(2..2, self.first_win_line(e));
         for (i, (r, route)) in o.races.iter().enumerate() {
             lines.push(format!("    Race {}: {} - {} laps", i + 1, self.names.route(route), r.laps));
         }
@@ -4377,6 +4412,32 @@ impl Screen {
         lines
     }
 
+    /// What the first win of a head-to-head still brings with extra content:
+    /// the car, or its sum to a team that has the model. Most of these events
+    /// admit only the model that they give, so their winner has it.
+    fn first_win_line(&self, event: &grid_tools::career::Event) -> Option<String> {
+        let &(car, sum) = self.cat.head_to_head_rewards.get(&event.id).filter(|_| self.cat.extras)?;
+        let stem = |id: &i32| self.cat.vehicles.get(id).map(|v| v.stem.as_str());
+        let prize = stem(&car)?;
+        (self.career.event_results.get(&event.id) != Some(&0)).then(|| {
+            if self.owns(prize) || event.vehicles.iter().all(|v| stem(v) == Some(prize)) {
+                format!("Extra prize for the first win: {}", self.cat.money(sum))
+            } else {
+                format!("Prize car for the first win: {}", self.car_name(car))
+            }
+        })
+    }
+
+    /// What a head-to-head's first win brought, for the team news (AUTHORED).
+    fn prize_news(&self, payout: &Payout) -> Option<String> {
+        Some(match payout.rival_prize? {
+            Prize::Car(id) => format!("You have won the {}: it joins your garage.", self.car_name(id)),
+            Prize::Money { vehicle_id, amount } => {
+                format!("You have the {} already: you receive {} instead.", self.car_name(vehicle_id), self.cat.money(amount))
+            }
+        })
+    }
+
     /// The header's `amount_required_for_team` (0x4E3C60): what the bank
     /// still lacks for the own team [V].
     fn cash_required(&self) -> String {
@@ -4387,7 +4448,7 @@ impl Screen {
     /// What an offer pays in reputation when its objective is met, with the
     /// race options and aids as they stand [V 27 December 2026].
     fn offer_reputation(&self, o: &grid_tools::career::data::DriverOffer) -> String {
-        let settings = options::race_settings(self.career.race_options, &self.aids.values());
+        let settings = self.chosen_settings(self.career.race_options);
         let points = grid_tools::career::rules::offer_reputation(&self.cat, o, &settings);
         format!("Reputation: {} pts", thousands(points))
     }
@@ -4458,7 +4519,7 @@ impl Screen {
             }
             Page::Event => {
                 if let Some(e) = &self.current {
-                    let name = self.cat.event(e.event_id).map_or("?".into(), |ev| self.text(&format!("db_{}", ev.name), &ev.name));
+                    let name = self.cat.event(e.event_id).map_or("?".into(), |ev| event_name(&self.cat, &self.labels, ev));
                     let car = self.names.car(&e.car);
                     match e.offer.and_then(|o| self.cat.driver_offers.get(&o)) {
                         Some(o) => lines.push(format!(
@@ -4560,6 +4621,7 @@ impl Screen {
                 "confirm_discard_saved_event_subtitle", "Your progress in this event will be lost.",
             )),
             Page::UpdateAsk => lines.push(crate::update::QUESTION.into()),
+            Page::OffRoadAsk => lines.push("Have you raced off-road before?".into()),
             Page::ExitAsk => lines.push(self.text("pc_exit_prompt_subtitle", "Are you sure you wish to exit the game?")),
             Page::TeamName(typed) => {
                 lines.push(format!("{}: {typed}", self.text(self.name_key(true), "Team Name")));
@@ -4813,9 +4875,13 @@ impl Screen {
             self.career.money,
             self.career.total_reputation()
         );
+        if let Some(prize) = payout.rival_prize {
+            log_line!("drive_career version=1 event=rival_prize event_id={} prize={prize:?}", e.event_id);
+        }
         self.current = None;
         let mut text = payout_text(&self.cat, &payout, &self.career);
         text.sponsors = payout.new_sponsor_offers.iter().map(|&id| self.sponsor_row(id)).collect();
+        text.news.splice(..0, self.prize_news(&payout));
         let mut pages = reward_pages(|k, f| self.text(k, f), standings, sponsors, None, head_to_head, text, ebay);
         if retired {
             pages = pages_after_giving_up(pages);
@@ -6220,7 +6286,12 @@ fn update(
             }
             match garage.selected_link(1) {
                 Some("career") if !screen.career.first_race_done => {
-                    act(&mut screen, Action::FirstRace, &mut fade, &mut done, &lookup, &labels);
+                    let begin = screen.begin();
+                    let asks = begin != Action::FirstRace;
+                    act(&mut screen, begin, &mut fade, &mut done, &lookup, &labels);
+                    if asks {
+                        screen.sounds.extend(crate::hud_sound::overlay_cue(false, true));
+                    }
                 }
                 Some("career") => {
                     // The automation keeps driving the saved event (as the
@@ -6643,6 +6714,12 @@ fn act(
         }
         Action::Enter(entry) => screen.enter(entry, &lookup.routes).map(|()| true),
         Action::FirstRace => screen.start_first_race(&lookup.routes).map(|()| true),
+        Action::OffRoad(yes) => {
+            use grid_tools::career::OffRoad;
+            screen.career.off_road = if yes { OffRoad::Yes } else { OffRoad::No };
+            log_line!("drive_career version=1 event=off_road answer={yes}");
+            screen.save().and_then(|()| screen.start_first_race(&lookup.routes)).map(|()| true)
+        }
         Action::Step(choice) => {
             screen.step_choice(choice, false);
             Ok(false)
@@ -6966,6 +7043,7 @@ fn page_name(page: &Page) -> String {
         Page::ResumeEvent => "resume_event".into(),
         Page::DiscardEvent => "discard_event".into(),
         Page::UpdateAsk => "update_ask".into(),
+        Page::OffRoadAsk => "off_road_ask".into(),
         Page::ExitAsk => "exit_ask".into(),
         _ => format!("{page:?}").to_lowercase(),
     }
@@ -7439,7 +7517,7 @@ mod tests {
                 seconds += 1. / 32.;
                 s.play_scenes(&mut camera);
             }
-            assert!(save::load(&dir.join(SAVE)).unwrap().scene_seen(scene));
+            assert_ne!(save::load(&dir.join(SAVE)).unwrap().due_scene(&s.cat), Some(scene));
             Some((scene, f32::round(seconds)))
         };
         s.career.first_race_done = true;
@@ -7490,14 +7568,20 @@ mod tests {
         s.career.scene_shown(GarageScene::ThirdGarage);
         assert_eq!(s.career.due_scene(&s.cat), None);
         // Every other licence, in the flow's order.
-        s.career.presented = Some(GarageScene::ALL[..5].iter().copied().collect());
+        s.career.presented = Some(GarageScene::ALL[..6].iter().copied().filter(|&s| s != GarageScene::CarWon).collect());
         s.career.reputation = [400_000, 300_000, 300_000, 0, 0];
         let mut order = Vec::new();
         while let Some(scene) = s.career.due_scene(&s.cat) {
             s.career.scene_shown(scene);
             order.push(scene);
         }
-        assert_eq!(order, GarageScene::ALL[5..]);
+        assert_eq!(order, GarageScene::ALL[6..]);
+        // A car won in a head-to-head: every time, and never after the fact.
+        for _ in 0..2 {
+            s.career.car_won = Some(43);
+            assert_eq!(run(&mut s), Some((GarageScene::CarWon, 20.)));
+            assert_eq!((run(&mut s), s.career.car_won), (None, None));
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -7511,6 +7595,12 @@ mod tests {
         assert!(!back.result.order[3].finished);
         assert_eq!(back.result.order[3].entrant, Entrant::Ai { driver: 2, team: 2 });
         assert_eq!(back.settings, o.settings);
+        // Realistic Damage comes back; a file from before it was written loads as off.
+        o.settings.realistic_damage = true;
+        let text = write_race_out(&o);
+        assert!(read_race_out(&text).unwrap().settings.realistic_damage);
+        let old = text.replace(" damage=1", "");
+        assert!(old != text && !read_race_out(&old).unwrap().settings.realistic_damage);
         assert_eq!(back.result.position(Entrant::Player), Some(1));
         assert!(read_race_out("grid-career-race 1\nsettings star=2\norder 1 2\n").is_err());
 
@@ -8001,6 +8091,8 @@ speech_wrecked_races = 0
         }
         let o = &h2h[0];
         assert!(o.label.starts_with("Head-to-head: "));
+        let extras = Catalogue { extras: true, ..cat.clone() };
+        assert_eq!(event_name(&extras, &Labels::default(), extras.event(o.event_id).unwrap()), "Head-to-head");
         let event = cat.event(o.event_id).unwrap();
         let (field, planned) = career_plan(
             &cat,
@@ -8926,7 +9018,7 @@ speech_wrecked_races = 0
                 flashbacks: None,
             }];
             // On Extreme with every option that counts, as the race hands it over.
-            let options = grid_tools::career::state::RaceOptions { star_level: 4, pro_mode: true, head_camera: true };
+            let options = grid_tools::career::state::RaceOptions { star_level: 4, pro_mode: true, head_camera: true, ..Default::default() };
             let settings = options::race_settings(options, &grid_tools::source_vehicle::assists::Assists::none());
             event.settings = Some(settings);
             let handed_over = InProgress::read(&event.write()).unwrap();
@@ -9206,6 +9298,7 @@ speech_wrecked_races = 0
                     4 => Some("drift_grand_prix"),
                     5 => Some("drift_freestyle"),
                     6 => Some("pro_touge"),
+                    7 => Some("midnight_touge"),
                     _ => None,
                 };
                 assert_eq!(s.discipline.as_deref(), expected, "event {} format {format}", o.event_id);
@@ -9278,7 +9371,8 @@ speech_wrecked_races = 0
         for pair in [&pro, &down, &up] {
             assert_eq!(pair.grid_option, crate::settings::GridOption::parse("front"), "the player has slot 0");
         }
-        assert_eq!((down.discipline, down.subroute, up.subroute), (None, Some(0), Some(1)));
+        assert_eq!([&down, &up].map(|s| s.discipline.as_deref()), [Some("midnight_touge"); 2]);
+        assert_eq!((down.subroute, up.subroute), (Some(0), Some(1)));
         assert_eq!(down.opponents, Some(1));
         assert_eq!(load(2, 0).discipline.as_deref(), Some("demolition_derby"));
         assert_eq!(load(3, 0).discipline.as_deref(), Some("drift_battle"));

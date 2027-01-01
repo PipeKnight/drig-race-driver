@@ -125,6 +125,24 @@ fn terminal_replay_uses_the_zones_terminal_cameras() {
     assert_eq!(super::terminal_start(5., 60., 75.), 60.);
 }
 
+/// In a window the pipelines compile under the loading cover first; the
+/// other replays start from a scene that is already drawn.
+#[test]
+fn a_saved_replay_waits_for_the_scene() {
+    use crate::{pipeline_warmup::Warmup, transition::{Fade, Start}};
+    let saved = Some((Kind::Full, Origin::Saved));
+    let (warming, done) = (Warmup::slow(1, 9), Warmup::done());
+    let (loading, open) = (Fade::black(Some(Start::Race)), Fade::black(None));
+    assert!(super::not_yet(saved, Some(&loading), Some(&warming)));
+    assert!(super::not_yet(saved, Some(&loading), Some(&done)));
+    assert!(super::not_yet(saved, Some(&open), Some(&warming)));
+    assert!(!super::not_yet(saved, Some(&open), Some(&done)));
+    // Offscreen there is neither.
+    assert!(!super::not_yet(saved, None, None));
+    assert!(!super::not_yet(Some((Kind::Full, Origin::Results)), Some(&loading), Some(&warming)));
+    assert!(!super::not_yet(None, Some(&loading), Some(&warming)));
+}
+
 /// Backlog row 95: the terminal-damage replay plays its window once and
 /// pauses at END, as the original's player does (no `*_terminal_damage_loop`
 /// node of flow.bin has a `loop` link), so the replayed cars fall to the

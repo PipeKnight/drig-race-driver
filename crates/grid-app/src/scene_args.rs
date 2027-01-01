@@ -254,6 +254,10 @@ pub(crate) fn parse(
             }
             // The window mode (a supervised front end's race, row 147).
             "--fullscreen" | "--windowed" => {}
+            // Read before the scene (settings::load_race).
+            replay::file::FLAG => {
+                args.next().ok_or("--saved-replay needs a file")?;
+            }
             "--settings" | "--data-dir" => {
                 if arg == "--data-dir" { native_smoke_data_dir_explicit = true; }
                 args.next();

@@ -1166,6 +1166,7 @@ pub(crate) fn install(
                     .unwrap_or_default()
             };
             let mut render_material = fe3d::Fe3dMaterial {
+                shadow: Handle::default(),
                 two_sided: false,
                 cull_back_faces: text.race_row.as_ref().is_some_and(|piece| piece.backplate)
                     || text.info.as_ref().is_some_and(|piece| piece.text.is_none()),

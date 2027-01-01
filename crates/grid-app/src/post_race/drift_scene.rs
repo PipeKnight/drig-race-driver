@@ -450,7 +450,11 @@ pub(crate) fn install(
     };
     let grid = race_start::Grid {
         route, track: driving.runtime.track(), cars: 2, player_slot: 0, introduces: None,
-        intro: race_start::Intro::DriftGp(markers),
+        intro: if app.world().get_resource::<PostRace>().is_some_and(|post| post.midnight) {
+            race_start::Intro::Touge(crate::touge_event::Format::Midnight, Some(markers))
+        } else {
+            race_start::Intro::DriftGp(markers)
+        },
     };
     let Source { mut reveal, mut timing, stingers, panels } = race_start::drift_results(root, grid, kind.state_id())?;
     if kind == Kind::HeadToHead {

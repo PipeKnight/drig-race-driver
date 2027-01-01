@@ -1,7 +1,7 @@
 //! Store only successful two-sided uploads, never the solver's pending step.
 //! Parked panels share their last upload across consecutive observations.
 use super::{Actor, Prepared};
-use crate::wind_history::History;
+use crate::wind_history::{History, Motion};
 use bevy::prelude::*;
 use std::sync::Arc;
 
@@ -81,6 +81,10 @@ impl Playback {
             points: Vec::new(),
             normals: Vec::new(),
         }
+    }
+
+    pub(super) fn motion(&mut self, playing: Option<f64>, saved: bool) -> Option<Motion> {
+        self.history.motion(playing, saved)
     }
 
     pub(super) fn record(&mut self, actors: &[Actor], tick: f64) {

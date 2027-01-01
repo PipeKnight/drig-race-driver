@@ -2992,6 +2992,7 @@ dependencies = [
  "bevy",
  "cc",
  "cpal",
+ "flate2",
  "grid-formats",
  "grid-tools",
  "grid-world",
@@ -3011,7 +3012,15 @@ dependencies = [
 name = "grid-formats"
 version = "0.1.5"
 dependencies = [
+ "grid-math",
  "quick-xml",
+]
+
+[[package]]
+name = "grid-math"
+version = "0.1.5"
+dependencies = [
+ "libm",
 ]
 
 [[package]]
@@ -3031,6 +3040,7 @@ version = "0.1.5"
 dependencies = [
  "bevy_tasks",
  "grid-formats",
+ "grid-math",
  "grid-world",
  "lewton",
  "sha2",
@@ -3040,6 +3050,9 @@ dependencies = [
 [[package]]
 name = "grid-world"
 version = "0.1.5"
+dependencies = [
+ "grid-math",
+]
 
 [[package]]
 name = "guillotiere"

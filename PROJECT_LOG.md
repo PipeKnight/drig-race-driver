@@ -205,6 +205,25 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2134](log/F2134.md) | 2026-12-27 | Race replays can be saved and watched later |
+| [F2133](log/F2133.md) | 2026-12-31 | An off-road past brings the engineer's two unused lines and a sponsor |
+| [F2132](log/F2132.md) | 2026-12-27 | The same race gives the same result on Windows and Linux |
+| [F2131](log/F2131.md) | 2026-12-29 | The final crash in slow motion |
+| [F2130](log/F2130.md) | 2026-12-29 | The drift meter fills as fast as the original's |
+| [F2129](log/F2129.md) | 2026-12-29 | The cars that stand in the race intro smoke |
+| [F2128](log/F2128.md) | 2026-12-29 | Replay views from the car move between samples |
+| [F2127](log/F2127.md) | 2026-12-29 | Race Day's Midnight Touge ends like the original |
+| [F2126](log/F2126.md) | 2026-12-30 | Names at a Haruna night stand in its dark light |
+| [F2125](log/F2125.md) | 2026-12-29 | Closing scenes keep their black bars |
+| [F2124](log/F2124.md) | 2026-12-30 | Every race intro goes through a short black to the start |
+| [F2123](log/F2123.md) | 2026-12-30 | A career Midnight Touge runs as one |
+| [F2122](log/F2122.md) | 2026-12-29 | Extra content: five more routes, regional points and a reward for Realistic Damage |
+| [F2121](log/F2121.md) | 2026-12-28 | A won head-to-head gives the car the original never handed over |
+| [F2120](log/F2120.md) | 2026-12-31 | The scene behind the results is cut as in the original and sways slowly |
+| [F2119](log/F2119.md) | 2026-12-31 | The letters of the loading screen cast shadows, and its lamp stands where the original's does |
+| [F2118](log/F2118.md) | 2026-12-31 | The boards after a race mirror the track, as in the original |
+| [F2117](log/F2117.md) | 2026-12-31 | The sponsor pages have their dust, shake, sounds and a running total |
+| [F2116](log/F2116.md) | 2026-12-31 | The present that loses the graphics device is counted for each device, not each swapchain |
 | [F2115](log/F2115.md) | 2026-12-31 | Trees lit as in the original, leaves cut at a quarter, sheared scenery upright |
 | [F2114](log/F2114.md) | 2026-12-31 | A race can stand still at its start on Linux: two cases, no cause yet |
 | [F2113](log/F2113.md) | 2026-12-31 | A car on another class's brake lines lifts at full lock |
@@ -246,25 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2077](log/F2077.md) | 2026-12-31 | Row 903: the phone's day freezes came with lighting code the see-through scenery never needs; it is no longer compiled in |
 | [F2076](log/F2076.md) | 2026-12-31 | Publish DRIG v0.1.5, the New Year release |
 | [F2075](log/F2075.md) | 2026-12-31 | Prepare DRIG v0.1.5: version, player change notes, the New Year release |
-| [F2074](log/F2074.md) | 2026-12-31 | Row 940: the lamp replay's share of command recording; projecting marking vertices once saves nothing |
-| [F2073](log/F2073.md) | 2026-12-30 | Most of the postponed work begins now |
-| [F2072](log/F2072.md) | 2026-12-30 | Same-layout mesh swaps keep their pipelines: measured without a worthwhile gain; row 933 closed |
-| [F2071](log/F2071.md) | 2026-12-30 | Contact effects take turns as in the original; where the dark dust ball comes from |
-| [F2070](log/F2070.md) | 2026-12-30 | Replays show their picture on phones |
-| [F2069](log/F2069.md) | 2026-12-30 | README and site: the career starts from the main menu |
-| [F2068](log/F2068.md) | 2026-12-29 | Phone freezes: forced on demand at Haruna, trees lit twice cause them at night |
-| [F2067](log/F2067.md) | 2026-12-30 | Phone main thread split by system: the tick, then about 500 small systems |
-| [F2066](log/F2066.md) | 2026-12-30 | Small map: the road's edges worked out once, unseen stretches skipped |
-| [F2065](log/F2065.md) | 2026-12-30 | Tyre smoke is one draw in the original's constant order |
-| [F2064](log/F2064.md) | 2026-12-30 | Quiet mode leaves the playable build at full speed |
-| [F2063](log/F2063.md) | 2026-12-30 | Quiet mode: builds yield to everything else on the efficiency cores |
-| [F2062](log/F2062.md) | 2026-12-29 | Road and terrain cast no sun shadow |
-| [F2061](log/F2061.md) | 2026-12-30 | Open Wheel and Prototype races start on Shibuya's short sprint |
-| [F2060](log/F2060.md) | 2026-12-29 | The downloadable packs and the cut content are on by default, and the game says what it found |
-| [F2059](log/F2059.md) | 2026-12-30 | The intro's spoken line lasts as long as the name rule reckons |
-| [F2058](log/F2058.md) | 2026-12-29 | The driver's name stays whole in a race intro |
-| [F2057](log/F2057.md) | 2026-12-30 | Car batches: parts counted while they are tested, settled groups skipped |
-| [F2056](log/F2056.md) | 2026-12-29 | The blinking grass in a filmed replay was the wrong camera |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

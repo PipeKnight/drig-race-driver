@@ -514,6 +514,8 @@ mod host {
         #[cfg(not(target_os = "android"))]
         parent_link: Option<String>,
         race_return: Screen,
+        /// The race on its way plays a saved replay.
+        playing_saved: bool,
         shown: Option<Shown>,
         building: Vec<(Screen, Receiver<Result<Built, String>>)>,
         /// Built, waiting to be attached.
@@ -730,6 +732,7 @@ mod host {
             #[cfg(not(target_os = "android"))]
             parent_link: None,
             race_return: first,
+            playing_saved: false,
             shown: None,
             building: Vec::new(),
             ready: Vec::new(),
@@ -822,7 +825,12 @@ mod host {
 
         fn start(&mut self, screen: Screen) {
             let mut args = self.flags.clone();
-            if screen == Screen::Race {
+            // A saved race the menu chose to play (replay/save.rs).
+            let saved = (screen == Screen::Race).then(crate::replay::save::take_chosen).flatten();
+            self.playing_saved = saved.is_some();
+            if let Some(file) = saved {
+                args.extend([crate::replay::file::FLAG.into(), file.display().to_string()]);
+            } else if screen == Screen::Race {
                 // An experimental series runs with the gate (none since F420).
                 if !self.user_experimental {
                     if event_menu::experimental(&self.dir) {
@@ -882,6 +890,11 @@ mod host {
                     Ok(Built(app)) => self.ready.push((screen, app)),
                     Err(error) if screen == Screen::Loading => {
                         eprintln!("grid-app: no loading screen: {error}");
+                    }
+                    // A file or a car that is gone must not end the game.
+                    Err(error) if screen == Screen::Race && self.playing_saved => {
+                        eprintln!("grid-app: the saved replay cannot be played: {error}");
+                        self.start(self.race_return);
                     }
                     Err(error) => return Err(format!("the {screen:?} build failed: {error}")),
                 }

@@ -10,3 +10,6 @@ license.workspace = true
 # (sse_approx, the default on every CPU), to compare a CPU against the validation CPU.
 hw-sse = []
 
+
+[dependencies]
+grid-math = { path = "../grid-math" }

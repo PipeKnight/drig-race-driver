@@ -45,6 +45,23 @@ target/release/grid-opponent-race "$ROOT" CD01 BP01 --route tracks/usa/detroit/r
 `tools/prepush.ps1` (full tier) runs these four and compares them with `tools/identity.tsv`.
 A commit that changes an identity on purpose updates that file and names the change in its log entry.
 
+### The same race on every system
+
+The same source and inputs give the same race on Windows and Linux, to the last bit, and on ARM64 Linux
+under qemu (row 885). macOS and a real phone are not tested.
+- The platform's own maths functions (`sin`, `atan2`, `powf` ...) round differently on each system.
+  The simulation calls `grid_math::SimMath` instead (`x.sim_sin()`): the pure-Rust `libm` crate at a
+  fixed version. Sound, smoke, flames, animation and all of grid-app keep the standard functions.
+- `tools/check_sim_math.py` refuses a standard one in `src/` of grid-world, grid-formats and grid-tools
+  (sanity step of every push). A new file is checked by itself; a file of sound or pictures goes into
+  the script's `PRESENTATION` list.
+- `cargo test -p grid-math` compares each function's results with digests in the source. CI runs it on
+  Linux, Windows and, for a release, macOS.
+- `tools/race_hashes.py run OUT.tsv` runs 46 races (the four above, six more tracks with three seeds
+  each, `grid-soak quick`); `compare A.tsv B.tsv` lists the races that differ between two systems. Run it
+  on two systems after a change to the simulation's arithmetic or a new Rust version.
+- A new `libm` version may round differently: it changes the digests and the identities on purpose.
+
 ## Git hooks (F878)
 
 Owner request, 2026-11-20: every commit gets the cheap checks automatically, so a contributor who

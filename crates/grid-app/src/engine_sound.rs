@@ -649,7 +649,7 @@ pub(crate) fn mix_mode(
     } else if !start_line || *resumed != Some(segment) {
         *resumed = None;
     }
-    let next = if matches!(origin, Some(Origin::PauseMenu | Origin::Results)) {
+    let next = if matches!(origin, Some(Origin::PauseMenu | Origin::Results | Origin::Saved)) {
         audio_mix::NORMAL
     } else if paused {
         audio_mix::PAUSED

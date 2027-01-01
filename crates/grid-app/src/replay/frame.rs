@@ -404,6 +404,10 @@ const LAMP_WORD: usize = ROAD_WORD + 4;
 const TOUCHING_WORD: usize = LAMP_WORD + 1;
 const WORN_WORD: usize = TOUCHING_WORD + 2;
 const WORDS: usize = WORN_WORD + 1;
+/// The layout of a frame's bytes. Saved replays (file.rs) keep frames, so a
+/// change to what [`Encoder::encode`] writes needs a new number, and
+/// [`decode`] has to go on reading the old ones.
+pub const VERSION: u32 = 1;
 type Words = [u32; WORDS];
 const MASK: usize = WORDS.div_ceil(8);
 /// The mask a key frame leaves: no delta mask can equal it.
@@ -470,7 +474,8 @@ fn words(car: &Car) -> Words {
     let mut n = 0;
     let engine = [e.rpm, e.throttle, e.shift_time, e.drive_throttle].map(f32::to_bits);
     // Append the skid normals without moving the existing effect words or
-    // changing the wheel-spin predictor. This is the process-local codec.
+    // changing the wheel-spin predictor. Saved replays keep
+    // this layout ([`VERSION`]).
     let normals = e.wheels.iter().flat_map(|w| w.contact_normal.map(f32::to_bits));
     let d = &e.damage;
     let damage = [d.engine, d.brake, d.steering]
@@ -1425,11 +1430,19 @@ impl Reader<'_> {
 pub(crate) mod tests {
     use super::*;
 
+    /// A turn about Y from half its angle's tangent. Only basic arithmetic:
+    /// the sine of the C library differs in the last bit between systems, and
+    /// the saved sample (file.rs) has to equal these cars on each.
+    fn turned(t: f32) -> Mat4 {
+        let (c, s) = ((1. - t * t) / (1. + t * t), 2. * t / (1. + t * t));
+        Mat4::from_cols_array(&[c, 0., -s, 0., 0., 1., 0., 0., s, 0., c, 0., 0., 0., 0., 1.])
+    }
+
     pub(crate) fn car(x: f32, phase: f32) -> Car {
         Car {
             sway: [0.01 * x, 1., -0.02, 0.03],
             pose: Pose::from_mat4(
-                Mat4::from_rotation_y(x * 0.01) * Mat4::from_translation(Vec3::new(x, 1., -x)),
+                turned(x * 0.005) * Mat4::from_translation(Vec3::new(x, 1., -x)),
             ),
             velocity: Vec3::new(x, 0., 1.),
             wheels: std::array::from_fn(|k| Wheel {
