@@ -166,11 +166,11 @@ pub(crate) fn parse(
     // The `[graphics]` options (row 92) set the defaults; `[video] shadows`
     // and the command-line flags below win.
     let options = profile.graphics_options.knobs();
+    let shadows = profile.shadows.or(options.shadows);
     let mut graphics = graphics::Settings {
-        shadow_quality: profile
-            .shadows
-            .or(options.shadows)
+        shadow_quality: shadows
             .unwrap_or_else(|| shadow_layout::Quality::default_for(mobile::enabled())),
+        shadow_chosen: shadows.is_some(),
         ..default()
     };
     options.apply(&mut graphics);
@@ -1240,6 +1240,21 @@ fn automatic_aa_respects_saved_choices_cli_and_multisampling() {
     let off = scene(&profile, vec![]);
     assert!(!off.automatic_aa);
     assert_eq!(off.graphics.anti_aliasing, 2);
+}
+
+/// Both places a player's shadow level can come from count as a choice.
+#[test]
+fn a_saved_shadow_level_is_the_players_choice() {
+    let chosen = |profile: &settings::Settings| {
+        let graphics = parse(vec![], profile).unwrap().unwrap().graphics;
+        (graphics.shadow_chosen, graphics.shadow_quality)
+    };
+    let mut profile = settings::Settings::default();
+    assert!(!chosen(&profile).0);
+    profile.graphics_options.set("shadows", "medium").unwrap();
+    assert_eq!(chosen(&profile), (true, shadow_layout::Quality::Medium));
+    profile.shadows = Some(shadow_layout::Quality::Low);
+    assert_eq!(chosen(&profile), (true, shadow_layout::Quality::Low));
 }
 
 #[test]

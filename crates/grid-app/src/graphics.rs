@@ -145,6 +145,9 @@ pub struct Settings {
     pub(crate) shadow_distance_explicit: bool,
     /// `[video] shadows` with the original's layout (shadow_layout.rs).
     pub shadow_quality: super::shadow_layout::Quality,
+    /// The player chose that level. The phone's render profile then leaves
+    /// the sun's shadow maps and their reach alone (perf_test.rs).
+    pub shadow_chosen: bool,
     /// The `[graphics]` options' scene switches (graphics_options.rs, row 92).
     pub options: super::graphics_options::Knobs,
     /// Authored leaf alpha mips that keep the coverage of a cut at 0.5, the
@@ -252,6 +255,7 @@ impl Default for Settings {
             shadow_distance_metres: 250.,
             shadow_distance_explicit: false,
             shadow_quality: super::shadow_layout::Quality::High,
+            shadow_chosen: false,
             foliage_coverage: true,
             options: super::graphics_options::Knobs::default(),
             clearcoat_prepass_fix: true,

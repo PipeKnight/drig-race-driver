@@ -381,6 +381,16 @@ impl PerfTest {
     fn follow_adapter(&mut self, adreno: bool) {
         self.base.no_indirect |= self.direct_on_adreno && adreno;
     }
+
+    /// The phone's base cuts the sun's shadows to a 256 map within 25 m. That
+    /// is its default, not a limit: a level the player chose keeps its own map
+    /// size and reach. The words `light_shadows` and `tiny_shadows` still cut.
+    fn follow_shadow_choice(&mut self, chosen: bool) {
+        if chosen && (self.base.light_shadows || self.base.tiny_shadows) {
+            (self.base.light_shadows, self.base.tiny_shadows) = (false, false);
+            log_line!("perf_test version=1 event=shadows cut=false reason=chosen");
+        }
+    }
 }
 
 fn follow_adapter(mut test: ResMut<PerfTest>, info: Option<Res<RenderAdapterInfo>>) {
@@ -394,6 +404,10 @@ pub fn stats_suffix() -> String {
         .ok()
         .and_then(|l| l.clone())
         .map_or_else(String::new, |l| format!(" perf_test={l}"))
+}
+
+fn follow_shadow_choice(mut test: ResMut<PerfTest>, graphics: Option<Res<crate::graphics::Settings>>) {
+    test.follow_shadow_choice(graphics.is_some_and(|g| g.shadow_chosen));
 }
 
 /// Periodic `drive_*_sample` lines are skipped (Sample logging off).
@@ -434,7 +448,7 @@ pub fn install(app: &mut App) {
         });
     }
     app.insert_resource(test)
-        .add_systems(Startup, follow_adapter)
+        .add_systems(Startup, (follow_adapter, follow_shadow_choice))
         .add_systems(Last, (cycle, apply, main_executors).chain())
         .add_systems(Last, (churn, material_churn));
     // Routes without mapped ornaments never add their material plugin.
@@ -1488,6 +1502,35 @@ mod tests {
         let label = s.label();
         for word in ["mirror_cull100", "mirror_far300", "mirror_every3"] {
             assert!(label.contains(word), "{label}");
+        }
+    }
+
+    /// A level the player chose reaches the phone's shadow maps; without one
+    /// the phone keeps its cut, and a word of the test still adds it.
+    #[test]
+    fn a_chosen_shadow_level_lifts_the_phones_cut() {
+        for (chosen, words, size, far) in
+            [(false, "", 256, 25.), (true, "", 2048, 227.), (true, "tiny_shadows", 256, 25.)]
+        {
+            let mut test = PerfTest { base: base_for(true), ..default() };
+            if !words.is_empty() {
+                apply_words(&mut test, words);
+            }
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .insert_resource(test)
+                .insert_resource(DirectionalLightShadowMap { size: 2048 })
+                .insert_resource(crate::graphics::Settings { shadow_chosen: chosen, ..default() })
+                .add_systems(Startup, follow_shadow_choice)
+                .add_systems(Update, apply);
+            let sun = app.world_mut().spawn(crate::shadow_layout::config(227.)).id();
+            app.update();
+            app.update();
+            let world = app.world();
+            assert_eq!(world.resource::<DirectionalLightShadowMap>().size, size, "{chosen} {words}");
+            let bounds = &world.get::<CascadeShadowConfig>(sun).unwrap().bounds;
+            assert!((bounds.last().unwrap() - far).abs() < 0.01, "{bounds:?}");
+            assert!(world.resource::<PerfTest>().active().small_casters);
         }
     }
 

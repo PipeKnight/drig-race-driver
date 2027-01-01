@@ -23,6 +23,7 @@
 //!   base (`perf_test::Switches::MOBILE`, `base_for`); the setting word
 //!   `full` (`[diagnostics] perf_test = full`) turns it off, `main_multi` and
 //!   `render_multi` only the executor part.
+//!   A shadow level the player chose keeps its own map size and reach.
 //!   Car parts, damage and detachment are untouched;
 //! - no ground cover (grass sprites) unless a player asks for it
 //!   (`graphics_options.rs`; owner, 2026-12-22);
