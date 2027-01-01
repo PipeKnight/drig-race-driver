@@ -396,7 +396,8 @@ fn a_loose_boot_lid_rests_at_its_stop() {
         let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
         let root = Path::new(&root);
         let table = grid_formats::game_fs::read(std::env::var_os("GRID_CONTACT_DIRECTIONS").unwrap()).unwrap();
-        let route = Route::new(crate::route::DONINGTON).unwrap();
+        // A long, smooth start straight: elsewhere the b05 soon meets a kerb.
+        let route = Route::new(crate::route::MILAN).unwrap();
         for name in ["lac", "911", "b05"] {
             let mut car = Runtime::load(root, &route, &Car::new(name).unwrap(), "slot_00", 200679).unwrap();
             let geometry = car.prepare_body_geometry(root, &table).unwrap();

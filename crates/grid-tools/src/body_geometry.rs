@@ -311,6 +311,37 @@ impl BodyGeometry {
         })
     }
 
+    /// A rounded box round its own centre ([`Self::set_centre`] puts it into
+    /// the body), as a shape without slabs.
+    pub(crate) fn block(half: [f32; 3], query: convex_distance::ContactSettings) -> Result<Self, Error> {
+        let corner = |i: usize| {
+            let side = |k: usize| if i >> k & 1 == 0 { -half[k] } else { half[k] };
+            [side(0), side(1), side(2), 1.]
+        };
+        let points: Vec<[f32; 4]> = (0..8).map(corner).collect();
+        let triangles = vec![
+            [0, 4, 6], [0, 6, 2], [1, 3, 7], [1, 7, 5], [0, 1, 5], [0, 5, 4],
+            [2, 6, 7], [2, 7, 3], [0, 2, 3], [0, 3, 1], [4, 5, 7], [4, 7, 6],
+        ];
+        let vertical = [-half[1], half[1]];
+        let mesh = collision_mesh::build_from_source(&points, &triangles, [0.; 4], vertical, 0)?;
+        Ok(Self {
+            shape: Self::shape_of(mesh, query.margin)?,
+            local: [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]],
+            query,
+            source_points: points,
+            source_triangles: triangles,
+            source_offset: [0.; 4],
+            vertical_extents: vertical,
+            slabs: Vec::new(),
+            round: false,
+        })
+    }
+
+    pub(crate) fn set_centre(&mut self, centre: [f32; 3]) {
+        self.local[3][..3].copy_from_slice(&centre);
+    }
+
     fn shape_of(mesh: collision_mesh::Mesh, margin: f32) -> Result<collision_mesh::MeshShape, Error> {
         let span = mesh.bytes().len() as u32;
         mesh.initialize_shape(
@@ -799,31 +830,59 @@ impl BodyGeometry {
         body: &contact_groups::Body,
         room: usize,
     ) -> Result<Option<ContinuousSweep>, Error> {
+        self.continuous_sweep_with(&[], track, surfaces, body, room)
+    }
+
+    /// [`Self::continuous_sweep`] of a body with boxes round its wheels: one
+    /// fast box is enough as well, and the boxes are swept against the props,
+    /// the only standing shapes they meet.
+    fn continuous_sweep_with(
+        &self,
+        wheels: &[Self],
+        track: &Track,
+        surfaces: &Surfaces,
+        body: &contact_groups::Body,
+        room: usize,
+    ) -> Result<Option<ContinuousSweep>, Error> {
         if (body[COLLIDES_WITH_FIXED / 4] >> (8 * (COLLIDES_WITH_FIXED % 4))) & 0xff == 0 {
             return Ok(None);
         }
         let (displacement, previous, ..) = grid_world::continuous::step(body);
-        let mesh = self.shape.mesh();
-        if !grid_world::continuous::is_fast(grid_world::continuous::radius(mesh), displacement) {
+        // B15B70 walks the body's shapes: one fast shape is enough, and then
+        // the pairs of every shape are swept, each with its own margin. The
+        // car's body counts as its one hull here.
+        let parts = std::slice::from_ref(self);
+        if !parts.iter().chain(wheels).any(|part| {
+            let radius = grid_world::continuous::radius(part.shape.mesh());
+            grid_world::continuous::is_fast(radius, displacement)
+        }) {
             return Ok(None);
         }
-        // The hull's pose is its local frame on the body's published pose;
-        // the swept start keeps the end rotation and moves back by the
-        // displacement (grid_world::continuous::step).
-        let end = self.pose(body)?;
-        let mut start = end;
-        for j in 0..3 {
-            start[3][j] -= displacement[j];
+        let mut hits = Vec::new();
+        for (k, part) in parts.iter().chain(wheels).enumerate() {
+            // The shape's pose is its local frame on the body's published
+            // pose; the swept start keeps the end rotation and moves back by
+            // the displacement (grid_world::continuous::step).
+            let end = part.pose(body)?;
+            let mut start = end;
+            for j in 0..3 {
+                start[3][j] -= displacement[j];
+            }
+            let swept = grid_world::continuous::SweptHull::new(part.shape.mesh(), start, end);
+            let left = |hits: &Vec<_>| room.saturating_sub(hits.len());
+            if k >= parts.len() {
+                hits.extend(track.sweep_props(&swept, &part.query, left(&hits), &[])?);
+                continue;
+            }
+            hits.extend(track.sweep_road(&swept, &part.query, left(&hits), |code| {
+                surfaces.sheet(code)
+            })?);
+            hits.extend(track.sweep_props(&swept, &part.query, left(&hits), &[])?);
+            // AE3F20: the boundary sheet [I: its order among the static pairs].
+            hits.extend(track.sweep_boundary(&swept, &part.query, left(&hits), |code| {
+                surfaces.sheet(code)
+            })?);
         }
-        let swept = grid_world::continuous::SweptHull::new(mesh, start, end);
-        let mut hits = track.sweep_road(&swept, &self.query, room, |code| surfaces.sheet(code))?;
-        let left = room.saturating_sub(hits.len());
-        hits.extend(track.sweep_props(&swept, &self.query, left, &[])?);
-        // AE3F20: the boundary sheet [I: its order among the static pairs].
-        let left = room.saturating_sub(hits.len());
-        hits.extend(track.sweep_boundary(&swept, &self.query, left, |code| {
-            surfaces.sheet(code)
-        })?);
         Ok(Some(ContinuousSweep {
             hits,
             displacement,
@@ -874,7 +933,7 @@ pub struct ContinuousSweep {
 }
 
 /// The continuous stage for the car bodies `cars` (body indices with their
-/// geometry) against the static shapes, in body order, before the prop
+/// geometry and the boxes round their wheels) against the static shapes, in body order, before the prop
 /// pieces: the sweeps run at once with the whole record room (each reads
 /// only its own body and the static track); the pass in body order keeps a
 /// sweep only when the record cap could not have cut it and sweeps again
@@ -885,7 +944,7 @@ pub struct ContinuousSweep {
 pub fn continuous_cars(
     track: &Track,
     surfaces: &Surfaces,
-    cars: &[(usize, &BodyGeometry)],
+    cars: &[(usize, &BodyGeometry, &[BodyGeometry])],
     bodies: &[contact_groups::Body],
     parallel: bool,
     responses: &mut grid_world::continuous::Responses,
@@ -893,13 +952,13 @@ pub fn continuous_cars(
     let max = grid_world::continuous::MAX_RECORDS;
     let shared: &[contact_groups::Body] = bodies;
     let mut early = crate::parallel::map(cars.len(), parallel, |k| {
-        let (index, geometry) = cars[k];
+        let (index, geometry, wheels) = cars[k];
         let body = shared.get(index).ok_or(Error("missing car body"))?;
-        geometry.continuous_sweep(track, surfaces, body, max)
+        geometry.continuous_sweep_with(wheels, track, surfaces, body, max)
     })
     .into_iter();
     let mut records = 0;
-    for &(index, geometry) in cars {
+    for &(index, geometry, wheels) in cars {
         let sweep = match early.next() {
             Some(Ok(sweep))
                 if sweep.as_ref().is_none_or(|s| records + s.hits.len() < max) =>
@@ -908,7 +967,7 @@ pub fn continuous_cars(
             }
             _ => {
                 let body = bodies.get(index).ok_or(Error("missing car body"))?;
-                geometry.continuous_sweep(track, surfaces, body, max - records)?
+                geometry.continuous_sweep_with(wheels, track, surfaces, body, max - records)?
             }
         };
         let Some(sweep) = sweep else { continue };

@@ -501,20 +501,23 @@ fn deformation_dents_have_the_bits_of_whole_projections() {
     let root = std::env::var_os("GRID_GAME_ROOT").unwrap();
     let root = Path::new(&root);
     let read_env = |name| grid_formats::game_fs::read(std::env::var_os(name).unwrap()).unwrap();
-    let mut runtime =
-        grid_tools::source_vehicle::Runtime::lacetti(root, "slot_00", 200679).unwrap();
-    let mut geometry = runtime
-        .prepare_body_geometry(root, &read_env("GRID_CONTACT_DIRECTIONS"))
-        .unwrap();
-    runtime.enable_deformation(root, &mut geometry).unwrap();
-    let (limit, bulk) =
-        grid_tools::deformation_parameters::read(&read_env("GRID_DEFORMATION_PARAMETERS"))
+    let start = || {
+        let mut runtime =
+            grid_tools::source_vehicle::Runtime::lacetti(root, "slot_00", 200679).unwrap();
+        let mut geometry = runtime
+            .prepare_body_geometry(root, &read_env("GRID_CONTACT_DIRECTIONS"))
             .unwrap();
-    runtime.register_deformation_callbacks(limit, bulk, 1).unwrap();
-    runtime.body_events = Some(
-        grid_tools::body_impact_parameters::read(&read_env("GRID_BODY_EVENT_PARAMETERS"))
-            .unwrap(),
-    );
+        runtime.enable_deformation(root, &mut geometry).unwrap();
+        let (limit, bulk) =
+            grid_tools::deformation_parameters::read(&read_env("GRID_DEFORMATION_PARAMETERS"))
+                .unwrap();
+        runtime.register_deformation_callbacks(limit, bulk, 1).unwrap();
+        runtime.body_events = Some(
+            grid_tools::body_impact_parameters::read(&read_env("GRID_BODY_EVENT_PARAMETERS"))
+                .unwrap(),
+        );
+        (runtime, geometry)
+    };
     let (car, _) = load(root, &Route::default(), (&CarModel::default(), 0), "LOD0_", false, false)
         .unwrap();
     let selected: Vec<_> = car
@@ -522,8 +525,6 @@ fn deformation_dents_have_the_bits_of_whole_projections() {
         .iter()
         .filter(|p| p.wheel.is_none() && p.material != "Aerials")
         .collect();
-    let dents: Vec<body_damage::Dents> = selected.iter().map(|_| Default::default()).collect();
-    let mut shown: Vec<Mesh> = selected.iter().map(|p| p.mesh.clone()).collect();
     let bits = |mesh: &Mesh, attribute| {
         let Some(bevy::mesh::VertexAttributeValues::Float32x3(v)) = mesh.attribute(attribute)
         else {
@@ -531,73 +532,85 @@ fn deformation_dents_have_the_bits_of_whole_projections() {
         };
         v.iter().map(|p| p.map(f32::to_bits)).collect::<Vec<_>>()
     };
-    let mut last: Option<grid_tools::body_deformation::Field> = None;
     let (mut updates, mut dented, mut written) = (0, 0, 0);
     let (mut whole_ms, mut step_ms, mut whole_max, mut step_max) = (0f64, 0f64, 0f64, 0f64);
     let mut moved_nodes = Vec::new();
-    for _ in 0..1500 {
-        runtime
-            .tick_with_deforming_body_geometry(
-                grid_tools::source_vehicle::Controls {
-                    throttle: 1.,
-                    steering: 0.25,
-                    ..Default::default()
-                },
-                &mut geometry,
-            )
-            .unwrap();
-        let field =
-            grid_tools::body_deformation::Field::read(&runtime.state.car.owner.vehicle)
-                .unwrap();
-        if last.as_ref().is_some_and(|l| l.key() == field.key()) {
-            continue;
+    let (mut nodes, mut drives) = (0, 0);
+    // Where the car hits the barriers changes with every change of its physics, and
+    // in the end it stands jammed at one: another drive when one has too few dents.
+    for steering in [0.25, 0.2, 0.3, -0.25, -0.2] {
+        if updates > 10 {
+            break;
         }
-        if let Some(last) = &last {
-            let (a, b) = (last.current().0, field.current().0);
-            moved_nodes.push(a.iter().zip(b).filter(|(a, b)| a != b).count());
-        }
-        let (mut whole_update, mut step_update) = (0f64, 0f64);
-        for ((part, dents), shown) in selected.iter().zip(&dents).zip(&mut shown) {
-            // The whole path as drive_present ran it: project, bounds,
-            // and the compare with the drawn mesh.
-            let s0 = Instant::now();
-            let whole = body_damage::project(&part.mesh, part.matrices[0], &field).unwrap();
-            let bounds = whole.compute_aabb().unwrap();
-            let same = body_damage::same_shape(shown, &whole);
-            let s1 = Instant::now();
-            let step = dents
-                .project(&part.mesh, part.matrices[0], &field, Some(shown))
+        drives += 1;
+        let (mut runtime, mut geometry) = start();
+        let dents: Vec<body_damage::Dents> = selected.iter().map(|_| Default::default()).collect();
+        let mut shown: Vec<Mesh> = selected.iter().map(|p| p.mesh.clone()).collect();
+        let mut last: Option<grid_tools::body_deformation::Field> = None;
+        for _ in 0..1500 {
+            runtime
+                .tick_with_deforming_body_geometry(
+                    grid_tools::source_vehicle::Controls {
+                        throttle: 1.,
+                        steering,
+                        ..Default::default()
+                    },
+                    &mut geometry,
+                )
                 .unwrap();
-            let s2 = Instant::now();
-            whole_update += (s1 - s0).as_secs_f64() * 1e3;
-            step_update += (s2 - s1).as_secs_f64() * 1e3;
-            assert_eq!(step.bounds, bounds);
-            assert_eq!(
-                step.moved,
-                whole.attribute(Mesh::ATTRIBUTE_POSITION)
-                    != part.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-            );
-            assert_eq!(step.mesh.is_none(), same);
-            if let Some(mesh) = step.mesh {
-                assert_eq!(bits(&mesh, Mesh::ATTRIBUTE_POSITION), bits(&whole, Mesh::ATTRIBUTE_POSITION));
-                assert_eq!(bits(&mesh, Mesh::ATTRIBUTE_NORMAL), bits(&whole, Mesh::ATTRIBUTE_NORMAL));
-                assert_eq!(mesh.indices(), whole.indices());
-                *shown = mesh;
-                written += 1;
+            let field =
+                grid_tools::body_deformation::Field::read(&runtime.state.car.owner.vehicle)
+                    .unwrap();
+            if last.as_ref().is_some_and(|l| l.key() == field.key()) {
+                continue;
             }
-            dented += usize::from(step.moved);
+            if let Some(last) = &last {
+                let (a, b) = (last.current().0, field.current().0);
+                moved_nodes.push(a.iter().zip(b).filter(|(a, b)| a != b).count());
+            }
+            let (mut whole_update, mut step_update) = (0f64, 0f64);
+            for ((part, dents), shown) in selected.iter().zip(&dents).zip(&mut shown) {
+                // The whole path as drive_present ran it: project, bounds,
+                // and the compare with the drawn mesh.
+                let s0 = Instant::now();
+                let whole = body_damage::project(&part.mesh, part.matrices[0], &field).unwrap();
+                let bounds = whole.compute_aabb().unwrap();
+                let same = body_damage::same_shape(shown, &whole);
+                let s1 = Instant::now();
+                let step = dents
+                    .project(&part.mesh, part.matrices[0], &field, Some(shown))
+                    .unwrap();
+                let s2 = Instant::now();
+                whole_update += (s1 - s0).as_secs_f64() * 1e3;
+                step_update += (s2 - s1).as_secs_f64() * 1e3;
+                assert_eq!(step.bounds, bounds);
+                assert_eq!(
+                    step.moved,
+                    whole.attribute(Mesh::ATTRIBUTE_POSITION)
+                        != part.mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+                );
+                assert_eq!(step.mesh.is_none(), same);
+                if let Some(mesh) = step.mesh {
+                    assert_eq!(bits(&mesh, Mesh::ATTRIBUTE_POSITION), bits(&whole, Mesh::ATTRIBUTE_POSITION));
+                    assert_eq!(bits(&mesh, Mesh::ATTRIBUTE_NORMAL), bits(&whole, Mesh::ATTRIBUTE_NORMAL));
+                    assert_eq!(mesh.indices(), whole.indices());
+                    *shown = mesh;
+                    written += 1;
+                }
+                dented += usize::from(step.moved);
+            }
+            updates += 1;
+            whole_ms += whole_update;
+            step_ms += step_update;
+            whole_max = whole_max.max(whole_update);
+            step_max = step_max.max(step_update);
+            last = Some(field);
         }
-        updates += 1;
-        whole_ms += whole_update;
-        step_ms += step_update;
-        whole_max = whole_max.max(whole_update);
-        step_max = step_max.max(step_update);
-        last = Some(field);
+        nodes = last.unwrap().current().0.len();
     }
     moved_nodes.sort_unstable();
-    let nodes = last.unwrap().current().0.len();
     eprintln!(
-        "DENTS parts={} updates={updates} dented_parts={dented} written={written}              whole_ms_mean={:.3} max={whole_max:.3} step_ms_mean={:.3} max={step_max:.3}              moved_nodes median={} p90={} max={} of {nodes}",
+        "DENTS drives={drives} parts={} updates={updates} dented_parts={dented} written={written}              whole_ms_mean={:.3} max={whole_max:.3} step_ms_mean={:.3} max={step_max:.3}              moved_nodes median={} p90={} max={} of {nodes}",
         selected.len(),
         whole_ms / updates as f64,
         step_ms / updates as f64,

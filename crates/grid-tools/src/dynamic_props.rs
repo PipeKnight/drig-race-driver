@@ -2490,12 +2490,17 @@ pub fn continuous_pairs(
     Ok(records)
 }
 
+/// The first wheel box among a car's shapes: after any number of slabs, so
+/// that a pair keeps its direction when the body changes its shape.
+const WHEELS_FROM: usize = 16;
+
 /// A car hull taking part in piece contacts.
 pub struct CarHull<'a> {
     pub geometry: &'a BodyGeometry,
     pub body: usize,
     pub token: u32,
-    /// Which of the car's shapes this is.
+    /// Which of the car's shapes this is; the boxes round the wheels count
+    /// from [`WHEELS_FROM`].
     pub part: usize,
 }
 
@@ -2504,6 +2509,12 @@ impl<'a> CarHull<'a> {
     pub fn parts(geometry: &'a BodyGeometry, body: usize, token: u32) -> impl Iterator<Item = Self> {
         let hull = move |(part, geometry)| Self { geometry, body, token, part };
         geometry.parts().iter().enumerate().map(hull)
+    }
+
+    /// The boxes round the car's wheels, if it has any.
+    pub fn wheels(boxes: Option<&'a crate::wheel_boxes::Boxes>, body: usize, token: u32) -> impl Iterator<Item = Self> {
+        let hull = move |(part, geometry)| Self { geometry, body, token, part: WHEELS_FROM + part };
+        boxes.map_or(&[][..], |boxes| boxes.parts()).iter().enumerate().map(hull)
     }
 }
 
@@ -3304,11 +3315,11 @@ impl PropWorld {
                         with_cars.push((key, direction));
                     }
                     for hit in hits {
-                        out.push(pair_record(
-                            &hit,
-                            [car.body, piece_body],
-                            [car.token, piece_token],
-                        ));
+                        let mut c = pair_record(&hit, [car.body, piece_body], [car.token, piece_token]);
+                        if car.part >= WHEELS_FROM {
+                            c[0x30 / 4] = crate::wheel_boxes::MATERIAL;
+                        }
+                        out.push(c);
                     }
                     if out.len() == room0 {
                         end = c + 1;

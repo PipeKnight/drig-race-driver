@@ -11,6 +11,8 @@ use super::*;
 use std::sync::Arc;
 
 mod touches;
+#[cfg(test)]
+mod wheel_boxes;
 pub use touches::Touch;
 
 use grid_world::{
@@ -683,6 +685,9 @@ impl MultiRuntime {
         self.place_at_rest(i, point, heading)?;
         self.hidden[i] = false;
         self.cars[i].pair_directions = Default::default();
+        if let Some(boxes) = &mut self.cars[i].wheel_boxes {
+            boxes.forget();
+        }
         self.wake(i);
         Ok(())
     }
@@ -1443,6 +1448,17 @@ impl MultiRuntime {
             staged.push(None);
             caches.push(car.cache);
         }
+        // The boxes round open wheels go with the wheels of this step.
+        let mut boxes: Vec<_> = self.cars.iter().map(|car| car.wheel_boxes.clone()).collect();
+        let mut contact_failed: Vec<Option<Error>> = vec![None; n];
+        for (i, (boxes, state)) in boxes.iter_mut().zip(&staged).enumerate() {
+            if let (Some(boxes), Some(state)) = (boxes, state) {
+                // A car that can be dented has its words in the registration.
+                let words = registrations[i].as_ref().map_or(&state.owner.vehicle, |r| &r.owner);
+                contact_failed[i] = boxes.step(words).err();
+            }
+        }
+        let boxes = boxes;
         // 0xA03030, in the player's publication: its shape follows the
         // distance to the nearest other car.
         if !self.hidden[0] {
@@ -1489,7 +1505,6 @@ impl MultiRuntime {
         let mut piece_contacts = 0;
         let mut body_counts = vec![0; n];
         let mut prop_slots = Vec::new();
-        let mut contact_failed: Vec<Option<Error>> = vec![None; n];
         let mut provider_calls = 0;
         // Each car's prop pair directions, updated by every collection.
         let mut directions: Vec<_> = cars.iter().map(|c| c.pair_directions.clone()).collect();
@@ -1505,9 +1520,9 @@ impl MultiRuntime {
             // bodies move once every sweep is done (B10680/B14550).
             if provider_calls == 1 {
                 let _continuous_timer = crate::perf::Timer::start(crate::perf::Stage::Continuous);
-                let swept: Vec<(usize, &crate::body_geometry::BodyGeometry)> = (0..n)
+                let swept: Vec<_> = (0..n)
                     .filter(|&i| moving[i])
-                    .map(|i| (i, geometry[i]))
+                    .map(|i| (i, geometry[i], boxes[i].as_ref().map_or(&[][..], |b| b.parts())))
                     .collect();
                 let mut responses = grid_world::continuous::Responses::default();
                 let mut records = crate::body_geometry::continuous_cars(
@@ -1607,6 +1622,17 @@ impl MultiRuntime {
                         continue;
                     }
                 };
+                let wheels = match &boxes[i] {
+                    Some(boxes) => boxes
+                        .with_props(&cars[i].track, &bodies[i], i, tokens[i], room.saturating_sub(fresh.len()))
+                        .unwrap_or_else(|error| {
+                            contact_failed[i] = Some(error);
+                            Vec::new()
+                        }),
+                    None => Vec::new(),
+                };
+                let wheels = wheels.into_iter().map(|(c, prop)| (c, Some(prop)));
+                let fresh: Vec<_> = fresh.into_iter().chain(wheels).collect();
                 body_counts[i] += fresh.len();
                 for (mut c, prop) in fresh {
                     c[1] = i as u32 + 1;
@@ -1647,7 +1673,16 @@ impl MultiRuntime {
             // needs neither a hull in the world nor its bounds. A car whose
             // pose is no good is near everyone and fails as before.
             // Every shape a car meets others with belongs in its reach.
-            let reaches: Vec<_> = (0..n).map(|i| geometry[i].reach(&bodies[i])).collect();
+            let open_wheels = boxes.iter().any(Option::is_some);
+            let reaches: Vec<_> = (0..n)
+                .map(|i| {
+                    let hull = geometry[i].reach(&bodies[i])?;
+                    if !open_wheels {
+                        return Some(hull);
+                    }
+                    crate::wheel_boxes::reach(hull, geometry[i], boxes[i].as_ref(), &bodies[i])
+                })
+                .collect();
             let near = |i: usize, j: usize| match (&reaches[i], &reaches[j]) {
                 (Some(a), Some(b)) => (0..3).all(|k| a[0][k] <= b[1][k] && b[0][k] <= a[1][k]),
                 _ => true,
@@ -1733,6 +1768,28 @@ impl MultiRuntime {
                         body_counts[i] += 1;
                         body_counts[j] += 1;
                     }
+                    if boxes[i].is_none() && boxes[j].is_none() {
+                        continue;
+                    }
+                    let side = |k: usize| crate::wheel_boxes::Side {
+                        geometry: geometry[k],
+                        boxes: boxes[k].as_ref(),
+                        body: &bodies[k],
+                        index: k,
+                        token: tokens[k],
+                    };
+                    match crate::wheel_boxes::pair(side(i), side(j), remaining - out.len()) {
+                        Ok(more) => {
+                            car_contacts += more.len();
+                            body_counts[i] += more.len();
+                            body_counts[j] += more.len();
+                            out.extend(more);
+                        }
+                        Err(error) => {
+                            contact_failed[i] = Some(error);
+                            break;
+                        }
+                    }
                 }
             }
             drop(pairs_timer);
@@ -1740,7 +1797,10 @@ impl MultiRuntime {
             piece_contacts = 0;
             if let Some(props) = props.filter(|p| p.has_bodies()) {
                 let hulls: Vec<_> = (0..n)
-                    .flat_map(|i| crate::dynamic_props::CarHull::parts(geometry[i], i, tokens[i]))
+                    .flat_map(|i| {
+                        crate::dynamic_props::CarHull::parts(geometry[i], i, tokens[i])
+                            .chain(crate::dynamic_props::CarHull::wheels(boxes[i].as_ref(), i, tokens[i]))
+                    })
                     .collect();
                 let more = props.contacts(
                     &cars[0].track,
@@ -1832,11 +1892,9 @@ impl MultiRuntime {
             let detect_timer = crate::perf::Timer::start(crate::perf::Stage::PropDetect);
             next.hold_lost(&mut world.groups.bodies, self.cars[0].track.bounds()[1]);
             let hulls: Vec<_> = (geometry.iter().zip(&tokens).enumerate())
-                .map(|(i, (geometry, &token))| crate::dynamic_props::CarHull {
-                    geometry,
-                    body: i,
-                    token,
-                    part: 0,
+                .flat_map(|(i, (geometry, &token))| {
+                    std::iter::once(crate::dynamic_props::CarHull { geometry, body: i, token, part: 0 })
+                        .chain(crate::dynamic_props::CarHull::wheels(boxes[i].as_ref(), i, token))
                 })
                 .collect();
             next.release_from_cars(&world.groups.bodies, &hulls, DELTA)?;
@@ -2049,8 +2107,9 @@ impl MultiRuntime {
         if let Some(shapes) = shapes {
             self.shapes = shapes;
         }
-        for (car, cached) in self.cars.iter_mut().zip(directions) {
+        for ((car, cached), boxes) in self.cars.iter_mut().zip(directions).zip(boxes) {
             car.pair_directions = cached;
+            car.wheel_boxes = boxes;
         }
         self.piece_directions = piece_directions;
         let pool_before = self.world.groups.contacts.len();

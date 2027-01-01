@@ -9,6 +9,7 @@ use crate::{
 use grid_formats::{
     binxml, car_collision, grid, handling_damage, jpk, tuning, vehicle, vehicle_properties,
 };
+use grid_math::SimMath;
 use grid_world::{
     Error, grouped_physical_frame, impact_frame, rectangle_cull, spawn, suspension_prepare,
     vehicle_bridge, vehicle_force, vehicle_manager, vehicle_publication, vehicle_world,
@@ -101,6 +102,8 @@ pub struct Runtime {
     /// The body's cached direction with each route prop box it overlaps
     /// (the broadphase pairs' +0x10, `entity_geometry::PairDirections`).
     pub(crate) pair_directions: crate::entity_geometry::PairDirections,
+    /// The boxes round the wheels of an open-wheel car.
+    pub(crate) wheel_boxes: Option<crate::wheel_boxes::Boxes>,
     /// The same for the pairs with a prop piece or a lost part.
     piece_directions: std::sync::Arc<crate::dynamic_props::PieceDirections>,
     /// `collision_main` bounds of the car's `.ned` (description extents).
@@ -137,7 +140,8 @@ pub struct Controls {
 }
 
 /// Read-only presentation inputs in the same rear-left/right, front-left/right
-/// order as source wheel initialization. These never feed back into physics.
+/// order as source wheel initialization. Only the drawn lean goes back to the
+/// physics ([`Runtime::lean_heights`]).
 #[derive(Clone, Copy, Debug)]
 pub struct WheelPose {
     pub anchor: [f32; 3],
@@ -187,6 +191,23 @@ impl WheelLook {
         let camber = self.camber - lean * travel;
         if x >= 0. { (travel, -inwards, -camber) } else { (travel, inwards, camber) }
     }
+}
+
+/// The height of [`Runtime::lean_heights`] for a drawn wheel of `radius` whose
+/// rim spans `width` along the axle from the wheel's centre (0x9FA6E0).
+fn lean_height(wheel: &WheelPose, radius: f32, width: [f32; 2]) -> Option<f32> {
+    let turn = |angle: f32| (f64::from(angle).sim_sin() as f32, f64::from(angle).sim_cos() as f32);
+    let (lean, upright) = turn(wheel.camber);
+    // How far the bent axle of the leaning wheel points up. The hub carries
+    // the bend, not the wheel spinning on it: every car has a caliper node.
+    let bent = wheel.deformation_orientation[0];
+    let up = bent[0] * lean + bent[1] * upright;
+    // The rim's lower edge: along the axle to the side that points down, then
+    // the radius straight down in the wheel's plane.
+    let edge = if up < 0. { width[1] } else { width[0] };
+    let reach = radius * (1. - up * up).max(0.).sqrt() - edge * up;
+    let height = (radius - reach).clamp(-1., 1.);
+    height.is_finite().then_some(height)
 }
 
 fn read(root: &Path, relative: &str, bound: u64) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
@@ -271,6 +292,68 @@ fn drawn_wheels_of_every_car() {
             let lifted = drawn.displacement - physical.displacement.min(runtime.wheel_look(0).limit);
             assert!(lifted.abs() < 0.03, "{stem} {} {}", drawn.displacement, physical.displacement);
             assert_eq!((physical.shift, physical.camber), (0., 0.));
+        }
+    }
+}
+
+#[test]
+fn a_leaning_wheel_stands_on_the_edge_of_its_rim() {
+    let wheel = |camber: f32, phase: f32, orientation| WheelPose {
+        anchor: [0.8, 0., 1.],
+        axis: [0., 1., 0.],
+        displacement: 0.,
+        steering: [1., 0.],
+        phase,
+        shift: 0.,
+        camber,
+        deformation_translation: [0.; 3],
+        deformation_orientation: orientation,
+    };
+    let straight = [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]];
+    let height = |camber, phase| lean_height(&wheel(camber, phase, straight), 0.33, [-0.12, 0.03]).unwrap();
+    assert_eq!(height(0., 2.), 0.);
+    // The top leans in on the left side: the inner edge is the lower one.
+    let expected = |lean: f32, edge: f32| 0.33 - 0.33 * lean.sim_cos() - edge * lean.sim_sin();
+    assert!((height(0.04, 1.) - expected(0.04, 0.12)).abs() < 1e-6);
+    assert!((height(-0.04, 1.) - expected(0.04, 0.03)).abs() < 1e-6);
+    // A bent axle leans the same way however far the wheel has turned.
+    let (sin, cos) = 0.05_f32.sim_sin_cos();
+    let bent = [[cos, sin, 0., 0.], [-sin, cos, 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]];
+    for phase in [0., std::f32::consts::FRAC_PI_2, std::f32::consts::PI] {
+        let turned = lean_height(&wheel(0., phase, bent), 0.33, [-0.12, 0.03]).unwrap();
+        assert!((turned - expected(0.05, 0.12)).abs() < 1e-6);
+    }
+}
+
+/// Purchased cars stand at the original's recorded heights (+0x140 of the
+/// standing 911 and DBR9), and every car gets a small one. All rims of the 390,
+/// ccx and je4 and the front ones of the Saleen and cha lie outside their
+/// node's origin, which lowers those cars instead.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT"]
+fn leaning_wheels_lift_every_car() {
+    let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+    for stem in crate::series::RACEABLE {
+        let car = crate::car::Car::new(stem).unwrap();
+        let nodes = crate::loose_wheel::WheelNodes::read(&root, &car).unwrap();
+        let runtime = Runtime::load(&root, &crate::route::Route::default(), &car, "slot_00", 200679).unwrap();
+        let heights: [f32; 4] = std::array::from_fn(|i| {
+            let wheel = runtime.wheel_look(i).place(runtime.wheels()[i].anchor[0], 0.);
+            let radius = f32::from_bits(runtime.state.car.owner.vehicle[(0x1990 + i * 0x150 + 0xe0) / 4]);
+            lean_height(&WheelPose { camber: wheel.2, ..runtime.wheels()[i] }, radius, nodes.widths[i]).unwrap()
+        });
+        println!("{stem} heights {heights:?} widths {:?}", nodes.widths);
+        assert!(heights.iter().all(|h| (-0.015..=0.01).contains(h)), "{stem} {heights:?}");
+        let recorded = match stem {
+            "911" => Some([-0.00245, -0.00484]),
+            "dbr" => Some([-0.00656, -0.01016]),
+            _ => None,
+        };
+        if let Some([rear, front]) = recorded {
+            for (i, h) in heights.into_iter().enumerate() {
+                let expected = if i < 2 { rear } else { front };
+                assert!((h - expected).abs() < 0.0002, "{stem} {i} {h} {expected}");
+            }
         }
     }
 }
@@ -598,9 +681,31 @@ impl Runtime {
         })
     }
 
+    /// Wheel +0x140, the height that the suspension's road contact takes off:
+    /// how much less an upright wheel of the radius +0xE0 reaches down than the
+    /// drawn, leaning one, whose rim stands on its lower edge. The scene update
+    /// writes it for every attached wheel (0x9FD71F) and the next step reads
+    /// it, so the look of a wheel does move the car (docs/DRAWN_WHEELS.md).
+    /// `None` keeps the wheel's value: a lost wheel, or no model read.
+    fn lean_heights(&self) -> [Option<f32>; 4] {
+        let Some(nodes) = &self.wheel_nodes else {
+            return [None; 4];
+        };
+        let b = &self.state.car.owner.vehicle;
+        let wheels = self.drawn_wheels();
+        std::array::from_fn(|i| {
+            if (b[(0x22e4 + i) / 4] >> ((0x22e4 + i) % 4 * 8)) & 255 != 0 {
+                return None;
+            }
+            let radius = f32::from_bits(b[(0x1990 + i * 0x150 + 0xe0) / 4]);
+            lean_height(&wheels[i], radius, nodes.widths[i])
+        })
+    }
+
     /// The wheels as the original draws them (0x9FA6E0): on the road
     /// ([`Self::road_travel`]), placed by the car's [`WheelLook`]. For
-    /// drawing only; tyre marks, smoke and the physics keep [`Self::wheels`].
+    /// drawing and for [`Self::lean_heights`]; tyre marks, smoke and the rest
+    /// of the physics keep [`Self::wheels`].
     pub fn drawn_wheels(&self) -> [WheelPose; 4] {
         let travel = self.road_travel();
         let mut wheels = self.wheels();
@@ -844,7 +949,8 @@ impl Runtime {
             // friction 0.4, cfm 0.01, correction velocity 1, no softness, dynamic
             // threshold 10, so the mixed pair equals this row. Formerly an authored
             // restitution-0.3 soft material.
-            materials: vec![surfaces.physical(*b"CAR_")?.1],
+            // The second one is for the boxes round open wheels (friction 0.1).
+            materials: vec![surfaces.physical(*b"CAR_")?.1, surfaces.physical(*b"CARW")?.1],
             rows: vec![[0; 48]; 16],
             capacity: 16,
             iterations: 5,
@@ -914,6 +1020,7 @@ impl Runtime {
             ai_packet: None,
             props: None,
             pair_directions: Default::default(),
+            wheel_boxes: None,
             piece_directions: Default::default(),
             hull: shape.bounds,
             loose_parts,
@@ -1004,6 +1111,9 @@ impl Runtime {
             table,
             self.route.additional_ground_clearance(root)?,
         )?;
+        self.wheel_boxes = crate::wheel_boxes::required(&grid_formats::binxml::read(&ned)?)
+            .then(|| crate::wheel_boxes::Boxes::new(&self.state.car.owner.vehicle, geometry.query().directions))
+            .transpose()?;
         let boundary = crate::cqtc_geometry::Geometry::read(&read(
             root,
             &self.route.file("boundarylines.cqtc"),
@@ -1216,6 +1326,13 @@ impl Runtime {
             car.owner.vehicle.front_mut()[o / 4] = v.to_bits();
             car.frame.body[o / 4] = v.to_bits();
         }
+        for (i, height) in self.lean_heights().into_iter().enumerate() {
+            if let Some(height) = height {
+                let o = (0x1990 + i * 0x150 + 0x140) / 4;
+                car.owner.vehicle.front_mut()[o] = height.to_bits();
+                car.frame.body[o] = height.to_bits();
+            }
+        }
         byte(car.owner.vehicle.front_mut(), 0xe38, u8::from(controls.handbrake));
         byte(&mut car.frame.body, 0xe38, u8::from(controls.handbrake));
         Ok(car)
@@ -1291,7 +1408,7 @@ impl Runtime {
                         let mut records = crate::body_geometry::continuous_cars(
                             &self.track,
                             &self.surfaces,
-                            &[(0, &*geometry)],
+                            &[(0, &*geometry, self.wheel_boxes.as_ref().map_or(&[][..], |b| b.parts()))],
                             bodies,
                             false,
                             &mut responses,
@@ -1421,6 +1538,12 @@ impl Runtime {
             None
         };
         let mut state = output.state;
+        // The next step's contacts take the boxes where this one left the
+        // wheels: here the wheels move inside the call that also collects.
+        let mut wheel_boxes = self.wheel_boxes.clone();
+        if let Some(boxes) = &mut wheel_boxes {
+            boxes.step(&state.car.owner.vehicle)?;
+        }
         let mut props = None;
         if let Some(current) = &self.props {
             let mut next = current.clone();
@@ -1442,12 +1565,9 @@ impl Runtime {
             if let Some(geometry) = (rebuilt_geometry.as_ref().map(|(_, g)| g)).or(source_geometry) {
                 next.release_from_cars(
                     &state.world.groups.bodies,
-                    &[crate::dynamic_props::CarHull {
-                        geometry,
-                        body: 0,
-                        token: 1,
-                        part: 0,
-                    }],
+                    &std::iter::once(crate::dynamic_props::CarHull { geometry, body: 0, token: 1, part: 0 })
+                        .chain(crate::dynamic_props::CarHull::wheels(self.wheel_boxes.as_ref(), 0, 1))
+                        .collect::<Vec<_>>(),
                     DELTA,
                 )?;
             }
@@ -1465,6 +1585,7 @@ impl Runtime {
             self.props = Some(next);
         }
         self.last_active_contacts = output.active_contacts;
+        self.wheel_boxes = wheel_boxes;
         self.pair_directions = directions.into_inner();
         self.piece_directions = piece_directions.into_inner();
         self.state = state;
@@ -1938,6 +2059,9 @@ impl Runtime {
         }
         self.cache = self.initial_cache;
         self.pair_directions = Default::default();
+        if let Some(boxes) = &mut self.wheel_boxes {
+            boxes.forget();
+        }
         self.piece_directions = Default::default();
         self.ticks = 0;
         self.dirt = self.start_dirt;
@@ -2242,11 +2366,16 @@ impl Runtime {
         piece_directions: &mut std::sync::Arc<crate::dynamic_props::PieceDirections>,
     ) -> Result<Vec<grid_world::contact_groups::Contact>, Error> {
         let Some(props) = &self.props else {
-            return Ok(geometry
+            let mut out: Vec<_> = geometry
                 .contacts_with_props(&self.track, &self.surfaces, bodies, remaining, Some(directions))?
                 .into_iter()
                 .map(|(c, _)| c)
-                .collect());
+                .collect();
+            if let Some(boxes) = &self.wheel_boxes {
+                let more = boxes.with_props(&self.track, &bodies[0], 0, 1, remaining - out.len())?;
+                out.extend(more.into_iter().map(|(c, _)| c));
+            }
+            return Ok(out);
         };
         // The provider fills the world's contact arena after the external
         // (wheel) prefix, so its first slot is the arena less what remains
@@ -2274,12 +2403,20 @@ impl Runtime {
             }
             out.push(c);
         }
+        if let Some(boxes) = &self.wheel_boxes {
+            for (contact, prop) in boxes.with_props(&self.track, &bodies[0], 0, 1, remaining - out.len())? {
+                recorded.push((first + out.len(), crate::dynamic_props::PropContact { contact, prop, body: 0 }));
+                out.push(contact);
+            }
+        }
         if props.has_bodies() {
             let more = props.contacts(
                 &self.track,
                 &self.surfaces,
                 bodies,
-                &crate::dynamic_props::CarHull::parts(geometry, 0, 1).collect::<Vec<_>>(),
+                &crate::dynamic_props::CarHull::parts(geometry, 0, 1)
+                    .chain(crate::dynamic_props::CarHull::wheels(self.wheel_boxes.as_ref(), 0, 1))
+                    .collect::<Vec<_>>(),
                 geometry.query(),
                 remaining - out.len(),
                 true,
@@ -3629,6 +3766,8 @@ mod tests {
         assert_eq!(enabled.state.shapes.len(), 248);
         assert_eq!(enabled.state.world.groups.contacts.len(), 64);
         let mut legacy = Runtime::lacetti(root, "slot_00", 200679).unwrap();
+        // The wheel model comes with the body geometry; both cars stand on it.
+        legacy.wheel_nodes.clone_from(&enabled.wheel_nodes);
         for _ in 0..240 {
             let controls = Controls {
                 throttle: 1.,
@@ -3861,7 +4000,7 @@ mod tests {
         let taken = crate::body_geometry::continuous_cars(
             &runtime.track,
             &runtime.surfaces,
-            &[(0, &geometry)],
+            &[(0, &geometry, &[])],
             &bodies,
             true,
             &mut responses,

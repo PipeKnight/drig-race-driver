@@ -8,6 +8,8 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2185](F2185.md) | 2026-12-30 | Open wheels have their boxes in contacts |
+| [F2184](F2184.md) | 2026-12-30 | A leaning wheel lifts its car a few millimetres |
 | [F2183](F2183.md) | 2027-01-01 | The phone's trees take the original's light by day, and the freezes stop |
 | [F2182](F2182.md) | 2027-01-01 | Every level of a graphics row draws something |
 | [F2181](F2181.md) | 2027-01-01 | A chosen shadow level works on phones, and what else the graphics menu does there |

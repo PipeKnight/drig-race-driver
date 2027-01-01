@@ -101,6 +101,7 @@ pub mod vehicle_world_diagnostic;
 pub mod virtual_race;
 pub mod voice_pool;
 pub mod voices;
+pub mod wheel_boxes;
 
 /// The installation's NDBS database (`database/schema.bin` with
 /// `database/database.bin`). A missing file is named in the error: a bare

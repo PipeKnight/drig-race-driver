@@ -4,7 +4,7 @@ Row 665, log [F1796](../log/F1796.md). Read from the original's code [D]. Runs o
 
 ## The placement (0x9FA6E0)
 
-The physics moves a wheel along its suspension axis. The scene update 0x9FA6E0 places the drawn wheel apart from that, and nothing goes back to the physics:
+The physics moves a wheel along its suspension axis. The scene update 0x9FA6E0 places the drawn wheel apart from that; one number goes back to the physics ("What goes back" below):
 
 1. **Travel.** `d = (wheel +0x40) + (wheel +0x44) - sway`. +0x44 lifts a wheel that hangs below the ground. `sway` is the way that the chassis motion matrix (car +0x10, [VEHICLE_CHASSIS](VEHICLE_CHASSIS.md)) moves the wheel's anchor along the body's up axis: the body is drawn with that sway, the wheel stays on the road.
    The matrix's own shift (car +0x40) stays out of it, see "On the road" below.
@@ -18,6 +18,15 @@ The physics moves a wheel along its suspension axis. The scene update 0x9FA6E0 p
 `a, b, c` come in four sets: front up (car +0x12EC, column 291 on), front down (+0x12F8), rear up (+0x1304), rear down (+0x1310). Car +0xE78..+0x14D3 is a copy of the car's properties, so these are the properties 0x474..0x4A8.
 
 14 cars have no limit on either axle (tra, c6r, ccg, 350, mop, cor, nsx, tch, cam, sky, lac, c65, df3, fmj). The others stop between 1 cm (r10) and 15 cm, the 911 at 5 cm; 50 cm or more (esp, gto, the rear of the bmw) never acts either. Inwards the wheels go by 0.2 to 0.8 of the travel.
+
+## What goes back: a leaning wheel stands on its edge
+
+The same function writes wheel `+0x140` (`0x9FD71F`) [D]. With the drawn wheel's axle in the car's frame, the bounds of the wheel node (part `0x2E + i`, `+0xD0` and `+0xE0`, along the axle from its own origin) and the radius `+0xE0` it takes how far the lower edge of the leaning wheel reaches down: `reach = radius * cos(lean) + edge * sin(lean)`. The value is `radius - reach`, so it is negative, and it is clamped to 1 m. A lost wheel keeps its last value. The axle is that of the caliper node (part `0x33 + i`), which every car model has: it carries the lean and the bend of a damaged wheel (car `+0x1690 + 0x40 * i`) and does not turn with the spin, so a bent wheel holds the car at one height. The bounds count from the node's own origin, wherever the model has it: the Saleen's front rims lie 8.5 to 36 cm outside theirs and all rims of the 390 20 to 29 cm, so the Saleen's nose stands 4 mm lower instead of higher, the 390 4 mm behind and 10 mm in front [D]. The wheel node is that of the detail level the car shows at the moment, so the value moves by up to 1.5 mm with the level: in the chase views of a race LOD1, in the replay LOD0 [V]. The port takes LOD1 for every car at all times, so that the drive does not depend on the camera (authored).
+
+The suspension reads it with the next road contact (`contact_material`: floor = floor + radius change - `+0x140`), so the car stands that much higher over a leaning wheel, and higher still as the wheel comes up into its arch and leans more.
+
+- **Recorded [V].** Standing: the 911 -2.45 mm behind and -4.84 mm in front, the DBR9 -6.56 and -10.16 mm. Driving: down to -8.5 and -13.5 mm. With the lean of "The placement" and the bounds of LOD1 the formula gives these standing values to 0.01 mm, and with LOD0 the -2.40 and -5.14 mm of the 911 in the later part of the same recording. In the drives of both cars its middle error is 0.1 to 0.7 mm, with the body's sway taken only roughly.
+- **The port left it at 0** until 29 December 2026: most cars sat 0.6 to 13 mm too low over its leaning wheels. Found on the BMW in a recording of San Francisco: at the recorded pose its springs came out 3 mm shorter behind and 6 mm shorter in front than recorded, at every speed. [F2184](../log/F2184.md).
 
 ## The original, seen
 

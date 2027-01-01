@@ -455,6 +455,7 @@ Port:
 - `BodyGeometry::continuous_sweep`: the B15B70 test for a car hull (the byte +0x416, the
   0.75 · r radius, `step`), then `Track::sweep_road` and `Track::sweep_props` against the
   road and the route boxes.
+- Open-wheel cars have boxes round their wheels ([CAR_COLLISION.md](CAR_COLLISION.md)). They are shapes of the body like the others: one fast box is enough, and the boxes are swept against the standing props, the only fixed shapes they meet.
 - `continuous_cars`: the sweeps run in parallel; a pass in body order then keeps the shared
   record budget (MAX_RECORDS 1000), re-sweeps a car whose records would overflow it with the
   room left, and applies the response (B3A700, B14550).

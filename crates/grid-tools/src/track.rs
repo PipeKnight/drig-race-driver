@@ -263,6 +263,30 @@ impl Track {
             _ => (0..props.boxes.len()).any(|k| near(&k)),
         }
     }
+
+    /// Contacts of one moving hull with the route props alone
+    /// ([`Self::body_contacts`] adds the boundary sheet and the road).
+    pub fn prop_contacts<'m>(
+        &self,
+        mesh: impl Into<grid_world::convex_distance::Hull<'m>>,
+        matrix: grid_world::physical_pose::Matrix,
+        query: &grid_world::convex_distance::ContactSettings,
+        pair_capacity: usize,
+        pool: usize,
+    ) -> Result<Vec<BodyContact>, grid_world::Error> {
+        let Some(props) = self.props.as_ref().filter(|_| pool != 0) else {
+            return Ok(Vec::new());
+        };
+        let mesh = mesh.into();
+        let bounds = mesh.world_bounds(matrix, query.margin)?;
+        let known = self.props_index.as_ref().map(|index| crate::entity_geometry::KnownBoxes { index });
+        let hits = props.contacts_known(mesh, matrix, query, bounds, pool, pair_capacity, known, None)?;
+        let shape = self.props_shape();
+        Ok(hits
+            .into_iter()
+            .map(|(index, contact)| BodyContact { shape, contact, prop: Some(index), limit: props.boxes[index].limit })
+            .collect())
+    }
     pub fn has_props(&self) -> bool {
         self.props.is_some()
     }

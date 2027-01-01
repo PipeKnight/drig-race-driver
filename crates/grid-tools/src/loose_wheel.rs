@@ -31,6 +31,9 @@ type V3 = [f32; 3];
 pub struct WheelNodes {
     pub tyres: [(V3, V3); 4],
     pub wheels: [(V3, V3); 4],
+    /// The wheel nodes' extent along the axle from their own origin (m), on
+    /// LOD1, the level that the original shows and measures in a race.
+    pub widths: [[f32; 2]; 4],
     /// The brake caliper nodes (`hub_caliper_<side>`), where the model has
     /// them with valid bounds.
     pub calipers: [Option<(V3, V3)>; 4],
@@ -54,6 +57,7 @@ impl WheelNodes {
         let empty = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
         let mut tyres = [empty; 4];
         let mut wheels = [empty; 4];
+        let mut widths = [[f32::INFINITY, f32::NEG_INFINITY]; 4];
         let mut calipers = [empty; 4];
         for draw in &draws {
             let joint = String::from_utf8_lossy(draw.joint);
@@ -80,17 +84,36 @@ impl WheelNodes {
                 }
             }
         }
+        // A model without the level keeps LOD0's extent.
+        for level in [&b"LOD1_"[..], b"LOD0_"] {
+            for draw in &scene::read_draws(&tree, &sources, level)? {
+                let joint = String::from_utf8_lossy(draw.joint);
+                let side = joint.split_once('_').and_then(|(_, name)| name.strip_prefix("wheel_"));
+                let Some(i) = SUFFIX.iter().position(|s| Some(*s) == side) else {
+                    continue;
+                };
+                let origin = scene::transform_point(&draw.transform, [0.; 3])[0];
+                for p in &sources[draw.source].positions[draw.vertices.clone()] {
+                    let x = scene::transform_point(&draw.transform, *p)[0] - origin;
+                    widths[i] = [widths[i][0].min(x), widths[i][1].max(x)];
+                }
+            }
+            if widths.iter().all(|w| (f32::MIN_POSITIVE..=1.).contains(&(w[1] - w[0]))) {
+                break;
+            }
+        }
         // Empty (inverted or NaN) or implausibly large extents.
         let valid = |(lo, hi): &(V3, V3)| {
             (0..3).all(|j| (f32::MIN_POSITIVE..=5.).contains(&(hi[j] - lo[j])))
         };
-        if !tyres.iter().chain(&wheels).all(valid) {
+        if !tyres.iter().chain(&wheels).all(valid) || !widths.iter().all(|w| w[1] > w[0]) {
             return Err("missing or invalid wheel node bounds".into());
         }
         let calipers = calipers.map(|b| valid(&b).then_some(b));
         Ok(Self {
             tyres,
             wheels,
+            widths,
             calipers,
         })
     }
@@ -338,6 +361,7 @@ mod tests {
         WheelNodes {
             tyres: [tyre; 4],
             wheels: [([0.68, 0.06, 1.06], [0.82, 0.56, 1.56]); 4],
+            widths: [[-0.12, 0.02]; 4],
             calipers: [Some(([0.55, 0.2, 1.1], [0.65, 0.5, 1.3])); 4],
         }
     }
