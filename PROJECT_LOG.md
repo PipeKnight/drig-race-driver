@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2198](log/F2198.md) | 2027-01-02 | The tests of the catch-up cap no longer depend on a busy machine |
 | [F2197](log/F2197.md) | 2027-01-02 | Row 1080: the Shibuya capture's two states are not a pipeline compiling |
 | [F2196](log/F2196.md) | 2027-01-02 | Row 1061: fetching draw parameters once per run works but saves nothing measurable |
 | [F2195](log/F2195.md) | 2027-01-01 | Rival arrows that move with the rival's direction |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2141](log/F2141.md) | 2027-01-01 | On a phone the results' SAVE REPLAY no longer lies over CONTINUE |
 | [F2140](log/F2140.md) | 2026-12-31 | Why a recorded Midnight Touge may show no civilian car |
 | [F2139](log/F2139.md) | 2027-01-01 | The original's civilian cars, recorded |
-| [F2138](log/F2138.md) | 2026-12-31 | Midnight Touge ignores the grid position |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

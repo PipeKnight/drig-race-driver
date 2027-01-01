@@ -39,11 +39,22 @@ struct CatchUp {
     tick: Option<f32>,
     /// The start of this frame's fixed loop, and the race's tick then.
     begin: Option<(Instant, u64)>,
+    /// A clock that stands still, so that no busy machine changes a test.
+    #[cfg(test)]
+    stopped: Option<Instant>,
 }
 
 impl CatchUp {
     fn cap(&self) -> u32 {
         if self.raised { SLOW_TICKS } else { MAX_TICKS_PER_FRAME }
+    }
+
+    fn now(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(stopped) = self.stopped {
+            return stopped;
+        }
+        Instant::now()
     }
 
     /// Takes one frame: its length, its ticks and their wall time.
@@ -118,7 +129,7 @@ fn install<M>(app: &mut App, race: impl IntoSystem<(), Option<u64>, M> + Copy + 
 }
 
 fn begin(tick: In<Option<u64>>, mut c: ResMut<CatchUp>) {
-    c.begin = tick.map(|tick| (Instant::now(), tick));
+    c.begin = tick.map(|tick| (c.now(), tick));
 }
 
 /// The new cap holds from the next frame's clock update.
@@ -126,8 +137,8 @@ fn end(tick: In<Option<u64>>, mut c: ResMut<CatchUp>, real: Res<Time<Real>>, mut
     let (Some((begin, first)), Some(last)) = (c.begin.take(), *tick) else {
         return;
     };
-    let before = c.raised;
-    c.frame(real.delta(), last.saturating_sub(first) as u32, begin.elapsed());
+    let (before, spent) = (c.raised, c.now() - begin);
+    c.frame(real.delta(), last.saturating_sub(first) as u32, spent);
     if c.raised != before {
         time.set_max_delta(delta_of(c.cap()));
         println!(
@@ -161,6 +172,7 @@ mod tests {
             });
         app.world_mut().resource_mut::<Time<Virtual>>().set_max_delta(delta_of(MAX_TICKS_PER_FRAME));
         install(&mut app, |n: Res<Ticks>| Some(n.1.unwrap_or(0)));
+        app.world_mut().resource_mut::<CatchUp>().stopped = Some(Instant::now());
         app.world_mut().resource_mut::<Ticks>().1 = Some(0);
         // The first update only starts the clocks.
         app.insert_resource(TimeUpdateStrategy::ManualDuration(MS));

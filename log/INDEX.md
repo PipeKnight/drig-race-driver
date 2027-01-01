@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2198](F2198.md) | 2027-01-02 | The tests of the catch-up cap no longer depend on a busy machine |
 | [F2197](F2197.md) | 2027-01-02 | Row 1080: the Shibuya capture's two states are not a pipeline compiling |
 | [F2196](F2196.md) | 2027-01-02 | Row 1061: fetching draw parameters once per run works but saves nothing measurable |
 | [F2195](F2195.md) | 2027-01-01 | Rival arrows that move with the rival's direction |
