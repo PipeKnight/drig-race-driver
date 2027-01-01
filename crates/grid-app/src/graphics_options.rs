@@ -66,6 +66,55 @@ pub struct Spec {
 
 const OFF_ON: &[(&str, &str)] = &[("off", "on_off_off"), ("on", "on_off_on")];
 
+/// The phone's own shadows, which no level of the original names: a 256 map
+/// within 25 m (`perf_test.rs`), drawn until the player chooses a level.
+const NEAR_ONLY: &str = "Near only";
+
+/// The levels the menu steps through: only those that draw something else.
+/// The settings file takes every level of the original.
+fn offered(opt: Opt, mobile: bool) -> &'static [u8] {
+    const ALL: &[u8] = &[0, 1, 2, 3, 4];
+    match opt {
+        // Phones have neither multisampling nor the filter (graphics.rs).
+        Opt::Multisampling if mobile => &[],
+        Opt::Multisampling => &[0, 1],
+        // The original's four levels differ in their particle maximum, which
+        // only its debug text reads, and in collisions, which are always on
+        // here (docs/GRAPHICS_OPTIONS.md).
+        Opt::Particles => &[0, 3],
+        // Low is ambient occlusion without a shadow map; phones draw neither.
+        Opt::Shadows if mobile => &[0, 2, 3],
+        _ => &ALL[..spec(opt).levels.len()],
+    }
+}
+
+/// The offered level that draws the same as `level`.
+fn drawn(opt: Opt, level: u8, mobile: bool) -> u8 {
+    match opt {
+        Opt::Multisampling if mobile => 0,
+        Opt::Multisampling => level.min(1),
+        Opt::Particles if level > 0 => 3,
+        Opt::Shadows if mobile && level == 1 => 0,
+        _ => level,
+    }
+}
+
+/// The rows of the Graphics page on this device.
+pub fn rows(mobile: bool) -> impl Iterator<Item = Opt> {
+    SPECS.iter().map(|s| s.opt).filter(move |&opt| !offered(opt, mobile).is_empty())
+}
+
+/// What a level means where the name does not say it.
+pub fn help(opt: Opt, mobile: bool) -> &'static str {
+    match opt {
+        Opt::Shadows if mobile => {
+            "Near only: shadows within 25 metres of the camera, the least work for the phone. Medium and high reach farther and are sharper."
+        }
+        Opt::GroundCover => "Grass beside the track. Near the car, low draws a quarter of it and medium half.",
+        _ => crate::front_end::ADVANCED_HELP,
+    }
+}
+
 /// The options in the Advanced Settings screen's order [I: the original's
 /// order is its menu's; this one follows the XML].
 pub const SPECS: [Spec; 11] = [
@@ -276,9 +325,39 @@ impl Choice {
             })
     }
 
-    /// The preset every option's level matches, if any ("Custom" otherwise).
+    /// The phone's own shadows: no level is chosen.
+    fn near_only(&self, opt: Opt, mobile: bool) -> bool {
+        opt == Opt::Shadows && mobile && !self.chosen(opt)
+    }
+
+    /// The preset that draws the same as every option's level, if any
+    /// ("Custom" otherwise).
     pub fn shown_detail(&self) -> Option<usize> {
-        (0..DETAILS.len()).find(|&d| SPECS.iter().all(|s| self.level(s.opt) == s.presets[d]))
+        self.shown_detail_on(crate::mobile::enabled())
+    }
+
+    fn shown_detail_on(&self, mobile: bool) -> Option<usize> {
+        let alike = |s: &Spec, d: usize| {
+            drawn(s.opt, self.level_on(s.opt, mobile), mobile) == drawn(s.opt, s.presets[d], mobile)
+                && !self.near_only(s.opt, mobile)
+        };
+        (0..DETAILS.len()).find(|&d| SPECS.iter().all(|s| alike(s, d)))
+    }
+
+    /// The name of what an option draws: a language id, or text as written.
+    pub fn label(&self, opt: Opt) -> &'static str {
+        self.label_on(opt, crate::mobile::enabled())
+    }
+
+    fn label_on(&self, opt: Opt, mobile: bool) -> &'static str {
+        if self.near_only(opt, mobile) {
+            return NEAR_ONLY;
+        }
+        match drawn(opt, self.level_on(opt, mobile), mobile) {
+            0 => spec(opt).levels[0].1,
+            _ if matches!(opt, Opt::Multisampling | Opt::Particles) => "on_off_on",
+            level => spec(opt).levels[level as usize].1,
+        }
     }
 
     /// Selects a preset: every option takes its level, overrides are dropped.
@@ -301,11 +380,37 @@ impl Choice {
         self.pick_detail(next);
     }
 
-    /// Steps one option's level (wrapping); it becomes an override.
+    /// Steps one option to the next level that draws something else
+    /// (wrapping); it becomes an override.
     pub fn step(&mut self, opt: Opt, up: bool) {
-        let n = spec(opt).levels.len() as u8;
-        let now = self.level(opt);
-        self.levels[index(opt)] = Some(if up { (now + 1) % n } else { (now + n - 1) % n });
+        self.step_on(opt, up, crate::mobile::enabled());
+    }
+
+    fn step_on(&mut self, opt: Opt, up: bool, mobile: bool) {
+        let mut list: Vec<Option<u8>> = offered(opt, mobile).iter().copied().map(Some).collect();
+        if list.is_empty() {
+            return;
+        }
+        // Without a preset the phone's own shadows are a place in the row.
+        if opt == Opt::Shadows && mobile && self.detail.is_none() {
+            list.insert(0, None);
+        }
+        let now = (!self.near_only(opt, mobile)).then(|| drawn(opt, self.level_on(opt, mobile), mobile));
+        self.levels[index(opt)] = crate::front_end::cycle(&list, now, up);
+    }
+
+    /// Takes the place of a `[video] shadows` level from the settings file,
+    /// before a step `up` or down from it: 512 lies between no map and
+    /// medium, 4096 above high.
+    pub fn follow_file_shadows(&mut self, quality: crate::shadow_layout::Quality, up: bool) {
+        use crate::shadow_layout::Quality;
+        self.levels[index(Opt::Shadows)] = Some(match quality {
+            Quality::Off => 0,
+            Quality::Low => if up { 1 } else { 2 },
+            Quality::Medium => 2,
+            Quality::High => 3,
+            Quality::Ultra => if up { 3 } else { 0 },
+        });
     }
 
     /// `[graphics]` keys for the settings file; unset values remove the key.
@@ -337,7 +442,7 @@ impl Choice {
             particles: on(Opt::Particles),
             crowd: on(Opt::Crowd),
             cloth: on(Opt::Cloth),
-            ground_cover: on(Opt::GroundCover),
+            ground_layers: [0, 1, 2, 4][self.level(Opt::GroundCover) as usize],
             motion_blur: on(Opt::MotionBlur),
             skid_marks: on(Opt::Skidmarks),
             driver_quality: self.level(Opt::VehicleDrivers) as usize,
@@ -364,7 +469,9 @@ pub struct Knobs {
     pub crowd: bool,
     /// Cloth simulation; off leaves the cloth in its rest pose.
     pub cloth: bool,
-    pub ground_cover: bool,
+    /// Layers of ground cover, 0 to 4 (ground_detail.rs): each is a quarter of
+    /// the scattered points.
+    pub ground_layers: u8,
     /// The install's `postprocess blur` motion blur; off forces it off.
     pub motion_blur: bool,
     pub skid_marks: bool,
@@ -407,7 +514,7 @@ impl Knobs {
             self.particles,
             self.crowd,
             self.cloth,
-            self.ground_cover,
+            self.ground_layers,
             self.motion_blur,
             self.skid_marks,
             self.driver_quality,
@@ -429,8 +536,9 @@ mod tests {
         assert_eq!(k.ambient_occlusion, None);
         assert!(!k.anti_aliasing_off);
         assert!(
-            k.particles && k.crowd && k.cloth && k.ground_cover && k.motion_blur && k.skid_marks
+            k.particles && k.crowd && k.cloth && k.motion_blur && k.skid_marks
         );
+        assert_eq!(k.ground_layers, if crate::mobile::enabled() { 0 } else { 4 });
         // The constants these replaced (exterior_driver, car_lod).
         assert_eq!((k.driver_quality, k.car_lod_quality), (2, 2));
         assert_eq!(k.tree_lod_quality, 2);
@@ -477,7 +585,6 @@ mod tests {
                 && !ultralow.motion_blur
                 && !ultralow.skid_marks
         );
-        assert!(ultralow.ground_cover);
         assert_eq!((ultralow.driver_quality, ultralow.car_lod_quality), (0, 0));
         let low = knobs("low");
         assert!(low.particles && !low.crowd);
@@ -495,6 +602,11 @@ mod tests {
         assert_eq!(
             [ultralow, low, medium, high, ultra].map(|k| k.tree_lod_quality),
             [1, 1, 1, 2, 2]
+        );
+        // The installed options file's `layers` per level.
+        assert_eq!(
+            [ultralow, low, medium, high, ultra].map(|k| k.ground_layers),
+            [1, 1, 2, 4, 4]
         );
     }
 
@@ -522,6 +634,73 @@ mod tests {
         assert!(c.set("crowd", "maybe").is_err());
         assert!(c.set("mirrors", "on").is_err());
         assert!(c.set("detail", "extreme").is_err());
+    }
+
+    /// Every step of every row changes what is drawn, on a computer and on a
+    /// phone, and each row comes back to where it began.
+    #[test]
+    fn every_step_of_a_row_draws_something_else() {
+        for mobile in [false, true] {
+            // What a phone does not draw is no difference there.
+            let seen = |c: &Choice, opt: Opt| {
+                let level = c.level_on(opt, mobile);
+                match opt {
+                    Opt::Shadows if mobile => (u8::from(!c.chosen(opt)), if level < 2 { 0 } else { level }),
+                    Opt::Multisampling | Opt::Particles => (0, level.min(1)),
+                    _ => (0, level),
+                }
+            };
+            for opt in rows(mobile) {
+                let mut c = Choice::default();
+                let start = seen(&c, opt);
+                let (mut views, mut labels) = (vec![start], vec![c.label_on(opt, mobile)]);
+                loop {
+                    let before = c;
+                    c.step_on(opt, true, mobile);
+                    let mut back = c;
+                    back.step_on(opt, false, mobile);
+                    assert_eq!(seen(&back, opt), seen(&before, opt), "{opt:?} {mobile}");
+                    if seen(&c, opt) == start {
+                        break;
+                    }
+                    assert!(!views.contains(&seen(&c, opt)), "{opt:?} {mobile} {c:?}");
+                    assert!(!labels.contains(&c.label_on(opt, mobile)), "{opt:?} {mobile} {labels:?}");
+                    views.push(seen(&c, opt));
+                    labels.push(c.label_on(opt, mobile));
+                }
+                assert!(views.len() > 1, "{opt:?} {mobile}");
+            }
+        }
+        assert!(!rows(true).any(|o| o == Opt::Multisampling));
+        assert_eq!(rows(false).count(), SPECS.len());
+    }
+
+    /// Without a level the phone's shadow row names what it draws; the
+    /// original's low is off there. A preset stays a preset.
+    #[test]
+    fn the_phones_shadow_row_names_what_is_drawn() {
+        let mut c = Choice::default();
+        assert_eq!((c.label_on(Opt::Shadows, true), c.label_on(Opt::Shadows, false)), ("Near only", "setting_quantifier_high"));
+        c.set("shadows", "low").unwrap();
+        assert_eq!((c.label_on(Opt::Shadows, true), c.label_on(Opt::Shadows, false)), ("on_off_off", "setting_quantifier_low"));
+        for (d, (name, _)) in DETAILS.iter().enumerate() {
+            for mobile in [false, true] {
+                let mut c = Choice::default();
+                assert_eq!(c.shown_detail_on(mobile), None);
+                c.set("detail", name).unwrap();
+                assert_eq!(c.shown_detail_on(mobile), Some(d), "{name} {mobile}");
+                // Off and on again is the preset again.
+                for _ in 0..2 {
+                    c.step_on(Opt::Particles, true, mobile);
+                }
+                assert_eq!(c.shown_detail_on(mobile), Some(d), "{name} {mobile}");
+                // With a preset the phone's own shadows are no place in the row.
+                for _ in 0..4 {
+                    c.step_on(Opt::Shadows, true, mobile);
+                    assert_ne!(c.label_on(Opt::Shadows, mobile), NEAR_ONLY);
+                }
+            }
+        }
     }
 
     #[test]

@@ -211,8 +211,9 @@ pub fn entries(category: Category) -> Vec<Entry> {
         .concat(),
         Category::Graphics => [
             vec![Header("Quality")],
-            video(&[V::AntiAliasing, V::Detail]),
-            crate::graphics_options::SPECS.iter().map(|s| Row(S::Detail(s.opt))).collect(),
+            // Phones draw neither SMAA nor a native reconstruction.
+            video(if crate::mobile::enabled() { &[V::Detail] } else { &[V::AntiAliasing, V::Detail] }),
+            crate::graphics_options::rows(crate::mobile::enabled()).map(|opt| Row(S::Detail(opt))).collect(),
             vec![Header("Colours and effects")],
             crate::picture::ROWS.iter().map(|r| Row(S::Picture(r.0))).collect(),
             vec![Header("Field of view")],
@@ -322,7 +323,7 @@ impl Setting {
         match self {
             Setting::Video(row) => to.video.copy(row, &from.video),
             // The preset and its options are one choice.
-            Setting::Detail(_) => to.video.graphics = from.video.graphics,
+            Setting::Detail(_) => to.video.copy(VideoRow::Detail, &from.video),
             Setting::Picture(row) => to.video.picture.copy(row, &from.video.picture),
             Setting::Option(field) => crate::pause_menu::copy(&mut to.options, field, &from.options),
             Setting::Aid(aid) => aid.copy(&from.aids, &mut to.aids),
@@ -341,7 +342,7 @@ impl Setting {
     pub fn step(self, values: &mut Values, up: bool) {
         match self {
             Setting::Video(row) => values.video.change(row, up),
-            Setting::Detail(opt) => values.video.graphics.step(opt, up),
+            Setting::Detail(opt) => values.video.step_option(opt, up),
             Setting::Picture(row) => values.video.picture.change(row, up),
             Setting::Option(field) => crate::pause_menu::change(&mut values.options, field, up),
             Setting::Aid(aid) => aid.step(&mut values.aids, up),
@@ -451,10 +452,7 @@ impl Setting {
             Setting::Bind(..) => String::new(),
             // The Overall Detail value is a language id.
             Setting::Video(row) => labels.get(&values.video.value(row, context.auto_rows)).to_owned(),
-            Setting::Detail(opt) => {
-                let level = values.video.graphics.level(opt) as usize;
-                labels.get(crate::graphics_options::spec(opt).levels[level].1).to_owned()
-            }
+            Setting::Detail(opt) => labels.get(values.video.option_label(opt)).to_owned(),
             Setting::Picture(row) => values.video.picture.value(row),
             Setting::Option(field) => crate::pause_menu::value(&values.options, field, labels),
             Setting::Aid(aid) => aid.value(&values.aids, labels),
@@ -469,7 +467,7 @@ impl Setting {
     fn help(self, labels: &Labels) -> String {
         match self {
             Setting::Video(row) => crate::front_end::video_row(row).2.into(),
-            Setting::Detail(_) => crate::front_end::ADVANCED_HELP.into(),
+            Setting::Detail(opt) => crate::graphics_options::help(opt, crate::mobile::enabled()).into(),
             Setting::Picture(row) => crate::picture::row(row).2.into(),
             Setting::Option(field) => crate::pause_menu::help(field).into(),
             Setting::Aid(aid) => match aid.row().2 {
@@ -658,11 +656,13 @@ mod tests {
         for (i, row) in all.iter().enumerate() {
             assert!(!all[..i].contains(row), "{row:?} twice");
         }
+        // A phone has no anti-aliasing to choose.
+        let phone = crate::mobile::enabled();
         for (row, ..) in crate::front_end::VIDEO_ROWS {
-            assert!(all.contains(&Setting::Video(row)), "{row:?}");
+            assert_eq!(all.contains(&Setting::Video(row)), !(phone && row == VideoRow::AntiAliasing), "{row:?}");
         }
         for spec in &crate::graphics_options::SPECS {
-            assert!(all.contains(&Setting::Detail(spec.opt)), "{:?}", spec.opt);
+            assert_eq!(all.contains(&Setting::Detail(spec.opt)), !(phone && spec.opt == Opt::Multisampling), "{:?}", spec.opt);
         }
         for (row, ..) in crate::picture::ROWS {
             assert!(all.contains(&Setting::Picture(row)), "{row:?}");
@@ -860,7 +860,7 @@ mod tests {
         let values = Values::defaults();
         let context = Context::default();
         let graphics = entries(Category::Graphics);
-        let at = graphics.iter().position(|e| *e == Entry::Row(Setting::Video(VideoRow::AntiAliasing))).unwrap();
+        let at = graphics.iter().position(|e| *e == Entry::Row(Setting::Video(VideoRow::Detail))).unwrap();
         let shown = page(Category::Graphics, at, &values, context, &labels);
         assert_eq!(shown.lines[at].applies, Applies::NextRace);
         assert_eq!(shown.footnote(), "* Applies from the next race");

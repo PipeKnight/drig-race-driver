@@ -466,6 +466,9 @@ pub struct Video {
     pub fov: crate::camera::Fov,
     /// `[graphics]` preset and advanced options (row 92).
     pub graphics: crate::graphics_options::Choice,
+    /// `[video] shadows`, which wins over `[graphics]` and only the settings
+    /// file can set; a step of the Shadows or Detail row takes its place.
+    pub shadows: Option<crate::shadow_layout::Quality>,
     /// The Picture screen's `[video]` keys (rows 400-402).
     pub picture: crate::picture::Picture,
 }
@@ -486,6 +489,7 @@ impl Video {
             window_size: s.window_resolution,
             fov: s.fov(),
             graphics: s.graphics_options,
+            shadows: s.shadows,
             picture: crate::picture::Picture::from_settings(s),
         }
     }
@@ -546,6 +550,7 @@ impl Video {
                 Some(crate::settings::REFRESH_HZ_VERSION.to_string()),
             ),
         ];
+        keys.push(("shadows", self.shadows.map(|q| q.name().into())));
         keys.extend(self.picture.keys());
         keys
     }
@@ -567,7 +572,7 @@ impl Video {
             VideoRow::BonnetFov => self.fov.bonnet = from.fov.bonnet,
             VideoRow::ChaseFov => self.fov.chase = from.fov.chase,
             // The preset sets every option below it.
-            VideoRow::Detail => self.graphics = from.graphics,
+            VideoRow::Detail => (self.graphics, self.shadows) = (from.graphics, from.shadows),
         }
     }
 
@@ -625,7 +630,33 @@ impl Video {
                     *offset = next.copied().unwrap_or(*offset);
                 }
             }
-            VideoRow::Detail => self.graphics.step_detail(up),
+            VideoRow::Detail => {
+                self.graphics.step_detail(up);
+                self.shadows = None;
+            }
+        }
+    }
+
+    /// Steps an option below the Detail row.
+    pub(crate) fn step_option(&mut self, opt: crate::graphics_options::Opt, up: bool) {
+        if opt == crate::graphics_options::Opt::Shadows
+            && let Some(quality) = self.shadows.take()
+        {
+            self.graphics.follow_file_shadows(quality, up);
+        }
+        self.graphics.step(opt, up);
+    }
+
+    /// The name of what an option below the Detail row draws.
+    pub(crate) fn option_label(&self, opt: crate::graphics_options::Opt) -> &'static str {
+        use crate::shadow_layout::Quality;
+        match self.shadows.filter(|_| opt == crate::graphics_options::Opt::Shadows) {
+            None => self.graphics.label(opt),
+            Some(Quality::Off) => "on_off_off",
+            Some(Quality::Low) => "setting_quantifier_low",
+            Some(Quality::Medium) => "setting_quantifier_medium",
+            Some(Quality::High) => "setting_quantifier_high",
+            Some(Quality::Ultra) => "setting_quantifier_ultra",
         }
     }
 
@@ -687,6 +718,7 @@ impl Video {
             VideoRow::Detail => self
                 .graphics
                 .shown_detail()
+                .filter(|_| self.shadows.is_none() || self.shadows == self.graphics.knobs().shadows)
                 .map_or(crate::graphics_options::CUSTOM_LABEL, |d| crate::graphics_options::DETAILS[d].1)
                 .into(),
         }

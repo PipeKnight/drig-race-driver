@@ -32,8 +32,8 @@ The overall preset table, read from the installed file (`presets_match_the_insta
 What each option sets [O, the option bodies in the same file]:
 
 - shadows: off has no shadow map and no ambient occlusion; low has no shadow map but keeps `dynamic_ambient_occ`; medium uses 1024 maps and high 2048 ([SUN_SHADOWS.md](SUN_SHADOWS.md) 3.2).
-- particles: off, then a maximum of 500, 2000, 4000 and 6000 particles; collisions from high.
-- groundCover: off, then 1, 2 and 4 layers (no preset picks off). trees: visibility 500, 1000 and 2000 m.
+- particles: off, then a maximum of 500, 2000, 4000 and 6000 particles; collisions from high. [V] The maximum has no effect: `0x737D20` hands it to the particle manager (+0x3884, set at `0x893D6C`), whose only reader is the debug text "Particles number %d/%d" (`0x88D75A`); the pool holds 6000 at every level. So low is medium and high is ultra.
+- groundCover: off, then 1, 2 and 4 layers (no preset picks off); section 2.1. trees: visibility 500, 1000 and 2000 m.
 - vehicleDrivers: `characterQuality` 0..4. vehicleLOD: `lodQuality` 0..3.
 - multisampling: off, 1..8 and the vendor modes (2x/4x/8x/16x MSAA, 8x/16x CSAA, 8x/16x QCSAA).
 
@@ -61,18 +61,23 @@ Where the executable reads them (`docs/re/symbols.tsv`):
 | 0x5F48B0 | vehicle `lodQuality` |
 
 [O] The original never reads `<mirrors enabled>` ([COCKPIT.md](COCKPIT.md)); its mirrors draw whatever the preset says.
-[?] How fewer than four ground-cover layers thin the scatter was not found (no reader of the layer count beyond 0x734120).
+### 2.1 Ground-cover layers [D]
+
+- The constructor `0x97B290` holds the largest number of layers between 1 and 4 (+0x3C, always 4 here) and the chosen number between 1 and that (+0x40).
+- `0x977400` gives each patch one scatter object per possible layer, with the layer's number at +0xC. `0x95C4C0` scatters a 0.5 m cell only into the object whose number the table `0xD11698` names for that cell, so each layer has a quarter of the cells.
+- `0x94F340` runs each frame over the layers below the chosen number and draws each within its own distance (`lod0..lod3` of `ground_cover.xml`).
+- So low draws layer 0 (a quarter of the cells, and the one that reaches farthest), medium layers 0 and 1, high all four.
 
 ## 3. Mapping onto the port
 
 | Setting | Port switch | Off / lowest | Notes |
 |---|---|---|---|
 | shadows | `[video] shadows` quality and screen-space AO | off: no map, no AO; low: no map, AO on; medium: 1024; high: 2048, and spectators cast shadows (computers only) | `[video] shadows` still wins when set (it also has the owner's 512 and 4096 levels) |
-| multisampling | the anti-aliasing filter | off: no filter (`--aa off`) | [I] 2x..8x keep the port's SMAA. Hardware MSAA stays at Bevy's 4 samples; the port switches MSAA only in perf tests |
-| particles | tyre smoke and wheel debris | off: neither | low..ultra: both, at the port's counts (no particle cap yet) |
+| multisampling | the anti-aliasing filter | off: no filter (`--aa off`) | [I] 2x..8x keep the port's SMAA, so the menu offers off and on. Phones have neither, so the row is not there. Hardware MSAA stays at Bevy's 4 samples; the port switches MSAA only in perf tests |
+| particles | tyre smoke and wheel debris | off: neither | low..ultra: both, as in the original, where only collisions differ (the port's debris always collides). The menu offers off and on |
 | crowd | crowd billboards | off: none | |
 | cloth | moving cloth simulation | off: cloth stays in its rest pose | |
-| groundCover | ground detail scatter | off: none | [?] the port has one ground-detail scatter, so low..high all draw it (the original's layer counts are not mapped) |
+| groundCover | ground detail scatter | off: none | 1, 2 and 4 layers, as in section 2.1 |
 | motionBlur | Type2 motion blur | off: no blur | |
 | skidmarks | skid marks | off: none | |
 | vehicleDrivers | exterior driver set (`characterQuality`) | off: no exterior drivers | the cockpit driver stays, as in the original |
@@ -88,7 +93,7 @@ Not mapped, with the reason:
 - physics: `environmentalDamage` would change the damage model (owner decision: keep it as is).
 - post: on in every preset.
 - The presets' resolution, gamma and aspect lines: the port has its own `[video]` settings.
-- Particle counts and collisions: the port has no particle cap.
+- Particle counts: the original does not use them either. Collisions: the port's debris always collides.
 
 Each option keeps one port default (`Spec::port_default`), which is what the port drew before row 92: multisampling 2x (SMAA), shadows high, particles high, crowd, cloth, motion blur and skid marks on, ground cover high, drivers medium, vehicle LOD medium, trees high. One exception: on the phone, ground cover is off without a key or a preset (owner, 2026-12-22, Q66 and row 503).
 
@@ -102,7 +107,9 @@ crowd = on             # each option overrides the preset
 
 - Keys: `detail`, `multisampling` (`off`, `2xmsaa`, `4xmsaa`, `8xmsaa`), `shadows`, `particles`, `ground_cover` (`off`/`low`/`medium`/`high`, `ultra` for particles), `crowd`, `cloth`, `motion_blur`, `skidmarks` (`on`/`off`), `vehicle_drivers` (`off`..`ultra`), `vehicle_lod` (`low`..`ultra`), `trees` (`low`/`medium`/`high`). Unknown keys or values are refused with the line number.
 - Read at start-up (`scene_args`); a run with a choice prints `graphics_options version=1 detail=... ...`. The CLI's `--aa` and `--ao` still win.
-- PC Settings > Graphics ([SETTINGS.md](SETTINGS.md) "PC Settings pages") has the original's overall detail (`pc_gfx_title_overall`) and, under it, the mapped options above. Left and right cycle a value; undo restores the page's starting values; leaving PC Settings saves `[graphics]` with the other keys. Picking a detail level clears the single overrides, as in the original.
+- PC Settings > Graphics ([SETTINGS.md](SETTINGS.md) "PC Settings pages") has the original's overall detail (`pc_gfx_title_overall`) and, under it, the mapped options above. Left and right go to the next level that draws something else, and a row without such a level is not shown; undo restores the page's starting values; leaving PC Settings saves `[graphics]` with the other keys. Picking a detail level clears the single overrides, as in the original.
+- On a phone the original's low shadows are off (no shadow map, and phones draw no ambient occlusion), so the row has off, medium and high, and `Near only` while no level is chosen: the phone's own 256 map within 25 m.
+- `[video] shadows` in the file wins over `[graphics]`. The Shadows row shows it; a step of that row or of Detail takes its place and removes the key.
 - The save writes `detail` and only the options that differ from the preset; it removes the section when nothing is chosen.
 
 ## 5. Checks

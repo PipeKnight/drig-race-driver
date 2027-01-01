@@ -2860,6 +2860,7 @@ display_mode_hz = 30
             picture: Default::default(),
             fov: crate::camera::Fov::DEFAULT,
             graphics: Default::default(),
+            shadows: None,
         };
         let new = with_keys(&new, "video", &video.keys());
         assert_eq!(
@@ -2910,6 +2911,15 @@ display_mode_hz = 30
         assert_eq!(s.graphics_options, video.graphics);
         assert_eq!(s.shadows, Some(crate::shadow_layout::Quality::Medium));
         assert!(!s.graphics_options.knobs().crowd);
+        // The Shadows row shows the file's level, and a step takes its place.
+        assert_eq!(video.option_label(Opt::Shadows), "setting_quantifier_medium");
+        video.step_option(Opt::Shadows, true);
+        assert_eq!((video.shadows, video.option_label(Opt::Shadows)), (None, "setting_quantifier_high"));
+        save_video(&file, &video).unwrap();
+        let text = grid_formats::game_fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("[video]
+shadows") && text.contains("shadows = high
+"), "{text}");
         video.graphics.pick_detail(0);
         save_video(&file, &video).unwrap();
         let text = grid_formats::game_fs::read_to_string(&file).unwrap();

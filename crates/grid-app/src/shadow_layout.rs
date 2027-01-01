@@ -86,6 +86,17 @@ impl Quality {
         }
     }
 
+    /// The `[video] shadows` value.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Ultra => "ultra",
+        }
+    }
+
     /// The default without a saved option: high on the desktop, low with the
     /// mobile preset (the owner's choice for Android, 2026-10-31, an
     /// exception to the preset's resolution-only cut).

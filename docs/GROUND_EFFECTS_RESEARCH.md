@@ -378,7 +378,8 @@ output in the main checkout's `local/tyre-smoke/`).
 - [V] LOD subsets: the `groundcover` option n=4 splits cells by the table at `D11698`, indexed
   `[(v & 3) + (u & 3)·4]` = `0 1 2 3 / 3 2 1 0 / 1 0 3 2 / 2 3 0 1`.
 - [V] `ground_cover.xml` Donington draw distances: `lod0..3 = 145/30/15/5` m, `fadestart 0.7`.
-  Code defaults are 150/40/20/10 (`733DE0`). [I] Subset k uses lod_k.
+  Code defaults are 150/40/20/10 (`733DE0`). [D] Subset k uses lod_k (`94F340`), and the
+  `layers` option draws the subsets below its number ([GRAPHICS_OPTIONS.md](GRAPHICS_OPTIONS.md) 2.1).
 - [V] `ground_cover.pssg` (Donington):
   - one type, `type_01` with userdata `16.0, 0` (mode 0 = billboard, 1 = fixed mesh);
   - four sprites `green_grass_01..04` (0.39–1.14 m wide, 0.19–0.26 m tall). Their userdata

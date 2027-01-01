@@ -3787,6 +3787,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0088C2AB		label	crates/grid-app/src/tyre_smoke.rs:578 grid-app::tyre_smoke::ball_normals	docs/TYRE_SMOKE_RESEARCH.md:1194				inside 0x00886BD0; 0x88C221, constants 0x88C2AB..0x88C38C): (±1, ±1, 1)/√3 in the billboard
 0x0088CC34		func	not ported	docs/TYRE_SMOKE_RESEARCH.md:299	F319			not a function entry in the master analysis; ZAxisAligned 6, VelocityFacing 7, VelocityFacingX 8). Dispatch: jump table `0x88CC34`
 0x0088CC50	particle_debug_overlay	func	not ported	docs/TYRE_SMOKE_RESEARCH.md		[V]		called from 0x8912B0; the screen-size and far fades (500/400 m) are used only here
+0x0088D75A	particle_debug_count	code	not ported	docs/GRAPHICS_OPTIONS.md		[V]		the only reader of the particle maximum (manager +0x3884): debug text "Particles number %d/%d"
 0x0088DC70		func	not ported	docs/RUNTIME_LIMITS_AUDIT.md:67		[V]		| Wheel debris 12 000 particles | `wheel_debris.rs:20` | 12000 is `effects/config.xml`, which the exe never reads. Real cap: **80 particle systems** per mana...
 0x0088EEE0		func	not ported	docs/ORIGINAL_POSTPROCESS.md:387				0x0088EEE0 and0x00883DF0 finds group setup/callbacks and a texture-status report,
 0x00890A10		func	crates/grid-app/src/wheel_debris.rs:397 grid-app::wheel_debris (in emit) ; crates/grid-tools/src/tyre_smoke.rs:861 grid-tools::tyre_smoke (in smoke_only)	docs/TYRE_SMOKE_RESEARCH.md:215 ; docs/GROUND_EFFECTS_RESEARCH.md:306 ; docs/RUNTIME_LIMITS_AUDIT.md:12	F644 F316	[V]		Spawn 890A10 draws a whole percent v in +-scaleVariance.
@@ -4199,6 +4200,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0094B990	FlagInstance_compare	func	not ported	docs/RACE_RULES_RESEARCH.md:247				not a function entry in the master analysis; Instance tick 0x949E60: remaining −= dt; below 0 the instance is freed. 0x94B990 compares by
 0x0094BA10	FlagInstance_inZone	func	crates/grid-tools/src/race_flags.rs:480 grid-tools::race_flags::in_zone	docs/RACE_RULES_RESEARCH.md:245		[V]	in_zone	not a function entry in the master analysis; `track_distance_after` past it [V 0x94B440, 0x94B2A0, 0x949960, 0x94BA10].
 0x0094BEB0	ornament_streamer_camera_update	func	not ported	docs/TRACK_LOD.md#35-distant-types-and-the-per-pass-flush-0x979590-d	F1436	[D]		copies camera +0x50..+0x8C into +0x160 and calls two virtual slots; called by 0x979590 for pass 0x400 when OrnamentSystem +0x280 exists
+0x0094F340	ground_cover_active_layers	func	crates/grid-app/src/ground_detail.rs grid-app::ground_detail	docs/GRAPHICS_OPTIONS.md		[D]		each frame: layers below the chosen number (+0x40), each within its own lod distance
 0x0094FAF0		func	crates/grid-app/src/ground_detail.rs:3 grid-app::ground_detail	docs/GROUND_EFFECTS_RESEARCH.md:376		[D]		vertices 94FAF0, update 97EDE0). `grass.grs`, `ground_cover.xml` and
 0x0094FEA0		func	not ported	docs/GROUND_EFFECTS_RESEARCH.md:364		[V]		Loader `97EAB0`/`94FEA0`.
 0x00950000		label	not ported	docs/REPLAY.md:295				inside 0x0094FFF0; and of the replay code (0x570000–0x5A0000, 0x930000–0x950000, 0x6D0000–0x6F0000) for an
@@ -4234,6 +4236,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00959200	ground_cover_select_patches	func	not ported	docs/TRACK_VIS.md:32 ; docs/GROUND_EFFECTS_RESEARCH.md:395	F709 F707 F706	[D]		[D] `96C250` → `959200` takes the candidate patches from a list on the view object
 0x0095AF90		func	crates/grid-app/src/ground_detail.rs:2 grid-app::ground_detail	docs/GROUND_EFFECTS_RESEARCH.md:368		[D]		original CMR6GroundCover: scatter 96CFA0 -> 95BC90 -> 95AF90, billboard
 0x0095BC90	ground_detail_CELL	func	crates/grid-app/src/ground_detail.rs:26 grid-app::ground_detail::CELL	docs/GROUND_EFFECTS_RESEARCH.md:368		[D]	CELL	original CMR6GroundCover: scatter 96CFA0 -> 95BC90 -> 95AF90, billboard
+0x0095C4C0	ground_cover_scatter_layer	func	crates/grid-app/src/ground_detail.rs grid-app::ground_detail	docs/GRAPHICS_OPTIONS.md		[D]		scatters only the cells whose 0xD11698 value is the layer number (+0xC)
 0x0095CD90		func	not ported	docs/TRACK_LOD.md:176				A debug writer exists (`ornament_attributes_%d_out.xml`, 0x95CD90).
 0x0095D200		func	not ported	docs/TRACK_LOD.md:244		[O]		r0)/r2)` on the fade variant [O]; the counters reset each frame (0x95D200, 0x951C40) [O].
 0x0095D2A0	range	func	crates/grid-app/src/ornament_lod.rs:71 grid-app::ornament_lod::SCENERY_OVERLAP	docs/TRACK_LOD.md:16	F633	[O]	SCENERY_OVERLAP	levels whose range holds `v` (0x95D2A0, 0x96EC80): level 0 inside d0,
@@ -4280,6 +4283,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x00972DA0		func	not ported	docs/ROAD_MATERIAL_RESPONSE.md#vehicle-screen-ao-fade-texture	F998			Traverses scene render nodes via the list at +0xF0. See 0x00975990 for the per-car fade-resource owner.
 0x00975990	vehicle_screen_ao_initialize	func	not ported	docs/ROAD_MATERIAL_RESPONSE.md#vehicle-screen-ao-fade-texture	G428	[D]		Allocates TFadeMap and computes FadeMapTS from the first loaded render LOD bounds.
 0x00977200		func	crates/grid-formats/src/ground_cover.rs:3 grid-formats::ground_cover					See docs/GROUND_EFFECTS_RESEARCH.md (loader 97EAB0, sprites 977200).
+0x00977400	ground_cover_patch_init	func	crates/grid-app/src/ground_detail.rs grid-app::ground_detail	docs/GRAPHICS_OPTIONS.md		[D]		one 0x68-byte scatter object per possible layer, number at +0xC
 0x00977500		func	not ported	docs/GROUND_EFFECTS_RESEARCH.md:368	F706	[D]		[D] Scatter `977500 → 96CFA0 → 95BC90 → 95AF90`:
 0x009790E0	night_emissive_time_init	func	crates/grid-app/src/object_materials.rs:261 grid-app::object_materials::emissive_materials	docs/GRAPHICS_AUDIT.md:69 ; docs/LE_MANS.md:210 ; docs/STATIC_OBJECT_MATERIALS.md#scenery-ripple-motion	F781 F765 F1320	[D]	FORCED_NIGHT_EMISSIVE_TIME emissive_materials emissive_time	Initialize emissive time and resolve all five vertex control slots for the six ripple groups; attach the ambient WindPlugin.
 0x00979430	REFERENCE_HALF_FOV	func	crates/grid-app/src/ornament_lod.rs:69 grid-app::ornament_lod::REFERENCE_HALF_FOV	docs/TRACK_LOD.md:193 ; docs/CAR_LOD.md:103 ; docs/SUN_SHADOWS.md:31 ; docs/ROAD_MATERIAL_RESPONSE.md#pass-specific-ornament-distance		[O]		Reference FOV of the distances: 55 degrees (tan(0.47996554)). Evaluates the instance lists passed separately by 0x005EC880.
@@ -4288,6 +4292,7 @@ address	name	kind	port	doc	entry	confidence	conflicts	comment
 0x0097A160	tree_pass_collect	func	not ported	docs/CAR_LOD.md:103 ; docs/SOURCE_VEGETATION.md:135 ; docs/SUN_SHADOWS.md:32		[I]		The tree pass 0x97A160 computes the ornament FOV factor `k` and calls 0x972500 per instance
 0x0097A250	tree_shadow_collect	func	crates/grid-app/src/source_trees.rs:852 grid-app::source_trees::card_shadows	docs/SOURCE_VEGETATION.md#race-shadow-cards ; docs/SUN_SHADOWS.md:106		[D]		Cull placed boxes and dispatch the tree LOD selector. Sampled world cascades use static cards even for moving near leaves.
 0x0097A630	crowd_build_actor_descriptors	func	crates/grid-tools/src/crowd_audio.rs:42 grid-tools::crowd_audio::Cell	docs/AUDIO_RESEARCH.md:1913 ; docs/TYRE_SMOKE_RESEARCH.md:1184 ; docs/GARAGE_WORLD.md		[I]		A visual crowd cell as the audio sees it (0x963D90, 0x97A630). | writes the packed instance scale at +0x18 of every actor, standing or walking
+0x0097B290	ground_cover_ctor	func	crates/grid-app/src/ground_detail.rs grid-app::ground_detail	docs/GRAPHICS_OPTIONS.md		[D]		holds the largest (+0x3C, 1..4) and the chosen (+0x40) number of layers
 0x0097CE80		func	not ported	docs/TRACK_LOD.md:71		[O]		("Too many LODs found", 0x97CE80) and level count = `lodCount + 1` [O].
 0x0097D400		func	not ported	docs/TRACK_LOD.md:208 ; docs/STATIC_OBJECT_MATERIALS.md#scenery-ripple-motion	F1320	[D]		Ornament constructor sets +0x84 to 1.0 and initializes the shader group name table and ripple wind endpoints.
 0x0097D9D0		func	not ported	docs/TRACK_LOD.md:119				to the type builder 0x97D9D0 -> 0x97CE80 (`+0x15C = 1` for scenery). The +48 flag is passed as the

@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2182](log/F2182.md) | 2027-01-01 | Every level of a graphics row draws something |
 | [F2181](log/F2181.md) | 2027-01-01 | A chosen shadow level works on phones, and what else the graphics menu does there |
 | [F2180](log/F2180.md) | 2027-01-01 | Corner speed light in three colours |
 | [F2179](log/F2179.md) | 2026-12-31 | Every shader is compiled by a test, and capture runs fail on shader errors |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2125](log/F2125.md) | 2026-12-29 | Closing scenes keep their black bars |
 | [F2124](log/F2124.md) | 2026-12-30 | Every race intro goes through a short black to the start |
 | [F2123](log/F2123.md) | 2026-12-30 | A career Midnight Touge runs as one |
-| [F2122](log/F2122.md) | 2026-12-29 | Extra content: five more routes, regional points and a reward for Realistic Damage |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

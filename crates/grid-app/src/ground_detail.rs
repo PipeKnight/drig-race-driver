@@ -27,7 +27,9 @@ use std::{collections::HashMap, path::Path};
 /// One candidate point per 0.5 m grid cell, jittered by +-0.1 m [D 95BC90].
 const CELL: f32 = 0.5;
 const JITTER: f32 = 0.1;
-/// LOD subset of a cell, table 0xD11698 indexed [(u & 3) + (v & 3) * 4] [V].
+/// The layer of a cell, table 0xD11698 indexed [(u & 3) + (v & 3) * 4] [V].
+/// Layer k has its own draw distance, and the `layers` option draws the layers
+/// below its number (94F340) [D].
 const SUBSETS: [u8; 16] = [0, 1, 2, 3, 3, 2, 1, 0, 1, 0, 3, 2, 2, 3, 0, 1];
 /// Spatial buckets for gathering instances near the camera (AUTHORED).
 const BUCKET: f32 = 16.;
@@ -522,7 +524,7 @@ struct Loaded {
     texture: Vec<u8>,
 }
 
-fn load(root: &Path, route: &Route) -> Result<Loaded, Box<dyn std::error::Error>> {
+fn load(root: &Path, route: &Route, layers: u8) -> Result<Loaded, Box<dyn std::error::Error>> {
     let started = std::time::Instant::now();
     let patches =
         ground_cover::read_patches(&super::read(&root.join(route.track_file("grass.grs")))?)?;
@@ -537,9 +539,10 @@ fn load(root: &Path, route: &Route) -> Result<Loaded, Box<dyn std::error::Error>
         .ok_or("ground cover texture absent")?
         .clone();
     let read_ms = started.elapsed().as_millis();
-    let (instances, quads) = scatter(&patches, &types);
+    let (mut instances, quads) = scatter(&patches, &types);
+    instances.retain(|g| g.subset < layers);
     println!(
-        "ground_detail enabled=true track={} patches={} types={} sprites={} instances={} lods={:?} fade_start={} billboards=camera-facing read_ms={read_ms} total_ms={} fidelity=experimental",
+        "ground_detail enabled=true track={} patches={} types={} sprites={} layers={layers} instances={} lods={:?} fade_start={} billboards=camera-facing read_ms={read_ms} total_ms={} fidelity=experimental",
         route.track(),
         patches.len(),
         types.len(),
@@ -561,6 +564,7 @@ pub(crate) fn install(
     app: &mut App,
     root: &Path,
     route: &Route,
+    layers: u8,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Some tracks ship `ground_cover.xml` but no painted patches (Milan, San
     // Francisco, the three menu garages): they have no ground cover, which is
@@ -569,7 +573,7 @@ pub(crate) fn install(
         println!("ground_detail enabled=false track={} reason=no-grass-patches", route.track());
         return Ok(());
     }
-    let loaded = load(root, route)?;
+    let loaded = load(root, route, layers)?;
     super::ground_effect_assets::install_timing(app);
     app.world_mut().resource_mut::<Assets<Shader>>().insert(
         SHADER.id(),
