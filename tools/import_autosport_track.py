@@ -1080,6 +1080,73 @@ def sunlight(ours, theirs):
 PALEST = 1, 0.886, 0.761
 
 
+def shadow_cells(data, head, radix):
+    """Every cell of a shadow grid, as rows: metres above the ground that the static shadow reaches.
+
+    The header is the origin and the cells per metre (x, z), the cells per side and the radix. Each
+    node covers radix x radix blocks. A negative value is a smaller node: -1 is the first one at the
+    node's own offset, -2 the next.
+    """
+    size, found = struct.unpack_from('<2I', data, head + 16)
+    node, span = 4 + radix*radix, radix
+    if found != radix or size < 2 or (len(data) - head - 24) % node:
+        raise SystemExit('unsupported shadow grid')
+    while span < size:
+        span *= radix
+    rows = [bytearray(size) for _ in range(size)]
+
+    def fill(at, span, x, z):
+        step, children = span // radix, struct.unpack_from('<I', data, at)[0]
+        for i, value in enumerate(struct.unpack_from(f'<{radix*radix}b', data, at + 4)):
+            left, top = x + i % radix * step, z + i // radix * step
+            if left >= size or top >= size or not value:
+                continue
+            if value > 0:
+                width = min(step, size - left)
+                for row in rows[top:top + step]:
+                    row[left:left + width] = bytes([value]) * width
+            elif step > 1:
+                fill(children + (-value - 1)*node, step, left, top)
+            else:
+                raise SystemExit('unsupported shadow grid: a node below the last level')
+    fill(head + 24, span, 0, 0)
+    return rows
+
+
+def shadow_grid(data):
+    """Autosport's `shadow_map_day.clm` as GRID's `route.clm`: 10 x 10 blocks per node instead of 8 x 8."""
+    if data[:4] != b'\x02\0\x01\x14':
+        raise SystemExit('unsupported shadow grid version')
+    rows, radix, node = shadow_cells(data, 4, 8), 10, 104
+    size = len(rows)
+    blocks = [bytes(row) for row in rows]
+    while True:  # from the cells up: a block is one value, or the 100 blocks it is made of
+        above = []
+        for z in range(0, len(blocks), radix):
+            band = blocks[z:z + radix]
+            line = []
+            for x in range(0, size, radix):
+                parts = [v for row in band for v in (*row[x:x + radix], *[0]*(radix - len(row[x:x + radix])))]
+                parts += [0] * (radix*radix - len(parts))
+                line.append(parts[0] if type(parts[0]) is int and parts.count(parts[0]) == len(parts) else parts)
+            above.append(line)
+        blocks, size = above, len(above)
+        if size == 1:
+            break
+    root = blocks[0][0]
+    queue, out, end = [root if type(root) is list else [root]*radix*radix], bytearray(), 24 + node
+    for parts in queue:  # grows while it is read: the children of a node lie side by side
+        children = [v for v in parts if type(v) is list]
+        codes, number = [], 0
+        for v in parts:
+            number -= type(v) is list
+            codes.append(number if type(v) is list else v)
+        out += struct.pack('<I100b', end if children else 0, *codes)
+        queue += children
+        end += node * len(children)
+    return data[4:20] + struct.pack('<2I', len(rows), radix) + out
+
+
 CITY_SHADE = 0.55  # by eye, with the user: the shade under Chicago's elevated railway
 
 
@@ -1095,10 +1162,12 @@ def exposure(effects):
     return lower
 
 
-def distances(data, factor, kinds):
+def distances(data, factor, kinds, trees=False):
     """An attribute list as binary XML, its last distance (where objects vanish) times `factor`.
 
     Placed `kinds` that the list lacks get its median distances: DRIG's own default ends at 100 m.
+    Trees also keep their full model that much longer: Autosport's flat pictures take over at 60 to
+    85 m, where the change shows; GRID's own do at up to 170 m.
     """
     # Yas Marina's route_7 lacks the space between two attributes.
     root = ElementTree.fromstring(re.sub(rb'(="[^"]*")(?=\w)', rb'\1 ', data))
@@ -1110,8 +1179,10 @@ def distances(data, factor, kinds):
         ElementTree.SubElement(root, listed[0].tag, {'name': kind, **middle})
     print(f'view distances: {len(listed)} listed, {len(absent)} kinds take the median {[*middle.values()]}')
 
+    farther = ('lod_distance_01', 'lod_distance_02') if trees else ('lod_distance_02',)
+
     def element(e):
-        attributes = {k: f'{float(v) * factor:.2f}' if k == 'lod_distance_02' else v for k, v in e.attrib.items()}
+        attributes = {k: f'{float(v) * factor:.2f}' if k in farther else v for k, v in e.attrib.items()}
         return Element(e.tag, attributes.items(), None, map(element, e))
     return write_binary_xml(element(root))
 
@@ -1558,6 +1629,7 @@ def convert(source, filler, out, skip, view, share, drift):
     track.write_bytes(ground(bank, like, bank))
     light = out/'lighting.xml'
     light.write_bytes(sunlight(light.read_bytes(), unpacked(source.parent/'lighting_day.xml')))
+    (route/'route.clm').write_bytes(shadow_grid(unpacked(source/'shadow_map_day.clm')))
     if source.parent.parent.name.lower() == 'cities':
         effects = out/'effects.xml'
         effects.write_bytes(exposure(effects.read_bytes()))
@@ -1570,7 +1642,7 @@ def convert(source, filler, out, skip, view, share, drift):
         placed, kinds = placements((source/name).read_bytes(), trees, (out/library).read_bytes(), skip)
         (route/name).write_bytes(placed)
         name = f"{'tree' if trees else 'ornament'}_attributes.xml"
-        (route/name).write_bytes(distances((source/name).read_bytes(), view, kinds))
+        (route/name).write_bytes(distances((source/name).read_bytes(), view, kinds, trees))
     cloth = source.parent/'cloth.xml'
     cloth = ElementTree.fromstring(unpacked(cloth)) if cloth.is_file() else ()
     if len(cloth):
@@ -1634,7 +1706,7 @@ def main():
                    help='pack number, one per installed track (default: the first that no mod in local/mods has)')
     a.add_argument('--filler', default='tracks/europe/donington/route_0', help='GRID route for sky, light and menu data')
     a.add_argument('--skip', default='', help='object kinds to leave out, comma separated')
-    a.add_argument('--view', type=float, default=3, help='how much farther than in Autosport objects stay visible')
+    a.add_argument('--view', type=float, default=3, help='how much farther than in Autosport objects stay visible and trees keep their full model')
     a.add_argument('--crowd', type=float, default=1, help='share of the spectators to keep, 0 to 1')
     a.add_argument('--drift', default='', help='race layouts that also get drift events, as 0,2; drift circuits always have them')
     a.add_argument('--career', choices=['europe', 'usa', 'japan'], help="also use the track in this region's career events and the global ones")
