@@ -269,6 +269,7 @@ mod sun_lists;
 mod hud_layout;
 mod corner_light;
 mod race_hud;
+mod rival_arrows;
 mod race_osd;
 mod drift_osd;
 mod render_scale;

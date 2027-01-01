@@ -20,6 +20,7 @@
 //!   freely on ticks without a line. Needs a race with opponents, like `start`.
 //! - `hud`: the race display stays in the pictures. With `GRID_AUTOPILOT=1` a
 //!   script needs no inputs, starts or paths.
+//! - `back FROM TO`: for these ticks the game's own view looks back.
 //! - `frames DIR`: new directory for `00000.png`...
 //! - `window FROM TO`: the ticks whose frames are saved.
 //! - `key TICK MODE X Y Z LX LY LZ SPEED`: camera keyframe. MODE `abs` puts
@@ -100,6 +101,8 @@ pub struct Cine {
     keys: Vec<Key>,
     /// The race display stays (`hud`).
     hud: bool,
+    /// The ticks that look back (`back`).
+    back: Option<(u64, u64)>,
     window: (u64, u64),
     directory: PathBuf,
     fps: f32,
@@ -115,7 +118,7 @@ impl Cine {
         };
         let fps = if headless { 0. } else { fps.ok_or("GRID_CINE needs --render-fps")? as f32 };
         let (mut controls, mut keys, mut window, mut directory) = (Vec::new(), Vec::new(), None, None);
-        let mut hud = false;
+        let (mut hud, mut back) = (false, None);
         let mut starts = Vec::<Start>::new();
         let mut paths = Vec::<Path>::new();
         for line in grid_formats::game_fs::read_to_string(&script)?.lines() {
@@ -136,6 +139,7 @@ impl Cine {
                     paths.push(parse_path(w[1].parse()?, &grid_formats::game_fs::read_to_string(w[2])?)?);
                 }
                 Some("hud") => hud = true,
+                Some("back") if w.len() == 3 => back = Some((w[1].parse()?, w[2].parse()?)),
                 Some("frames") => directory = Some(PathBuf::from(w.get(1).ok_or("frames DIR")?)),
                 Some("window") if w.len() == 3 => window = Some((w[1].parse()?, w[2].parse()?)),
                 Some("key") if w.len() == 10 => {
@@ -179,6 +183,7 @@ impl Cine {
             paths,
             keys,
             hud,
+            back,
             window,
             directory,
             fps,
@@ -193,6 +198,10 @@ impl Cine {
     pub fn controls(&self, tick: u64) -> Option<Controls> {
         let index = usize::try_from(tick.checked_sub(1)?).ok()?;
         Some(self.controls.get(index).or(self.controls.last()).copied().unwrap_or_default())
+    }
+
+    pub fn looks_back(&self, tick: u64) -> bool {
+        self.back.is_some_and(|(from, to)| (from..to).contains(&tick))
     }
 
     pub fn staged(&self) -> bool {
@@ -425,6 +434,7 @@ mod tests {
             paths: Vec::new(),
             keys: vec![key(0., 1.), key(10., 0.25)],
             hud: false,
+            back: None,
             window: (0, 1),
             directory: dir.clone(),
             fps: 30.,

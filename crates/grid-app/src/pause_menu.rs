@@ -210,6 +210,8 @@ pub struct Options {
     pub heat: grid_tools::heat::Options,
     /// `[osd] corner_light`: the light beside the minimap, the original's by default.
     pub corner_light: crate::corner_light::CornerLight,
+    /// `[osd] rival_arrows`: the port's arrows for close rivals, off by default (rival_arrows.rs).
+    pub rival_arrows: bool,
     /// Advanced controls, percent: steering, accelerate and brake dead zone
     /// and saturation.
     pub tunes: [[u8; 2]; 3],
@@ -254,6 +256,7 @@ impl Default for Options {
             heat_display: false,
             heat: grid_tools::heat::Options::default(),
             corner_light: crate::corner_light::CornerLight::Original,
+            rival_arrows: false,
             tunes: [[20, 100], [0, 100], [0, 100]],
             hrtf: false,
             speakers: crate::voice_out::Speakers::Auto,
@@ -341,6 +344,7 @@ pub(crate) enum Field {
     RealisticTyres,
     RealisticBrakes,
     CornerLight,
+    RivalArrows,
     Tune(usize, usize),
     Linearity,
     MultiTurn,
@@ -359,14 +363,15 @@ pub(crate) const SOUND: [(&str, Field); 3] = [
     ("sound_setup_speech_volume_slider_title", Field::Speech),
     ("sound_setup_music_volume_slider_title", Field::Music),
 ];
-pub(crate) const SCREEN: [(&str, Field); 6] = [
+pub(crate) const SCREEN: [(&str, Field); 7] = [
     ("osd_options_lap_timer_toggle_title", Field::LapTimer),
     ("osd_options_position_toggle_title", Field::Position),
     ("osd_options_mini_map_toggle_title", Field::MiniMap),
     ("osd_options_dials_toggle_title", Field::Dials),
     ("osd_options_speed_unit_select_item_title", Field::SpeedUnit),
-    // The original names this switch and never shows it.
+    // The original names these two switches and never shows them.
     ("osd_options_corner_light_toggle_title", Field::CornerLight),
+    ("osd_options_rival_arrow_toggle_title", Field::RivalArrows),
 ];
 /// The port's own rows of PC Settings > System; not in the original's Screen
 /// Setup.
@@ -862,6 +867,7 @@ pub(crate) fn copy(to: &mut Options, field: Field, from: &Options) {
         Field::RealisticTyres => to.heat.tyres = from.heat.tyres,
         Field::RealisticBrakes => to.heat.brakes = from.heat.brakes,
         Field::CornerLight => to.corner_light = from.corner_light,
+        Field::RivalArrows => to.rival_arrows = from.rival_arrows,
         Field::Tune(group, which) => to.tunes[group][which] = from.tunes[group][which],
         Field::Linearity => to.linearity = from.linearity,
         Field::Speakers => to.speakers = from.speakers,
@@ -924,6 +930,7 @@ pub(crate) fn help(field: Field) -> &'static str {
         Field::RealisticBrakes => "Brakes weaken when they overheat, for you and your rivals. In a race for two the host chooses. Off: as in the original.",
         Field::DriftMeter => "Your drift angle in drift events. Original views: only from the bumper and the bonnet.",
         Field::CornerLight => "The lamp beside the map. Original: red when you are too fast for the corner. Three colours: also green and yellow.",
+        Field::RivalArrows => "Arrows at the edge of the screen that point at very close rivals you cannot see. Red: about to touch.",
         Field::Tune(..) | Field::Linearity | Field::MultiTurn => "",
     }
 }
@@ -954,6 +961,7 @@ pub(crate) fn value(values: &Options, field: Field, labels: &Labels) -> String {
             crate::corner_light::CornerLight::Colours => "Three colours".into(),
             crate::corner_light::CornerLight::Off => on(false),
         },
+        Field::RivalArrows => on(values.rival_arrows),
         Field::Speakers => values.speakers.label().into(),
         Field::Hrtf => on(values.hrtf),
         Field::ExtraDamage => on(values.extra_damage),
@@ -1082,6 +1090,7 @@ pub(crate) fn change(values: &mut Options, field: Field, up: bool) {
         Field::RealisticTyres => values.heat.tyres = !values.heat.tyres,
         Field::RealisticBrakes => values.heat.brakes = !values.heat.brakes,
         Field::CornerLight => values.corner_light = values.corner_light.next(up),
+        Field::RivalArrows => values.rival_arrows = !values.rival_arrows,
         Field::HudScale | Field::HudMarginX | Field::HudMarginY => {
             if let Some((value, range, step)) = hud_value(&values.hud, field) {
                 set_hud(&mut values.hud, field, step_percent(value, step, up, *range.start(), *range.end()));
@@ -1461,6 +1470,7 @@ pub fn initial_options(settings: &crate::settings::Settings, actions: Option<&Ac
         heat_display: settings.osd_heat_display.unwrap_or(base.heat_display),
         heat: settings.heat,
         corner_light: settings.osd_corner_light.unwrap_or(base.corner_light),
+        rival_arrows: settings.osd_rival_arrows.unwrap_or(base.rival_arrows),
         hrtf: settings.sound_hrtf.unwrap_or(base.hrtf),
         extra_damage: settings.sound_extra_damage.unwrap_or(base.extra_damage),
         race_music: settings.sound_race_music.unwrap_or(base.race_music),
@@ -2556,8 +2566,8 @@ pub(crate) mod tests {
         assert_eq!(menu.screen, Screen::Options);
         menu.step(press(|n| n.down = true));
         menu.step(press(|n| n.select = true));
-        // Speed unit, above the port's row, then undo.
-        for _ in 0..2 {
+        // Speed unit, above the port's two rows, then undo.
+        for _ in 0..3 {
             menu.step(press(|n| n.up = true));
         }
         assert!(matches!(menu.step(press(|n| n.left = true)), Some(Command::Apply(v)) if v.mph));
@@ -2791,12 +2801,12 @@ pub(crate) mod tests {
             ("t_pause_st_adv_optionsscreen", Setup::Advanced),
         ] {
             // The port's own rows (Speakers, HRTF, Extra damage sounds) are not in the original
-            // layout, nor is the HUD switch that only its texts name; its Race Music switch is
-            // hidden there.
+            // layout, nor are the two HUD switches that only its texts name; its Race
+            // Music switch is hidden there.
             let ours: Vec<String> = fields(setup)
                 .iter()
                 .filter(|(s, _)| ![SPEAKERS_LABEL, HRTF_LABEL, EXTRA_DAMAGE_LABEL, RACE_MUSIC.0].contains(s))
-                .filter(|(_, f)| *f != Field::CornerLight)
+                .filter(|(_, f)| ![Field::CornerLight, Field::RivalArrows].contains(f))
                 .map(|(s, _)| (*s).to_owned())
                 .collect();
             assert_eq!(headers(id), ours, "{id}");

@@ -949,7 +949,7 @@ impl FrontEnd {
         self.open && matches!(self.screen, Screen::PcSettings | Screen::Settings(_) | Screen::Reset(_))
     }
 
-    /// The cursor stands on one of the HUD's own rows (its size, margins and corner light)
+    /// The cursor stands on one of the HUD's own rows (its size, margins and aids)
     /// in PC Settings: the race shows its HUD beside the page, so that the
     /// player sees what the row does.
     pub(crate) fn previews_hud(&self) -> bool {
@@ -959,7 +959,7 @@ impl FrontEnd {
         };
         self.open
             && matches!(pc_settings::entries(category).get(self.row),
-                Some(Entry::Row(Setting::Option(field))) if HUD.iter().any(|row| row.1 == *field) || *field == Field::CornerLight)
+                Some(Entry::Row(Setting::Option(field))) if HUD.iter().any(|row| row.1 == *field) || matches!(field, Field::CornerLight | Field::RivalArrows))
     }
 
     fn values(&self) -> Values {

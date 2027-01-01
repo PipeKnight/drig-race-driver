@@ -457,6 +457,7 @@ pub(crate) fn drive_present(
     let camera_locked =
         grid_presentation.is_some_and(|p| p.camera_locked()) || results_camera.is_some() || stats_view || drift_scene.is_some();
     let back = !camera_locked && (actions.as_ref().is_some_and(|a| a.down(input::Action::LookBack))
+        || cine.as_ref().is_some_and(|c| c.looks_back(driving.runtime.ticks))
         || *look_back.get_or_insert_with(|| crate::settings::diagnostics().look_back));
     let grid_pan = grid_presentation.filter(|p| p.uses_pan_camera(cameras.is_head_cam()));
     // [I] The cameras restart their history at a reset placement, as at a

@@ -201,7 +201,7 @@ impl Edges {
 }
 
 /// A box: left, bottom, right, top.
-type Box4 = [f32; 4];
+pub(crate) type Box4 = [f32; 4];
 
 // The groups' widest extent at 16:9, from the scene's saved boxes and the end
 // of their slide-in [D bounds]; `the_scene_fits_the_boxes` reads them again.
@@ -419,6 +419,18 @@ impl Taken {
             .map(|b| Vec2::new((1. - b[2] / self.aspect) / 2., (1. - b[3]) / 2.))
     }
 
+    /// Everything that stands on the race screen.
+    pub(crate) fn boxes(&self) -> &[Box4] {
+        &self.boxes
+    }
+
+    /// The box of [`Self::near_dial`] on the screen.
+    pub(crate) fn near_dial_box(&self, size: Vec2) -> Option<Box4> {
+        let (scale, at) = self.near_dial(size)?;
+        let (right, low, size) = (self.aspect * (1. - 2. * at.x), 2. * at.y - 1., size * scale);
+        Some([right - size.x, low, right, low + size.y])
+    }
+
     /// What a camera hole or a rounded corner takes from the edges.
     pub fn keep(&self) -> Vec2 {
         self.keep
@@ -606,7 +618,11 @@ fn on_layout(b: &Button, aspect: f32) -> Box4 {
 
 /// Two boxes less than half a [`GAP`] apart.
 fn meet(b: &Box4, c: &Box4) -> bool {
-    let g = GAP / 2. - 1e-4;
+    closer(b, c, GAP / 2. - 1e-4)
+}
+
+/// Two boxes less than `g` apart.
+pub(crate) fn closer(b: &Box4, c: &Box4, g: f32) -> bool {
     b[0] < c[2] + g && c[0] < b[2] + g && b[1] < c[3] + g && c[1] < b[3] + g
 }
 
@@ -1063,9 +1079,8 @@ mod tests {
             // With no margin a box ends exactly at the screen's edge.
             let inside = |b: &Box4| b[0] >= -aspect - 1e-4 && b[1] >= -1.0001 && b[2] <= aspect + 1e-4 && b[3] <= 1.0001;
             let lamp = lamp_box(&Places(*p), &taken, aspect);
-            if let Some((scale, at)) = taken.near_dial(crate::heat_hud::SIZE) {
-                let (right, low, size) = (aspect * (1. - 2. * at.x), 2. * at.y - 1., crate::heat_hud::SIZE * scale);
-                sound(!meet(&lamp, &[right - size.x, low, right, low + size.y]), format!("lamp {lamp:.3?} on the heat display {what}"));
+            if let Some(heat) = taken.near_dial_box(crate::heat_hud::SIZE) {
+                sound(!meet(&lamp, &heat), format!("lamp {lamp:.3?} on the heat display {what}"));
             }
             sound(inside(&lamp), format!("lamp {lamp:?} outside {what}"));
             for (group, b) in boxes(shown).into_iter().filter(|b| b.0 != Group::Minimap) {
@@ -1103,6 +1118,99 @@ mod tests {
             }
         }
         let faults = faults.into_inner();
+        assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults[..faults.len().min(40)].join("\n"));
+    }
+
+    /// Row 843: a car driven once round the player moves its arrow along one
+    /// unbroken line, on nothing and never off the screen: every event, size,
+    /// margin and screen, with the line of keys of a low and of a high window,
+    /// with the heat display, without and with touch buttons.
+    #[test]
+    fn a_rival_arrow_goes_round_everything_without_a_jump() {
+        use crate::{rival_arrows::Path, touch_controls::{Mobile, Steering}};
+        let layouts = || {
+            [50, 75, 100, 125, 150].into_iter().flat_map(|scale| {
+                [Margin::Original, Margin::Percent(0), Margin::Percent(3), Margin::Percent(20)]
+                    .map(|m| HudLayout { scale, margin_x: m, margin_y: m })
+            })
+        };
+        let faults = std::sync::Mutex::new(Vec::new());
+        let closed = std::sync::atomic::AtomicUsize::new(0);
+        // The widest step for a degree, the least size, and where.
+        let worst = std::sync::Mutex::new([(0f32, String::new()), (0f32, String::new())]);
+        let check = |p: &[Place; GROUPS], shown: Shown, aspect: f32, layout: HudLayout, buttons: Option<&[Button]>, keep: Vec2, what: &str| {
+            let taken = Taken::new(p, shown, aspect, side_shift(aspect), buttons, keep);
+            let heat = taken.near_dial_box(crate::heat_hud::SIZE);
+            // 560 pixels wide and two or three lines high, in windows 720 and
+            // 1080 pixels high; under the upper edge with touch buttons.
+            let strips = [[-0.78, -0.98, 0.78, -0.79], [-0.52, -0.99, 0.52, -0.87]];
+            let strips = if buttons.is_some() { [[-0.78, 0.5, 0.78, 0.7]; 2] } else { strips };
+            for (k, (strip, heat)) in [(strips[0], None), (strips[1], heat)].into_iter().enumerate() {
+                let all: Vec<Box4> = taken.boxes.iter().copied().chain([strip]).chain(heat).collect();
+                let path = Path::new(layout, &all, aspect, keep);
+                let fault = |text: String| faults.lock().unwrap().push(format!("{text} {k} {what}"));
+                // A HUD larger than the original's can close every way on a
+                // narrow screen, and so can the widest margins at 4:3 with the
+                // tall groups of a drift event; the line is unbroken there too.
+                let squeezed = aspect < 1.5 && layout.margin_x == Margin::Percent(20) && shown.middle == Middle::Drift;
+                let large = layout.scale > 100 || squeezed;
+                // There a corner may brush a box between two points of the
+                // line, by less than two pixels of a screen 1080 high.
+                let brush = if squeezed { -0.003 } else { 0. };
+                if !path.clear {
+                    closed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if !large || buttons.is_some() && !squeezed {
+                        fault("no line".into());
+                    }
+                }
+                let places: Vec<f32> = (0..=1248).map(|i| path.along(24. + i as f32 / 4.)).collect();
+                for (i, at) in places.iter().enumerate() {
+                    let b = path.box_at(*at, 1.);
+                    let inside = b[0] >= keep.x - aspect - 1e-3 && b[1] >= keep.y - 1.001 && b[2] <= aspect - keep.x + 1e-3 && b[3] <= 1.001 - keep.y;
+                    if !inside {
+                        fault(format!("{b:.3?} off the screen at {}", 24. + i as f32 / 4.));
+                    }
+                    let on = |c: &&Box4| if large { closer(&b, c, brush) } else { meet(&b, c) };
+                    if let Some(c) = all.iter().filter(|_| path.clear).find(on) {
+                        fault(format!("{b:.3?} on {c:.3?} at {}", 24. + i as f32 / 4.));
+                    }
+                }
+                let step = places.windows(2).map(|w| path.at(w[0]).0.distance(path.at(w[1]).0) * 4.).fold(0., f32::max);
+                let small = 1. - path.unit / (0.0045 * f32::from(layout.scale) / 100.);
+                let mut worst = worst.lock().unwrap();
+                for (now, worst) in [step, small].into_iter().zip(worst.iter_mut()) {
+                    if now > worst.0 {
+                        *worst = (now, format!("{k} {what}"));
+                    }
+                }
+                if step > 0.16 {
+                    fault(format!("{step:.3} a degree"));
+                }
+            }
+        };
+        let tilt = crate::tilt::Settings { max_angle: 30., neutral: None, smoothing: 0.05 };
+        let ways = [None, Some(Steering::Tilt(tilt)), Some(Steering::Drag), Some(Steering::Buttons), Some(Steering::Stick)];
+        std::thread::scope(|scope| {
+            for (way, aspect) in ways.into_iter().flat_map(|w| ASPECTS.map(|a| (w, a))) {
+                let check = &check;
+                scope.spawn(move || {
+                    for mirrored in if way.is_some() { vec![false, true] } else { vec![false] } {
+                        let mobile = way.map(|steering| Mobile::new(crate::touch_controls::Setup { mirrored, ..steering.into() }));
+                        let buttons = mobile.as_ref().map(|m| m.buttons(aspect));
+                        for (middle, layout) in EVENTS.into_iter().flat_map(|m| layouts().map(move |l| (m, l))) {
+                            let (shown, side) = (Shown { middle, long_laps: false }, side_shift(aspect));
+                            let screen = Screen { shown, aspect, side, keep: Vec2::ZERO };
+                            let grid = mobile.as_ref().and_then(|m| screen.on_grid(layout, &m.stand()?, &m.pictures(aspect, true)));
+                            let p = grid.unwrap_or_else(|| places(layout, shown, aspect, side, buttons.as_deref()));
+                            let what = format!("{way:?} mirrored={mirrored} {layout:?} {middle:?} {aspect}");
+                            check(&p, shown, aspect, layout, buttons.as_deref(), Vec2::ZERO, &what);
+                        }
+                    }
+                });
+            }
+        });
+        let faults = faults.into_inner().unwrap();
+        println!("widest step and smallest size: {:?}; no clear line: {closed:?}", worst.into_inner().unwrap());
         assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults[..faults.len().min(40)].join("\n"));
     }
 

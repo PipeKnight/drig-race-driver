@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2195](F2195.md) | 2027-01-01 | Rival arrows that move with the rival's direction |
 | [F2194](F2194.md) | 2027-01-02 | Codex and OpenCode leftovers and finished recordings moved to the HSE cloud |
 | [F2193](F2193.md) | 2026-12-28 | The original's films play: opening, career introduction, disciplines and credits |
 | [F2192](F2192.md) | 2026-12-29 | A recorded career 24 Hours of Le Mans: what the port does not do yet |

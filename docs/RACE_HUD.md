@@ -1716,3 +1716,36 @@ Setup and in PC Settings > System, with the game's name.
 Tests: `corner_light.rs` (`the_default_is_the_original`: the original's light by its own rule at every severity, nothing else in
 the world; the same words as the original's light; the shader compiles); `the_corner_light_stands_on_nothing` runs six shapes from
 5:4 to 21:9, all events, five sizes, four margins, without buttons and with every way to steer.
+
+### 6.12 Rival arrows (AUTHORED, row 843)
+
+The second HUD switch that only the texts name is `osd_options_rival_arrow_toggle_title` (Rival Arrows). The port's arrows are in
+`rival_arrows.rs` and `rival_arrows.wgsl`; the row stands on Screen Setup and in PC Settings > System, **off by default**
+(`[osd] rival_arrows`). Off, nothing of it runs.
+
+- **Who has one.** A rival with less than 6 m of free space to the player's car that the camera does not show (neither its middle nor
+  its nose or tail at 60 % of their distance); the three nearest at most. The space is measured between the two bodies on the
+  ground (`ai_driver::Extents`), the same in every direction. The arrow goes again at 6.6 m. Another player's car in a race for two counts
+  like any other.
+- **Where it stands.** In the rival's direction from the player's car, seen as the camera looks, so that looking back and the free look
+  are right by themselves. Straight behind is the bottom middle, behind and to the side between there and the corner, beside the edge of
+  the screen at middle height, half ahead higher on the side. It points at the rival. Nearer than 24 degrees to straight ahead
+  there is none; it fades out over 8 degrees.
+- **How strong.** Danger runs from 0 at 6 m to 1 at 1.5 m, or from 0 to 1 as the time to a touch at the present closing speed falls from
+  1.6 to 0.6 s, whichever is more. Opacity goes from 35 % to 100 %, size from 60 % to 100 %, the colour from yellow to red in the
+  upper 60 %.
+- **The line (`Path`).** Two points for each degree. The outermost line lies at the edge of the screen or at the player's margins (section 6.9).
+  From there the search comes in by 1 % steps towards the middle of the screen, never more than 2 steps a degree (4 or 8 where nothing else is free), and takes
+  the line that stays furthest out and is clear of every group, touch button, the heat display and the port's line of keys. Smaller arrows (80, 60, 45 %) are
+  taken where that keeps the line out of the middle. Where no line fits between the player's margins, it runs outside them. Then it is rounded off. With the HUD at 125 or 150 % on narrow screens
+  (mostly 5:4 to 16:10), or with margins of 20 % on a 4:3 screen in a drift event, the gauges can close every way: there the smallest arrow's line lies on something, for as short a stretch as it can.
+- **Several.** Each arrow takes room along the line (`spread`); the places are the nearest ones to the true directions in the same order, so
+  they neither swap nor tremble. Rivals that have changed places by more than half an arrow make the further one's arrow fade and come again.
+- **Steady.** Direction, danger and speed are smoothed by time (0.06, 0.12, 0.15 s), in the world, so that a turn of the camera shows at once. An arrow comes in
+  0.12 s, stays 0.15 s after its rival has come into the picture, and goes in 0.2 s. A car with an arrow must come 10 % further into the picture to lose it.
+- **Never** in the race intro, before GO, after the finish, in the replay, during a flashback, over a menu; not for cars that are out,
+  for traffic, or for cars on another level (3 m). With the cursor on one of the HUD's rows in PC Settings three arrows show as a sample.
+
+Tests: `rival_arrows.rs` (directions, free space, danger, one arrow round the car without a jump at 30, 60 and 144 pictures a second, no flicker at the
+limit, two rivals that change places, looking back); `a_rival_arrow_goes_round_everything_without_a_jump` drives a car once round the player on six shapes from
+5:4 to 21:9, all events, five sizes, four margins, two window heights, with the heat display, without buttons and with every way to steer.

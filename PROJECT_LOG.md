@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2195](log/F2195.md) | 2027-01-01 | Rival arrows that move with the rival's direction |
 | [F2194](log/F2194.md) | 2027-01-02 | Codex and OpenCode leftovers and finished recordings moved to the HSE cloud |
 | [F2193](log/F2193.md) | 2026-12-28 | The original's films play: opening, career introduction, disciplines and credits |
 | [F2192](log/F2192.md) | 2026-12-29 | A recorded career 24 Hours of Le Mans: what the port does not do yet |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2138](log/F2138.md) | 2026-12-31 | Midnight Touge ignores the grid position |
 | [F2137](log/F2137.md) | 2026-12-31 | How often the original places a field |
 | [F2136](log/F2136.md) | 2026-12-31 | Loose pieces meet only the cars near them |
-| [F2135](log/F2135.md) | 2026-12-31 | Cars in a shared contact group keep their record |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
