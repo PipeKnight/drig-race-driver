@@ -4238,9 +4238,9 @@ impl Screen {
     /// [D]) and the Buy It Now price.
     fn used_row(&self, u: &grid_tools::career::ebay::UsedCar) -> String {
         format!(
-            "{}: {} miles - {}",
+            "{}: {} - {}",
             self.car_name(u.vehicle_id),
-            thousands(u.miles as i64),
+            self.length(f64::from(u.miles) * car_pages::METRES_A_MILE),
             self.cat.money(u.price)
         )
     }

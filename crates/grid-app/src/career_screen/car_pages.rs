@@ -25,7 +25,7 @@ pub(super) struct Showroom {
     pub viewing: bool,
 }
 
-const METRES_A_MILE: f64 = 1_609.344;
+pub(super) const METRES_A_MILE: f64 = 1_609.344;
 
 /// A car on a card, and what Select does with it: a step at once, or its
 /// buttons.
@@ -244,7 +244,7 @@ impl Screen {
                         .replace("[SELLER]", &seller)
                         .replace("[SELLER_TEAM]", &car.seller.and_then(team).unwrap_or_default());
                     self.auction_item(&mut view, item, car.vehicle_id, details, [
-                        self.miles(f64::from(car.miles)),
+                        self.length(f64::from(car.miles) * METRES_A_MILE),
                         car.event_wins.to_string(),
                         car.events.to_string(),
                         car.major_crashes.to_string(),
@@ -271,7 +271,7 @@ impl Screen {
                 let new = self.cat.vehicles.get(&car.vehicle_id).map_or(0, |v| v.purchase_price);
                 let details = self.text("ebay_sell_price_as_new", "Price as new: [PRICE]").replace("[PRICE]", &self.cat.money(new));
                 self.auction_item(&mut view, "car_pill", car.vehicle_id, details, [
-                    self.miles(car.odometer_m / METRES_A_MILE),
+                    self.length(car.odometer_m),
                     car.event_wins.to_string(),
                     car.race_wins.to_string(),
                     car.major_crashes.to_string(),
@@ -297,9 +297,10 @@ impl Screen {
         Some(view)
     }
 
-    /// The one place that writes a length on these pages.
-    fn miles(&self, miles: f64) -> String {
-        format!("{} {}", miles as i64, self.text("miles_short", "miles"))
+    /// A car's distance, in miles or kilometres by the units option and
+    /// without decimals (0x4CEEA0, 0x4E7200 and 0x4CF3F0) [D].
+    pub(super) fn length(&self, metres: f64) -> String {
+        crate::nationality::length((metres / 1000.) as f32, self.imperial, 0, |key, english| self.text(key, english))
     }
 
     /// A car as eBay lists it: its picture, names and history.
