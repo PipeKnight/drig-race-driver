@@ -866,6 +866,9 @@ const GRID_WORLD_TAPS = array<vec2<f32>, 4>(
     vec2(-0.0504099987, 0.0756499991), vec2(-0.27166, -0.0241299998),
     vec2(0.356770009, -0.281650007), vec2(-0.50959003, -0.381150007),
 );
+// 1: the world cascades read an even disc instead ([`even_disc`]).
+const GRID_EVEN: u32 = GRID_EVEN_VALUEu;
+const GRID_EVEN_TAPS = array<vec2<f32>, 32>(GRID_EVEN_DISC);
 // Kernel angle step per mask pixel: rotationScale (0.178 pi, 0.3 pi times
 // the mask size, 0x5CF4A1) over a clip span of 2 per mask width and height.
 const GRID_ANGLE_STEP = vec2<f32>(1.11840698, -1.88495559);
@@ -886,6 +889,14 @@ fn grid_kernel(car: bool, uv: vec2<f32>, depth: f32, array_index: i32, angle: f3
     let scale = radius * vec2(s + c, c - s);
     GRID_WORLD_SUM
     return lit * 0.25;
+}
+
+// The even disc of a world cascade: every pixel reads the same points, so
+// leaf shadows leave no pattern from pixel to pixel.
+fn grid_even(uv: vec2<f32>, depth: f32, array_index: i32, scale: f32) -> f32 {
+    var lit = 0.0;
+    GRID_EVEN_SUM
+    return lit / 32.0;
 }
 
 // A cascade through the layout's filter. The original's csm_smooth averages
@@ -947,6 +958,9 @@ fn grid_cascade(
         radius = GRID_WORLD_RADIUS[min(cascade_index, 2u) - 1u] / ((*cascade).texel_size * map_size);
     }
     radius *= GRID_SOFT;
+    if (!car && GRID_EVEN == 1u) {
+        return grid_even(light_local.xy, light_local.z, array_index, radius);
+    }
     let angle = dot(floor(frag_coord_xy), GRID_ANGLE_STEP);
     if (car && GRID_FILTER == 6u) {
         let scale = radius * vec2(sin(angle), cos(angle));
@@ -1064,11 +1078,41 @@ fn filter(quality: Quality) -> Filter {
     let scale = |name| crate::dev::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(1.0_f32);
     let mode = filter_mode(&choice, quality, crate::mobile::enabled());
     let bias = u32::from(!crate::dev::var("GRID_SHADOW_BIAS").is_ok_and(|v| v == "bevy"));
-    (mode, scale("GRID_SHADOW_SOFT"), scale("GRID_SHADOW_CAR_SOFT"), bias)
+    (mode, scale("GRID_SHADOW_SOFT"), scale("GRID_SHADOW_CAR_SOFT"), bias, mode == 1 && even_world())
 }
 
-/// Filter mode, disc scale, car disc scale, bias mode.
-type Filter = (u32, f32, f32, u32);
+/// Filter mode, disc scale, car disc scale, bias mode, even world disc.
+type Filter = (u32, f32, f32, u32, bool);
+
+/// Whether the world cascades read the even disc: on a computer. Phones keep
+/// the original's four points at the pixel's angle, which cost less, and
+/// `GRID_SHADOW_TAPS=original` shows them on a computer (comparisons).
+pub(crate) fn even_world() -> bool {
+    !crate::mobile::enabled() && !crate::dev::var("GRID_SHADOW_TAPS").is_ok_and(|v| v == "original")
+}
+
+/// The points of a world cascade's disc, in disc radii (AUTHORED). The original
+/// reads four points at an angle that changes from pixel to pixel and smooths
+/// over 3 x 3 pixels, which leaves a faint hatched pattern in a shadow's edge.
+/// Its trees cast through one plain card each, so such edges are rare. Ours cast
+/// with every leaf (the owner's choice, row 252), and the pattern covered whole
+/// cars. These points spread as widely as the original's over
+/// all angles. The mask takes eight of them per pixel, in squares of 2 x 2
+/// pixels: the smoothing weighs the four kinds equally, so the pattern is gone.
+fn even_disc() -> [Vec2; 32] {
+    // Root mean squares of the original's four points, over all angles.
+    const SPREAD: Vec2 = Vec2::new(0.340, 0.240);
+    let mean_square = (0..32).map(|i| ((i as f32 + 0.5) / 32.).powi(2)).sum::<f32>() / 32.;
+    std::array::from_fn(|i| {
+        let along = (i as f32 + 0.5) / 32. / mean_square.sqrt();
+        SPREAD * std::f32::consts::SQRT_2 * along * Vec2::from_angle(i as f32 * 2.399_963)
+    })
+}
+
+/// [`even_disc`] as the elements of a WGSL array; `wedge.wgsl` holds the same text.
+fn even_disc_wgsl() -> String {
+    even_disc().map(|p| format!("vec2f({:.3}, {:.3})", p.x, p.y)).join(", ")
+}
 
 /// The `[video] shadows` quality the layout runs with.
 #[derive(Resource)]
@@ -1089,7 +1133,7 @@ fn tap_sum(array: &str, count: u32, fixed: bool) -> String {
 }
 
 /// Bevy's `fetch_directional_shadow` with the layout's head, or why not.
-fn patch(source: &str, (mode, soft, car_soft, bias): Filter, fixed: bool) -> Result<String, &'static str> {
+fn patch(source: &str, (mode, soft, car_soft, bias, even): Filter, fixed: bool) -> Result<String, &'static str> {
     if source.matches(BEVY_FETCH).count() != 1 {
         return Err("pinned Bevy fetch_directional_shadow absent or ambiguous");
     }
@@ -1099,6 +1143,9 @@ fn patch(source: &str, (mode, soft, car_soft, bias): Filter, fixed: bool) -> Res
     let fetch = LAYOUT_FETCH
         .replace("GRID_CAR_SUM", &tap_sum("GRID_CAR_TAPS", 7, fixed))
         .replace("GRID_WORLD_SUM", &tap_sum("GRID_WORLD_TAPS", 4, fixed))
+        .replace("GRID_EVEN_SUM", &tap_sum("GRID_EVEN_TAPS", 32, fixed))
+        .replace("GRID_EVEN_DISC", &even_disc_wgsl())
+        .replace("GRID_EVEN_VALUE", &u32::from(even).to_string())
         .replace("GRID_FILTER_VALUE", &mode.to_string())
         .replace("GRID_SOFT_VALUE", &format!("{soft:?}"))
         .replace("GRID_CAR_SOFT_VALUE", &format!("{car_soft:?}"))
@@ -1143,14 +1190,14 @@ fn patch_shader(
         eprintln!("shadow_layout patched=false reason=not-wgsl");
         return;
     };
-    let (mode, soft, car_soft, bias) = filter(quality.0);
+    let (mode, soft, car_soft, bias, even) = filter(quality.0);
     let fixed = cfg!(target_os = "macos")
         && adapter.is_some_and(|info| info.backend == wgpu::Backend::Metal)
         && !crate::dev::var("GRID_METAL_SHADOW_TAPS").is_ok_and(|v| v == "0");
-    match patch(source, (mode, soft, car_soft, bias), fixed) {
+    match patch(source, (mode, soft, car_soft, bias, even), fixed) {
         Ok(source) => {
             shader.source = Source::Wgsl(source.into());
-            println!("shadow_layout patched=true bevy=0.19.1 maps=3 car_map=cascade0 filter={mode} soft={soft} car_soft={car_soft} bias={bias} fixed_taps={fixed}");
+            println!("shadow_layout patched=true bevy=0.19.1 maps=3 car_map=cascade0 filter={mode} soft={soft} car_soft={car_soft} bias={bias} even_world={even} fixed_taps={fixed}");
         }
         Err(error) => eprintln!("shadow_layout patched=false reason={error}"),
     }
@@ -1340,10 +1387,10 @@ mod tests {
     #[test]
     fn fixed_taps_preserve_the_kernel_and_tent() {
         let source = format!("{BEVY_IMPORT}{BEVY_FETCH}");
-        let layout = (1, 1., 1., 1);
+        let layout = (1, 1., 1., 1, true);
         let mut expanded = patch(&source, layout, false).unwrap();
         let fixed = patch(&source, layout, true).unwrap();
-        for (array, count) in [("GRID_CAR_TAPS", 7), ("GRID_WORLD_TAPS", 4)] {
+        for (array, count) in [("GRID_CAR_TAPS", 7), ("GRID_WORLD_TAPS", 4), ("GRID_EVEN_TAPS", 32)] {
             let loop_body = tap_sum(array, count, false);
             assert_eq!(expanded.matches(&loop_body).count(), 1);
             let taps = (0..count)
@@ -1358,16 +1405,44 @@ mod tests {
     }
 
     #[test]
+    fn the_even_disc_spreads_like_the_originals_and_leaves_no_pixel_pattern() {
+        let disc = even_disc();
+        let taps = [[-0.05041, 0.07565], [-0.27166, -0.02413], [0.35677, -0.28165], [-0.50959, -0.38115]];
+        for axis in 0..2 {
+            let wanted = taps.iter().map(|t: &[f32; 2]| t[axis] * t[axis]).sum::<f32>() / 4.;
+            let found = disc.iter().map(|p| p[axis] * p[axis]).sum::<f32>() / 32.;
+            assert!((found / wanted - 1.).abs() < 0.1, "axis {axis}: {found} for {wanted}");
+            assert!((disc.iter().map(|p| p[axis]).sum::<f32>() / 32.).abs() < 0.02);
+        }
+        assert!(disc.iter().all(|p| p.length() < 0.9));
+        // The car's screen mask reads the same points.
+        let plain = |text: &str| text.split_whitespace().collect::<String>();
+        let mask = plain(include_str!("car_reflection_overlay/day_mask/wedge.wgsl"));
+        assert!(mask.contains(&format!("EVEN_TAPS=array({},);", plain(&even_disc_wgsl()))));
+        // csm_smooth over squares of 2 x 2 kinds: each kind has a quarter.
+        for (x, y) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            let mut weight = [0; 4];
+            for (i, j) in (-1..=1).flat_map(|i| (-1..=1).map(move |j| (i, j))) {
+                weight[(((x + i) & 1) + 2 * ((y + j) & 1)) as usize] += (2 - i32::abs(i)) * (2 - i32::abs(j));
+            }
+            assert_eq!(weight, [4; 4]);
+        }
+        let source = format!("{BEVY_IMPORT}{BEVY_FETCH}");
+        assert!(patch(&source, (1, 1., 1., 1, true), false).unwrap().contains("const GRID_EVEN: u32 = 1u;"));
+        assert!(patch(&source, (4, 1., 1., 1, false), false).unwrap().contains("const GRID_EVEN: u32 = 0u;"));
+    }
+
+    #[test]
     fn the_patch_replaces_one_exact_head() {
         let source = format!("{BEVY_IMPORT}before\n{BEVY_FETCH}    var shadow = 1.0;\n    return shadow;\n}}\nafter");
-        let patched = patch(&source, (1, 1., 1., 1), false).unwrap();
+        let patched = patch(&source, (1, 1., 1., 1, true), false).unwrap();
         assert!(patched.contains("fn grid_world_shadow("));
         assert!(patched.contains("return min(car, world);"));
         assert!(patched.contains(LAYOUT_IMPORT));
         assert!(!patched.contains("_VALUE"));
-        assert!(patch(&patched, (1, 1., 1., 1), false).is_err());
-        assert!(patch(&format!("{BEVY_IMPORT}{BEVY_FETCH}{BEVY_FETCH}"), (1, 1., 1., 1), false).is_err());
-        assert!(patch(BEVY_FETCH, (1, 1., 1., 1), false).is_err());
+        assert!(patch(&patched, (1, 1., 1., 1, true), false).is_err());
+        assert!(patch(&format!("{BEVY_IMPORT}{BEVY_FETCH}{BEVY_FETCH}"), (1, 1., 1., 1, true), false).is_err());
+        assert!(patch(BEVY_FETCH, (1, 1., 1., 1, true), false).is_err());
     }
 
 

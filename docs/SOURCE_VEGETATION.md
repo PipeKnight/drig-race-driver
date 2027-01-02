@@ -342,7 +342,10 @@ trees' formula and fades them into the same fog colour; the normal is the ground
 program cuts N.L at zero before the back light reads it. Unlike leaves, the blades read the sun's
 shadow by day too. The factor each blade brings along is always 1 [D: 0x94FAF0]. Port:
 `ground_cover_lit.wgsl` with `tree_fog::TreeFog`. `GRID_GRASS_LIGHT=engine` draws them with the
-engine's lighting, for review.
+engine's lighting, for review. Phones draw no ground cover by default. Switched on, it ran on the
+Adreno 740 at Donington for 11 minutes without a freeze (2 January 2027, 540 rows, 12 cars, slowed
+phone): 14.5 GPU ms with this light, 14.8 with the engine's, one race of 2.5 minutes each, so not
+visibly dearer. Other tracks, night and the original's look are not checked on the phone.
 
 ### Sheets cast no shadow (F781)
 

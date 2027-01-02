@@ -14,7 +14,7 @@ struct WedgeParams {
     car_raster_z: vec2f,
     near_texel_bias: f32,
     near_texel_stride: f32,
-    // First array layer, world tap count (1 or 4), car enabled, signed car enabled.
+    // First array layer, world tap count (1, 4 or 8: the even disc), car enabled, signed car enabled.
     atlas_options: vec4u,
     near_texel_origin: vec4u,
 }
@@ -33,6 +33,26 @@ const CAR_TAPS = array(
 const WORLD_TAPS = array(
     vec2f(-0.05041, 0.07565), vec2f(-0.27166, -0.02413),
     vec2f(0.35677, -0.28165), vec2f(-0.50959, -0.38115),
+);
+// shadow_layout::even_disc: eight of them per pixel, in squares of 2 x 2
+// pixels, which smooth_mask weighs equally.
+const EVEN_TAPS = array(
+    vec2f(0.013, 0.000), vec2f(-0.029, 0.019),
+    vec2f(0.006, -0.046), vec2f(0.055, 0.051),
+    vec2f(-0.115, -0.014), vec2f(0.121, -0.054),
+    vec2f(-0.044, 0.115), vec2f(-0.090, -0.122),
+    vec2f(0.208, 0.054), vec2f(-0.229, 0.067),
+    vec2f(0.116, -0.175), vec2f(0.090, 0.202),
+    vec2f(-0.282, -0.115), vec2f(0.343, -0.053),
+    vec2f(-0.217, 0.218), vec2f(-0.052, -0.282),
+    vec2f(0.328, 0.195), vec2f(-0.455, 0.013),
+    vec2f(0.341, -0.240), vec2f(-0.023, 0.358),
+    vec2f(-0.342, -0.289), vec2f(0.555, 0.053),
+    vec2f(-0.481, 0.236), vec2f(0.134, -0.421),
+    vec2f(0.317, 0.391), vec2f(-0.632, -0.142),
+    vec2f(0.626, -0.204), vec2f(-0.276, 0.466),
+    vec2f(-0.251, -0.493), vec2f(0.680, 0.252),
+    vec2f(-0.768, 0.143), vec2f(0.443, -0.487),
 );
 const ANGLE_PER_PIXEL = vec2f(1.11840698, -1.88495559);
 
@@ -61,7 +81,7 @@ fn point_visibility(cascade: u32, uv: vec2f, receiver: f32) -> f32 {
     return select(0.0, 1.0, receiver >= stored);
 }
 
-fn cascade_visibility(cascade: u32, position: vec3f, phase: vec2f) -> f32 {
+fn cascade_visibility(cascade: u32, position: vec3f, phase: vec2f, kind: u32) -> f32 {
     let project = params.atlas_from_view[cascade] * vec4f(position, 1.0);
     if project.w <= 0.0 {
         return 1.0;
@@ -86,8 +106,14 @@ fn cascade_visibility(cascade: u32, position: vec3f, phase: vec2f) -> f32 {
     if params.atlas_options.y == 1u {
         return point_visibility(cascade, uv_depth.xy, uv_depth.z);
     }
-    let axes = vec2f(phase.x + phase.y, phase.y - phase.x);
     var result = 0.0;
+    if params.atlas_options.y == 8u {
+        for (var index = kind; index < 32u; index += 4u) {
+            result += point_visibility(cascade, uv_depth.xy + radius * EVEN_TAPS[index], uv_depth.z);
+        }
+        return result * 0.125;
+    }
+    let axes = vec2f(phase.x + phase.y, phase.y - phase.x);
     for (var index = 0u; index < 4u; index += 1u) {
         let uv = uv_depth.xy + radius * axes * WORLD_TAPS[index];
         result += point_visibility(cascade, uv, uv_depth.z);
@@ -125,18 +151,19 @@ fn wedge(@builtin(position) raster: vec4f) -> @location(0) vec4f {
     // disc's angle is independently anchored to native integer pixel centres.
     let angle = dot(vec2f(pixel) - 0.5 * extent, ANGLE_PER_PIXEL);
     let phase = vec2f(sin(angle), cos(angle));
+    let kind = u32(pixel.x & 1) + 2u * u32(pixel.y & 1);
     var far = 1.0;
     if radius_squared >= params.ranges.w {
-        far = cascade_visibility(2u, receiver, phase);
+        far = cascade_visibility(2u, receiver, phase, kind);
         far = mix(far, 1.0, saturate(radius_squared * params.fade.z + params.fade.w));
     }
     var visibility = far;
     if radius_squared <= params.ranges.z {
-        let near = cascade_visibility(1u, receiver, phase);
+        let near = cascade_visibility(1u, receiver, phase, kind);
         visibility = mix(near, far, saturate(radius_squared * params.fade.x + params.fade.y));
     }
     if params.atlas_options.z != 0u && radius_squared >= params.ranges.x && radius_squared <= params.ranges.y {
-        visibility = min(visibility, cascade_visibility(0u, receiver, phase));
+        visibility = min(visibility, cascade_visibility(0u, receiver, phase, kind));
     }
     return vec4f(visibility, 0.0, 0.0, 0.0);
 }

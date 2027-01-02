@@ -382,7 +382,8 @@ fn uniform(view: &ExtractedView, sun: &Sun, projection: Mat4, cockpit: bool) -> 
         .chain([sun.car_raster_z.x, sun.car_raster_z.y, near_bias, near_stride as f32])
         .map(f32::to_le_bytes)
         .chain([
-            0u32, 4, u32::from(sun.admission_from_world[0] != Mat4::ZERO),
+            0u32, if crate::shadow_layout::even_world() { 8 } else { 4 },
+            u32::from(sun.admission_from_world[0] != Mat4::ZERO),
             u32::from(sun.signed_casters.is_some()),
         ].map(u32::to_le_bytes))
         .chain([near_origin.x, near_origin.y, 0, 0].map(u32::to_le_bytes));
