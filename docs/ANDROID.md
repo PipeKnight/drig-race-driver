@@ -304,6 +304,8 @@ Tilt and touch are not original GRID inputs, so the layout and the defaults are 
 
 Drag and stick reach the game like a pad's stick, so its dead zone and saturation apply. A finger that began to steer keeps steering until it lifts, also over other zones; one that began elsewhere never steers.
 
+**A change in a race** (row 1107) of the way to steer or of a tilt setting works as soon as it is made: the new way's buttons stand on the screen, fingers that are down let go, and the sensor runs only while tilt steers. Straight ahead by tilt is then how the phone is held when the race goes on, unless `tilt_neutral` names an angle. Until 1 January 2027 such a change left a race that could not be steered by touch. `touch` itself and `device` still wait for the next race and change nothing in the running one.
+
 **The player's own layout** (row 587, `touch_layout.rs`, `touch_editor.rs`), in Settings > Controls > Touch and tilt; all of it applies at once, also in a race:
 
 - **Edit touch layout** shows the driving buttons as in a race. Drag one to move it; the panel has its size (60–160 %), its opacity (20–200 % of the standard) and Reset, Cancel and Done, and can itself be dragged out of the way. Without a chosen button Reset takes all back. A layout that was changed before 29 December 2026 stays as it was, on the places of that time; Reset without a chosen button brings the present standard. Every way of steering keeps its own layout. Buttons that overlap get a red edge: the smaller one takes the finger, and any button on the steering area goes before it. With keys or a gamepad `<` and `>` choose a button, and OK lets the directions move it.
@@ -370,7 +372,7 @@ Dragging shows its way to full lock as a slider under the thumb, and a double ar
 
 The tilt dead zone and saturation are those of the steering bindings: biLower/biUpper dz 0.05, sat 1.0, the values the original's 4CC630 gives steering on controller types 1–3. The Advanced Controls `steering_deadzone`/`steering_saturation` (settings file or pause menu) override them, as for every steering binding.
 
-**Sensor.** `TYPE_GAME_ROTATION_VECTOR` at 100 Hz through the NDK (`ndk-sys` 0.6, the version android-activity uses), on its own thread; the accelerometer if the phone has no rotation vector. It is switched off while the app is suspended. Logcat shows `drive_tilt sensor=Rotation period_us=10000`, and `drive_tilt recentre neutral_deg=...` on each CENTRE tap. Which landscape the phone is in (top edge left or right) is inferred from gravity, because the NDK has no display-rotation API (a JNI call to `Display.getRotation` would be the alternative now that `jni` is a dependency, F365).
+**Sensor.** `TYPE_GAME_ROTATION_VECTOR` at 100 Hz through the NDK (`ndk-sys` 0.6, the version android-activity uses), on its own thread; the accelerometer if the phone has no rotation vector. It is switched off while the app is suspended and while another way steers, and starts when tilt is chosen in a race. Logcat shows `drive_tilt sensor=Rotation period_us=10000`, and `drive_tilt recentre neutral_deg=...` on each CENTRE tap. Which landscape the phone is in (top edge left or right) is inferred from gravity, because the NDK has no display-rotation API (a JNI call to `Display.getRotation` would be the alternative now that `jni` is a dependency, F365).
 
 **UI scale.** With touch on, the UI scale becomes window height / 720 (at most 1), so the desktop-sized race HUD and pause menu fit a phone's small logical window. Not used on the desktop.
 

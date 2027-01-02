@@ -142,6 +142,15 @@ impl Tilt {
         self.value
     }
 
+    /// Other settings while it steers: the way the phone is held stays, unless
+    /// "straight ahead" itself changes.
+    pub fn set(&mut self, settings: Settings) {
+        if settings.neutral != self.settings.neutral {
+            self.neutral = settings.neutral;
+        }
+        self.settings = settings;
+    }
+
     /// Re-centre: the latest angle becomes the neutral.
     pub fn recentre(&mut self) {
         if let Some(angle) = self.angle {

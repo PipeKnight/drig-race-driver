@@ -4,7 +4,9 @@
 //! and accelerometer, no magnetometer: Google's choice for games) at 100 Hz
 //! through the NDK's ASensorManager, or the accelerometer when the phone has
 //! no rotation vector. It stores the latest world-up vector for
-//! `touch_controls`. The sensor is switched off while the app is suspended.
+//! `touch_controls`. The sensor runs while the player steers by tilt and the
+//! app is in front; the thread starts when that is first so and ends with the
+//! race.
 use crate::tilt;
 use crate::touch_controls::TiltReading;
 use bevy::prelude::*;
@@ -13,9 +15,14 @@ use ndk_sys as ffi;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Whether the app is in the foreground (the sensor should run).
-#[derive(Resource, Clone)]
-struct Wanted(Arc<AtomicBool>);
+#[derive(Resource)]
+struct Sensor {
+    /// The sensor should run. The thread ends once it alone holds this.
+    wanted: Arc<AtomicBool>,
+    started: bool,
+    /// The app is in front.
+    front: bool,
+}
 
 /// 100 Hz, within the 200 Hz allowed without the HIGH_SAMPLING_RATE_SENSORS
 /// permission. AUTHORED.
@@ -57,7 +64,7 @@ fn run(reading: TiltReading, wanted: Arc<AtomicBool>) -> Result<(), &'static str
         println!("drive_tilt sensor={kind:?} period_us={PERIOD_US}");
         let mut enabled = false;
         let mut events = [std::mem::zeroed::<ffi::ASensorEvent>(); 16];
-        loop {
+        while Arc::strong_count(&wanted) > 1 {
             let want = wanted.load(Ordering::Relaxed);
             if want && !enabled {
                 enabled = ffi::ASensorEventQueue_registerSensor(queue, sensor, PERIOD_US, 0) == 0;
@@ -99,31 +106,50 @@ fn run(reading: TiltReading, wanted: Arc<AtomicBool>) -> Result<(), &'static str
                 *latest = Some(up);
             }
         }
+        if enabled {
+            ffi::ASensorEventQueue_disableSensor(queue, sensor);
+        }
+        ffi::ASensorManager_destroyEventQueue(manager, queue);
     }
+    Ok(())
 }
 
-fn lifecycle(mut events: MessageReader<AppLifecycle>, wanted: Res<Wanted>) {
+/// Follows the way the player steers, which the pages change in a race.
+fn follow(
+    mut events: MessageReader<AppLifecycle>,
+    mobile: Option<Res<crate::touch_controls::Mobile>>,
+    reading: Res<TiltReading>,
+    mut sensor: ResMut<Sensor>,
+) {
     for event in events.read() {
-        let run = matches!(event, AppLifecycle::Running | AppLifecycle::WillResume);
-        wanted.0.store(run, Ordering::Relaxed);
+        sensor.front = matches!(event, AppLifecycle::Running | AppLifecycle::WillResume);
+    }
+    let tilt = mobile.is_some_and(|m| m.tilt.is_some());
+    let wanted = tilt && sensor.front;
+    if sensor.wanted.swap(wanted, Ordering::Relaxed) != wanted
+        && wanted
+        && let Ok(mut latest) = reading.0.lock()
+    {
+        // How the phone was held when tilt steered last says nothing now.
+        *latest = None;
+    }
+    if !wanted || sensor.started {
+        return;
+    }
+    sensor.started = true;
+    let (r, w) = (reading.clone(), sensor.wanted.clone());
+    let spawned = std::thread::Builder::new().name("grid-tilt".into()).spawn(move || {
+        if let Err(error) = run(r, w) {
+            crate::android::log(true, &format!("drive_tilt unavailable: {error}"));
+        }
+    });
+    if spawned.is_err() {
+        crate::android::log(true, "drive_tilt unavailable: thread failed");
     }
 }
 
 pub fn install(app: &mut App) {
-    let reading = TiltReading::default();
-    let wanted = Arc::new(AtomicBool::new(true));
-    let (r, w) = (reading.clone(), wanted.clone());
-    let spawned = std::thread::Builder::new()
-        .name("grid-tilt".into())
-        .spawn(move || {
-            if let Err(error) = run(r, w) {
-                crate::android::log(true, &format!("drive_tilt unavailable: {error}"));
-            }
-        });
-    if spawned.is_err() {
-        crate::android::log(true, "drive_tilt unavailable: thread failed");
-    }
-    app.insert_resource(reading)
-        .insert_resource(Wanted(wanted))
-        .add_systems(PreUpdate, lifecycle);
+    app.init_resource::<TiltReading>()
+        .insert_resource(Sensor { wanted: Arc::default(), started: false, front: true })
+        .add_systems(PreUpdate, follow);
 }

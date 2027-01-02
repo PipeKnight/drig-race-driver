@@ -307,6 +307,9 @@ pub struct Mobile {
     /// Touches that were down when the layer last changed; ignored until lifted.
     blocked: Vec<u64>,
     pub tilt: Option<Tilt>,
+    /// Tilt was chosen on a page: how the phone is held when the race goes on
+    /// is straight ahead, not how it was held over the page.
+    settle: bool,
     /// `device=auto`: a connected gamepad takes over (P11b).
     pub pad_takeover: bool,
     /// A gamepad has taken over: zones hidden, touches and tilt ignored.
@@ -333,6 +336,7 @@ impl Mobile {
             fingers: Fingers::new(setup.feel),
             blocked: Vec::new(),
             tilt,
+            settle: false,
             pad_takeover: false,
             pad: false,
         }
@@ -350,17 +354,27 @@ impl Mobile {
             && (zone.layer != Layer::Replay || self.replay.shows(zone.button))
     }
 
-    /// Takes a new arrangement and feel at once; the way to steer stays until
-    /// the next race, which also starts the tilt sensor if it needs it.
+    /// Takes what the player chose at once, also another way to steer. The
+    /// bindings must be those of the same way ([`crate::input_options`]), and
+    /// the phone's sensor follows [`Self::tilt`] (`android_sensor.rs`).
     pub fn arrange(&mut self, new: Setup) {
-        let new = Setup { steering: self.setup.steering, ..new };
-        if new != self.setup {
-            self.setup = new;
-            self.place();
-            self.drawn = false;
-            self.fingers.feel = new.feel;
-            self.fingers.clear();
+        if new == self.setup {
+            return;
         }
+        self.tilt = match (new.steering, self.tilt.take()) {
+            (Steering::Tilt(settings), Some(mut tilt)) => {
+                tilt.set(settings);
+                Some(tilt)
+            }
+            (Steering::Tilt(settings), None) => Some(Tilt::new(settings)),
+            _ => None,
+        };
+        self.settle = self.tilt.as_ref().is_some_and(|tilt| self.settle || tilt.neutral().is_none());
+        self.setup = new;
+        self.place();
+        self.drawn = false;
+        self.fingers.feel = new.feel;
+        self.fingers.clear();
     }
 
     /// Moves the buttons in from the sides, as little as it takes for all
@@ -474,6 +488,18 @@ impl Mobile {
             (Some(tilt), _) => tilt.neutral().map(|_| tilt.raw()),
             (None, Steering::Buttons) => None,
             (None, _) => Some(0.5 + 0.5 * self.fingers.steer()),
+        }
+    }
+
+    /// The sensor's reading of this frame, and CENTRE.
+    fn tilt_by(&mut self, up: Option<[f32; 3]>, dt: f32, recentre: bool) {
+        let Some(tilt) = self.tilt.as_mut() else { return };
+        tilt.update(up, dt);
+        let settled = self.settle && self.layer == Layer::Drive && tilt.neutral().is_some();
+        if recentre || settled {
+            tilt.recentre();
+            self.settle = false;
+            log_line!("drive_tilt recentre neutral_deg={:?}", tilt.neutral());
         }
     }
 
@@ -609,13 +635,7 @@ fn update(
     mobile.held = mobile.fingers.step(&down, &lifted, &zones, dt);
     let recentre = mobile.held.down(Button::Recentre) && !mobile.previous.down(Button::Recentre);
     let up = reading.and_then(|r| r.0.lock().ok().and_then(|g| *g));
-    if let Some(t) = mobile.tilt.as_mut() {
-        t.update(up, dt);
-        if recentre {
-            t.recentre();
-            log_line!("drive_tilt recentre neutral_deg={:?}", t.neutral());
-        }
-    }
+    mobile.tilt_by(up, dt, recentre);
 }
 
 /// Fingers for pictures and tests on a desktop, which has one mouse:
@@ -873,13 +893,11 @@ pub fn install(app: &mut App, setup: Setup, pad_takeover: bool) {
             }
         });
     #[cfg(target_os = "android")]
-    if matches!(setup.steering, Steering::Tilt(_)) {
-        crate::android_sensor::install(app);
-    }
+    crate::android_sensor::install(app);
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::Button;
     use super::*;
 
@@ -1124,17 +1142,149 @@ mod tests {
     }
 
     #[test]
-    fn a_new_arrangement_applies_at_once_and_the_way_to_steer_later() {
+    fn a_new_arrangement_applies_at_once() {
         let mut m = Mobile::new(Steering::Drag.into());
         m.drawn = true;
         let setup = |steering, layout: &str| Setup { changes: Changes::parse(layout).unwrap(), ..Setup::from(steering) };
-        // Changes of another way to steer move nothing here, but are kept.
+        let gas = |m: &Mobile| m.placed.iter().find(|p| p.zone.button == Button::Throttle).unwrap().zone.rect.x1;
         m.arrange(setup(Steering::Drag, "standard"));
         assert!(m.drawn);
+        m.arrange(setup(Steering::Drag, "drag.gas:-100:0:100:100"));
+        assert!(!m.drawn && (gas(&m) - 0.9).abs() < 1e-3);
+        // Another way to steer has a layout of its own.
         m.arrange(setup(Steering::Stick, "drag.gas:-100:0:100:100"));
-        assert!(!m.drawn && m.setup.steering == Steering::Drag);
-        let gas = m.placed.iter().find(|p| p.zone.button == Button::Throttle).unwrap();
-        assert!((gas.zone.rect.x1 - 0.9).abs() < 1e-3, "{gas:?}");
+        assert!(gas(&m) > 0.95 && m.placed.iter().any(|p| p.zone.button == Button::Stick));
+    }
+
+    /// A phone held like a wheel, turned to the right by so many degrees.
+    fn held(degrees: f32) -> Option<[f32; 3]> {
+        let angle = (90. - degrees).to_radians();
+        Some([angle.sin(), angle.cos(), 0.])
+    }
+
+    /// Steers with what the screen offers, as the race reads it: to the left
+    /// (-1), not at all (0) or to the right (1).
+    fn steer(app: &mut App, way: f32) -> f32 {
+        let mut m = app.world_mut().resource_mut::<Mobile>();
+        m.layer = Layer::Drive;
+        let zones = live(&m.placed.iter().map(|p| p.zone).collect::<Vec<_>>(), Layer::Drive, false);
+        let middle = |button| {
+            let r = zones.iter().find(|z| z.button == button).unwrap_or_else(|| panic!("no {button:?}")).rect;
+            ((r.x0 + r.x1) / 2., (r.y0 + r.y1) / 2.)
+        };
+        m.fingers.clear();
+        let finger = match m.setup.steering {
+            Steering::Tilt(_) => None,
+            _ if way == 0. => None,
+            Steering::Drag => Some((middle(Button::DragArea), 0.1)),
+            Steering::Stick => Some((middle(Button::Stick), 0.1)),
+            Steering::Buttons if way < 0. => Some((middle(Button::SteerLeft), 0.)),
+            Steering::Buttons => Some((middle(Button::SteerRight), 0.)),
+        };
+        let down = |new, moved| finger.map(|((x, y), far)| Touch { id: 1, at: (x + way * far * moved, y), new });
+        m.fingers.step(down(true, 0.).as_slice(), &[], &zones, 0.016);
+        m.held = m.fingers.step(down(false, 1.).as_slice(), &[], &zones, 0.016);
+        m.tilt_by(held(0.), 1., false);
+        m.tilt_by(held(way * 30.), 1., false);
+        app.update();
+        // The race has the left side positive.
+        -app.world().resource::<crate::input::Actions>().controls().steering
+    }
+
+    pub(crate) fn steers(app: &mut App, what: &str) {
+        for way in [-1., 0., 1., 0.] {
+            let got = steer(app, way);
+            assert!(if way == 0. { got == 0. } else { got * way > 0.5 }, "{what}: {way} gives {got}");
+        }
+    }
+
+    /// The pages of a race with the touch controls `settings` starts with.
+    fn race_with_pages(settings: crate::input::Settings) -> App {
+        let mut app = App::new();
+        app.init_resource::<crate::input::ShiftQueue>().add_systems(PreUpdate, crate::input::sample);
+        give_pages(&mut app, settings);
+        app.update();
+        app
+    }
+
+    /// Gives a race the touch controls and the pages.
+    pub(crate) fn give_pages(app: &mut App, settings: crate::input::Settings) {
+        let root = std::path::Path::new("missing");
+        app.insert_resource(crate::input::load(root, &settings, true).unwrap().0)
+            .insert_resource(Mobile::new(settings.touch_setup()))
+            .insert_resource(crate::front_end::FrontEnd::options_menu(
+                crate::front_end::Video::from_settings(&crate::settings::Settings::default()),
+                default(),
+            ));
+        crate::input_options::install(app, root, &settings, true);
+    }
+
+    pub(crate) fn choose(app: &mut App, change: impl FnOnce(&mut crate::input::Settings)) {
+        change(&mut app.world_mut().resource_mut::<crate::front_end::FrontEnd>().input);
+        app.update();
+    }
+
+    /// A way to steer chosen in a race steers at once, from every way to every
+    /// other. It took neither the old nor the new one until 1 January 2027.
+    #[test]
+    fn every_way_to_steer_works_as_soon_as_it_is_chosen() {
+        use crate::input::{Settings, TouchSteering};
+        for (from, was) in TouchSteering::ALL {
+            for (to, is) in TouchSteering::ALL {
+                let mut app = race_with_pages(Settings { touch_steering: Some(from), ..default() });
+                steers(&mut app, &format!("{was} at the start"));
+                choose(&mut app, |input| input.touch_steering = Some(to));
+                steers(&mut app, &format!("{was} to {is}"));
+                let m = app.world().resource::<Mobile>();
+                assert_eq!(m.tilt.is_some(), to == TouchSteering::Tilt, "the sensor follows this");
+                let pictured = |button| m.placed.iter().any(|p| p.zone.button == button);
+                assert_eq!(pictured(Button::SteerLeft), to == TouchSteering::Buttons, "{is}");
+                assert_eq!(pictured(Button::Stick), to == TouchSteering::Stick, "{is}");
+                choose(&mut app, |input| input.touch_steering = Some(from));
+                steers(&mut app, &format!("{was} to {is} and back"));
+            }
+        }
+    }
+
+    /// What waits for the next race leaves the running one as it was.
+    #[test]
+    fn a_row_that_waits_does_not_take_the_steering_away() {
+        use crate::input::{Device, Settings, TouchSteering};
+        for (way, name) in TouchSteering::ALL {
+            let mut app = race_with_pages(Settings { touch_steering: Some(way), ..default() });
+            choose(&mut app, |input| (input.touch, input.device) = (Some(false), Device::Keyboard));
+            steers(&mut app, name);
+            // And with a change that does not wait.
+            choose(&mut app, |input| input.touch_steering = Some(TouchSteering::Buttons));
+            steers(&mut app, name);
+        }
+    }
+
+    #[test]
+    fn the_settings_of_tilt_apply_while_it_steers() {
+        let mut m = Mobile::new(ALL[0].into());
+        m.layer = Layer::Menu;
+        let tilt = |max_angle, neutral| Setup::from(Steering::Tilt(tilt::Settings { max_angle, neutral, smoothing: 0. }));
+        m.arrange(tilt(30., None));
+        m.tilt_by(held(10.), 1., false);
+        m.tilt_by(held(25.), 1., false);
+        assert!((m.steer_shown() - 0.5).abs() < 1e-3, "{}", m.steer_shown());
+        // A shorter way to full lock: straight ahead stays where it was.
+        m.arrange(tilt(15., None));
+        m.tilt_by(held(25.), 1., false);
+        assert!((m.steer_shown() - 1.).abs() < 1e-3);
+        m.arrange(tilt(20., Some(5.)));
+        m.tilt_by(held(15.), 1., false);
+        assert!((m.steer_shown() - 0.5).abs() < 1e-3);
+        // Auto again, chosen over a page with the phone held at 40 degrees:
+        // straight ahead is how it is held when the race goes on.
+        m.arrange(tilt(20., None));
+        m.tilt_by(held(40.), 1., false);
+        m.layer = Layer::Drive;
+        m.tilt_by(held(8.), 1., false);
+        assert!(m.steer_shown() == 0. && m.tilt.as_ref().unwrap().neutral().is_some_and(|n| (n - 8.).abs() < 1e-3));
+        m.tilt_by(held(18.), 1., false);
+        assert!((m.steer_shown() - 0.5).abs() < 1e-3, "once only");
     }
 
     /// What the race HUD keeps clear of (hud_layout.rs tests that it does).

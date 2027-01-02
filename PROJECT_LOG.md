@@ -211,6 +211,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2206](log/F2206.md) | 2027-01-01 | Picture gaps against the original: grilles, position list, plain scenery in car reflections |
 | [F2205](log/F2205.md) | 2027-01-01 | Phones get a 40 FPS limit and heat protection |
 | [F2204](log/F2204.md) | 2027-01-01 | GSR 2 is an option in the phone's graphics menu |
+| [F2203](log/F2203.md) | 2027-01-01 | A new way to steer by touch works at once in a race |
 | [F2202](log/F2202.md) | 2027-01-01 | Hanging parts stop at walls, props and debris |
 | [F2201](log/F2201.md) | 2027-01-02 | With opponents the race goes on after the player's wreck until its screen opens |
 | [F2200](log/F2200.md) | 2026-12-30 | The tunnelling protection sweeps the player's slabs |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2152](log/F2152.md) | 2026-12-31 | Road paint and tyre marks lie under the light rays |
 | [F2151](log/F2151.md) | 2027-01-01 | Correction to F2142: why the staged hit into the rear wheel is harder now |
 | [F2150](log/F2150.md) | 2026-12-30 | A race for two in Race Day: host it or join it by address |
-| [F2149](log/F2149.md) | 2026-12-28 | Two programs drive one race over a network connection |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

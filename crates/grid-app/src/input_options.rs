@@ -66,7 +66,7 @@ pub const ROWS: [(Row, &str, &str); 21] = [
     (Row::Mirrored, "Left-handed layout", "Gas and brake on the left, steering on the right."),
     (Row::Layout, "Edit touch layout", "Move each button, and change its size and opacity. Every way of steering keeps its own layout."),
     (Row::TiltAngle, "Tilt for full lock", "How far you turn the phone for full steering."),
-    (Row::TiltNeutral, "Straight ahead", "Auto: how you hold the phone when the race starts, and again with CENTRE. Or a fixed angle."),
+    (Row::TiltNeutral, "Straight ahead", "Auto: how you hold the phone when you start to drive, and again with CENTRE. Or a fixed angle."),
     (Row::TiltSmoothing, "Tilt smoothing", "More smoothing is calmer, less answers faster."),
 ];
 
@@ -328,7 +328,8 @@ impl Row {
             Row::Feedback => feedback,
             Row::Pictures | Row::Strength(_) | Row::Tune(..) => true,
             Row::Sensitivity | Row::DeadZone | Row::Mirrored | Row::Layout => true,
-            Row::Device | Row::Touch | Row::Steering | Row::TiltAngle | Row::TiltNeutral | Row::TiltSmoothing => false,
+            Row::Steering | Row::TiltAngle | Row::TiltNeutral | Row::TiltSmoothing => true,
+            Row::Device | Row::Touch => false,
         }
     }
 }
@@ -382,13 +383,16 @@ fn apply(
         return;
     }
     if before.is_some() {
-        let now = Settings { device: source.started.device, touch: source.started.touch, tilt: source.started.tilt, ..input };
+        // The device and whether there are touch controls wait for the next
+        // race. The bindings and the buttons on the screen must be made from
+        // the same settings: one without the other does not steer.
+        let now = Settings { device: source.started.device, touch: source.started.touch, ..input };
         match crate::input::load(&source.root, &now, source.touch) {
             Ok((new, _)) => actions.rebind(new),
             Err(error) => warn!("input settings not applied: {error}"),
         }
         if let Some(mut mobile) = mobile {
-            mobile.arrange(input.touch_setup());
+            mobile.arrange(now.touch_setup());
         }
         log_line!("drive_input_settings version=1 event=apply {input}");
     }

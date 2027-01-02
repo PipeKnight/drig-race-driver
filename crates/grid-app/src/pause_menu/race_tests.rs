@@ -520,6 +520,29 @@ fn pause_menu_freezes_the_race_and_resumes_bit_identically() {
     });
 }
 
+/// The way to steer chosen in a race steers it, and after Restart Race too.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
+fn a_new_way_to_steer_by_touch_outlasts_a_restart() {
+    use crate::touch_controls::tests::{choose, give_pages, steers};
+    big_stack(|| {
+        let mut app = race_app();
+        give_pages(&mut app, input::Settings::default());
+        app.update();
+        steers(&mut app, "tilt");
+        for (way, name) in input::TouchSteering::ALL.into_iter().rev() {
+            choose(&mut app, |input| input.touch_steering = Some(way));
+            steers(&mut app, name);
+            app.world_mut().resource_scope(|world, mut driving: Mut<Driving>| {
+                crate::restart(&mut driving, Some(&mut world.resource_mut::<time_trial::Trial>()));
+            });
+            app.update();
+            assert!(ticks(&app) < 3, "restarted");
+            steers(&mut app, &format!("{name} after a restart"));
+        }
+    });
+}
+
 #[test]
 #[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
 fn restart_race_resets_cars_damage_ai_timing_and_props() {
