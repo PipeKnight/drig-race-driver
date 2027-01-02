@@ -278,6 +278,7 @@ The log then shows `device_profile name=...` and `gpu_preprocessing mode=none`. 
 |---|---|---|
 | FPS counter | On / Off (`[osd] fps`) | at once |
 | Render height | Auto / 720 / 900 / 1080 / Native (`[video] render_height`; Auto is dynamic 480-720 rows and shows the current rows, e.g. `Auto (624)`, F559; another value from the file shows as is and goes to Auto on the next change) | at once |
+| Upscaling (Graphics page) | Standard / GSR 2 (`[video] upscaler`; GSR 2 builds the picture from several frames, Q67) | at once; greyed at the native render height |
 | Present mode | Fifo (vsync) / Auto vsync / Auto no vsync (`[video] present_mode`) | at once (Bevy reconfigures the swapchain) |
 | Refresh rate | System / 60 / 90 / 120 Hz (`[video] refresh_hz`; 60 by default on Android since F636) | at once on Android (`ANativeWindow_setFrameRate` and the frame cap; System sends 0 = no preference and has no cap); no effect on the desktop |
 | Frame latency | Default (2) / 1 / 2 / 3 (`[video] frame_latency`) | next start (wgpu reads it only when the swapchain is created) |

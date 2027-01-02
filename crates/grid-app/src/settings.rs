@@ -655,6 +655,16 @@ pub enum MetalFx {
     Temporal,
 }
 
+/// `[video] upscaler`: how a phone stretches the scene to the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PhoneUpscaler {
+    /// A plain stretch.
+    #[default]
+    Bilinear,
+    /// Snapdragon Game Super Resolution 2 (temporal_upscale.rs).
+    Gsr2,
+}
+
 /// Values from the settings files. `None` keeps the built-in default.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
@@ -884,6 +894,8 @@ pub struct Settings {
     pub update_last_check: Option<u64>,
     /// `[video] render_height`: `auto`, `native` or rows (render_scale.rs).
     pub render_height: Option<crate::render_scale::RenderHeight>,
+    /// `[video] upscaler` (temporal_upscale.rs); phones only.
+    pub upscaler: PhoneUpscaler,
     /// MetalFX for a scaled macOS view. Unset prefers Temporal, then Spatial.
     pub metalfx: Option<MetalFx>,
     /// `[video] render_height_version`: [`RENDER_HEIGHT_VERSION`] once the
@@ -1581,6 +1593,13 @@ impl Settings {
                         parse_size(value)
                             .ok_or_else(|| at("`resolution` is WIDTHxHEIGHT, e.g. 1920x1080".into()))?,
                     )
+                }
+                ("video", "upscaler") => {
+                    self.upscaler = match value.to_ascii_lowercase().as_str() {
+                        "bilinear" => PhoneUpscaler::Bilinear,
+                        "gsr2" => PhoneUpscaler::Gsr2,
+                        _ => return Err(at("upscaler needs bilinear or gsr2".into())),
+                    };
                 }
                 ("video", "metalfx") => {
                     self.metalfx = Some(match value.to_ascii_lowercase().as_str() {
@@ -2862,6 +2881,7 @@ display_mode_hz = 30
             fps_limit: crate::refresh_pace::Limit::Off,
             refresh_pacing: crate::refresh_pace::Mode::Auto,
             anti_aliasing: None,
+            upscaler: PhoneUpscaler::Gsr2,
             window: None,
             window_size: None,
             picture: Default::default(),
@@ -2872,7 +2892,7 @@ display_mode_hz = 30
         let new = with_keys(&new, "video", &video.keys());
         assert_eq!(
             new,
-            "# phone\n[osd]\nminimap = off # mine\nfps = off # counter\n[video]\nrender_height = native # cap\npresent_mode = auto_vsync\nrefresh_hz = 120\nrender_height_version = 2\nrefresh_hz_version = 1\n[assists]\ntcs=on\n"
+            "# phone\n[osd]\nminimap = off # mine\nfps = off # counter\n[video]\nrender_height = native # cap\npresent_mode = auto_vsync\nrefresh_hz = 120\nupscaler = gsr2\nrender_height_version = 2\nrefresh_hz_version = 1\n[assists]\ntcs=on\n"
         );
         let mut s = Settings::new();
         s.apply(&new, Path::new(".")).unwrap();
@@ -3321,6 +3341,12 @@ resolution = 1280x720
         settings.apply("[video]\nmetalfx = Temporal", Path::new(".")).unwrap();
         assert_eq!(settings.metalfx, Some(MetalFx::Temporal));
         assert!(settings.apply("[video]\nmetalfx = unknown", Path::new(".")).is_err());
+        assert_eq!(settings.upscaler, PhoneUpscaler::Bilinear, "the owner's default (Q67)");
+        settings.apply("[video]\nupscaler = GSR2", Path::new(".")).unwrap();
+        assert_eq!(settings.upscaler, PhoneUpscaler::Gsr2);
+        settings.apply("[video]\nupscaler = bilinear", Path::new(".")).unwrap();
+        assert_eq!(settings.upscaler, PhoneUpscaler::Bilinear);
+        assert!(settings.apply("[video]\nupscaler = fsr", Path::new(".")).is_err());
         assert_eq!(settings.render_height, Some(crate::render_scale::RenderHeight::Rows(945)));
     }
 

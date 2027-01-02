@@ -1,6 +1,8 @@
 //! Temporal upscaler for the phone (row 464, docs/ANDROID_PLAN.md "A temporal
 //! upscaler"): Snapdragon Game Super Resolution 2, the two-pass fragment
-//! variant. Developer switch, off by default: `GRID_UPSCALER=gsr2`.
+//! variant. Off by default (Q67); `[video] upscaler`, the Graphics page's
+//! "Upscaling", turns it on or off on a phone, `GRID_UPSCALER=gsr2` on any
+//! machine.
 //!
 //! The camera is jittered by less than a texel each frame. The first pass
 //! writes motion and depth edges at render size, the second resolves the scene
@@ -16,6 +18,7 @@
 //! panes of the near cars are drawn into the motion target, or the lettering
 //! on the glass would take the road's motion.
 use crate::render_scale::{Filter, SceneDisplay};
+use crate::settings::PhoneUpscaler;
 use bevy::{
     anti_alias::smaa::Smaa,
     asset::{AssetId, uuid_handle},
@@ -25,7 +28,7 @@ use bevy::{
     pbr::JitterKeepsPipelines,
     prelude::*,
     render::{
-        RenderApp, RenderStartup,
+        Render, RenderApp, RenderSystems,
         camera::{MipBias, TemporalJitter},
         extract_component::{ExtractComponent, ExtractComponentPlugin},
         mesh::{RenderMesh, RenderMeshBufferInfo, allocator::MeshAllocator},
@@ -84,10 +87,17 @@ struct Frame {
     boxes: [CarBox; MAX_CARS],
 }
 
-/// Whether the developer switch asks for it.
-pub(crate) fn enabled() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::dev::var("GRID_UPSCALER").is_ok_and(|v| v == "gsr2"))
+/// Whether the scene is scaled with it: the developer switch decides, else the
+/// player's setting on a phone.
+pub(crate) fn wanted(setting: PhoneUpscaler) -> bool {
+    wanted_for(crate::dev::var("GRID_UPSCALER").ok().as_deref(), setting, crate::mobile::enabled())
+}
+
+fn wanted_for(switch: Option<&str>, setting: PhoneUpscaler, phone: bool) -> bool {
+    match switch {
+        Some(switch) => switch.eq_ignore_ascii_case("gsr2"),
+        None => phone && setting == PhoneUpscaler::Gsr2,
+    }
 }
 
 /// A Halton (2, 3) sequence, 32 long: 8 samples per screen pixel at half the
@@ -133,7 +143,7 @@ struct Pane {
 const PANE_STRIDE: u64 = 80;
 
 /// What this module puts on the scene camera.
-pub(crate) type Owned = (History, TemporalJitter, MipBias);
+pub(crate) type Owned = (History, TemporalJitter, MipBias, JitterKeepsPipelines);
 
 impl History {
     pub(crate) fn new(input: Handle<Image>, screen: UVec2, images: &mut Assets<Image>) -> Self {
@@ -149,6 +159,18 @@ impl History {
             frame: default(),
             panes: default(),
         }
+    }
+
+    /// Takes the scene from an image of another size. The outputs have the
+    /// screen's size, so they and what they gathered stay; making them anew at
+    /// every step of the dynamic height cost the phone about 26 ms. False when
+    /// the screen itself changed.
+    pub(crate) fn rescale(&mut self, input: &Handle<Image>, screen: UVec2) -> bool {
+        let fits = self.screen == screen;
+        if fits {
+            self.input = input.clone();
+        }
+        fits
     }
 }
 
@@ -592,24 +614,39 @@ fn draw(
     }
 }
 
-/// Installed only with the developer switch.
+/// Installed on phones and with the developer switch; does nothing, and builds
+/// no pipeline, until the scene camera has a [`History`].
 pub(crate) fn install(app: &mut App) {
     let shader = Shader::from_wgsl(include_str!("temporal_upscale.wgsl"), "grid_temporal_upscale.wgsl");
     let _ = app.world_mut().resource_mut::<Assets<Shader>>().insert(SHADER.id(), shader);
     app.add_plugins((
         ExtractComponentPlugin::<History>::default(),
         ExtractComponentPlugin::<JitterKeepsPipelines>::default(),
-    ))
-    .add_systems(
-        PostUpdate,
-        (present.before(bevy::ui::UiSystems::Prepare), update.after(TransformSystems::Propagate)),
-    );
+    ));
+    schedule(app);
     if let Some(render) = app.get_sub_app_mut(RenderApp) {
         render
             .init_resource::<SpecializedMeshPipelines<PanePipeline>>()
-            .add_systems(RenderStartup, initialize)
-            .add_systems(Core3d, draw.in_set(Passes).after(upscaling));
+            .add_systems(
+                Render,
+                initialize
+                    .in_set(RenderSystems::PrepareResources)
+                    .run_if(any_with_component::<History>.and_then(not(resource_exists::<Pipelines>))),
+            )
+            .add_systems(Core3d, draw.in_set(Passes).after(upscaling).run_if(resource_exists::<Pipelines>));
     }
+}
+
+fn schedule(app: &mut App) {
+    app.add_systems(
+        PostUpdate,
+        // After `apply`, which gives and takes the history: what these two did
+        // for one it has just taken would stay on the camera and the screen.
+        (
+            present.after(crate::render_scale::apply).before(bevy::ui::UiSystems::Prepare),
+            update.after(crate::render_scale::apply).after(TransformSystems::Propagate),
+        ),
+    );
 }
 
 #[cfg(test)]
@@ -619,6 +656,75 @@ mod tests {
     fn moved(previous: Mat4, ndc: Vec3) -> Vec2 {
         let before = previous * ndc.extend(1.);
         ndc.truncate() - before.truncate().truncate() / before.w
+    }
+
+    /// Q67: a phone's player turns it on; the developer switch wins.
+    #[test]
+    fn a_phone_scales_with_gsr2_when_its_player_chose_it() {
+        use PhoneUpscaler::*;
+        assert!(!wanted_for(None, PhoneUpscaler::default(), true));
+        assert!(wanted_for(None, Gsr2, true));
+        assert!(!wanted_for(None, Gsr2, false));
+        assert!(wanted_for(Some("gsr2"), Bilinear, false));
+        assert!(!wanted_for(Some("bilinear"), Gsr2, true));
+    }
+
+    /// Turned off in a race, the camera stands still again and the screen shows
+    /// the scene, not the last picture of GSR 2; and it can be turned on again.
+    #[test]
+    fn switching_off_in_a_race_leaves_nothing_behind() {
+        use crate::render_scale::{RenderScale, apply};
+        use bevy::{camera::RenderTarget, window::PrimaryWindow};
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Assets<SceneDisplay>>()
+            .init_resource::<UiScale>()
+            .insert_resource(RenderScale::at_rows(540))
+            .add_systems(PostUpdate, apply.before(bevy::ui::UiSystems::Prepare));
+        schedule(&mut app);
+        app.world_mut().spawn((Window { resolution: (1920, 1080).into(), ..default() }, PrimaryWindow));
+        let camera = app.world_mut().spawn((crate::ViewerCamera, Camera3d::default())).id();
+        let turn = |app: &mut App, on| {
+            app.world_mut().resource_mut::<RenderScale>().set_temporal(on);
+            app.update();
+        };
+        let owns = |app: &App| {
+            let camera = app.world().entity(camera);
+            [camera.contains::<History>(), camera.contains::<TemporalJitter>(), camera.contains::<MipBias>()]
+        };
+        // Whether the screen shows the image the scene is drawn to.
+        let plain = |app: &App| {
+            let Some(RenderTarget::Image(target)) = app.world().get::<RenderTarget>(camera) else { return false };
+            let mut shown = app.world().resource::<Assets<SceneDisplay>>().iter();
+            shown.all(|(_, d)| d.image == target.handle && d.filter == Filter::Bilinear)
+        };
+        for _ in 0..2 {
+            turn(&mut app, true);
+            app.world().get::<History>(camera).unwrap().ready.store(true, Ordering::Release);
+            app.update();
+            assert_eq!((owns(&app), plain(&app)), ([true; 3], false));
+            turn(&mut app, false);
+            assert_eq!((owns(&app), plain(&app)), ([false; 3], true));
+            app.update();
+            assert_eq!((owns(&app), plain(&app)), ([false; 3], true));
+        }
+    }
+
+    /// A step of the dynamic height keeps the outputs and their content; a
+    /// new screen size does not.
+    #[test]
+    fn another_render_height_keeps_the_history() {
+        let mut images = Assets::<Image>::default();
+        let mut image = |rows| images.add(Image::new_target_texture(2 * rows, rows, OUTPUT_FORMAT, None));
+        let (first, second) = (image(72), image(54));
+        let mut history = History::new(first, UVec2::new(240, 108), &mut images);
+        history.ready.store(true, Ordering::Release);
+        let outputs = history.outputs.clone();
+        assert!(history.rescale(&second, UVec2::new(240, 108)));
+        assert_eq!((&history.input, &history.outputs), (&second, &outputs));
+        assert!(history.ready.load(Ordering::Acquire));
+        assert!(!history.rescale(&second, UVec2::new(108, 240)));
     }
 
     #[test]

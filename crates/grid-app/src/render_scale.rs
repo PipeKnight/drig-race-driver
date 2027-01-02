@@ -709,9 +709,46 @@ pub struct RenderScale {
     display: Option<Entity>,
     /// `GRID_UPSCALER`.
     upscaler: Upscaler,
+    /// GSR 2 draws the image for the screen (temporal_upscale.rs).
+    temporal: bool,
 }
 
 impl RenderScale {
+    /// GSR 2 on or off from the Video screen, applied on the next frame. Only
+    /// a phone has the choice.
+    pub(crate) fn set_upscaler(&mut self, setting: crate::settings::PhoneUpscaler) {
+        if crate::mobile::enabled() {
+            self.set_temporal(crate::temporal_upscale::wanted(setting));
+        }
+    }
+
+    pub(crate) fn set_temporal(&mut self, temporal: bool) {
+        if self.temporal != temporal {
+            self.temporal = temporal;
+            self.screen = UVec2::ZERO;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn at_rows(rows: u32) -> Self {
+        Self {
+            height: RenderHeight::Rows(rows),
+            screen: UVec2::ZERO,
+            scale_factor: 1.,
+            render: UVec2::ZERO,
+            supersampled: false,
+            dynamic: None,
+            hold: false,
+            thermal_share: None,
+            #[cfg(target_os = "macos")]
+            metalfx: Some(crate::settings::MetalFx::Off),
+            image: None,
+            display: None,
+            upscaler: Upscaler::Bilinear,
+            temporal: false,
+        }
+    }
+
     /// A new cap from the Video screen, applied on the next frame.
     pub fn set_height(&mut self, height: RenderHeight) {
         if self.height != height {
@@ -920,7 +957,7 @@ impl UiMaterial for SceneDisplay {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn apply(
+pub(crate) fn apply(
     mut commands: Commands,
     mut scale: ResMut<RenderScale>,
     window: Query<&Window, With<PrimaryWindow>>,
@@ -931,6 +968,7 @@ fn apply(
     mut displays: ResMut<Assets<SceneDisplay>>,
     touch: Option<Res<crate::touch_controls::Mobile>>,
     mut ui_scale: ResMut<UiScale>,
+    mut history: Query<&mut crate::temporal_upscale::History>,
     #[cfg(target_os = "macos")] previous: Query<(Option<&crate::spatial::Spatial>, Has<bevy::anti_alias::taa::TemporalAntiAliasing>)>,
 ) {
     let (Some(w), Some((camera, smooth))) = (window.iter().next(), viewer.iter().next()) else {
@@ -978,7 +1016,7 @@ fn apply(
         // Native: the 3D camera draws to the window as before.
         if scale.image.take().is_some() {
             commands.entity(camera).insert(RenderTarget::default());
-            if crate::temporal_upscale::enabled() {
+            if history.contains(camera) {
                 commands.entity(camera).remove::<crate::temporal_upscale::Owned>();
             }
             #[cfg(target_os = "macos")]
@@ -1010,9 +1048,15 @@ fn apply(
             // Positions in the view stay the window's (the mouse on the letters).
             scale_factor: if double.is_some() { 2. * w.scale_factor() } else { 1. },
         }));
-    if crate::temporal_upscale::enabled() && double.is_none() {
+    // The garage stays with the plain stretch: its people have no motion here.
+    let temporal = scale.temporal && double.is_none() && garage.is_none();
+    // Another height on the same screen: GSR 2 goes on with what it has.
+    let kept = temporal && history.get_mut(camera).is_ok_and(|mut h| h.rescale(&image, screen));
+    if temporal && !kept {
         let history = crate::temporal_upscale::History::new(image.clone(), screen, &mut images);
         commands.entity(camera).insert(history);
+    } else if !temporal && history.contains(camera) {
+        commands.entity(camera).remove::<crate::temporal_upscale::Owned>();
     }
     #[cfg(target_os = "macos")]
     if scale.metalfx != Some(crate::settings::MetalFx::Off) {
@@ -1030,6 +1074,8 @@ fn apply(
     // Bilinear at exactly half the size is the average of two by two pixels.
     let filter = if double.is_some() { Filter::Bilinear } else { scale.upscaler.window_filter() };
     match scale.display {
+        // The screen shows an output of GSR 2, which stays.
+        Some(_) if kept => {}
         Some(_) => {
             for node in &shown {
                 if let Some(mut display) = displays.get_mut(&node.0) {
@@ -1238,7 +1284,9 @@ pub fn install(app: &mut App, profile: &crate::settings::Settings) {
     let shader = Shader::from_wgsl(include_str!("scene_upscale.wgsl"), "grid_scene_upscale.wgsl");
     let _ = app.world_mut().resource_mut::<Assets<Shader>>().insert(UPSCALE_SHADER.id(), shader);
     let upscaler = Upscaler::from_env();
-    if crate::temporal_upscale::enabled() {
+    let temporal = crate::temporal_upscale::wanted(profile.upscaler);
+    // A phone's player can turn it on in a race.
+    if temporal || crate::mobile::enabled() {
         crate::temporal_upscale::install(app);
     }
     // MetalFX already returns a window-sized image.
@@ -1262,6 +1310,7 @@ pub fn install(app: &mut App, profile: &crate::settings::Settings) {
         image: None,
         display: None,
         upscaler,
+        temporal,
     })
     .init_resource::<Work>()
     .add_systems(Startup, check_upscaler)

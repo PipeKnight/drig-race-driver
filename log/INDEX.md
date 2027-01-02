@@ -11,6 +11,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 | [F2209](F2209.md) | 2027-01-01 | Tree light on cars without the hatched pattern |
 | [F2208](F2208.md) | 2027-01-02 | The spectator pass draws this frame's lamp samples |
 | [F2206](F2206.md) | 2027-01-01 | Picture gaps against the original: grilles, position list, plain scenery in car reflections |
+| [F2204](F2204.md) | 2027-01-01 | GSR 2 is an option in the phone's graphics menu |
 | [F2202](F2202.md) | 2027-01-01 | Hanging parts stop at walls, props and debris |
 | [F2201](F2201.md) | 2027-01-02 | With opponents the race goes on after the player's wreck until its screen opens |
 | [F2200](F2200.md) | 2026-12-30 | The tunnelling protection sweeps the player's slabs |

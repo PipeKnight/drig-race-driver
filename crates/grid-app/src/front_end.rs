@@ -23,6 +23,7 @@ use crate::pause_menu::{Labels, Nav, Options, Repeat, View};
 use crate::pc_settings::{self, Category, Context, Entry, Setting, Values};
 use crate::refresh_pace::{Limit, Mode};
 use crate::render_scale::RenderHeight;
+use crate::settings::PhoneUpscaler;
 use bevy::prelude::*;
 use bevy::window::PresentMode;
 use grid_tools::source_vehicle::assists::{Assists, Level, Transmission};
@@ -298,6 +299,8 @@ pub enum VideoRow {
     Pacing,
     /// `[video] anti_aliasing`: SMAA, DLAA and DLSS (row 396).
     AntiAliasing,
+    /// `[video] upscaler`: a phone's GSR 2 (row 464, Q67).
+    Upscaler,
     CockpitFov,
     BonnetFov,
     ChaseFov,
@@ -306,7 +309,7 @@ pub enum VideoRow {
 }
 /// (row, label, help line); the help says what the row does, the page adds
 /// when it applies.
-pub(crate) const VIDEO_ROWS: [(VideoRow, &str, &str); 14] = [
+pub(crate) const VIDEO_ROWS: [(VideoRow, &str, &str); 15] = [
     (
         VideoRow::Fps,
         "FPS counter",
@@ -356,6 +359,11 @@ pub(crate) const VIDEO_ROWS: [(VideoRow, &str, &str); 14] = [
         VideoRow::AntiAliasing,
         "Anti-aliasing",
         "How edges are smoothed. Auto uses DLAA on supported RTX cards and SMAA otherwise. DLSS renders fewer pixels and rebuilds the full picture. Needs Multisampling on.",
+    ),
+    (
+        VideoRow::Upscaler,
+        "Upscaling",
+        "How a phone stretches the 3D picture to the screen. Standard: fastest. GSR 2: builds it from several frames, with calmer and finer lines, for up to about 4 frames per second less. No effect at the native render height.",
     ),
     (
         VideoRow::CockpitFov,
@@ -459,6 +467,8 @@ pub struct Video {
     pub refresh_pacing: Mode,
     /// `[video] anti_aliasing`, None follows the GPU at race startup.
     pub anti_aliasing: Option<u8>,
+    /// `[video] upscaler`, for phones.
+    pub upscaler: PhoneUpscaler,
     /// `[video] window` and `resolution` (row 399); `None` is the default.
     pub window: Option<crate::settings::WindowMode>,
     pub window_size: Option<(u32, u32)>,
@@ -484,6 +494,7 @@ impl Video {
             fps_limit: s.video_fps_limit(),
             refresh_pacing: s.video_refresh_pacing(),
             anti_aliasing: s.anti_aliasing,
+            upscaler: s.upscaler,
             // An explicit `windowed` is the default.
             window: s.window.filter(|mode| *mode == crate::settings::WindowMode::Fullscreen),
             window_size: s.window_resolution,
@@ -533,6 +544,7 @@ impl Video {
                 "anti_aliasing",
                 self.anti_aliasing.map(|code| crate::graphics::aa_name(code).into()),
             ),
+            ("upscaler", (self.upscaler == PhoneUpscaler::Gsr2).then(|| "gsr2".into())),
             (
                 "window",
                 self.window.map(|mode| match mode {
@@ -568,6 +580,7 @@ impl Video {
             VideoRow::FpsLimit => self.fps_limit = from.fps_limit,
             VideoRow::Pacing => self.refresh_pacing = from.refresh_pacing,
             VideoRow::AntiAliasing => self.anti_aliasing = from.anti_aliasing,
+            VideoRow::Upscaler => self.upscaler = from.upscaler,
             VideoRow::CockpitFov => self.fov.cockpit = from.fov.cockpit,
             VideoRow::BonnetFov => self.fov.bonnet = from.fov.bonnet,
             VideoRow::ChaseFov => self.fov.chase = from.fov.chase,
@@ -617,6 +630,9 @@ impl Video {
             VideoRow::Pacing => self.refresh_pacing = cycle(&PACING, self.refresh_pacing, up),
             VideoRow::AntiAliasing => {
                 self.anti_aliasing = cycle(&aa_choices(), self.anti_aliasing, up)
+            }
+            VideoRow::Upscaler => {
+                self.upscaler = cycle(&[PhoneUpscaler::Bilinear, PhoneUpscaler::Gsr2], self.upscaler, up)
             }
             // A slider stops at its ends; a value from the file between two
             // steps goes to the next one.
@@ -682,6 +698,10 @@ impl Video {
             VideoRow::Latency => self
                 .frame_latency
                 .map_or("Default (2)".into(), |n| n.to_string()),
+            VideoRow::Upscaler => match self.upscaler {
+                PhoneUpscaler::Bilinear => "Standard".into(),
+                PhoneUpscaler::Gsr2 => "GSR 2".into(),
+            },
             VideoRow::DisplayMode | VideoRow::WindowSize if cfg!(target_os = "android") => "Phone screen".into(),
             VideoRow::DisplayMode => match self.window {
                 None | Some(crate::settings::WindowMode::Windowed) => "Windowed".into(),
@@ -1796,6 +1816,7 @@ fn apply_video(mut front: ResMut<FrontEnd>, mut applied: Local<Option<Video>>, t
     }
     if let Some(mut scale) = scale {
         scale.set_height(video.render_height);
+        scale.set_upscaler(video.upscaler);
     }
     if let Some(mut cameras) = cameras
         && cameras.fov != video.fov
@@ -2154,6 +2175,13 @@ mod tests {
         // Auto shows the dynamic rows rendered now.
         assert_eq!(text(&v, VideoRow::RenderHeight), "Auto");
         assert_eq!(v.value(VideoRow::RenderHeight, Some(624)), "Auto (624)");
+        // GSR 2 is off until chosen, and the file holds it only then (Q67).
+        let key = |v: &Video| v.keys().into_iter().find(|k| k.0 == "upscaler").unwrap().1;
+        assert_eq!((text(&v, VideoRow::Upscaler).as_str(), key(&v)), ("Standard", None));
+        v.change(VideoRow::Upscaler, true);
+        assert_eq!((text(&v, VideoRow::Upscaler).as_str(), key(&v).as_deref()), ("GSR 2", Some("gsr2")));
+        v.change(VideoRow::Upscaler, true);
+        assert_eq!(v.upscaler, PhoneUpscaler::Bilinear);
         // An odd value from the file goes to the first entry.
         v.render_height = RenderHeight::Rows(600);
         v.change(VideoRow::RenderHeight, false);

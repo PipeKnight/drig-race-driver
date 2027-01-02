@@ -274,7 +274,7 @@ Order: first a bench that can be trusted, then the thread that sets the frame, t
 
 ### A temporal upscaler (row 464)
 
-GSR 2 runs behind a developer switch, `GRID_UPSCALER=gsr2` (`temporal_upscale.rs`); bilinear stays the default. The owner asked to see it (22 December). It keeps 30 FPS on Donington and ends just below on Washington (`gsr2d`, `gsr2w`), so by the rule set for this study the filter was finished for the owner to judge.
+GSR 2 (`temporal_upscale.rs`) is an option of the Graphics page on phones since [F2204](../log/F2204.md), off by default (Q67). When this was written it was a developer switch, `GRID_UPSCALER=gsr2`. The owner asked to see it (22 December). It keeps 30 FPS on Donington and ends just below on Washington (`gsr2d`, `gsr2w`), so by the rule set for this study the filter was finished for the owner to judge.
 
 How it works here:
 

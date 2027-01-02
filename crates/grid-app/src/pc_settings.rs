@@ -212,7 +212,7 @@ pub fn entries(category: Category) -> Vec<Entry> {
         Category::Graphics => [
             vec![Header("Quality")],
             // Phones draw neither SMAA nor a native reconstruction.
-            video(if crate::mobile::enabled() { &[V::Detail] } else { &[V::AntiAliasing, V::Detail] }),
+            video(if crate::mobile::enabled() { &[V::Upscaler, V::Detail] } else { &[V::AntiAliasing, V::Upscaler, V::Detail] }),
             crate::graphics_options::rows(crate::mobile::enabled()).map(|opt| Row(S::Detail(opt))).collect(),
             vec![Header("Colours and effects")],
             crate::picture::ROWS.iter().map(|r| Row(S::Picture(r.0))).collect(),
@@ -385,7 +385,12 @@ impl Setting {
         let grade_off = values.video.picture.track_grade == Some(false);
         match self {
             Setting::Video(VideoRow::DisplayMode | VideoRow::WindowSize) if phone => Some(DEVICE),
-            Setting::Video(VideoRow::Refresh) if !phone => Some(DEVICE),
+            Setting::Video(VideoRow::Refresh | VideoRow::Upscaler) if !phone => Some(DEVICE),
+            Setting::Video(VideoRow::Upscaler)
+                if values.video.render_height == crate::render_scale::RenderHeight::Native =>
+            {
+                Some("Needs a render height below native.")
+            }
             Setting::Video(VideoRow::WindowSize)
                 if values.video.window == Some(crate::settings::WindowMode::Fullscreen) =>
             {
@@ -835,6 +840,7 @@ mod tests {
         let off = |values: &Values, setting: Setting| setting.off(values).is_some();
         assert_eq!(off(&values, Setting::Video(VideoRow::DisplayMode)), phone);
         assert_eq!(off(&values, Setting::Video(VideoRow::Refresh)), !phone);
+        assert_eq!(off(&values, Setting::Video(VideoRow::Upscaler)), !phone);
         assert!(!off(&values, Setting::Video(VideoRow::RenderHeight)));
         assert!(off(&values, Setting::Picture(P::ToneMap)));
         assert!(!off(&values, Setting::Picture(P::Tint)));
