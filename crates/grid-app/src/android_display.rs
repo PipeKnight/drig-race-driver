@@ -51,8 +51,10 @@ impl Display {
     }
 }
 
-/// The window to the native surface's size and the display density.
-fn fit(window: &mut Window, w: i32, h: i32, scale: f32) {
+/// The window to the native surface's size and the display density. It counts
+/// as changed only if it did change: Bevy goes through every setting of a
+/// changed window.
+fn fit(window: &mut Mut<Window>, w: i32, h: i32, scale: f32) {
     if w > 0
         && h > 0
         && (window.physical_width() != w as u32

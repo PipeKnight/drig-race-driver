@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2215](log/F2215.md) | 2027-01-02 | An unchanged interface, unmoved places and unchanged car parts are left alone |
 | [F2214](log/F2214.md) | 2027-01-02 | A phone rests at 30 frames a second where nobody touches it |
 | [F2213](log/F2213.md) | 2027-01-02 | Lamp parts outside the lamp joints share the light of the car |
 | [F2212](log/F2212.md) | 2027-01-02 | Sessions' finished records moved to the HSE cloud |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2158](log/F2158.md) | 2027-01-01 | Race for two over a real line between two networks, in real time: touches and a bad line |
 | [F2157](log/F2157.md) | 2027-01-01 | Row 469: material census on six tracks after the bindless conversions |
 | [F2156](log/F2156.md) | 2027-01-01 | The replay's touch buttons were tried on a phone |
-| [F2155](log/F2155.md) | 2026-12-31 | Replays have touch buttons, and Flashback works from Instant Replay on a phone |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

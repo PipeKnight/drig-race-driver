@@ -10,11 +10,15 @@
 //! which a pile-up does with its dents. Here a small bit table answers for
 //! nearly all of them (row 611).
 //!
+//! And the places of the frame before, for the motion vectors: Bevy compares
+//! two ticks of each mesh on the task pool, here the ticks' columns are read.
+//!
 //! `GRID_MOVED_THINGS=0` keeps Bevy's systems (comparisons).
 use crate::columns::{any_added, any_changed, mark_added, mark_changed};
 use bevy::asset::AssetEventSystems;
 use bevy::ecs::schedule::ScheduleCleanupPolicy;
 use bevy::mesh::mark_3d_meshes_as_changed_if_their_assets_changed as mark_meshes;
+use bevy::pbr::{update_mesh_previous_global_transforms as keep_places, PreviousGlobalTransform, ShadowView};
 use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use bevy::transform::components::TransformTreeChanged;
@@ -41,6 +45,10 @@ pub(crate) fn install(app: &mut App) {
         app.add_systems(PostUpdate, follow.in_set(TransformSystems::Propagate).before(propagate_parent_transforms));
         // The removed system's name still orders what followed it.
         app.add_systems(PostUpdate, mark_modified.after(AssetEventSystems).before(mark_meshes));
+        // Apps without a 3D renderer do not have it.
+        if matches!(app.remove_systems_in_set(PreUpdate, keep_places, ScheduleCleanupPolicy::RemoveSystemsOnly), Ok(1)) {
+            app.add_systems(PreUpdate, keep_moved_places);
+        }
     });
 }
 
@@ -90,6 +98,40 @@ fn mark_modified(mut meshes: Query<&mut Mesh3d>, mut events: MessageReader<Asset
     for mut mesh in &mut meshes {
         if modified.contains(mesh.0.id()) {
             mesh.set_changed();
+        }
+    }
+}
+
+/// `update_mesh_previous_global_transforms` by whole columns.
+#[allow(clippy::type_complexity)]
+fn keep_moved_places(
+    mut commands: Commands,
+    views: Query<&Camera, Or<(With<Camera3d>, With<ShadowView>)>>,
+    new: Query<(Entity, &GlobalTransform), (With<Mesh3d>, Without<PreviousGlobalTransform>)>,
+    mut meshes: Query<(Ref<GlobalTransform>, &mut PreviousGlobalTransform), With<Mesh3d>>,
+) {
+    /// Rows whose ticks are compared at once.
+    const ROWS: usize = 128;
+    if !views.iter().any(|camera| camera.is_active) {
+        return;
+    }
+    for (entity, place) in &new {
+        commands.entity(entity).try_insert(PreviousGlobalTransform(place.affine()));
+    }
+    for (place, mut before) in meshes.contiguous_iter_mut().expect("the places lie in columns") {
+        let (this, moved) = (place.this_run_tick(), place.changed_ticks_slice());
+        for from in (0..moved.len()).step_by(ROWS) {
+            let rows = from..(from + ROWS).min(moved.len());
+            let ticks = moved[rows.clone()].iter().zip(&before.changed_ticks_slice()[rows.clone()]);
+            if !ticks.fold(false, |any, (moved, kept)| any | moved.is_newer_than(*kept, this)) {
+                continue;
+            }
+            for row in rows {
+                if moved[row].is_newer_than(before.changed_ticks_slice()[row], this) {
+                    before.bypass_change_detection()[row] = PreviousGlobalTransform(place[row].affine());
+                    before.changed_ticks_slice_mut()[row] = this;
+                }
+            }
         }
     }
 }
@@ -285,6 +327,53 @@ mod tests {
         }
         assert_eq!(found[0], found[1]);
         assert!(found[0].iter().filter(|m| !m.is_empty()).count() > 20 && found[0].iter().any(|m| m.is_empty()));
+    }
+
+    /// 200 frames with some of 500 meshes moving, and new ones: after each,
+    /// every mesh has the same former place as with Bevy's system, and the
+    /// same ones count as changed.
+    #[test]
+    fn former_places_are_kept_as_by_bevys_system() {
+        type Kept = Vec<(usize, Option<([f32; 3], bool)>)>;
+        #[derive(Resource, Default)]
+        struct Former(Kept);
+        let look = |meshes: Query<(&Number, Option<Ref<PreviousGlobalTransform>>)>, mut former: ResMut<Former>| {
+            let of = |p: Ref<PreviousGlobalTransform>| (p.0.translation.to_array(), p.is_changed());
+            former.0 = meshes.iter().map(|(n, p)| (n.0, p.map(of))).collect();
+            former.0.sort_by_key(|f| f.0);
+        };
+        let mut found: [Vec<Kept>; 2] = default();
+        for (columns, found) in [true, false].into_iter().zip(&mut found) {
+            let mut app = App::new();
+            app.init_resource::<Former>().add_systems(Last, look);
+            if columns {
+                app.add_systems(PreUpdate, keep_moved_places);
+            } else {
+                app.add_plugins(TaskPoolPlugin::default()).add_systems(PreUpdate, keep_places);
+            }
+            let camera = app.world_mut().spawn((Camera3d::default(), Camera::default())).id();
+            let mut things = Vec::new();
+            for frame in 0..200usize {
+                let world = app.world_mut();
+                for n in things.len()..500 + frame / 10 {
+                    let thing = world.spawn((Number(n), Mesh3d::default(), GlobalTransform::from_xyz(n as f32, 0., 0.))).id();
+                    if n % 3 == 0 {
+                        world.entity_mut(thing).insert(Name::new("another table"));
+                    }
+                    things.push(thing);
+                }
+                for i in 0..frame % 7 {
+                    let thing = things[(frame * 131 + i * 37) % things.len()];
+                    *world.get_mut::<GlobalTransform>(thing).unwrap() = GlobalTransform::from_xyz(frame as f32, i as f32, 1.);
+                }
+                // While nothing is drawn, nothing is kept.
+                world.get_mut::<Camera>(camera).unwrap().is_active = frame % 50 < 45;
+                app.update();
+                found.push(app.world().resource::<Former>().0.clone());
+            }
+        }
+        assert_eq!(found[0], found[1]);
+        assert!(found[0].iter().flatten().filter(|f| f.1.is_some_and(|p| p.1)).count() > 500);
     }
 
     /// 200 frames in which random things move, get a parent, lose it, come

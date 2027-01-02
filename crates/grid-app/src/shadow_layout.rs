@@ -526,6 +526,29 @@ fn phase_near_world_raster(
     }
 }
 
+/// What belongs to the car, looked up again only after a change of it.
+#[derive(Default)]
+struct CarParts {
+    sources: Vec<Entity>,
+    hulls: Vec<(Entity, Entity)>,
+    /// Each once: the sources, their hulls and all that hangs on them.
+    all: Vec<Entity>,
+    /// Those of them that lie off the car.
+    lost: Vec<Entity>,
+    drivers: Vec<Entity>,
+}
+
+/// Writes `new` to `kept`; whether they differed.
+fn renew<T: PartialEq>(kept: &mut Vec<T>, new: impl Iterator<Item = T> + Clone) -> bool {
+    let mut old = kept.iter();
+    let same = new.clone().all(|n| old.next() == Some(&n)) && old.next().is_none();
+    if !same {
+        kept.clear();
+        kept.extend(new);
+    }
+    !same
+}
+
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn car_map(
     mut commands: Commands,
@@ -534,41 +557,64 @@ fn car_map(
     parts: Query<Entity, (With<super::track_surface::FocusPart>, Without<super::OpponentPart>)>,
     hulls: Query<(Entity, &super::wheel_exposure::Hull)>,
     drivers: Query<Entity, With<super::exterior_driver::PlayerDriver>>,
-    children: Query<&Children>,
+    (children, hierarchy, mut childless): (Query<&Children>, Query<Ref<Children>>, RemovedComponents<Children>),
     bounds: Query<(&Aabb, &GlobalTransform), Without<super::cockpit::focus_lod::ComponentCaster>>,
     mut lights: Query<(Entity, &GlobalTransform, &mut Cascades, Option<&mut FirstCascadeRasterDepth>)>,
     mut casters: ResMut<CarCasters>,
     fit: CarFitInputs,
-    mut last_source: Local<Option<&'static str>>,
+    (mut last_source, mut car): (Local<Option<&'static str>>, Local<CarParts>),
 ) {
+    let car = &mut *car;
     let set = &mut casters.entities;
-    set.clear();
-    set.extend(&parts);
-    for (entity, hull) in &hulls {
-        if set.contains(&hull.source) {
-            set.insert(entity);
+    let regrown = childless.read().count() > 0
+        || hierarchy.contiguous_iter().map_or(true, |mut tables| tables.any(|c| crate::columns::any_changed(&c)));
+    // All of them, so that each list is kept.
+    let mut new = regrown
+        | renew(&mut car.sources, parts.iter())
+        | renew(&mut car.hulls, hulls.iter().map(|(entity, hull)| (entity, hull.source)));
+    if new {
+        set.clear();
+        set.extend(&car.sources);
+        for &(entity, source) in &car.hulls {
+            if set.contains(&source) {
+                set.insert(entity);
+            }
         }
+        let roots: Vec<Entity> = set.iter().copied().collect();
+        for root in roots {
+            set.extend(children.iter_descendants(root));
+        }
+        car.all.clear();
+        car.all.extend(set.iter());
     }
-    let roots: Vec<Entity> = set.iter().copied().collect();
-    for root in roots {
-        set.extend(children.iter_descendants(root));
-    }
-    let boxes: Vec<(Entity, [Vec3A; 8])> = set
-        .iter()
-        .filter_map(|&e| bounds.get(e).ok().map(|(aabb, transform)| (e, box_corners(aabb, transform))))
-        .collect();
+    let boxes: Vec<(Entity, &Aabb, &GlobalTransform)> =
+        car.all.iter().filter_map(|&e| bounds.get(e).ok().map(|(aabb, transform)| (e, aabb, transform))).collect();
     let authored = (*fit.mode == CarFit::Authored).then(|| fit.authored_box()).flatten();
     // A lost part keeps its entity and stays where it fell. It is the car's no
     // more: the map went off about 100 m past a lost bumper (row 669). It
     // casts in the world's cascades like any other body on the road.
     let middle = authored.as_ref().map(|(_, bounds)| bounds.world_midpoint).or_else(|| car_middle(&boxes));
-    let mut corners = Vec::with_capacity(8 * boxes.len());
-    for (entity, corner) in &boxes {
-        if middle.is_some_and(|m| box_middle(corner).distance(m) <= OFF_CAR) {
-            corners.extend_from_slice(corner);
-        } else {
+    let on_car = |aabb, transform| middle.is_some_and(|m| box_middle(aabb, transform).distance(m) <= OFF_CAR);
+    let (mut corners, mut lost) = (Vec::new(), Vec::new());
+    for &(entity, aabb, transform) in &boxes {
+        if !on_car(aabb, transform) {
+            lost.push(entity);
+        } else if authored.is_none() {
+            // The model's own box needs no others.
+            corners.extend(box_corners(aabb, transform));
+        }
+    }
+    new |= renew(&mut car.lost, lost.iter().copied());
+    // Character submission is separate in the original. Include the
+    // focus driver in the car map without expanding the authored car fit.
+    new |= renew(&mut car.drivers, drivers.iter());
+    if new {
+        set.clear();
+        set.extend(&car.all);
+        for entity in &car.lost {
             set.remove(entity);
         }
+        set.extend(&car.drivers);
     }
     let viewer = camera.single().ok();
     let near_camera = !(boxes.is_empty() || (authored.is_none() && corners.is_empty()))
@@ -576,9 +622,6 @@ fn car_map(
             .zip(middle)
             .is_some_and(|((_, camera), m)| camera.translation_vec3a().distance(m) <= CAR_MAP_CAMERA_LIMIT);
     let authored = authored.filter(|_| near_camera);
-    // Character submission is separate in the original. Include the
-    // focus driver in the car map without expanding the authored car fit.
-    set.extend(drivers.iter());
     casters.active = near_camera;
     casters.cockpit_viewer = viewer.filter(|_| fit.shows_cockpit()).map(|(entity, _)| entity);
     let (fit_points, rectangular, source) = match (&authored, *fit.mode) {
@@ -671,27 +714,27 @@ pub(crate) fn car_casters(
 }
 
 pub(crate) fn box_corners(aabb: &Aabb, transform: &GlobalTransform) -> [Vec3A; 8] {
-    let affine = transform.affine();
-    let (c, h) = (aabb.center, aabb.half_extents);
-    std::array::from_fn(|i| {
-        let s = Vec3A::new(
-            if i & 1 == 0 { -1. } else { 1. },
-            if i & 2 == 0 { -1. } else { 1. },
-            if i & 4 == 0 { -1. } else { 1. },
-        );
-        affine.transform_point3a(c + s * h)
-    })
+    std::array::from_fn(|i| box_corner(aabb, transform, i))
 }
 
-fn box_middle(corners: &[Vec3A; 8]) -> Vec3A {
-    0.5 * (corners[0] + corners[7])
+fn box_corner(aabb: &Aabb, transform: &GlobalTransform, i: usize) -> Vec3A {
+    let s = Vec3A::new(
+        if i & 1 == 0 { -1. } else { 1. },
+        if i & 2 == 0 { -1. } else { 1. },
+        if i & 4 == 0 { -1. } else { 1. },
+    );
+    transform.affine().transform_point3a(aabb.center + s * aabb.half_extents)
+}
+
+fn box_middle(aabb: &Aabb, transform: &GlobalTransform) -> Vec3A {
+    0.5 * (box_corner(aabb, transform, 0) + box_corner(aabb, transform, 7))
 }
 
 /// The middle of the car without its model box: per axis the median of its
 /// parts' middles, which a few lost parts do not move.
-fn car_middle(boxes: &[(Entity, [Vec3A; 8])]) -> Option<Vec3A> {
+fn car_middle(boxes: &[(Entity, &Aabb, &GlobalTransform)]) -> Option<Vec3A> {
     let median = |axis: usize| {
-        let mut at: Vec<f32> = boxes.iter().map(|(_, b)| box_middle(b)[axis]).collect();
+        let mut at: Vec<f32> = boxes.iter().map(|(_, aabb, place)| box_middle(aabb, place)[axis]).collect();
         at.sort_unstable_by(f32::total_cmp);
         at.get(at.len() / 2).copied()
     };
@@ -1562,6 +1605,82 @@ mod tests {
             let clip = cascade.clip_from_world.project_point3((*p).into());
             clip.x.abs() < 1. && clip.y.abs() < 1. && (0. ..=1.).contains(&clip.z)
         }));
+    }
+
+    /// 300 frames in which parts come, go, fall off and change their parent:
+    /// the kept lists give the same car and cascade as a search each frame.
+    #[test]
+    fn kept_parts_give_the_same_car_as_a_search_each_frame() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut apps = [true, false].map(|kept| {
+            let mut app = App::new();
+            app.insert_resource(DirectionalLightShadowMap { size: 2048 })
+                .insert_resource(CarFit::MeshRectangular)
+                .init_resource::<CarCasters>();
+            if kept {
+                app.add_systems(Update, car_map);
+            }
+            let viewer = app.world_mut().spawn((crate::ViewerCamera, GlobalTransform::from_translation(Vec3::Z * 6.))).id();
+            let mut cascades = Cascades::default();
+            cascades.cascades.insert(viewer, vec![Cascade::default(); 3]);
+            let sun = app.world_mut().spawn((GlobalTransform::IDENTITY, cascades)).id();
+            (app, viewer, sun, Vec::new())
+        });
+        let mut state = 3u32;
+        let mut random = move |n: usize| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 8) as usize % n
+        };
+        let (mut same, mut sizes) = (0, std::collections::BTreeSet::new());
+        let mut before = Vec::new();
+        for frame in 0..300 {
+            let edits = if frame == 0 { 30 } else if frame % 3 == 0 { 1 + random(2) } else { 0 };
+            for _ in 0..edits {
+                let (kind, value) = (random(8), random(40) as f32 * 0.1 - 2.);
+                let count = apps[0].3.len();
+                let (a, b) = (random(count.max(1)), random(count.max(1)));
+                for (app, _, _, parts) in &mut apps {
+                    let world = app.world_mut();
+                    if count < 20 || kind == 0 {
+                        let part = world.spawn((GlobalTransform::from_translation(Vec3::X * value), Aabb { center: Vec3A::ZERO, half_extents: Vec3A::ONE })).id();
+                        if value > 0. {
+                            world.entity_mut(part).insert(crate::track_surface::SourcePart("car0/fixture".into()));
+                        }
+                        if value > 1.5 {
+                            world.entity_mut(part).insert(crate::exterior_driver::PlayerDriver);
+                        }
+                        parts.push(part);
+                        continue;
+                    }
+                    if [a, b].iter().any(|&i| world.get_entity(parts[i]).is_err()) {
+                        continue;
+                    }
+                    match kind {
+                        // Only a later part goes below an earlier one: no circle.
+                        1 | 2 if a > b => _ = world.entity_mut(parts[a]).insert(ChildOf(parts[b])),
+                        3 => _ = world.entity_mut(parts[a]).remove::<ChildOf>(),
+                        4 if value > 1. => world.entity_mut(parts[a]).despawn(),
+                        5 => *world.get_mut::<GlobalTransform>(parts[a]).unwrap() = GlobalTransform::from_translation(Vec3::X * value * 20.),
+                        6 => _ = world.entity_mut(parts[a]).remove::<Aabb>(),
+                        7 => _ = world.entity_mut(parts[a]).remove::<crate::track_surface::SourcePart>(),
+                        _ => {}
+                    }
+                }
+            }
+            apps[0].0.update();
+            apps[1].0.world_mut().run_system_once(car_map).unwrap();
+            let [kept, searched] = apps.each_ref().map(|(app, viewer, sun, _)| {
+                let world = app.world();
+                let mut car: Vec<Entity> = world.resource::<CarCasters>().entities.iter().copied().collect();
+                car.sort_unstable();
+                (car, world.get::<Cascades>(*sun).unwrap().cascades[viewer][0].clip_from_world)
+            });
+            assert_eq!(kept, searched, "frame {frame}");
+            same += usize::from(kept.0 == before);
+            sizes.insert(kept.0.len());
+            before = kept.0;
+        }
+        assert!(same > 150 && sizes.len() > 5, "{same} {sizes:?}");
     }
 
     /// Row 669: a bumper left on the road took the car's shadow with it.
