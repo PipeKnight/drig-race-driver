@@ -25,10 +25,11 @@ use bevy::{
         Extract, ExtractSchedule, RenderApp, RenderStartup,
         camera::TemporalJitter,
         erased_render_asset::ErasedRenderAssets,
-        render_phase::{DrawFunctions, PhaseItem, SortedRenderPhase},
+        render_phase::{DrawFunctions, PhaseItem, SortedRenderPhase, ViewSortedRenderPhases},
         render_resource::{binding_types::texture_2d, *},
         renderer::{RenderAdapter, RenderContext, RenderDevice},
         sync_world::MainEntity,
+        view::{ExtractedView, ViewDepthTexture},
     },
     shader::ShaderDefVal,
 };
@@ -119,6 +120,35 @@ struct Cache {
     variants: Variants,
     scratch: Option<Scratch>,
     backing: opaque_backing::State,
+    /// This frame's spans, if the crowd pass asked for them before the replay.
+    planned: Option<Planned>,
+}
+
+/// One frame's spans. They are planned once: by [`plan_ahead`] for the crowd pass, which draws
+/// the opaque samples they read, or else by the replay.
+struct Planned {
+    key: PlanKey,
+    variant: usize,
+    /// Transfers are limited to the spans' own rectangles.
+    clip: bool,
+    spans: Vec<Span>,
+    counts: Counts,
+    first_pane: Option<usize>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PlanKey {
+    frame: u32,
+    view: Entity,
+    extent: Extent3d,
+    samples: bool,
+}
+
+impl PlanKey {
+    fn new(world: &World, view: Entity, extent: Extent3d, samples: bool) -> Option<Self> {
+        let frame = world.get_resource::<bevy::diagnostic::FrameCount>()?.0;
+        Some(Self { frame, view, extent, samples })
+    }
 }
 
 struct Scratch {
@@ -774,6 +804,9 @@ struct Tuning {
     /// Diagnostic (`GRID_LAMP_BOUNDS_DEBUG=N`): from extract frame N on, name each new kind of
     /// cover entity without a box (`lamp_unboxed`).
     bounds_debug: Option<u32>,
+    /// Plan before the crowd pass, which then draws exactly the opaque samples this frame's
+    /// spans read (`GRID_LAMP_AHEAD=0`: it goes by the last frame's rectangles).
+    ahead: bool,
 }
 
 fn tuning() -> &'static Tuning {
@@ -794,12 +827,13 @@ fn tuning() -> &'static Tuning {
             ab_period: var("GRID_LAMP_SPAN_AB").and_then(|v| v.parse().ok()).unwrap_or(0),
             ab_backing: var("GRID_LAMP_AB_MODE").as_deref() == Some("backing"),
             bounds_debug: var("GRID_LAMP_BOUNDS_DEBUG").and_then(|v| v.parse().ok()),
+            ahead: var("GRID_LAMP_AHEAD").as_deref() != Some("0"),
         };
         println!(
-            "lamp_span_merge version=4 on={} margin_px={RECT_MARGIN} small_px={} ab_period={} ab_backing={} scissor={} backing_scissor={} split={} markings={} reuse_centre={} centre_ab={} reuse_pair={}",
+            "lamp_span_merge version=5 on={} margin_px={RECT_MARGIN} small_px={} ab_period={} ab_backing={} scissor={} backing_scissor={} split={} markings={} reuse_centre={} centre_ab={} reuse_pair={} ahead={}",
             tuning.merge, tuning.small_px, tuning.ab_period, tuning.ab_backing, tuning.scissor,
             tuning.backing_scissor, tuning.split, tuning.markings, tuning.reuse_centre, tuning.centre_ab,
-            tuning.reuse_pair
+            tuning.reuse_pair, tuning.ahead
         );
         tuning
     })
@@ -990,7 +1024,10 @@ fn cover_set_end<K: PartialEq>(
 
 #[allow(clippy::too_many_arguments)]
 fn plan(
-    input: &MainTransparentPassInput,
+    world: &World,
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    view_entity: Entity,
+    phase: &SortedRenderPhase<Transparent3d>,
     covers: &Covers,
     bounds: &Bounds,
     variant: usize,
@@ -999,20 +1036,18 @@ fn plan(
     allow_decals: bool,
     allow_samples: bool,
 ) -> Result<(Vec<Span>, Counts, Option<usize>), &'static str> {
-    let instances = input.world.get_resource::<RenderMaterialInstances>().ok_or("instances")?;
-    let prepared = input
-        .world
+    let instances = world.get_resource::<RenderMaterialInstances>().ok_or("instances")?;
+    let prepared = world
         .get_resource::<ErasedRenderAssets<PreparedMaterial>>().ok_or("prepared assets")?;
-    let allocators = input.world.get_resource::<MaterialBindGroupAllocators>().ok_or("allocators")?;
+    let allocators = world.get_resource::<MaterialBindGroupAllocators>().ok_or("allocators")?;
     let decal_draw = if allow_decals {
-        input
-            .world
+        world
             .get_resource::<DrawFunctions<Transparent3d>>()
             .and_then(|functions| functions.read().get_id::<DrawMaterial>())
     } else {
         None
     };
-    let items = &input.phase.items;
+    let items = &phase.items;
     let active = |item: &Transparent3d| {
         covers
             .materials
@@ -1042,9 +1077,9 @@ fn plan(
         use bevy::render::{
             mesh::allocator::MeshAllocator, render_phase::PhaseItemExtraIndex, view::NoIndirectDrawing,
         };
-        let meshes = input.world.get_resource::<bevy::pbr::RenderMeshInstances>();
-        let allocator = input.world.get_resource::<MeshAllocator>();
-        let direct = input.world.get::<NoIndirectDrawing>(input.view_entity).is_some();
+        let meshes = world.get_resource::<bevy::pbr::RenderMeshInstances>();
+        let allocator = world.get_resource::<MeshAllocator>();
+        let direct = world.get::<NoIndirectDrawing>(view_entity).is_some();
         move |item: &Transparent3d| {
             if !direct || !matches!(item.extra_index, PhaseItemExtraIndex::None) {
                 return None;
@@ -1177,8 +1212,8 @@ fn plan(
                     indexed: item.indexed,
                 };
                 centre.add_retained(with_pipeline(id));
-                if let (Some(phase), Some(paired)) = (lanes.as_mut(), pair) {
-                    phase.add_retained(with_pipeline(paired));
+                if let (Some(lanes), Some(paired)) = (lanes.as_mut(), pair) {
+                    lanes.add_retained(with_pipeline(paired));
                 }
             }
         } else if let Some(Span::Stock { ranges, rects }) = spans.last_mut() {
@@ -1206,6 +1241,148 @@ fn plan(
     (counts.optics + counts.decals + counts.windscreens != 0)
         .then_some((spans, counts, first_pane))
         .ok_or("no visible cover")
+}
+
+fn report_once(reason: &'static str) {
+    static REASONS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    if let Ok(mut seen) = REASONS.lock()
+        && !seen.contains(&reason)
+    {
+        seen.push(reason);
+        println!("lamp_replay_trace fallback={reason}");
+    }
+}
+
+fn full_rect(extent: Extent3d) -> IRect {
+    IRect::new(0, 0, extent.width as i32, extent.height as i32)
+}
+
+/// The two-sample passes, when their pipelines are ready and the scene depth can be copied.
+fn sample_passes<'a>(
+    gpu: &'a Transfer,
+    pipelines: &'a PipelineCache,
+    depth: &ViewDepthTexture,
+) -> Option<(&'a SampleTransfer, &'a RenderPipeline, &'a RenderPipeline)> {
+    let sample = gpu.samples.as_ref()?;
+    if !depth.texture.usage().contains(TextureUsages::COPY_SRC) {
+        return None;
+    }
+    Some((sample, pipelines.get_render_pipeline(sample.seed)?, pipelines.get_render_pipeline(sample.merge)?))
+}
+
+/// Sort the view's transparent draws into spans and bound what each of them transfers.
+#[allow(clippy::too_many_arguments)] // The render world's stores, passed separately from the state they fill.
+fn plan_frame(
+    world: &World,
+    key: PlanKey,
+    view: &ExtractedView,
+    phase: &SortedRenderPhase<Transparent3d>,
+    covers: &Covers,
+    pipelines: &PipelineCache,
+    variants: &mut Variants,
+) -> Option<Planned> {
+    let allow_decals = covers.decals
+        && world.get::<MainPassZeroAlphaMaterial>(key.view).is_some()
+        && world.get::<DeferredPrepass>(key.view).is_none()
+        && world.get::<TemporalJitter>(key.view).is_none();
+    if covers.decals && !allow_decals {
+        report_once("decals require non-jittered forward native main");
+    }
+    let bounds = Bounds {
+        covers,
+        clip_from_world: view
+            .clip_from_world
+            .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse()),
+        size: Vec2::new(key.extent.width as f32, key.extent.height as f32),
+        full: full_rect(key.extent),
+        merge: false,
+        small: 0,
+    };
+    let variant = span_variant();
+    let bounds = if variant == 0 || tuning().ab_backing {
+        let tuning = tuning();
+        Bounds {
+            merge: tuning.merge,
+            small: (tuning.small_px * key.extent.height as f32 / 800.0).round() as i32,
+            ..bounds
+        }
+    } else {
+        bounds
+    };
+    let mut planned = |decals| {
+        plan(world, key.view, phase, covers, &bounds, variant, pipelines, variants, decals, key.samples)
+    };
+    let (mut spans, counts, first_pane) = planned(allow_decals)
+        .or_else(|reason| {
+            // Until the decal arm is ready, keep the existing optics replay
+            // where the same sorted phase is safe with stock decals.
+            if allow_decals && (covers.optics || covers.windscreens) {
+                report_once(reason);
+                planned(false)
+            } else {
+                Err(reason)
+            }
+        })
+        .map_err(report_once)
+        .ok()?;
+    // Reuse the bounds already validated for span merging (without them a
+    // span has no rectangles and keeps full transfers). Every cover span,
+    // decal spans included, is clipped to the union of its items' projected
+    // bounds plus RECT_MARGIN: its geometry (with any viewport offset) must
+    // stay inside that union, so transfers outside it change nothing.
+    let clip = tuning().scissor && bounds.merge;
+    if clip && tuning().markings {
+        covers.markings.tighten(&mut spans, &bounds);
+    }
+    Some(Planned { key, variant, clip, spans, counts, first_pane })
+}
+
+/// Plan this frame's replay before the crowd pass and return the rectangles of the opaque
+/// samples it will read (none: it reads none), or `None` when planning ahead is off.
+pub(crate) fn plan_ahead(
+    world: &World,
+    view_entity: Entity,
+    view: &ExtractedView,
+    depth: &ViewDepthTexture,
+    extent: Extent3d,
+) -> Option<Vec<URect>> {
+    if !tuning().ahead {
+        return None;
+    }
+    let need = || {
+        let started = std::time::Instant::now();
+        let gpu = world.get_resource::<Transfer>()?;
+        let covers = world.get_resource::<Covers>()?;
+        let pipelines = world.get_resource::<PipelineCache>()?;
+        let retained = &view.retained_view_entity;
+        if covers.viewer != Some(retained.main_entity.id())
+            || retained.subview_index != 0
+            || gpu.failed.load(Ordering::Relaxed)
+        {
+            return None;
+        }
+        pipelines.get_render_pipeline(gpu.seed)?;
+        pipelines.get_render_pipeline(gpu.merge)?;
+        let phase = world.get_resource::<ViewSortedRenderPhases<Transparent3d>>()?.get(retained)?;
+        let samples = sample_passes(gpu, pipelines, depth).is_some();
+        let key = PlanKey::new(world, view_entity, extent, samples)?;
+        let mut state = gpu.state.lock().ok()?;
+        state.planned = None;
+        let planned = plan_frame(world, key, view, phase, covers, pipelines, &mut state.variants)?;
+        let _timer = ReplayTimer(planned.variant, started);
+        let read = samples
+            && (planned.variant == 0 || !tuning().ab_backing)
+            && planned.spans.iter().any(|span| matches!(span, Span::Cover { lanes: Some(_), .. }))
+            && opaque_backing::has_finish(world, phase, pipelines, &planned.spans);
+        let rects = if read {
+            sampled_rects(&planned.spans, full_rect(extent), planned.clip && tuning().backing_scissor)
+        } else {
+            Vec::new()
+        };
+        state.planned = Some(planned);
+        Some(rects)
+    };
+    Some(need().unwrap_or_default())
 }
 
 /// `GRID_LAMP_DIRECT_DEPTH=0` keeps the per-span scene depth copy off macOS.
@@ -1267,6 +1444,20 @@ fn backing_rect(spans: &[Span], full: IRect) -> Option<IRect> {
         }
     }
     (!area.is_empty()).then_some(area)
+}
+
+/// The rectangles in which the sampled cover spans read the opaque samples, one pixel wider for
+/// the lanes' half-pixel offset; the whole target as soon as one span has no rectangle.
+fn sampled_rects(spans: &[Span], full: IRect, clip: bool) -> Vec<URect> {
+    let mut rects = Vec::new();
+    for span in spans {
+        let Span::Cover { rects: own, lanes: Some(_), .. } = span else { continue };
+        let Some(rect) = transfer_rect(own, full).filter(|_| clip) else {
+            return vec![full.as_urect()];
+        };
+        rects.push(rect.inflate(1).intersect(full).as_urect());
+    }
+    rects
 }
 
 fn metal_optical_batch() -> bool {
@@ -1429,16 +1620,6 @@ fn sample_scratch(device: &RenderDevice, extent: Extent3d) -> SampleScratch {
 }
 
 fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
-    fn report_once(reason: &'static str) {
-        static REASONS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
-        if let Ok(mut seen) = REASONS.lock()
-            && !seen.contains(&reason)
-        {
-            seen.push(reason);
-            println!("lamp_replay_trace fallback={reason}");
-        }
-    }
-
     let typed = || -> Option<_> {
         let transfer = input.world.get_resource::<Transfer>().or_else(|| {
             report_once("transfer missing");
@@ -1508,63 +1689,19 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
     let Ok(mut state) = gpu.state.lock() else {
         return false;
     };
-    let sample_passes = gpu.samples.as_ref().and_then(|sample| {
-        if !input.depth.texture.usage().contains(TextureUsages::COPY_SRC) {
-            return None;
-        }
-        Some((sample, pipelines.get_render_pipeline(sample.seed)?, pipelines.get_render_pipeline(sample.merge)?))
+    let sample_passes = sample_passes(gpu, pipelines, input.depth);
+    let full = full_rect(extent);
+    let started = std::time::Instant::now();
+    let Some(key) = PlanKey::new(input.world, input.view_entity, extent, sample_passes.is_some()) else {
+        return false;
+    };
+    let planned = state.planned.take().filter(|planned| planned.key == key).or_else(|| {
+        plan_frame(input.world, key, input.extracted_view, input.phase, covers, pipelines, &mut state.variants)
     });
-    let allow_decals = covers.decals
-        && input
-            .world
-            .get::<MainPassZeroAlphaMaterial>(input.view_entity)
-            .is_some()
-        && input.world.get::<DeferredPrepass>(input.view_entity).is_none()
-        && input.world.get::<TemporalJitter>(input.view_entity).is_none();
-    if covers.decals && !allow_decals {
-        report_once("decals require non-jittered forward native main");
-    }
-    let view = input.extracted_view;
-    let bounds = Bounds {
-        covers,
-        clip_from_world: view
-            .clip_from_world
-            .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse()),
-        size: Vec2::new(extent.width as f32, extent.height as f32),
-        full: IRect::new(0, 0, extent.width as i32, extent.height as i32),
-        merge: false,
-        small: 0,
+    let Some(Planned { variant, clip, spans, counts, first_pane, .. }) = planned else {
+        return false;
     };
-    let variant = span_variant();
-    let _timer = ReplayTimer(variant, std::time::Instant::now());
-    let bounds = if variant == 0 || tuning().ab_backing {
-        let tuning = tuning();
-        Bounds {
-            merge: tuning.merge,
-            small: (tuning.small_px * extent.height as f32 / 800.0).round() as i32,
-            ..bounds
-        }
-    } else {
-        bounds
-    };
-    let planned = plan(&input, covers, &bounds, variant, pipelines, &mut state.variants, allow_decals, sample_passes.is_some())
-        .or_else(|reason| {
-            // Until the decal arm is ready, keep the existing optics replay
-            // where the same sorted phase is safe with stock decals.
-            if allow_decals && (covers.optics || covers.windscreens) {
-                report_once(reason);
-                plan(&input, covers, &bounds, variant, pipelines, &mut state.variants, false, sample_passes.is_some())
-            } else {
-                Err(reason)
-            }
-        });
-    let (mut spans, counts, first_pane) = match planned {
-        Ok(spans) => spans,
-        Err(reason) => {
-            report_once(reason);
-            return false;
-        }
-    };
+    let _timer = ReplayTimer(variant, started);
     let has_lanes = spans.iter().any(|span| matches!(span, Span::Cover { lanes: Some(_), .. }));
     if state
         .scratch
@@ -1634,16 +1771,7 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
         None
     };
 
-    // Reuse the bounds already validated for span merging (without them a
-    // span has no rectangles and keeps full transfers). Every cover span,
-    // decal spans included, is clipped to the union of its items' projected
-    // bounds plus RECT_MARGIN: its geometry (with any viewport offset) must
-    // stay inside that union, so transfers outside it change nothing.
-    let clip = tuning().scissor && bounds.merge;
-    if clip && tuning().markings {
-        covers.markings.tighten(&mut spans, &bounds);
-    }
-    let backing_rect = if clip && tuning().backing_scissor { backing_rect(&spans, bounds.full) } else { None };
+    let backing_rect = if clip && tuning().backing_scissor { backing_rect(&spans, full) } else { None };
     let mut backing = sample_passes.zip(sample_bindings.as_ref())
         .filter(|_| variant == 0 || !tuning().ab_backing)
         .and_then(|((sample, _, _), (targets, ..))| {
@@ -1734,7 +1862,7 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
         let kind = if matches!(span, Span::Stock { .. }) { "stock" } else { "cover" };
         let name: std::borrow::Cow<'static, str> =
             if diagnostics.is_some() { format!("lamp_{kind}{index:02}").into() } else { kind.into() };
-        let timed = diagnostics.time_span(ctx.command_encoder(), name);
+        let mut timed = diagnostics.time_span(ctx.command_encoder(), name);
         let result = match span {
             Span::Stock { ranges, .. } => {
                 let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
@@ -1748,16 +1876,20 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                 });
                 drop(pass);
                 if let Some(prepared) = &backing
-                    && let Err(error) = prepared.draw_paint(&input, ctx, &ranges)
+                    && prepared.has_paint(&ranges)
                 {
-                    warn!("lamp opaque vehicle finish replay failed: {error:?}");
-                    backing = None;
+                    timed.end(ctx.command_encoder());
+                    timed = diagnostics.time_span(ctx.command_encoder(), "lamp_finish");
+                    if let Err(error) = prepared.draw_paint(&input, ctx, &ranges) {
+                        warn!("lamp opaque vehicle finish replay failed: {error:?}");
+                        backing = None;
+                    }
                 }
                 result
             }
             Span::Cover { centre, lanes, rects, decal } => {
                 let rect = if clip {
-                    transfer_area(&rects, bounds.full, batch_scaled)
+                    transfer_area(&rects, full, batch_scaled)
                 } else {
                     TransferArea::Full
                 };
@@ -1771,7 +1903,7 @@ fn replay(input: MainTransparentPassInput, ctx: &mut RenderContext) -> bool {
                     .filter(|_| !decal || backing.is_some());
                 if let Some((phase, (targets, seed, _, bindings, _))) = sampled {
                     if let Some(stats) = &mut areas {
-                        stats.record(rect, bounds.full);
+                        stats.record(rect, full);
                     }
                     if !direct {
                         let mut source = input.depth.texture.as_image_copy();
@@ -2174,6 +2306,27 @@ fn windscreen_panes_never_join_a_span_before_the_first_pane() {
     assert_eq!(pane_target(Some(1), Some(1)), Some(1));
     assert_eq!(pane_target(Some(3), Some(1)), Some(3));
     assert_eq!(pane_target(None, Some(1)), None);
+}
+
+#[test]
+fn samples_are_drawn_only_where_a_sampled_span_reads_them() {
+    let full = IRect::new(0, 0, 100, 50);
+    let cover = |rects: &[IRect], sampled: bool| Span::Cover {
+        decal: false,
+        centre: SortedRenderPhase::default(),
+        lanes: sampled.then(SortedRenderPhase::default),
+        rects: rects.to_vec(),
+    };
+    let stock = || Span::Stock { ranges: Vec::new(), rects: Vec::new() };
+    let (left, right) = (IRect::new(0, 10, 10, 20), IRect::new(50, 10, 60, 20));
+    let spans = [stock(), cover(&[left], true), stock(), cover(&[IRect::new(20, 0, 30, 5)], false), cover(&[right], true), stock()];
+    // One pixel wider for the lanes, inside the target; the unsampled cover reads nothing.
+    assert_eq!(sampled_rects(&spans, full, true), [URect::new(0, 9, 11, 21), URect::new(49, 9, 61, 21)]);
+    assert_eq!(sampled_rects(&spans, full, false), [full.as_urect()]);
+    assert!(sampled_rects(&spans[2..4], full, true).is_empty());
+    // A span without a rectangle, or transfers without a limit, read the whole target.
+    let unknown = [stock(), cover(&[left], true), cover(&[full], true)];
+    assert_eq!(sampled_rects(&unknown, full, true), [full.as_urect()]);
 }
 
 #[test]

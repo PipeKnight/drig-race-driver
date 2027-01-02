@@ -9,7 +9,7 @@ use bevy::{
     platform::collections::{HashMap, HashSet},
     prelude::*,
     render::{
-        render_phase::{BinnedRenderPhase, DrawError, DrawFunctions, ViewBinnedRenderPhases},
+        render_phase::{BinnedRenderPhase, DrawError, DrawFunctions, SortedRenderPhase, ViewBinnedRenderPhases},
         render_resource::*,
         renderer::{RenderAdapter, RenderContext, RenderDevice},
     },
@@ -164,6 +164,46 @@ pub(super) struct Prepared<'a> {
     record_writes: &'a RenderPipeline,
 }
 
+/// Whether a transparent pipeline draws the vehicle finish, which belongs to the opaque samples.
+fn is_finish(cache: &PipelineCache, pipeline: CachedRenderPipelineId) -> bool {
+    cache.get_render_pipeline_descriptor(pipeline).fragment.as_ref().is_some_and(|fragment| {
+        fragment.shader.id() == super::super::super::SHADER.id()
+            && fragment.shader_defs.iter().any(|d| {
+                matches!(d, ShaderDefVal::Bool(name, true) if name == "GRID_PAINT_INTEGER_PHASE")
+            })
+    })
+}
+
+/// Whether the stock spans draw a vehicle finish; without one [`prepare`] makes no backing.
+pub(super) fn has_finish(
+    world: &World,
+    phase: &SortedRenderPhase<Transparent3d>,
+    cache: &PipelineCache,
+    spans: &[Span],
+) -> bool {
+    let Some(paint_draw) = world
+        .get_resource::<DrawFunctions<Transparent3d>>()
+        .and_then(|functions| functions.read().get_id::<DrawMaterial>())
+    else {
+        return false;
+    };
+    spans.iter().filter_map(|span| match span {
+        Span::Stock { ranges, .. } => Some(ranges),
+        Span::Cover { .. } => None,
+    }).flatten().any(|range| {
+        let mut i = range.start;
+        while i < range.end {
+            let Some((_, item)) = phase.items.get_index(i) else { return false };
+            let count = item.batch_range.len();
+            if count > 0 && item.draw_function == paint_draw && is_finish(cache, item.pipeline) {
+                return true;
+            }
+            i += count.max(1);
+        }
+        false
+    })
+}
+
 #[expect(clippy::too_many_arguments)] // Keeps the backing state, pass inputs and renderer stores explicit.
 pub(super) fn prepare<'a>(
     state: &'a mut State,
@@ -223,13 +263,7 @@ pub(super) fn prepare<'a>(
         while i < range.end {
             let (_, item) = input.phase.items.get_index(i)?;
             let count = item.batch_range.len();
-            if count > 0 && item.draw_function == paint_draw
-                && cache.get_render_pipeline_descriptor(item.pipeline).fragment.as_ref().is_some_and(|fragment| {
-                    fragment.shader.id() == super::super::super::SHADER.id()
-                        && fragment.shader_defs.iter().any(|d| {
-                            matches!(d, ShaderDefVal::Bool(name, true) if name == "GRID_PAINT_INTEGER_PHASE")
-                        })
-                })
+            if count > 0 && item.draw_function == paint_draw && is_finish(cache, item.pipeline)
             {
                 let fragment = cache.get_render_pipeline_descriptor(item.pipeline).fragment.as_ref()?;
                 reuse &= fragment.targets.first()?.as_ref()
@@ -304,16 +338,9 @@ pub(super) fn prepare<'a>(
     // spectator cards use their own two-lane coverage (the lanes the resolve
     // gave the main image) instead of the centre's alpha test; everything else
     // is the same draw. Reuse it under the same blend conditions as the centre.
-    // Each seed reads it inside its own span's rectangle only (one pixel more
-    // for the lanes' half-pixel offset). A span without a rectangle reads the
-    // whole target, which an empty list asks for.
+    // Each seed reads it inside its own span's rectangle only.
     let full = IRect::new(0, 0, extent.width as i32, extent.height as i32);
-    let parts = need.and_then(|_| {
-        spans.iter().filter_map(|span| match span {
-            Span::Cover { rects, lanes: Some(_), .. } => Some(super::transfer_rect(rects, full)),
-            _ => None,
-        }).map(|rect| Some(rect?.inflate(1).intersect(full).as_urect())).collect::<Option<Vec<_>>>()
-    }).unwrap_or_default();
+    let parts = super::sampled_rects(spans, full, need.is_some());
     let pair = if reuse && super::tuning().reuse_pair { crate::crowd_pairs::take_pair(input, parts) } else { None };
     let shared_pair = pair.is_some();
     let pair = match pair {
@@ -351,16 +378,18 @@ impl Prepared<'_> {
         self.draw(input, ctx, true, None)
     }
 
+    pub(super) fn has_paint(&self, stock: &[Range<usize>]) -> bool {
+        self.paint_ranges.iter().any(|range| stock.iter().any(|s| s.contains(&range.start)))
+    }
+
+    /// Draw the finish of a stock span into both layers.
     pub(super) fn draw_paint(
         &self,
         input: &MainTransparentPassInput,
         ctx: &mut RenderContext,
         stock: &[Range<usize>],
     ) -> Result<(), DrawError> {
-        if self.paint_ranges.iter().any(|range| stock.iter().any(|s| s.contains(&range.start))) {
-            self.draw(input, ctx, false, Some(stock))?;
-        }
-        Ok(())
+        self.draw(input, ctx, false, Some(stock))
     }
 
     fn draw(

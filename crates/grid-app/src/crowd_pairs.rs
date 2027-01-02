@@ -260,9 +260,11 @@ fn opened_rects(consumer: &[URect], extent: Extent3d) -> Vec<URect> {
     rects
 }
 
-/// The rectangle holding the spectators and the opened rectangles.
-fn layer_rect(spectators: Option<URect>, opened: &[URect], extent: Extent3d) -> Option<URect> {
-    let rect = opened.iter().fold(spectators?, |rect, opened| rect.union(*opened));
+/// The rectangle holding the spectators (`None`: none on screen, `Some(None)`: all over it) and
+/// the opened rectangles. `None`: the whole target.
+fn layer_rect(spectators: Option<Option<URect>>, opened: &[URect], extent: Extent3d) -> Option<URect> {
+    let spectators = spectators.map(|rect| rect.unwrap_or(whole(extent)));
+    let rect = spectators.into_iter().chain(opened.iter().copied()).reduce(|a, b| a.union(b))?;
     (rect != whole(extent)).then_some(rect)
 }
 
@@ -824,20 +826,32 @@ fn draw(
     } else {
         CrowdArea::Full
     };
-    let scissor = pixel_rect(area, extent);
-    // No spectator on screen: nothing to resolve (the lamp replay then draws its own layers).
-    let Some(scissor) = scissor else {
+    let spectators_at = pixel_rect(area, extent);
+    // The lamp replay's rectangles of this frame, planned here, or else the last frame's, widened.
+    let ahead = if widen_for_consumer() {
+        crate::car_reflection_overlay::lamp_linear_trial::encoded_lamp_owner::plan_ahead(
+            world, view_entity, view, depth, extent,
+        )
+    } else {
+        None
+    };
+    // With no spectator on screen there is nothing to resolve; the layers are then drawn for the
+    // lamp replay alone, if it asked for this frame.
+    let serve = ahead.as_ref().is_some_and(|need| !need.is_empty());
+    if spectators_at.is_none() && !serve {
         scissor_stat(None, None, extent);
         return;
-    };
-    let consumer = if widen_for_consumer() {
-        CONSUMER.lock().map(|c| c.last.clone()).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    let opened = opened_rects(&consumer, extent);
-    let layers = layer_rect(scissor, &opened, extent);
-    scissor_stat(Some(scissor), Some(layers), extent);
+    }
+    let opened = ahead.unwrap_or_else(|| {
+        let consumer = if widen_for_consumer() {
+            CONSUMER.lock().map(|c| c.last.clone()).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        opened_rects(&consumer, extent)
+    });
+    let layers = layer_rect(spectators_at, &opened, extent);
+    scissor_stat(spectators_at, Some(layers), extent);
     let device = ctx.render_device();
     if extent.width.max(extent.height) >= device.limits().max_texture_dimension_2d {
         return;
@@ -890,12 +904,15 @@ fn draw(
     }
     collect_bins!(opaque, Opaque3d);
     collect_bins!(cutout, AlphaMask3d);
-    if !ids.iter().any(|&id| {
-        crowd_role(cache.get_render_pipeline_descriptor(id))
-            .is_some_and(|(card, standing)| card || standing)
-    }) {
+    let crowd = spectators_at.is_some()
+        && ids.iter().any(|&id| {
+            crowd_role(cache.get_render_pipeline_descriptor(id))
+                .is_some_and(|(card, standing)| card || standing)
+        });
+    if !crowd && !serve {
         return;
     }
+    let scissor = spectators_at.flatten();
 
     let Ok(mut state) = pipeline.state.lock() else {
         return;
@@ -956,6 +973,10 @@ fn draw(
     }
     if !ready {
         return;
+    }
+    if !crowd {
+        // Only the clears and the opened rectangles count.
+        spectators.clear();
     }
     let (depth_first, span_names) = depth_first(world);
     let opaque_depth = depth_first[0]
@@ -1132,29 +1153,31 @@ fn draw(
     timed.end(ctx.command_encoder());
 
     // 5. The mean of the two lanes.
-    let resolve_group = ctx.render_device().create_bind_group(
-        "crowd 2x resolve",
-        &cache.get_bind_group_layout(&pipeline.resolve_layout),
-        &BindGroupEntries::sequential((
-            &targets.owner,
-            scene_depth,
-            &pair.colour,
-            &pair.depth,
-        )),
-    );
-    let timed = diagnostics.time_span(ctx.command_encoder(), "crowd_resolve");
-    {
-        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
-            label: Some("crowd paired resolve"),
-            color_attachments: &[Some(target.get_color_attachment())],
-            ..default()
-        });
-        pass.set_render_pipeline(resolve);
-        pass.set_bind_group(0, &resolve_group, &[]);
-        scissored(&mut pass, scissor);
-        pass.draw(0..3, 0..1);
+    if crowd {
+        let resolve_group = ctx.render_device().create_bind_group(
+            "crowd 2x resolve",
+            &cache.get_bind_group_layout(&pipeline.resolve_layout),
+            &BindGroupEntries::sequential((
+                &targets.owner,
+                scene_depth,
+                &pair.colour,
+                &pair.depth,
+            )),
+        );
+        let timed = diagnostics.time_span(ctx.command_encoder(), "crowd_resolve");
+        {
+            let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+                label: Some("crowd paired resolve"),
+                color_attachments: &[Some(target.get_color_attachment())],
+                ..default()
+            });
+            pass.set_render_pipeline(resolve);
+            pass.set_bind_group(0, &resolve_group, &[]);
+            scissored(&mut pass, scissor);
+            pass.draw(0..3, 0..1);
+        }
+        timed.end(ctx.command_encoder());
     }
-    timed.end(ctx.command_encoder());
     if handed_on {
         state.centre = CentreKey::new(world, view_entity, target, depth);
         if shareable {
@@ -1192,10 +1215,12 @@ fn layers_cover_the_consumers_last_rect_with_a_margin() {
     assert_eq!(lamps, [URect::new(0, 268, 432, 500), URect::new(568, 168, 652, 242)]);
     assert_eq!(opened_rects(&[lamps[1], URect::new(20, 20, 990, 480)], extent), [all]);
     // The whole target as soon as one of the two is.
-    assert_eq!(layer_rect(None, &lamps, extent), None);
-    assert_eq!(layer_rect(Some(crowd), &[all], extent), None);
-    assert_eq!(layer_rect(Some(crowd), &[], extent), Some(crowd));
-    assert_eq!(layer_rect(Some(crowd), &lamps[..1], extent), Some(URect::new(0, 100, 432, 500)));
+    assert_eq!(layer_rect(Some(None), &lamps, extent), None);
+    assert_eq!(layer_rect(Some(Some(crowd)), &[all], extent), None);
+    assert_eq!(layer_rect(Some(Some(crowd)), &[], extent), Some(crowd));
+    assert_eq!(layer_rect(Some(Some(crowd)), &lamps[..1], extent), Some(URect::new(0, 100, 432, 500)));
+    // Without a spectator the layers hold the lamps' rectangles alone.
+    assert_eq!(layer_rect(None, &lamps[..1], extent), Some(lamps[0]));
 }
 
 #[test]
