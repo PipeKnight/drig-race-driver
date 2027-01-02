@@ -539,7 +539,7 @@ mod tests {
     #[test]
     fn consumed_section_namespace_keeps_raw_identity_and_material_admission() {
         let section = crate::lamp_sections::Section {
-            semantic: 108, palette: 9, role: crate::lamp_sections::Role::Front,
+            semantic: 108, palette: 9, signal: crate::lamp_sections::Signal::Own(crate::lamp_sections::Role::Front),
             cluster: 0, lod: 0, node: 3, bundle: "LOD0_".into(),
             draw: "actual_draw".into(), material: "Head Lights Glass".into(), joint: "x0_light_glass_fl".into(),
         };
@@ -580,7 +580,7 @@ mod tests {
         let section = crate::lamp_sections::Section {
             semantic: 108,
             palette: 9,
-            role: crate::lamp_sections::Role::Front,
+            signal: crate::lamp_sections::Signal::Own(crate::lamp_sections::Role::Front),
             cluster: 0,
             lod: 2,
             node: 3,

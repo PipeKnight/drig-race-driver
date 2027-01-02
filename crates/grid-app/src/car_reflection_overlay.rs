@@ -2342,7 +2342,7 @@ mod tests {
         let section = crate::lamp_sections::Section {
             semantic: 121,
             palette: 9,
-            role: crate::lamp_sections::Role::Brake,
+            signal: crate::lamp_sections::Signal::Own(crate::lamp_sections::Role::Brake),
             cluster: 6,
             lod: 0,
             node: 3,

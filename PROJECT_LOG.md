@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2213](log/F2213.md) | 2027-01-02 | Lamp parts outside the lamp joints share the light of the car |
 | [F2212](log/F2212.md) | 2027-01-02 | Sessions' finished records moved to the HSE cloud |
 | [F2211](log/F2211.md) | 2026-12-31 | More tracks, cars and events on Android: the import goes by the game's data |
 | [F2210](log/F2210.md) | 2027-01-02 | A hull clear of the road and a wheel's ray cost fewer triangle tests |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2156](log/F2156.md) | 2027-01-01 | The replay's touch buttons were tried on a phone |
 | [F2155](log/F2155.md) | 2026-12-31 | Replays have touch buttons, and Flashback works from Instant Replay on a phone |
 | [F2154](log/F2154.md) | 2026-12-30 | A part of a race replay can be saved as a small clip |
-| [F2153](log/F2153.md) | 2026-12-31 | Light shafts blend as in the original |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

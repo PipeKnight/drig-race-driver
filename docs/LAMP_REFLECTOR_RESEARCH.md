@@ -431,3 +431,26 @@ Measured against the original on 26 December 2026 (its run of that night, Toyota
 The third brake lamp lights with the others. The handbrake lights no lamp in the original (all three tracks), and the brake lamps are dark in reverse gear with the brake key held.
 
 The signal's shader code (`lamp_signals/display.rs`) is compiled only for materials with a negative `emissive_exposure_weight`, through a key bit in the vendored `bevy_pbr`. When it was part of every standard material, it cost the card 0.4 ms a frame at 1440p.
+
+## Lamp parts outside the lamp joints
+
+Parts with the pod program (`car_light_pod.fx`) can hang on other joints: the
+Lamborghini's middle lamp is on `x0_light_brake_glass_bl`, the flat
+white part behind the Spyker's four rear lamps is on `x0_canopy_bl`. `0x009024C0` keeps a list of the car's lamps: every
+`*_pod_*` joint with its value (main lamps 0.7, brake, reverse, combined) and
+the four brake discs (0 when cold). A broken lamp is -1. Every other part with
+the pod program takes the **most frequent value** of this list (`0x00907500`):
+the values are sorted in ascending order, the longest run wins, and of equal
+runs the first, the smaller value [D].
+
+So such a part glows only on a car where the lit lamps outnumber the dark ones
+and the discs. Joining the glow map's lit texels with these parts over all cars
+gives four: `lam` and `spk` plainly, `gtr` and `rx7` on a few triangles.
+
+The port does the same (`lamp_sections::Signal::Shared`,
+`lamp_signals/runtime.rs` `most_frequent`, F2213). It counts the
+discs as dark also when they are hot; a hot disc's own value only shortens the
+dark run.
+
+A recording of the original (Spyker, Le Mans at night) shows the white rims this
+gives around the rear lamps [O].

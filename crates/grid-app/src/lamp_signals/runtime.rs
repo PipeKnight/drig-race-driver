@@ -1,7 +1,7 @@
 //! Consumed optional lamp state/material adapter. Native focus/ancestry/gamma remain unproved.
 use super::{Atlas, Fades, Mode};
 use crate::lamp_association::{BankKey, Receipt};
-use crate::lamp_sections::Role;
+use crate::lamp_sections::{DISCS, Role, Signal};
 use bevy::{asset::AssetId, prelude::*};
 use std::{cell::Cell, collections::HashMap};
 
@@ -99,6 +99,19 @@ fn signed(level: f32, reachable: bool, broken: bool) -> Signed {
         Signed::Positive(level)
     }
 }
+/// The value of a part outside the lamp joints (0x907500): the longest run of
+/// equal values in the ascending list; of equal runs the first, the smaller
+/// value. A broken lamp counts as -1, the cold brake discs as 0.
+fn most_frequent(mut values: Vec<f32>) -> f32 {
+    values.sort_by(f32::total_cmp);
+    let (mut best, mut longest) = (0., 0);
+    for run in values.chunk_by(|a, b| a == b) {
+        if run.len() > longest {
+            (best, longest) = (run[0], run.len());
+        }
+    }
+    best
+}
 impl Signed {
     fn emission(self) -> f32 {
         match self {
@@ -116,7 +129,7 @@ pub(crate) fn member(full: &str, lod: u8) -> Result<String, &'static str> {
 #[derive(Component, Clone)]
 pub(crate) struct Receiver {
     slot: usize,
-    role: Role,
+    signal: Signal,
     cluster: u8,
     member: String,
     bank: BankKey,
@@ -127,7 +140,7 @@ impl Receiver {
     pub(crate) fn from_receipt(slot: usize, receipt: &Receipt) -> Result<Self, &'static str> {
         Ok(Self {
             slot,
-            role: receipt.section.role,
+            signal: receipt.section.signal.clone(),
             cluster: receipt.section.cluster,
             member: member(&receipt.section.joint, receipt.section.lod)?,
             bank: receipt.bank.clone(),
@@ -311,12 +324,12 @@ impl LampDamage<'_> {
     }
 
     /// `asked` tells that the answer came from the parts' damage.
-    fn smashed(&self, receiver: &Receiver, asked: &Cell<bool>) -> bool {
-        self.source_smashed(receiver.slot, receiver.cluster).unwrap_or_else(|| {
+    fn smashed(&self, slot: usize, cluster: u8, member: &str, asked: &Cell<bool>) -> bool {
+        self.source_smashed(slot, cluster).unwrap_or_else(|| {
             asked.set(true);
             self.fallback
                 .as_ref()
-                .is_some_and(|damage| damage.light_smashed(receiver.slot, &receiver.member))
+                .is_some_and(|damage| damage.light_smashed(slot, member))
         })
     }
 }
@@ -397,11 +410,24 @@ pub(crate) fn project(
     walked.settled = true;
     let asked = Cell::new(false);
     let level = |receiver: &Receiver| {
-        state.value(receiver.slot, receiver.role, damage.replayed(receiver.slot)).map(|level| {
-            // Only a lit lamp needs its damage looked up.
-            let broken = level != 0. && damage.smashed(receiver, &asked);
-            signed(level, receiver.reachable, broken).emission()
-        })
+        let slot = receiver.slot;
+        let replayed = damage.replayed(slot);
+        match &receiver.signal {
+            Signal::Own(role) => state.value(slot, *role, replayed).map(|level| {
+                // Only a lit lamp needs its damage looked up.
+                let broken = level != 0. && damage.smashed(slot, receiver.cluster, &receiver.member, &asked);
+                signed(level, receiver.reachable, broken).emission()
+            }),
+            Signal::Shared(pods) => {
+                let mut values = vec![0.; DISCS];
+                for pod in pods.iter() {
+                    let level = state.value(slot, pod.role, replayed)?;
+                    let broken = level != 0. && damage.smashed(slot, pod.cluster, &pod.member, &asked);
+                    values.push(if broken { -1. } else { level });
+                }
+                Some(most_frequent(values).max(0.))
+            }
+        }
     };
     for (entity, receiver, mut material, mut families, original) in &mut queries.p1() {
         if !records_changed && !receiver.is_changed()
@@ -552,7 +578,7 @@ mod tests {
     fn receiver(slot: usize, bank: &str) -> Receiver {
         Receiver {
             slot,
-            role: Role::Brake,
+            signal: Signal::Own(Role::Brake),
             cluster: 6,
             member: "light_brake_pod_bl".into(),
             bank: key(bank),
@@ -940,6 +966,15 @@ mod tests {
     /// player and an opponent, the held race's main lamps, and leaves the live
     /// levels as they were. Paused, rewound or slow: only the shown frame counts.
     #[test]
+    fn a_shared_part_takes_the_most_frequent_value_and_a_tie_the_smaller() {
+        assert_eq!(most_frequent([[0.; 4].as_slice(), &[0.7; 6]].concat()), 0.7);
+        assert_eq!(most_frequent([[0.; 4].as_slice(), &[0.7; 4]].concat()), 0.);
+        // Three of six lamps broken: the dark discs are the longest run.
+        assert_eq!(most_frequent([[0.; 4].as_slice(), &[0.7; 3], &[-1.; 3]].concat()), 0.);
+        assert_eq!(most_frequent([[0.; 4].as_slice(), &[-1.; 6]].concat()), -1.);
+    }
+
+    #[test]
     fn a_replay_lights_the_lamps_of_the_shown_frame() {
         use crate::replay::{Kind, Origin, Replay, frame, stream};
 
@@ -962,7 +997,7 @@ mod tests {
         for slot in 0..2 {
             for role in [Role::Brake, Role::Reverse, Role::Rear, Role::Combi] {
                 let base = source(&mut app);
-                let receiver = Receiver { role, ..receiver(slot, "actual_high") };
+                let receiver = Receiver { signal: Signal::Own(role), ..receiver(slot, "actual_high") };
                 lamps.push(app.world_mut().spawn((receiver, MeshMaterial3d(base))).id());
             }
         }

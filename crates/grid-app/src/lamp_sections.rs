@@ -1,14 +1,42 @@
 //! Exact source semantic-to-rigid-draw join; no activation, emission or native topology claim.
 use grid_formats::{mesh, pssg, scene};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 pub(crate) use grid_formats::lamp_clusters::Role;
 use grid_formats::lamp_clusters::catalogue;
+/// A lamp of the car's list: a `*_pod_*` joint of the source's table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Pod {
+    pub role: Role,
+    pub cluster: u8,
+    /// The joint without its LOD prefix.
+    pub member: String,
+}
+/// Where a part with a lamp material takes its light from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Signal {
+    /// Its own joint.
+    Own(Role),
+    /// A part with the pod program outside the pod joints: the most frequent
+    /// value of the car's lamps and brake discs (0x907500).
+    Shared(Arc<[Pod]>),
+}
+/// Brake discs in the list of 0x907500, dark until they are hot.
+pub(crate) const DISCS: usize = 4;
+/// Whether the most frequent value of these lamps and the discs can be a lit
+/// one: with the main lamps on, or while also braking.
+fn can_light(pods: &[Pod]) -> bool {
+    let count = |role| pods.iter().filter(|pod| pod.role == role).count();
+    let main = count(Role::Front) + count(Role::Rear);
+    let (brake, reverse) = (count(Role::Brake), count(Role::Reverse));
+    main + count(Role::Combi) > DISCS + brake + reverse || main + brake > DISCS + reverse
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Section {
+    /// 0: a part outside the source's table of lamp joints.
     pub semantic: u16,
     pub palette: u32,
-    pub role: Role,
+    pub signal: Signal,
     pub cluster: u8,
     pub lod: u8,
     pub node: usize,
@@ -78,11 +106,37 @@ pub(crate) fn read(
         }
         selected.insert(full, (semantic, role, cluster, node, palette));
     }
+    let on_pod = |joint: &str| joint.contains("_pod_");
+    let pods: Arc<[Pod]> = selected.iter().filter(|(joint, _)| on_pod(joint))
+        .map(|(joint, &(_, role, cluster, ..))| Pod { role, cluster, member: joint[3..].to_owned() })
+        .collect();
+    let shared = can_light(&pods);
     let mut out = Vec::new();
     for draw in draws {
         let joint = std::str::from_utf8(draw.joint).map_err(|e| e.to_string())?;
-        let Some(&(semantic, role, cluster, node, palette)) = selected.get(joint) else {
+        let pod_program = crate::lamp_association::optical_material(draw.material)
+            == Some(crate::lamp_association::OpticalKind::Pod);
+        let own = selected.get(joint);
+        if own.is_none() && !(shared && pod_program) {
             continue;
+        }
+        let (semantic, signal, cluster, node, palette) = match own {
+            Some(&(semantic, role, cluster, node, palette)) => {
+                let shared = pod_program && !on_pod(joint);
+                let signal = if shared { Signal::Shared(pods.clone()) } else { Signal::Own(role) };
+                (semantic, signal, cluster, node, palette)
+            }
+            None => {
+                let Some((node, palette)) = (0..tree.nodes.len())
+                    .find(|&i| tree.name(i) == b"MATRIXPALETTEJOINTNODE" && inside(tree, i, *root)
+                        && tree.string(i, b"id").is_ok_and(|id| id == draw.joint))
+                    .and_then(|i| Some((i, tree.integer(i, b"jointID").ok()?)))
+                else {
+                    continue;
+                };
+                // No lamp cluster: nothing smashes the part's own light.
+                (0, Signal::Shared(pods.clone()), u8::MAX, node, palette)
+            }
         };
         let mesh = meshes.get(draw.source).ok_or("lamp draw source missing")?;
         let skin = mesh
@@ -97,7 +151,7 @@ pub(crate) fn read(
         out.push(Section {
             semantic,
             palette,
-            role,
+            signal,
             cluster,
             lod,
             node,
@@ -112,6 +166,37 @@ pub(crate) fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_majority_of_lamps_over_the_discs_can_light_a_shared_part() {
+        let pods = |main, brake, reverse| -> Vec<Pod> {
+            [(Role::Rear, main), (Role::Brake, brake), (Role::Reverse, reverse)].into_iter()
+                .flat_map(|(role, count)| (0..count).map(move |_| Pod { role, cluster: 0, member: String::new() }))
+                .collect()
+        };
+        assert!(can_light(&pods(6, 0, 0)));
+        assert!(can_light(&pods(6, 1, 0)));
+        assert!(!can_light(&pods(4, 0, 0)), "a tie goes to the dark discs");
+        assert!(can_light(&pods(4, 2, 0)), "while braking with the main lamps on");
+        assert!(!can_light(&pods(4, 2, 2)));
+    }
+    /// Two cars carry lamps outside the lamp joints that plainly glow.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn the_middle_brake_lamp_and_the_rear_lamp_backs_share_the_cars_light() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        for (car, joint) in [("lam", "x0_light_brake_glass_bl"), ("spk", "x0_canopy_bl")] {
+            let bytes = crate::read(&root.join(format!("cars/{car}/{car}_highLOD.pssg"))).unwrap();
+            let tree = pssg::read_tree(&bytes).unwrap();
+            let meshes = mesh::read_meshes(&tree).unwrap();
+            let draws = scene::read_draws(&tree, &meshes, b"LOD0_").unwrap();
+            let sections = read(&tree, &meshes, &draws, b"LOD0_").unwrap();
+            let part = sections.iter().find(|s| s.joint == joint && s.material.starts_with("Rear Lights Pod"))
+                .unwrap_or_else(|| panic!("{car} {joint}"));
+            let Signal::Shared(pods) = &part.signal else { panic!("{car}: {:?}", part.signal) };
+            assert!(pods.len() > DISCS, "{car}: {pods:?}");
+            assert!(sections.iter().any(|s| matches!(s.signal, Signal::Own(Role::Front))), "{car}");
+        }
+    }
     #[test]
     fn source_tables_have_exact_sixty_distinct_ids() {
         let c = catalogue();

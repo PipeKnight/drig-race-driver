@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2213](F2213.md) | 2027-01-02 | Lamp parts outside the lamp joints share the light of the car |
 | [F2212](F2212.md) | 2027-01-02 | Sessions' finished records moved to the HSE cloud |
 | [F2211](F2211.md) | 2026-12-31 | More tracks, cars and events on Android: the import goes by the game's data |
 | [F2210](F2210.md) | 2027-01-02 | A hull clear of the road and a wheel's ray cost fewer triangle tests |
