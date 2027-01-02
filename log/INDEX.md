@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2217](F2217.md) | 2027-01-02 | The sky test failed on a missing folder, it is not unstable |
 | [F2216](F2216.md) | 2027-01-02 | Cars cast shadows from street lamps and headlights at night, softer with the distance |
 | [F2215](F2215.md) | 2027-01-02 | An unchanged interface, unmoved places and unchanged car parts are left alone |
 | [F2214](F2214.md) | 2027-01-02 | A phone rests at 30 frames a second where nobody touches it |

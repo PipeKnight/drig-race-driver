@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2217](log/F2217.md) | 2027-01-02 | The sky test failed on a missing folder, it is not unstable |
 | [F2216](log/F2216.md) | 2027-01-02 | Cars cast shadows from street lamps and headlights at night, softer with the distance |
 | [F2215](log/F2215.md) | 2027-01-02 | An unchanged interface, unmoved places and unchanged car parts are left alone |
 | [F2214](log/F2214.md) | 2027-01-02 | A phone rests at 30 frames a second where nobody touches it |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2160](log/F2160.md) | 2026-12-31 | Row 985: placed ornaments are built without the lighting code their light never uses, 0.5 to 1.3 ms less GPU time on the phone; Adreno phones draw directly |
 | [F2159](log/F2159.md) | 2027-01-01 | Tracks of GRID Autosport and GRID 2: what the files share and what the engine lacks |
 | [F2158](log/F2158.md) | 2027-01-01 | Race for two over a real line between two networks, in real time: touches and a bad line |
-| [F2157](log/F2157.md) | 2027-01-01 | Row 469: material census on six tracks after the bindless conversions |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
