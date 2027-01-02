@@ -107,15 +107,17 @@ impl Mesh<'_> {
                 // Original consumer uses first child's half extents for all four.
                 let q = quadrants[0];
                 let half = [(q[2] - q[0]) * 0.5, (q[3] - q[1]) * 0.5];
+                let center = |q: [f32; 4]| [(q[0] + q[2]) * 0.5, (q[1] + q[3]) * 0.5];
+                let (from, along) = ([start[0], start[2]], [cursor.delta[0], cursor.delta[2]]);
                 let mut accepted = [false; 4];
-                for (i, q) in quadrants.iter().enumerate() {
-                    let center = [(q[0] + q[2]) * 0.5, (q[1] + q[3]) * 0.5];
-                    let (from, along) = ([start[0], start[2]], [cursor.delta[0], cursor.delta[2]]);
-                    accepted[i] = if tame {
-                        cache.crosses(from, along, center, half)
-                    } else {
-                        cache.intersects(from, along, center, half)?
-                    };
+                if tame {
+                    // The quadrants share two centres on each axis.
+                    let ([x0, z0], [x1, z1]) = (center(quadrants[0]), center(quadrants[3]));
+                    accepted = cache.quarters(from, along, [[x0, x1], [z0, z1]], half);
+                } else {
+                    for (accepted, q) in accepted.iter_mut().zip(quadrants) {
+                        *accepted = cache.intersects(from, along, center(q), half)?;
+                    }
                 }
                 for i in (0..4).rev() {
                     if accepted[i] {

@@ -879,7 +879,7 @@ impl Line {
     fn arc_of_other(&self, places: &mut Vec<OtherPlace>, id: u32, p: [f32; 3]) -> f32 {
         let place = places.iter_mut().find(|x| x.0 == id);
         let hint = place.as_ref().filter(|x| dot3(sub(p, x.2), sub(p, x.2)) < OTHER_JUMP * OTHER_JUMP).map(|x| x.1);
-        let (segment, arc, _) = self.project(p, hint);
+        let (_, segment, arc) = self.nearest(p, hint);
         match place {
             Some(x) => (x.1, x.2) = (segment, p),
             None => places.push((id, segment, p)),
@@ -890,6 +890,14 @@ impl Line {
     /// Projection of `p` near segment `hint` (or globally): segment, arc
     /// length and signed lateral distance (positive toward the right limit).
     fn project(&self, p: [f32; 3], hint: Option<usize>) -> (usize, f32, f32) {
+        let (_, i, s) = self.nearest(p, hint);
+        let (point, _, lateral, _) = self.at(s);
+        (i, s, dot2(sub(p, point), lateral))
+    }
+
+    /// The part of [`Self::project`] without the lateral distance: squared
+    /// distance, segment and arc length.
+    fn nearest(&self, p: [f32; 3], hint: Option<usize>) -> (f32, usize, f32) {
         let n = self.points.len();
         // The first of the nearest segments: its squared distance, index and arc.
         let mut best = (f32::INFINITY, 0, 0.);
@@ -929,9 +937,7 @@ impl Line {
                 }
             }
         }
-        let (_, i, s) = best;
-        let (point, _, lateral, _) = self.at(s);
-        (i, s, dot2(sub(p, point), lateral))
+        best
     }
 }
 

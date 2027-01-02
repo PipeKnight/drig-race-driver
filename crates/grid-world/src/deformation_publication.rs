@@ -159,7 +159,11 @@ pub fn calculate_owned(mut next: State, delta: f32) -> Result<State, Error> {
     }
     // The lattice stays in the record: a few points read eight nodes each.
     let nodes = b[0x4880 / 4..].as_chunks::<{ 80 / 4 }>().0.iter().take(dimensions.iter().product());
-    if !nodes.flat_map(|node| &node[..4]).fold(true, |ok, &w| ok & f32::from_bits(w).is_finite()) {
+    // Four words at a time; all ones in the exponent are an infinity or a NaN.
+    let bad = nodes.fold([0; 4], |bad: [u32; 4], node| {
+        std::array::from_fn(|j| bad[j] | u32::from(node[j] & 0x7f80_0000 == 0x7f80_0000))
+    });
+    if bad != [0; 4] {
         return Err(Error("invalid deformation grid input"));
     }
     let grid = deformation_grid::Grid {

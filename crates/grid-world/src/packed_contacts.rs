@@ -341,33 +341,26 @@ fn generate(
     if settings.contact_capacity == 0 || !settings.cache_enabled {
         return Ok(None);
     }
+    // Only these callers leave the last query's direction alone.
+    let hull = match (known, mesh) {
+        (Some(_), convex_distance::Hull::Mesh(mesh)) => plane_gap::Moving::new(mesh, &matrix, &matrix),
+        _ => None,
+    };
     let candidates = packed_candidates::collect_set(
         track,
         bounds,
         settings.candidate_capacity,
         known.map(|k| k.checked.mesh),
         decoded,
+        hull.as_ref().map(|hull| (hull, settings.query.margin + settings.shape_margin)),
     )?;
+    let clear = candidates.clear;
     let mut result = Generated {
         contacts: Vec::new(),
         direction: [0.; 4],
         candidates,
     };
     if result.candidates.accepted.is_empty() {
-        return Ok(Some(result));
-    }
-    // Only these callers leave the last query's direction alone.
-    let clear = match (known, mesh) {
-        (Some(_), convex_distance::Hull::Mesh(mesh)) => plane_gap::Moving::new(mesh, &matrix, &matrix),
-        _ => None,
-    }
-    .is_some_and(|hull| {
-        result.candidates.accepted.iter().all(|&id| {
-            let triangle = track.triangles[id].map(|index| track.vertices[index as usize]);
-            hull.clear(triangle, settings.query.margin + settings.shape_margin)
-        })
-    });
-    if clear && !plane_gap::audit() {
         return Ok(Some(result));
     }
     let mut context = convex_distance::Context::new();

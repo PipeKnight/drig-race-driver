@@ -49,7 +49,8 @@ impl Cursor {
         }
         for &index in order {
             let points = triangles[index as usize].map(|i| vertices[i as usize]);
-            if let Some(hit) = triangle::query(
+            // All finite: the vertices as just checked, the rest by the caller.
+            if let Some(hit) = triangle::query_finite(
                 self.start[..3].try_into().unwrap(),
                 self.delta[..3].try_into().unwrap(),
                 points,

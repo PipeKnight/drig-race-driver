@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2210](F2210.md) | 2027-01-02 | A hull clear of the road and a wheel's ray cost fewer triangle tests |
 | [F2209](F2209.md) | 2027-01-01 | Tree light on cars without the hatched pattern |
 | [F2208](F2208.md) | 2027-01-02 | The spectator pass draws this frame's lamp samples |
 | [F2207](F2207.md) | 2027-01-01 | The player chooses dynamic resolution, render resolution and upscaling |

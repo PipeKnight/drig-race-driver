@@ -39,6 +39,12 @@ pub fn query(start: [f32; 3], direction: [f32; 3], vertices: [[f32; 3]; 3]) -> O
     {
         return None;
     }
+    query_finite(start, direction, vertices)
+}
+
+/// [`query`] for finite input.
+#[inline]
+pub(crate) fn query_finite(start: [f32; 3], direction: [f32; 3], vertices: [[f32; 3]; 3]) -> Option<Hit> {
     const LOW: f32 = FRACTION_LOW;
     const HIGH: f32 = FRACTION_HIGH;
     let [a, b, c] = vertices;

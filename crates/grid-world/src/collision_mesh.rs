@@ -648,7 +648,9 @@ impl Mesh {
         // The accumulators' start values.
         let mut low = [f32::MAX, f32::MAX, f32::MAX, 1.];
         let mut high = [-f32::MAX, -f32::MAX, -f32::MAX, 1.];
-        for j in 0..4 {
+        // A rigid pose leaves every W at the start value.
+        let rigid = [pose[0][3], pose[1][3], pose[2][3], pose[3][3]] == [0., 0., 0., 1.];
+        for j in 0..if rigid { 3 } else { 4 } {
             let (mut l, mut h) = ([low[j]; 8], [high[j]; 8]);
             for [x, y, z] in &self.lanes.all {
                 for i in 0..8 {

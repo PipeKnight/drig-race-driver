@@ -1,6 +1,6 @@
 //! Selected untransformed packed body-contact candidate collection.
 //! Cold collection; not yet wired into the driving app.
-use crate::{Error, packed_query::Mesh, spawn::reference_seed};
+use crate::{Error, packed_query::Mesh, plane_gap, spawn::reference_seed};
 type V = [f32; 4];
 fn dot(a: V, b: V) -> f32 {
     (a[0] * b[0] + a[1] * b[1]) + (a[2] * b[2] + a[3] * b[3])
@@ -16,15 +16,22 @@ fn cross(a: V, b: V) -> V {
         0.,
     ]
 }
+#[cfg(test)]
 fn overlaps(center: V, half: V, triangle: [V; 3]) -> Result<bool, Error> {
-    let [a, b, c] = triangle.map(|p| sub(p, center));
-    for j in [1, 0, 2] {
+    let triangle = triangle.map(|p| sub(p, center));
+    Ok(!outside(half, triangle) && crosses(half, triangle)?)
+}
+/// The box test of `overlaps`, on a triangle relative to the centre.
+fn outside(half: V, [a, b, c]: [V; 3]) -> bool {
+    [1, 0, 2].into_iter().any(|j| {
         let low = a[j].min(b[j]).min(c[j]);
         let high = a[j].max(b[j]).max(c[j]);
-        if low > half[j] || high < -half[j] {
-            return Ok(false);
-        }
-    }
+        low > half[j] || high < -half[j]
+    })
+}
+/// The other separating axes of `overlaps`: the triangle's plane and the
+/// products of edges.
+fn crosses(half: V, [a, b, c]: [V; 3]) -> Result<bool, Error> {
     let n = cross(sub(a, b), sub(a, c));
     let square = dot(n, n);
     if square == 0. {
@@ -70,7 +77,7 @@ pub struct Output {
 }
 /// Cold generation-one candidate order and bounded visited/accepted stores.
 pub fn collect(mesh: &Mesh<'_>, bounds: [V; 2], capacity: usize) -> Result<Output, Error> {
-    Ok(collect_set(mesh, bounds, capacity, None, false)?.output())
+    Ok(collect_set(mesh, bounds, capacity, None, false, None)?.output())
 }
 
 /// Input checks on the query bounds.
@@ -139,7 +146,7 @@ pub fn mesh_valid(mesh: &Mesh<'_>) -> bool {
 /// 65535 vertices. Wider source node encodings must be admitted/transcoded by
 /// the source adapter before calling this selected representation.
 pub fn collect_decoded(mesh: &Mesh<'_>, bounds: [V; 2], capacity: usize) -> Result<Output, Error> {
-    Ok(collect_set(mesh, bounds, capacity, None, true)?.output())
+    Ok(collect_set(mesh, bounds, capacity, None, true, None)?.output())
 }
 
 /// Collector result with the stamps of identities below 4096 as a bit set
@@ -153,6 +160,9 @@ pub(crate) struct Collected(Option<Box<Lists>>);
 pub(crate) struct Lists {
     pub accepted: Vec<usize>,
     pub visited: Vec<usize>,
+    /// The hull given stays clear of every triangle that could be accepted.
+    /// `accepted` is then empty, except under the audit.
+    pub clear: bool,
     seen: [u64; 64],
 }
 
@@ -183,7 +193,7 @@ impl Collected {
             // Sized for a typical query so the lists do not regrow on every
             // push (F1575).
             let list = || Vec::with_capacity(INITIAL_CAPACITY);
-            Box::new(Lists { accepted: list(), visited: list(), seen: [0; 64] })
+            Box::new(Lists { accepted: list(), visited: list(), clear: false, seen: [0; 64] })
         });
         lists.accepted.clear();
         lists.visited.clear();
@@ -206,12 +216,15 @@ impl Collected {
 
 /// [`collect`] (`decoded` false) or [`collect_decoded`], with [`mesh_valid`]
 /// already evaluated on this unchanged mesh (`None` evaluates it here).
+/// With a hull and its margin, [`Lists::clear`] tells whether it stays clear
+/// of all candidates: on an ordinary road this spares them the edge axes.
 pub(crate) fn collect_set(
     mesh: &Mesh<'_>,
     bounds: [V; 2],
     capacity: usize,
     mesh_checked: Option<bool>,
     decoded: bool,
+    hull: Option<(&plane_gap::Moving, f32)>,
 ) -> Result<Collected, Error> {
     if !decoded && mesh.vertices.len() > 1024 {
         return Err(Error("packed candidate vertex count exceeds bound"));
@@ -226,10 +239,52 @@ pub(crate) fn collect_set(
     let half: V = std::array::from_fn(|j| 0.5 * (bounds[1][j] - bounds[0][j]));
     let center: V = std::array::from_fn(|j| bounds[0][j] + half[j]);
     let mut output = Collected::empty();
+    output.clear = hull.is_some();
     STACK.with_borrow_mut(|stack| {
-        traverse(mesh, bounds, capacity, center, half, &mut output, stack)
+        traverse(mesh, bounds, capacity, center, half, hull, &mut output, stack)
     })?;
+    if hull.is_none() {
+        return Ok(output);
+    }
+    if output.accepted.len() == capacity {
+        // Triangles not yet settled may have taken the place of others.
+        drop(output);
+        return collect_set(mesh, bounds, capacity, mesh_checked, decoded, None);
+    }
+    if output.clear && !plane_gap::audit() {
+        output.accepted.clear();
+        return Ok(output);
+    }
+    let mut kept = 0;
+    for i in 0..output.accepted.len() {
+        let id = output.accepted[i] & !UNSETTLED;
+        if id == output.accepted[i] || crosses(half, corners(mesh, id)?.map(|p| sub(p, center)))? {
+            output.accepted[kept] = id;
+            kept += 1;
+        }
+    }
+    output.accepted.truncate(kept);
     Ok(output)
+}
+
+/// Marks an accepted triangle the hull stays clear of: only its box has been
+/// tested yet.
+const UNSETTLED: usize = 1 << 63;
+
+fn corners(mesh: &Mesh<'_>, id: usize) -> Result<[V; 3], Error> {
+    let indices = *mesh
+        .triangles
+        .get(id)
+        .ok_or(Error("packed candidate triangle absent"))?;
+    let mut triangle = [[0.; 4]; 3];
+    for (j, id) in indices.into_iter().enumerate() {
+        let p = *mesh
+            .vertices
+            .get(id as usize)
+            .ok_or(Error("packed candidate vertex absent"))?;
+        triangle[j] = [p[0], p[1], p[2], 1.];
+    }
+    Ok(triangle)
 }
 
 /// First capacity of the accepted and visited lists.
@@ -242,12 +297,14 @@ thread_local! {
     static LISTS: std::cell::Cell<Option<Box<Lists>>> = const { std::cell::Cell::new(None) };
 }
 
+#[allow(clippy::too_many_arguments)]
 fn traverse(
     mesh: &Mesh<'_>,
     bounds: [V; 2],
     capacity: usize,
     center: V,
     half: V,
+    hull: Option<(&plane_gap::Moving, f32)>,
     output: &mut Lists,
     stack: &mut Vec<Node>,
 ) -> Result<(), Error> {
@@ -298,20 +355,21 @@ fn traverse(
                 if output.visited.len() < capacity {
                     output.visited.push(id);
                 }
-                let indices = *mesh
-                    .triangles
-                    .get(id)
-                    .ok_or(Error("packed candidate triangle absent"))?;
-                let mut triangle = [[0.; 4]; 3];
-                for (j, id) in indices.into_iter().enumerate() {
-                    let p = *mesh
-                        .vertices
-                        .get(id as usize)
-                        .ok_or(Error("packed candidate vertex absent"))?;
-                    triangle[j] = [p[0], p[1], p[2], 1.];
+                let triangle = corners(mesh, id)?;
+                let relative = triangle.map(|p| sub(p, center));
+                if outside(half, relative) {
+                    continue;
                 }
-                if overlaps(center, half, triangle)? && output.accepted.len() < capacity {
-                    output.accepted.push(id);
+                let found = if hull.is_some_and(|(hull, margin)| hull.clear(triangle.map(|p| [p[0], p[1], p[2]]), margin)) {
+                    id | UNSETTLED
+                } else if crosses(half, relative)? {
+                    output.clear = false;
+                    id
+                } else {
+                    continue;
+                };
+                if output.accepted.len() < capacity {
+                    output.accepted.push(found);
                 }
             }
         } else {
@@ -339,6 +397,52 @@ fn traverse(
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    /// With a hull the collector returns the same list, or says that the hull
+    /// stays clear of every triangle on it.
+    #[test]
+    fn a_hull_leaves_the_same_candidates_or_is_clear_of_all() {
+        let points: Vec<V> = (0..8)
+            .map(|i| std::array::from_fn(|j| if j == 3 { 1. } else if i >> j & 1 == 0 { -0.5 } else { 0.5 }))
+            .collect();
+        let faces = [[0, 2, 3], [0, 3, 1], [4, 5, 7], [4, 7, 6], [0, 1, 5], [0, 5, 4], [2, 6, 7], [2, 7, 3], [0, 4, 6], [0, 6, 2], [1, 3, 7], [1, 7, 5]];
+        let body = crate::collision_mesh::build(&points, &faces, 0).unwrap();
+        let mut seed = 11u32;
+        let mut random = |size: f32| {
+            seed = seed.wrapping_mul(0x41c6_4e6d).wrapping_add(0x3039);
+            ((seed >> 8) as f32 / 8_388_608. - 1.) * size
+        };
+        let leaves = BTreeMap::from([(0, (0..12).collect::<Vec<u16>>())]);
+        let (mut spared, mut same) = (0, 0);
+        for round in 0..4000 {
+            // Flat ground under the body, and in every fourth round a wall or two.
+            let vertices: Vec<[f32; 3]> = (0..36)
+                .map(|i| [random(4.), random(if round % 4 == 0 && i < 6 { 2. } else { 0.05 }), random(4.)])
+                .collect();
+            let triangles: Vec<[u16; 3]> = (0..12).map(|i| [3 * i, 3 * i + 1, 3 * i + 2]).collect();
+            let mesh = Mesh { bounds: [-4., -2., -4., 4., 2., 4.], vertices: &vertices, triangles: &triangles, nodes: &[0x8000], leaves: &leaves };
+            let height = 0.5 + random(0.25);
+            let pose = [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [random(2.), height, random(2.), 1.]];
+            // Wide enough to reach ground that the hull stays clear of.
+            let bounds = body.world_bounds(pose, 0.3).unwrap();
+            let all = collect_set(&mesh, bounds, 4096, None, false, None).unwrap().output();
+            let hull = plane_gap::Moving::new(&body, &pose, &pose).unwrap();
+            let found = collect_set(&mesh, bounds, 4096, None, false, Some((&hull, 0.02))).unwrap();
+            let clear = found.clear;
+            let found = found.output();
+            assert!(found.visited == all.visited && found.stamps == all.stamps);
+            if clear && !plane_gap::audit() {
+                assert!(found.accepted.is_empty());
+                let corners = |id: usize| triangles[id].map(|i| vertices[i as usize]);
+                assert!(all.accepted.iter().all(|&id| hull.clear(corners(id), 0.02)));
+                spared += usize::from(!all.accepted.is_empty());
+            } else {
+                assert_eq!(found.accepted, all.accepted, "round {round}");
+                same += usize::from(!all.accepted.is_empty());
+            }
+        }
+        assert!(plane_gap::audit() || spared > 200 && same > 200, "spared {spared}, same {same}");
+    }
 
     #[test]
     fn triangle_box_touching_and_separating_axes() {

@@ -468,27 +468,28 @@ fn sweep_triangles(
         return Ok(hits);
     }
     let (mesh, start, end) = (swept.hull, swept.start, swept.end);
-    // B212D0 with the motion: the candidates of the swept bounds [I].
-    let candidates =
-        packed_candidates::collect_set(track, bounds, 4096, checked.map(|c| c.mesh), !ray_face)?;
+    let hull = match mesh {
+        convex_distance::Hull::Mesh(mesh) if materials.len() >= track.triangles.len() => {
+            plane_gap::Moving::new(mesh, &start, &end)
+        }
+        _ => None,
+    };
+    // B212D0 with the motion: the candidates of the swept bounds [I]. None
+    // for the road under a car that stays clear of it: no query would find a
+    // contact.
+    let candidates = packed_candidates::collect_set(
+        track,
+        bounds,
+        4096,
+        checked.map(|c| c.mesh),
+        !ray_face,
+        hull.as_ref().map(|hull| (hull, query.margin + shape_margin)),
+    )?;
+    let clear = candidates.clear;
     if candidates.accepted.is_empty() {
         return Ok(hits);
     }
     let sheet_mask = sheet_mask()?;
-    // The road under a car that does not touch it: no query finds a contact.
-    let clear = match mesh {
-        convex_distance::Hull::Mesh(mesh) => plane_gap::Moving::new(mesh, &start, &end),
-        _ => None,
-    }
-    .is_some_and(|hull| {
-        candidates.accepted.iter().all(|&id| {
-            let triangle = track.triangles[id].map(|index| track.vertices[index as usize]);
-            id < materials.len() && hull.clear(triangle, query.margin + shape_margin)
-        })
-    });
-    if clear && !plane_gap::audit() {
-        return Ok(hits);
-    }
     let mut rotation = start;
     rotation[3] = [0., 0., 0., 1.];
     let mut context = convex_distance::Context::new();
