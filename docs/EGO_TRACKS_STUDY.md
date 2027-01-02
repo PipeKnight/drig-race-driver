@@ -28,7 +28,7 @@ All 79 GRID 2 routes were read with the readers that PR 135 has for Autosport.
 | `objects.ens` | text | text | mostly; one entity kind without `uri` stops California |
 | `cloth.xml` flags | fit their poles within 0.1 m | one kind at Brands Hatch is 0.64 m off | open |
 | `grids.pssg` | 16 to 50 slots | 16 to 32; GRID's career fields have up to 12 cars, some events 16 or 20 | yes |
-| `shadow_map_day.clm` | the tree of GRID's `route.clm` with 8x8 nodes of 68 bytes instead of 10x10 of 104, and a version word in front [O] | there on 56 routes, not decoded | convertible |
+| `shadow_map_day.clm` | the tree of GRID's `route.clm` with 8x8 nodes of 68 bytes instead of 10x10 of 104, and a version word in front [O] | there on 56 routes, not tried | Autosport's is converted (`shadow_grid` in `tools/import_autosport_track.py`) |
 | `replay_camera_config.xml` | GRID's `Camera`, `Path`, `Point` and `Parameter`; zones are `TriggerZone`, `ZoneEvent`, `CameraSwitch` instead of `ActivationZone`, `EventHandler`, `ActivateCamera` [O] | there, not compared | convertible [I] |
 | `resetlines.cqtc`, `boundarylines.cqtc` | GRID's header [O] | there on every route | yes [I] |
 | `track.vis`, `grass.grs` | version 4 (GRID 2) and version 7 | there; grass on 44 routes | new readers |

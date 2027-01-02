@@ -45,6 +45,41 @@ Private evidence: `track-collision-jpk-survey.json`, `vcqtc-exploratory-validati
 
 Next: relate entity body/shape frames, decode physics/material binary XML, identify executable query/vehicle consumers and compare actual contacts. Boundary CQTC and route CLM have separate layouts; this reader does not claim to support them.
 
+## Writing VCQTC and JPK
+
+Recorded 31 December 2026. `collision::write_vcqtc` and `jpk::write` rebuild all 102 installed `track.jpk` files (26,597 chunks) byte for byte. The writer takes decoded values only (`collision::Source`: bounds, material keys, quantized vertices, triangles and a quadtree of `Empty` / `Leaf` / `Split`) and derives every count, offset, node word and leaf byte. `Chunk::source` makes that value from a chunk that was read.
+
+Layout rules, observed in every chunk or archive:
+
+- **Quadtree.** Node 0 is the root. A split's four children form one block, allocated when a depth-first walk reaches the split. Leaf lists follow in the same walk; none is shared, even when two are equal.
+- **Leaf deltas.** A gap of 254 or more is written as `254` bytes followed by the remainder, which may be 0.
+- **Vertices.** Writing needs the packed integers. For 167 of Donington's 68,803 vertices, rounding the decoded f32 position back gives another integer.
+- **JPK.** The header's word 5 is `32 + 32 * count`, where an empty name stands; the names follow in ascending order. Payloads follow in table order, each padded with zeros to the alignment, as is the end of the file.
+- **JPK times.** Header words 6/7 and entry words 4/5 read as a Windows FILETIME, high word first (Donington's header: 2008-05-06). This is an interpretation; no consumer was traced.
+
+Limits the writer enforces: 1,024 vertices, 16 materials and 32,768 triangles per chunk; 256 triangles per leaf; a triangle starts at its lowest vertex index and spans at most 255; leaf offsets and node indices fit 15 bits (0x7fff is not a leaf offset, because its node word means empty).
+
+The round trip proves the file format. The next section builds chunks from new geometry.
+
+```powershell
+cargo run --release -p grid-probes --bin grid-track-roundtrip -- GAME_ROOT local/NEW_DIR --all
+py -I tools/validate_track_roundtrip.py GAME_ROOT/tracks/europe/donington/route_0/track.jpk local/NEW_DIR/track.jpk --output local/NEW_DIR/validation.json
+```
+
+## Building collision from a mesh
+
+Recorded 31 December 2026. `collision_build::build` turns triangles with a surface key each into chunks; `grid-track-mesh` (crates/grid-probes) exports an archive as OBJ, builds one from an OBJ, adds a test bump and compares two archives with the port's own ray queries.
+
+- **Chunks.** All chunks of an archive have the same bounds, those of the whole track. A chunk's name is its cell: each pair is the X and the Z bit of one halving. It holds every triangle that touches the cell from above, whole, so border triangles repeat (Donington: 119,784 entries for 105,261 triangles).
+- **Leaves.** The quadtree covers the whole bounds, not the cell. In 60 Donington chunks each of the 21,162 leaves lists exactly the triangles that touch its square.
+- **Triangles** start at their lowest vertex index and keep their direction; a road's `(b - a) x (c - a)` points up.
+- **AUTHORED:** a chunk splits above 1,000 triangles or at a format limit; a square splits above 12 triangles down to 3 m.
+- **OBJ.** Y is up, in metres. The material name is the surface key (`STDR`, `GRAS`, `CONC`, ...), also with Blender's `.001`.
+
+Rebuilt from its exported mesh, Donington route_0 has the same 53,765 vertices to the bit. Of 315,783 rays (down, level, slanted) none hits in one archive only and none finds another surface; 2 level ones differ by up to 4.5 mm. Spa: 14 of 212,604 rays differ by up to 18 mm. San Francisco: a few dozen of 288,468 differ, 2 of them hit in one archive only (not traced). Haruna route_1: about 100 rays of each kind hit only in the rebuilt archive, whose original has 99 triangles that no leaf lists.
+
+`bump` puts a smooth rise over the track width, 12 m up, 10 m flat, 12 m down. It changes the collision only, so it is invisible.
+
 ## Targeted original query trace
 
 The generic segment wrapper dispatches through a file-backed 16-entry function-pointer table at `0x00e51fd4`, indexed by a runtime shape type. Slot 11 points to `0x00b23800`, which consumes four-byte packed triangles and material low nibbles. This identifies a compatible packed-mesh path, not a captured runtime type selection for Donington.

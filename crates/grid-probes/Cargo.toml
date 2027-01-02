@@ -917,6 +917,21 @@ path = "src/bin/grid-crowd-selection.rs"
 test = false
 
 [[bin]]
+name = "grid-track-roundtrip"
+path = "src/bin/grid-track-roundtrip.rs"
+test = false
+
+[[bin]]
+name = "grid-track-pack"
+path = "src/bin/grid-track-pack.rs"
+test = false
+
+[[bin]]
+name = "grid-track-mesh"
+path = "src/bin/grid-track-mesh.rs"
+test = false
+
+[[bin]]
 name = "grid-remote-car"
 path = "src/bin/grid-remote-car.rs"
 test = false

@@ -71,3 +71,84 @@ pub fn inspect(bytes: &[u8]) -> Result<Jpk<'_>> {
         entries,
     })
 }
+
+/// One uncompressed file for [`write`].
+#[derive(Debug, Clone, Copy)]
+pub struct File<'a> {
+    pub name: &'a [u8],
+    pub data: &'a [u8],
+    /// The entry's words 4 and 5. In the original archives they read as a
+    /// Windows FILETIME, high word first; no consumer was traced.
+    pub time: [u32; 2],
+}
+
+/// Write an uncompressed JPAK archive laid out as GRID's track archives:
+/// table, an empty name, the names in table order, then the payloads, each
+/// zero-padded to `alignment`. All 102 installed `track.jpk` have ascending
+/// names, so other orders are refused. An error's offset is the file's index.
+pub fn write(alignment: u32, time: [u32; 2], files: &[File<'_>]) -> Result<Vec<u8>> {
+    if !alignment.is_power_of_two() {
+        return fail(0, "JPAK alignment must be a power of two");
+    }
+    if files.len() > 100_000 {
+        return fail(files.len(), "JPAK entry count exceeds inspector limit");
+    }
+    for (i, f) in files.iter().enumerate() {
+        if f.name.is_empty() || f.name.len() > 4096 || f.name.contains(&0) {
+            return fail(i, "invalid JPAK entry name");
+        }
+        if i > 0 && files[i - 1].name >= f.name {
+            return fail(i, "JPAK entry names must be unique and ascending");
+        }
+    }
+    let word = |i: usize, n: usize| match u32::try_from(n) {
+        Ok(n) => Ok(n),
+        Err(_) => fail(i, "JPAK archive exceeds 4 GiB"),
+    };
+    let align = |n: usize| n.next_multiple_of(alignment as usize);
+    let names = 32 + files.len() * 32;
+    let mut name_offset = names + 1;
+    let mut data_offset =
+        align(name_offset + files.iter().map(|f| f.name.len() + 1).sum::<usize>());
+
+    let mut out = b"JPAK".to_vec();
+    for w in [
+        0,
+        files.len() as u32,
+        alignment,
+        0,
+        names as u32,
+        time[0],
+        time[1],
+    ] {
+        out.extend(w.to_le_bytes());
+    }
+    for (i, f) in files.iter().enumerate() {
+        let size = word(i, f.data.len())?;
+        for w in [
+            word(i, name_offset)?,
+            size,
+            word(i, data_offset)?,
+            size,
+            f.time[0],
+            f.time[1],
+            0,
+            0,
+        ] {
+            out.extend(w.to_le_bytes());
+        }
+        name_offset += f.name.len() + 1;
+        data_offset = align(data_offset + f.data.len());
+    }
+    out.push(0);
+    for f in files {
+        out.extend(f.name);
+        out.push(0);
+    }
+    out.resize(align(out.len()), 0);
+    for f in files {
+        out.extend(f.data);
+        out.resize(align(out.len()), 0);
+    }
+    Ok(out)
+}

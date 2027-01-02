@@ -102,42 +102,44 @@ pub fn read(bytes: &[u8]) -> Result<Language> {
     Ok(Language { texts })
 }
 
+/// A table that [`read`] accepts. The id hash table stays empty, so the
+/// original game, which looks ids up through it, would not find these texts.
+pub fn write(entries: &[(&str, &str)]) -> Vec<u8> {
+    let (mut ids, mut texts, mut pairs) = (Vec::new(), Vec::new(), Vec::new());
+    for (id, value) in entries {
+        pairs.extend((ids.len() as u32).to_be_bytes());
+        pairs.extend((texts.len() as u32).to_be_bytes());
+        ids.extend(id.bytes().chain([0]));
+        texts.extend(value.bytes().chain([0]));
+    }
+    let mut body = Vec::new();
+    for (tag, data) in [(b"HSHS", &[0u8; 4][..]), (b"HSHT", &[][..])] {
+        body.extend(tag);
+        body.extend((data.len() as u32).to_be_bytes());
+        body.extend(data);
+    }
+    body.extend(b"SIDA");
+    body.extend((pairs.len() as u32).to_be_bytes());
+    body.extend((entries.len() as u32).to_be_bytes());
+    body.extend(&pairs);
+    for (tag, data) in [(b"SIDB", &ids), (b"LNGB", &texts)] {
+        body.extend(tag);
+        body.extend((data.len() as u32).to_be_bytes());
+        body.extend(data);
+    }
+    let mut file = b"LNGT".to_vec();
+    file.extend(((body.len() + 8) as u32).to_be_bytes());
+    file.extend(body);
+    file
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn table(entries: &[(&str, &str)]) -> Vec<u8> {
-        let (mut ids, mut texts, mut pairs) = (Vec::new(), Vec::new(), Vec::new());
-        for (id, value) in entries {
-            pairs.extend((ids.len() as u32).to_be_bytes());
-            pairs.extend((texts.len() as u32).to_be_bytes());
-            ids.extend(id.bytes().chain([0]));
-            texts.extend(value.bytes().chain([0]));
-        }
-        let mut body = Vec::new();
-        for (tag, data) in [(b"HSHS", &[0u8; 4][..]), (b"HSHT", &[][..])] {
-            body.extend(tag);
-            body.extend((data.len() as u32).to_be_bytes());
-            body.extend(data);
-        }
-        body.extend(b"SIDA");
-        body.extend((pairs.len() as u32).to_be_bytes());
-        body.extend((entries.len() as u32).to_be_bytes());
-        body.extend(&pairs);
-        for (tag, data) in [(b"SIDB", &ids), (b"LNGB", &texts)] {
-            body.extend(tag);
-            body.extend((data.len() as u32).to_be_bytes());
-            body.extend(data);
-        }
-        let mut file = b"LNGT".to_vec();
-        file.extend(((body.len() + 8) as u32).to_be_bytes());
-        file.extend(body);
-        file
-    }
-
     #[test]
     fn reads_ids_and_texts_first_entry_wins() {
-        let bytes = table(&[("a", "Alpha"), ("b", "Beta"), ("a", "Again")]);
+        let bytes = write(&[("a", "Alpha"), ("b", "Beta"), ("a", "Again")]);
         let language = read(&bytes).unwrap();
         assert_eq!(language.len(), 2);
         assert_eq!(language.get("a"), Some("Alpha"));
@@ -147,10 +149,10 @@ mod tests {
 
     #[test]
     fn refuses_bad_framing() {
-        let mut bytes = table(&[("a", "Alpha")]);
+        let mut bytes = write(&[("a", "Alpha")]);
         bytes.push(0);
         assert!(read(&bytes).is_err());
-        let mut bytes = table(&[("a", "Alpha")]);
+        let mut bytes = write(&[("a", "Alpha")]);
         bytes[0] = b'X';
         assert!(read(&bytes).is_err());
         assert!(read(b"LNGT").is_err());
