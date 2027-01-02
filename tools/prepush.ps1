@@ -52,6 +52,7 @@ Decision table, first matching row wins; a path no row names is full:
   crates/grid-app/**                                       crate grid-app
   settings/**, android/app/src/main/assets/grid-import/settings.ini
                                                            crate grid-app (its tests read them)
+  recomplauncher.json                                      crate grid-app (player.rs compares its flags)
   crates/grid-probes/**                                    crate grid-probes (Clippy only; no tests)
   crates/** (other)                                        full
   tools/**                                                 docs, unless Rust code (not a comment) names the
@@ -368,6 +369,7 @@ function Get-Class([string]$Path) {
     if ($p -like 'crates/grid-formats/*') { return New-Class 3 '' 'other grid-formats file' }
     if ($p -like 'crates/grid-app/*') { return New-Class 1 'grid-app' 'grid-app: no check of the simulation depends on it' }
     if ($p -like 'settings/*' -or $p -eq 'android/app/src/main/assets/grid-import/settings.ini') { return New-Class 1 'grid-app' 'settings profiles: read by grid-app tests' }
+    if ($p -eq 'recomplauncher.json') { return New-Class 1 'grid-app' 'RecompLauncher manifest: a grid-app test reads it' }
     if ($p -like 'crates/grid-probes/*') { return New-Class 1 'grid-probes' 'research probes (no tests, Clippy only)' }
     if ($p -like 'crates/*') { return New-Class 3 '' 'unknown crate path' }
     if ($p -eq 'tools/identity.tsv') { return New-Class 3 '' 'identity hashes' }
@@ -602,7 +604,7 @@ $runLabel = if ($Precheck) { 'precheck [' + ($precheckCrates -join ', ') + ']' }
 # (C:\cargo-build\prepush-cache), so a pass in one checkout covers the same code in another.
 $CacheRoot = 'C:\cargo-build\prepush-cache'
 function Test-KeyPath([string]$p, [hashtable]$NamedTools) {
-    if ($p -like 'crates/*' -or $p -like 'settings/*' -or $p -eq 'android/app/src/main/assets/grid-import/settings.ini') { return $true }
+    if ($p -like 'crates/*' -or $p -like 'settings/*' -or $p -eq 'recomplauncher.json' -or $p -eq 'android/app/src/main/assets/grid-import/settings.ini') { return $true }
     if ($p -like 'tools/*') { return ($p -eq 'tools/identity.tsv' -or $NamedTools.ContainsKey($p)) }
     if ($p -like 'LICENSES/*' -or $p -eq 'third_party/README.md') { return $false }
     if ($p -like 'docs/*' -or $p -like 'log/*' -or $p -like '.githooks/*' -or $p -like '.github/*' -or $p -like 'site/*' -or $p -like 'android/*' -or $p -like '*.md' -or $p -like '*.cmd' -or $p -in @('LICENSE', '.gitignore')) { return $false }
