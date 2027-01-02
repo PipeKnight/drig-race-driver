@@ -260,7 +260,9 @@ manager's update 0x44E860 (docs/AUDIO_RESEARCH.md §7.4):
   `preempt_01b` (0x17) starts 4.13 · S before the wreck when S ≤ 0.1. Only the slow crash replay
   plays at such a speed (`StateTerminalDamageReplay` with `slowmo`, 0x57F770 sets S = 0.1; no node
   of the shipped flow uses it, row 835). In play mode with 0 < S < 1 the loop is `rep_slo_pre`
-  (0x29) before the wreck and `rep_slo_post` (0x28) after it, at pitch 1. Not ported.
+  (0x29) before the wreck and `rep_slo_post` (0x28) after it, at pitch 1 and −8 dB. `preempt_01b`
+  lasts 4 s, so it ends just before the wreck; it plays at 0 dB and ends at a pause, in a scrub and
+  above S = 0.1 (a float comparison, and 0x57F770 sets the same float, so it does play).
 - **The opening rewind (F2099) [D].** An Instant Replay begins with a rewind on the black screen
   (§2.5). While its flag +0x9FC is set, two loops of `rep_rwd` sound: 0x442180's own on group 16
   at 0 dB and normal pitch, and the tape loop of 0x4430C0, which then takes the state for mode 3:

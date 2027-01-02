@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2190](F2190.md) | 2027-01-01 | The slow crash replay has the original's sounds |
 | [F2189](F2189.md) | 2027-01-01 | The slow crash replay ends where the wreck screen opened |
 | [F2188](F2188.md) | 2026-12-31 | Row 940: Queue::submit sizes its encoders-in-flight list up front |
 | [F2187](F2187.md) | 2026-12-31 | Damaged wheels wobble |

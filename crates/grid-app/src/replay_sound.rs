@@ -251,6 +251,20 @@ mod tests {
         let slow = frames(&mut app, 5, |p| (p.mode, p.shuttle, p.slow) = (Mode::Play, 1., true));
         assert_eq!(slow, (audio_mix::PAUSED_REPLAY, vec![Sample::Slow]));
         assert_eq!(frames(&mut app, 5, |p| p.slow = false), (audio_mix::NORMAL, vec![]));
+        // The final crash in slow motion: its own loops, and the rise towards the wreck.
+        let mut post = crate::post_race::PostRace::new(crate::pause_menu::Variant::FreeRace);
+        post.wreck_tick = Some(600);
+        let wreck = crate::replay::seconds(600);
+        app.insert_resource(post);
+        let mut replay = app.world_mut().resource_mut::<Replay>();
+        let player = &mut replay.session.as_mut().unwrap().player;
+        *player = player::Player::crash(player.start, player.end, wreck);
+        player.step(player::Input::default(), 0., &[]);
+        let show = frames(&mut app, 60 * 7, |_| ());
+        let heard = vec![Sample::ShuttleOut, Sample::Slow, Sample::Rise, Sample::Crash, Sample::SlowAfter];
+        assert_eq!(show, (audio_mix::NORMAL, heard));
+        app.world_mut().remove_resource::<crate::post_race::PostRace>();
+        assert_eq!(frames(&mut app, 5, |p| p.shuttle = 1.).1, [Sample::ShuttleIn]);
         // The rewind on the black screen, and the stand at the end before it.
         app.world_mut().resource_mut::<Replay>().session.as_mut().unwrap().opening = Some(Opening::Cover);
         assert_eq!(frames(&mut app, 5, |_| ()), (audio_mix::PAUSED_REPLAY, vec![]));

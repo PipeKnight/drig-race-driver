@@ -30,11 +30,14 @@ pub enum Sample {
     ShuttleOut,
     Rewind,
     Slow,
+    /// The slow crash replay after the wreck, and its rise towards it.
+    SlowAfter,
+    Rise,
 }
-/// Indices 0x18, 0x19, 0x1A, 0x1D, 0x20, 0x21, 0x23, 0x24, 0x25, 0x26 and 0x29 of the bank.
-const NAMES: [&str; 11] = [
+/// Indices 0x18, 0x19, 0x1A, 0x1D, 0x20, 0x21, 0x23, 0x24, 0x25, 0x26, 0x29, 0x28 and 0x17 of the bank.
+const NAMES: [&str; 13] = [
     "rep_crash", "rep_crsh_paws01", "rep_crsh_paws02", "rep_fast_post", "rep_ffwd", "rep_ffwd_clk", "rep_rew_clk",
-    "rep_rewff_in", "rep_rewff_out", "rep_rwd", "rep_slo_pre",
+    "rep_rewff_in", "rep_rewff_out", "rep_rwd", "rep_slo_pre", "rep_slo_post", "preempt_01b",
 ];
 
 pub struct Bank {
@@ -96,6 +99,8 @@ pub enum Command {
     Shot { sample: Sample, db: f32, pitch: f32 },
     /// Ends a crash boom.
     StopCrash,
+    /// Ends the rise towards the crash.
+    StopRise,
     /// The paused bed's level.
     Bed(f32),
     /// The opening rewind's second loop, at this level.
@@ -106,6 +111,11 @@ const SILENT: f32 = -48.;
 const BED_DB: f32 = -12.;
 const TAPE_DB: f32 = -8.;
 const SHUTTLE_DB: f32 = -12.;
+/// The rise starts this many real seconds before the wreck, at the latest 0.1 s of the replay's time
+/// before it (floats at 0xCB47DC and in 0x442B30), and only up to the slow crash replay's speed.
+const RISE: f32 = 4.133_333;
+const RISE_LAST: f64 = 0.1;
+const RISE_SHUTTLE: f32 = 0.1;
 /// Seconds in which the second loop falls evenly to nothing (0x41F460, 0x433990).
 const SWEEP_FADE: f32 = 0.5;
 
@@ -124,12 +134,14 @@ pub struct Control {
     time: f64,
     /// +0x373: the boom was played for this pass.
     boomed: bool,
+    /// The rise (+0x384) was started for this pass.
+    rising: bool,
     /// The gain of the opening rewind's second loop (+0x3B0).
     sweep: f32,
 }
 impl Default for Control {
     fn default() -> Self {
-        Self { mode: Mode::Off, cue: None, playing: false, pitch: 1., bed: SILENT, shuttle: 1., time: 0., boomed: false, sweep: 0. }
+        Self { mode: Mode::Off, cue: None, playing: false, pitch: 1., bed: SILENT, shuttle: 1., time: 0., boomed: false, rising: false, sweep: 0. }
     }
 }
 impl Control {
@@ -143,6 +155,7 @@ impl Control {
         let frames = (dt * 60.).clamp(0., 6.);
         self.shuttle_cues(input, out);
         self.crash_cue(input, out);
+        self.rise(input, out);
         self.loops(input, frames, dt, out);
         self.sweep(input.mode == Mode::Opening, dt, out);
         (self.shuttle, self.time) = (input.shuttle, input.time);
@@ -172,7 +185,7 @@ impl Control {
     }
 
     /// 0x442B30, second part: a boom as the picture passes the player's wreck, once until the
-    /// replay turns back. (Its third part, `preempt_01b`, is the slow crash replay's.)
+    /// replay turns back.
     fn crash_cue(&mut self, input: Input, out: &mut Vec<Command>) {
         let Some(crash) = input.crash.filter(|&t| t > 0. && input.mode != Mode::Off) else {
             self.boomed = false;
@@ -204,6 +217,23 @@ impl Control {
         }
     }
 
+    /// 0x442B30, third part: in the slow crash replay a sound of 4 s rises towards the wreck. A
+    /// pause, a scrub, a higher speed and the jump back to the start end it; so does leaving the
+    /// replay, where the original's function does nothing [I].
+    fn rise(&mut self, input: Input, out: &mut Vec<Command>) {
+        let left = input.crash.filter(|&t| t > 0.).map(|t| t - input.time);
+        let slow = input.mode == Mode::Play && input.shuttle <= RISE_SHUTTLE && input.time >= self.time;
+        if self.rising && (!slow || left.is_none()) {
+            self.rising = false;
+            out.push(Command::StopRise);
+        }
+        let near = |left: f64| left > RISE_LAST && left < f64::from(input.shuttle * RISE);
+        if slow && !self.rising && left.is_some_and(near) {
+            self.rising = true;
+            out.push(Command::Shot { sample: Sample::Rise, db: 0., pitch: 1. });
+        }
+    }
+
     /// 0x4430C0 after the level of the car groups: one tape loop and the paused bed.
     fn loops(&mut self, input: Input, frames: f32, dt: f32, out: &mut Vec<Command>) {
         let s = input.shuttle;
@@ -230,6 +260,11 @@ impl Control {
                     Some(Sample::Rewind)
                 } else if s > 1. {
                     Some(Sample::FastForward)
+                } else if s > 0. && s < 1. {
+                    // The slow crash replay: one loop up to the wreck, another after it.
+                    self.pitch = 1.;
+                    let after = input.crash.is_none_or(|crash| crash < input.time);
+                    Some(if after { Sample::SlowAfter } else { Sample::Slow })
                 } else {
                     None
                 }
@@ -354,11 +389,8 @@ impl Mixer {
                 shot.gain = [audio_mix::backend_gain(db, self.groups[0], Some(0.)); 2];
                 self.shots.push((shot, db));
             }
-            Command::StopCrash => {
-                for (shot, _) in &mut self.shots {
-                    shot.ends |= matches!(shot.sample, Sample::Crash | Sample::CrashFast);
-                }
-            }
+            Command::StopCrash => self.end_shots(&[Sample::Crash, Sample::CrashFast]),
+            Command::StopRise => self.end_shots(&[Sample::Rise]),
             Command::Bed(db) => {
                 self.bed_db = db;
                 if db <= SILENT {
@@ -377,6 +409,11 @@ impl Mixer {
             }
         }
         self.level();
+    }
+    fn end_shots(&mut self, samples: &[Sample]) {
+        for (shot, _) in &mut self.shots {
+            shot.ends |= samples.contains(&shot.sample);
+        }
     }
     fn stop_tape(&mut self) {
         if let Some(mut tape) = self.tape.take() {
@@ -555,8 +592,59 @@ mod tests {
         assert_eq!(starts(&run(&mut Control::default(), Input { crash: None, ..start }, 240)), []);
     }
 
+    /// The wreck screen's Slow Motion: from 0.6 s before the wreck at a tenth of the speed, the
+    /// last second at full speed, and again.
+    #[test]
+    fn the_slow_crash_has_its_own_sounds() {
+        let (wreck, full) = (20., 22.);
+        for rate in [30, 60, 144] {
+            let (mut c, dt) = (Control::default(), 1. / rate as f32);
+            let show = |c: &mut Control| {
+                let (mut input, mut heard) = (Input { mode: Mode::Play, shuttle: 0.1, time: wreck - 0.6, crash: Some(wreck) }, Vec::new());
+                while input.time < full + 1. {
+                    input.shuttle = if input.time < full { 0.1 } else { 1. };
+                    let mut out = Vec::new();
+                    c.step(input, dt, &mut out);
+                    heard.extend(out.into_iter().map(|command| (command, wreck - input.time)));
+                    input.time += f64::from(input.shuttle * dt);
+                }
+                heard
+            };
+            for _ in 0..2 {
+                let heard = show(&mut c);
+                let commands: Vec<Command> = heard.iter().map(|h| h.0).collect();
+                let order = [Sample::ShuttleOut, Sample::Slow, Sample::Rise, Sample::Crash, Sample::SlowAfter, Sample::ShuttleIn];
+                assert_eq!(starts(&commands), order, "{rate}");
+                let left = |sample| heard.iter().find(|(c, _)| starts(&[*c]) == [sample]).unwrap().1;
+                // 4.13 real seconds before the wreck, which the sound of 4 s all but reaches.
+                assert!((0.40..0.4134).contains(&left(Sample::Rise)), "{rate}: {}", left(Sample::Rise));
+                assert!((-0.01..=0.).contains(&left(Sample::SlowAfter)), "{rate}: {}", left(Sample::SlowAfter));
+                assert!(commands.contains(&Command::Tape { db: -8., pitch: 1. }));
+                assert!(commands.iter().all(|c| !matches!(c, Command::Tape { pitch, .. } if *pitch != 1.)));
+            }
+        }
+        // The player takes the controls while it rises: paused, the rise and the loop end.
+        let mut c = Control::default();
+        let rising = Input { mode: Mode::Play, shuttle: 0.1, time: wreck - 0.4, crash: Some(wreck) };
+        assert!(starts(&run(&mut c, rising, 5)).contains(&Sample::Rise));
+        let paused = Input { mode: Mode::Pause, time: c.time, ..rising };
+        let out = run(&mut c, paused, 3);
+        assert_eq!(out.iter().filter(|c| matches!(c, Command::StopRise | Command::StopLoop)).count(), 2, "{out:?}");
+        // The ordinary crash replay has none of them.
+        let ordinary = Input { mode: Mode::Play, shuttle: 1., time: wreck - 5., crash: Some(wreck) };
+        assert_eq!(starts(&run(&mut Control::default(), ordinary, 600)), [Sample::CrashFast]);
+        let mut m = Mixer::new(1000);
+        m.set_bank(bank());
+        m.set_groups(0., 0.);
+        m.apply(Command::Shot { sample: Sample::Rise, db: 0., pitch: 1. });
+        m.apply(Command::Shot { sample: Sample::Crash, db: 0., pitch: 1. });
+        m.apply(Command::StopRise);
+        (0..50).for_each(|_| _ = m.frame());
+        assert_eq!(m.active(), 1, "the crash sounds on");
+    }
+
     fn bank() -> Arc<Bank> {
-        let looped = [false, true, true, false, true, false, false, false, false, true, true];
+        let looped = [false, true, true, false, true, false, false, false, false, true, true, true, false];
         let sounds = looped.map(|looped| Sound { pcm: vec![0.5; 200].into(), channels: 1, rate: 1000, looped });
         Arc::new(Bank { sounds: sounds.into() })
     }
@@ -633,13 +721,16 @@ mod tests {
         let bytes = grid_formats::game_fs::read(root.join("audio/CMSamples.dic")).unwrap();
         let dictionary = audio_dictionary::read(&bytes).unwrap();
         assert_eq!(dictionary.banks[0x33].name, BANK);
-        let used = [0x18, 0x19, 0x1a, 0x1d, 0x20, 0x21, 0x23, 0x24, 0x25, 0x26, 0x29];
+        let used = [0x18, 0x19, 0x1a, 0x1d, 0x20, 0x21, 0x23, 0x24, 0x25, 0x26, 0x29, 0x28, 0x17];
         assert_eq!(used.map(|i| dictionary.banks[0x33].samples[i].name), NAMES);
         let bank = Bank::load(&root).unwrap();
-        let loops = [Sample::BedLeft, Sample::BedRight, Sample::FastForward, Sample::Rewind, Sample::Slow];
+        let loops = [Sample::BedLeft, Sample::BedRight, Sample::FastForward, Sample::Rewind, Sample::Slow, Sample::SlowAfter];
         for (i, sound) in bank.sounds.iter().enumerate() {
             assert_eq!(sound.looped, loops.iter().any(|&s| s as usize == i), "{}", NAMES[i]);
             assert!(sound.pcm.iter().any(|v| v.abs() > 0.5));
         }
+        let rise = &bank.sounds[Sample::Rise as usize];
+        let seconds = rise.pcm.len() as f32 / rise.channels as f32 / rise.rate as f32;
+        assert!((3.2..RISE).contains(&seconds), "the rise ends at the wreck and is not over before its last start: {seconds} s");
     }
 }

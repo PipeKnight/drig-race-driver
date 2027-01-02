@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2190](log/F2190.md) | 2027-01-01 | The slow crash replay has the original's sounds |
 | [F2189](log/F2189.md) | 2027-01-01 | The slow crash replay ends where the wreck screen opened |
 | [F2188](log/F2188.md) | 2026-12-31 | Row 940: Queue::submit sizes its encoders-in-flight list up front |
 | [F2187](log/F2187.md) | 2026-12-31 | Damaged wheels wobble |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2133](log/F2133.md) | 2026-12-31 | An off-road past brings the engineer's two unused lines and a sponsor |
 | [F2132](log/F2132.md) | 2026-12-27 | The same race gives the same result on Windows and Linux |
 | [F2131](log/F2131.md) | 2026-12-29 | The final crash in slow motion |
-| [F2130](log/F2130.md) | 2026-12-29 | The drift meter fills as fast as the original's |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
