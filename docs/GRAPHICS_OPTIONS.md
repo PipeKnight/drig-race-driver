@@ -110,6 +110,7 @@ crowd = on             # each option overrides the preset
 - PC Settings > Graphics ([SETTINGS.md](SETTINGS.md) "PC Settings pages") has the original's overall detail (`pc_gfx_title_overall`) and, under it, the mapped options above. Left and right go to the next level that draws something else, and a row without such a level is not shown; undo restores the page's starting values; leaving PC Settings saves `[graphics]` with the other keys. Picking a detail level clears the single overrides, as in the original.
 - On a phone the original's low shadows are off (no shadow map, and phones draw no ambient occlusion), so the row has off, medium and high, and `Near only` while no level is chosen: the phone's own 256 map within 25 m.
 - `[video] shadows` in the file wins over `[graphics]`. The Shadows row shows it; a step of that row or of Detail takes its place and removes the key.
+- `shadows` at `high` or `ultra` also lets the cars block street lamps and headlight beams at night, with the enhanced look on a computer ([NIGHT_LIGHTS.md](NIGHT_LIGHTS.md#car-shadows-ours-row-660)).
 - The save writes `detail` and only the options that differ from the preset; it removes the section when nothing is chosen.
 
 ## 5. Checks

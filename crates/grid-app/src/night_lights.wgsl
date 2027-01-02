@@ -35,7 +35,7 @@ fn grid_night_term(light_id: u32, position: vec3<f32>, normal: vec3<f32>) -> vec
 #ifdef CLUSTERED_DECALS_ARE_USABLE
     if (*light).decal_index != 0xFFFFFFFFu {
         let decal = &view_bindings::clustered_decals.decals[(*light).decal_index];
-        if (*decal).tag == GRID_NIGHT_TAG {
+        if ((*decal).tag & 0xFFFF0000u) == GRID_NIGHT_TAG {
             // Bevy light space: +x = dir x up, +y = up, -z = dir.
             let local = ((*decal).local_from_world * vec4(position, 1.0)).xyz;
             q = vec3<f32>(-local.x, -local.y, -local.z);

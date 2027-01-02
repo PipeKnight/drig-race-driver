@@ -78,6 +78,9 @@ pub(crate) fn install_scene_environment(
             timeline,
         })?;
     }
+    if night_mode == grid_tools::time_of_day::Mode::None && track && drive && night_shadows::derives(root, route) {
+        night_lights::install_derived_shadows(app);
+    }
     // Time-of-day routes: the scene lights follow the timeline
     // (docs/TRACK_ENVIRONMENT.md "Night level").
     if track_light_mode == Some(grid_tools::time_of_day::Mode::Timeline) {

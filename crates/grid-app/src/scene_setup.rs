@@ -263,7 +263,8 @@ pub(crate) fn setup(
     let mut piece_meshes: std::collections::HashMap<(String, String, u64), Vec<Handle<Mesh>>> =
         std::collections::HashMap::new();
     let mut piece_parts = 0;
-    let ornament_levels = std::mem::take(&mut car.ornament_lods);
+    let mut ornament_levels = std::mem::take(&mut car.ornament_lods);
+    let derived_lamps = std::mem::take(&mut ornament_levels.lamps);
     let frames = if let Some(mut planar) = planar {
         planar.bind(&texture_handles, overrides.as_deref());
         planar.vehicle_frames.resolve(&mut car.low_lods)
@@ -1036,6 +1037,13 @@ pub(crate) fn setup(
     // its low-detail levels as the original selects them; car_batch poses the
     // shadow body, merges the levels and shows one per car (docs/CAR_LOD.md).
     let low_lods = std::mem::take(&mut car.low_lods);
+    if night_shadows::lamps() > 0 && driving.is_some() {
+        commands.insert_resource(night_shadows::Casters::new(
+            low_lods.iter().map(|low| (low.shadow.as_ref(), low.shadow_parts.as_ref())),
+            &field.car_model,
+        ));
+        night_shadows::spawn_lamps(&mut commands, &derived_lamps);
+    }
     let mut shadow_bodies_spawned = cockpit.as_ref().is_some_and(|c| {
         c.shadow_sections.spawn(&c.shadow_components, &shadow_parents, c.anchor, &mut commands, &mut meshes, &mut materials)
     });

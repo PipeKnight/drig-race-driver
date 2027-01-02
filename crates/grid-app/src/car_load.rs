@@ -266,6 +266,7 @@ pub(crate) fn low_lod(
         }
         let mut positions: Vec<[f32; 3]> = Vec::new();
         let mut indices: Vec<u32> = Vec::new();
+        let mut joints: Vec<(String, std::ops::Range<u32>)> = Vec::new();
         for draw in &draws {
             let source = &sources[draw.source];
             let matrix = anchor * Mat4::from_cols_array(&draw.transform);
@@ -275,7 +276,9 @@ pub(crate) fn low_lod(
                     .iter()
                     .map(|p| matrix.transform_point3(Vec3::from_array(*p)).to_array()),
             );
+            let first = indices.len() as u32;
             indices.extend(draw.indices.iter().map(|&i| base + u32::from(i)));
+            joints.push((String::from_utf8_lossy(draw.joint).into_owned(), first..indices.len() as u32));
             let Ok(name) = std::str::from_utf8(draw.material) else {
                 continue;
             };
@@ -336,6 +339,9 @@ pub(crate) fn low_lod(
             );
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
             mesh.insert_indices(Indices::U32(indices));
+            if night_shadows::lamps() > 0 && night_shadows::separate(&joints) {
+                low.shadow_parts = Some((mesh.clone(), joints));
+            }
             mesh.compute_smooth_normals();
             low.shadow = Some(mesh);
         }

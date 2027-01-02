@@ -43,7 +43,8 @@ use std::path::Path;
 const HEADLIGHT_MARKER: f32 = -31415.;
 const STREET_MARKER: f32 = -31416.;
 /// Clustered-decal tag of a night light's cookie.
-const NIGHT_TAG: u32 = 0x4E49_4748;
+/// The low half names the lamp's shadow tile and its strength (night_shadows.rs).
+const NIGHT_TAG: u32 = 0x4E49_0000;
 /// Set for the receivers that take the lamps only while [`SourceNight`] is on.
 pub(crate) const SOURCE_NIGHT_DEF: &str = "GRID_SOURCE_NIGHT";
 const MARKER: &str = "// GRID_NIGHT_LIGHTS_V1";
@@ -258,7 +259,8 @@ pub(crate) fn install(app: &mut App, setup: Setup) -> Result<(), String> {
     .init_resource::<Admission>()
     .add_systems(Startup, check_device)
     .add_systems(Update, patch_loaded_shader)
-    .add_systems(PostUpdate, present.before(TransformSystems::Propagate));
+    .add_systems(PostUpdate, (present, cast.run_if(resource_exists::<crate::night_shadows::Shadows>)).chain().before(TransformSystems::Propagate));
+    crate::night_shadows::install(app);
     app.get_sub_app_mut(RenderApp)
         .ok_or("night lights need the render app")?
         .init_resource::<ProjectedLightView>()
@@ -277,7 +279,9 @@ pub(crate) fn install_vehicle_receiver(
     let receiver = format!(
         "{}\n{}",
         include_str!("night_lights_vehicle.wgsl"),
-        helper(),
+        helper() + &crate::night_shadows::receiver()
+            .replace("GRID_NIGHT_STREET", &format!("{STREET_MARKER:.1}"))
+            .replace("GRID_NIGHT_TAG", &format!("{NIGHT_TAG}u")),
     );
     app.world_mut()
         .resource_mut::<Assets<Shader>>()
@@ -440,6 +444,68 @@ fn present(
     }
 }
 
+/// A track whose lamps are painted into its textures: only the cars' shadows.
+pub(crate) fn install_derived_shadows(app: &mut App) {
+    app.add_systems(PostUpdate, cast.run_if(resource_exists::<crate::night_shadows::Shadows>));
+    crate::night_shadows::install(app);
+}
+
+/// The frame's lamps and cars for the cars' shadows.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn cast(
+    mut shadows: ResMut<crate::night_shadows::Shadows>,
+    casters: Option<Res<crate::night_shadows::Casters>>,
+    (driving, replay): (Option<Res<crate::Driving>>, Option<Res<crate::replay::Replay>>),
+    camera: Query<&GlobalTransform, With<crate::ViewerCamera>>,
+    lights: Query<(Entity, &Source, &SpotLight, &Transform, &Visibility), Without<crate::ViewerCamera>>,
+    derived: Query<(Entity, &crate::night_shadows::Derived, &Transform)>,
+    parts: Option<Res<crate::damage_parts::DamageParts>>,
+    time: Res<Time>,
+) {
+    let (Some(casters), Some(driving)) = (casters, driving) else { return };
+    let Ok(eye) = camera.single() else { return };
+    let lamps: Vec<_> = lights
+        .iter()
+        .filter(|(.., v)| **v != Visibility::Hidden)
+        .map(|(entity, source, light, transform, _)| crate::night_shadows::Lamp {
+            entity,
+            owner: match *source {
+                Source::Headlight { slot } => Some(slot),
+                Source::Street { .. } => None,
+            },
+            transform: *transform,
+            range: light.range,
+            weight: light.shadow_map_near_z,
+            derived: false,
+        })
+        .chain(derived.iter().map(|(entity, lamp, transform)| crate::night_shadows::Lamp {
+            entity,
+            owner: None,
+            transform: *transform,
+            range: lamp.range,
+            weight: 1.,
+            derived: true,
+        }))
+        .collect();
+    let poses: Vec<_> =
+        (0..casters.cars()).map(|slot| crate::replay::drawn_pose(replay.as_deref(), &driving, slot)).collect();
+    // A replay shows the parts its own frame has lost.
+    let session = replay.as_deref().and_then(|r| r.session.as_ref());
+    let lost = |car: usize, joint: &str| {
+        let (wheel, part) = (crate::night_shadows::wheel(joint), crate::night_shadows::name(joint));
+        match session {
+            Some(s) => s.shown.as_ref().and_then(|f| f.cars.get(car)).is_some_and(|c| match wheel {
+                Some(wheel) => c.lost[wheel].is_some(),
+                None => c.parts.iter().any(|p| {
+                    matches!(p.shown, crate::replay::frame::PartShown::Detached(_)) && grid_tools::loose_parts::PARTS.get(usize::from(p.index)) == Some(&part)
+                }),
+            }),
+            None => parts.as_deref().is_some_and(|p| wheel.map_or_else(|| p.detached(car, part), |w| p.wheel_lost(car, w))),
+        }
+    };
+    shadows.update(&casters, &lamps, &poses, &lost, eye.translation(), time.delta_secs());
+}
+
 fn check_device(
     device: Option<Res<RenderDevice>>,
     adapter: Option<Res<RenderAdapter>>,
@@ -455,7 +521,7 @@ fn check_device(
 type Carriers<'w, 's> = Query<
     'w,
     's,
-    (RenderEntity, &'static GlobalTransform, &'static ViewVisibility, &'static SpotLight),
+    (RenderEntity, Entity, &'static GlobalTransform, &'static ViewVisibility, &'static SpotLight),
     With<Source>,
 >;
 
@@ -477,26 +543,33 @@ fn extract_cookies(
     admission: Extract<Res<Admission>>,
     night: Extract<Res<Night>>,
     lights: Extract<Carriers<'_, '_>>,
+    shadows: Extract<Option<Res<crate::night_shadows::Shadows>>>,
     images: Option<Res<RenderAssets<GpuImage>>>,
     mut decals: ResMut<RenderClusteredDecals>,
 ) {
     let Some(cookie) = night.cookie.as_ref().map(Handle::id) else {
         return;
     };
-    if !(admission.shader && admission.decals) || !images.is_some_and(|i| i.get(cookie).is_some()) {
+    let (atlas, soft) = (crate::night_shadows::ATLAS.id(), crate::night_shadows::SOFT.id());
+    let loaded = |id| images.as_ref().is_some_and(|i| i.get(id).is_some());
+    if !(admission.shader && admission.decals) || !loaded(cookie) {
         return;
     }
-    for (entity, transform, visible, light) in &lights {
+    let shadows = shadows.as_ref().filter(|_| loaded(atlas) && loaded(soft));
+    for (entity, lamp, transform, visible, light) in &lights {
         if !visible.get() || !transform.affine().is_finite() {
             continue;
         }
+        // A lamp with a shadow carries its tile in the fields that only a
+        // decal's own clustering reads.
+        let tile = shadows.and_then(|s| s.tile(lamp));
         decals.insert_decal(
             entity,
-            [Some(cookie), None, None, None],
+            [Some(cookie), tile.map(|_| atlas), tile.map(|_| soft), None],
             transform.affine().inverse().into(),
-            transform.translation(),
-            light.range,
-            NIGHT_TAG,
+            tile.map_or(transform.translation(), |t| t.crop.truncate()),
+            tile.map_or(light.range, |t| t.crop.w),
+            NIGHT_TAG | tile.map_or(0, |t| t.code),
         );
     }
 }
@@ -880,7 +953,7 @@ mod tests {
         for placeholder in ["GRID_NIGHT_HEADLIGHT", "GRID_NIGHT_STREET", "GRID_NIGHT_TAG"] {
             assert!(!h.contains(placeholder), "{placeholder} left");
         }
-        assert!(h.contains("-31415.0") && h.contains("-31416.0") && h.contains("1313425224u"));
+        assert!(h.contains("-31415.0") && h.contains("-31416.0") && h.contains("1313406976u"));
     }
 
     #[test]

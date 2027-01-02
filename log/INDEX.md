@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2216](F2216.md) | 2027-01-02 | Cars cast shadows from street lamps and headlights at night, softer with the distance |
 | [F2215](F2215.md) | 2027-01-02 | An unchanged interface, unmoved places and unchanged car parts are left alone |
 | [F2214](F2214.md) | 2027-01-02 | A phone rests at 30 frames a second where nobody touches it |
 | [F2213](F2213.md) | 2027-01-02 | Lamp parts outside the lamp joints share the light of the car |

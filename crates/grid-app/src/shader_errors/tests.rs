@@ -101,6 +101,8 @@ fn game() -> Game {
     let mut app = App::new();
     app.add_plugins(crate::with_profile(crate::app_plugins::without_device().disable::<bevy::log::LogPlugin>(), false));
     // Shaders whose text the game puts together at the start.
+    crate::night_shadows::choose(crate::shadow_layout::Quality::Ultra, true);
+    crate::night_shadows::add_shaders(&mut app);
     crate::night_lights::install_vehicle_receiver(&mut app).unwrap();
     crate::object_materials::animated_atlas::install(&mut app, None).unwrap();
     crate::object_materials::laser::install(&mut app, None).unwrap();
@@ -416,8 +418,11 @@ fn check(game: &Game) -> (Vec<String>, String) {
 fn unreached(game: &Game) -> Vec<String> {
     let known: Vec<HashSet<&str>> = game.day().values().map(|s| text(s).lines().map(str::trim).collect()).collect();
     let reached = |wgsl: &str| {
-        // A text may have its marks filled in, so not every line has to be there.
-        let lines: Vec<&str> = wgsl.lines().map(str::trim).filter(|l| l.len() > 3 && !l.starts_with("//")).collect();
+        // A text may have its marks (GRID_...) filled in, so those lines do not count, and not every
+        // other line has to be there.
+        let own: Vec<&str> = wgsl.lines().map(str::trim).filter(|l| l.len() > 3 && !l.starts_with("//")).collect();
+        let plain: Vec<&str> = own.iter().copied().filter(|l| !l.contains("GRID_")).collect();
+        let lines = if plain.len() * 2 >= own.len() { plain } else { own };
         known.iter().any(|shader| lines.iter().filter(|l| shader.contains(*l)).count() * 10 >= lines.len() * 8)
     };
     let texts = game.sources.files.iter().chain(game.sources.inline.iter().map(|(place, text)| (place, text)));

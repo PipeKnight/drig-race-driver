@@ -368,6 +368,8 @@ pub struct Levels {
     /// Startup placements with no usable slot-2 box. Multiple startup
     /// renderables of one entity can refer to the same enclosing root.
     pub(crate) external: HashMap<Vec<u8>, (u8, Vec<ExternalPlacement>)>,
+    /// Derived street lamps: place and height (night_shadows/places.rs).
+    pub(crate) lamps: Vec<Vec4>,
 }
 
 #[derive(Resource)]

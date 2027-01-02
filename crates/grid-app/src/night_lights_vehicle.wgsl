@@ -16,6 +16,13 @@ fn view_projected_rgb(pixel: vec2f, world: vec4f, normal: vec3f) -> vec3f {
 }
 
 fn projected_rgb(pixel: vec2f, world: vec4f, normal: vec3f, unit: f32) -> vec3f {
+    return shadowed_rgb(pixel, world, normal, unit, 0.05);
+}
+
+// `gap`: only a car this much nearer to the lamp (m) shades the surface. A
+// car's own surface asks for more than a car's length, so that its simple
+// caster never shades its detailed body (night_shadows.rs).
+fn shadowed_rgb(pixel: vec2f, world: vec4f, normal: vec3f, unit: f32, gap: f32) -> vec3f {
     let view = view_bindings::view;
     let view_z = (view.view_from_world * world).z;
     let orthographic = view.clip_from_view[3].w == 1.0;
@@ -27,7 +34,10 @@ fn projected_rgb(pixel: vec2f, world: vec4f, normal: vec3f, unit: f32) -> vec3f 
          i < ranges.first_reflection_probe_index_offset; i = i + 1u) {
         let id = clustering::get_clusterable_object_id(i);
         if grid_night_light(id) {
-            sum += grid_night_term(id, world.xyz, normal);
+            let term = grid_night_term(id, world.xyz, normal);
+            if any(term > vec3f(0.0)) {
+                sum += term * grid_lamp_shadow(id, world.xyz, gap);
+            }
             colour = view_bindings::clustered_lights.data[id].color_inverse_square_range.rgb;
         }
     }

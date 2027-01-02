@@ -11,6 +11,7 @@ use bevy::{
         RenderApp, RenderStartup,
         camera::TemporalJitter,
         extract_component::{ExtractComponent, ExtractComponentPlugin},
+        diagnostic::RecordDiagnostics,
         render_asset::RenderAssets,
         render_resource::{binding_types::*, *},
         renderer::{RenderContext, RenderQueue, ViewQuery},
@@ -153,6 +154,10 @@ fn render(
     buffers: Res<RenderAssets<GpuShaderBuffer>>,
     queue: Res<RenderQueue>,
     mut uniform: Local<UniformBuffer<View>>,
+    (shade_pipelines, shades): (
+        Option<Res<crate::night_shadows::shade::Pipelines>>,
+        Option<Res<crate::night_shadows::Frame>>,
+    ),
     mut context: RenderContext,
 ) {
     let (screen, view, prepass, msaa, resolution, jitter) = query.into_inner();
@@ -218,9 +223,24 @@ fn render(
                 &cache.get_bind_group_layout(&pipeline.layout),
                 &bindings,
             );
-            (pipeline_state, group)
+            // Shadows of the cars under the street lamps (night_shadows.rs).
+            let shade = crate::night_shadows::shade::bind(
+                shade_pipelines.as_deref(),
+                shades.as_deref(),
+                &cache,
+                &images,
+                device,
+                &queue,
+                depth,
+                *msaa != Msaa::Off,
+                uniform.binding().expect("prepared view uniform"),
+            );
+            (pipeline_state, group, shade)
         },
     );
+    let diagnostics = context.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
+    let timed = diagnostics.time_span(context.command_encoder(), "ground_mask");
     let mut pass = context
         .command_encoder()
         .begin_render_pass(&RenderPassDescriptor {
@@ -239,11 +259,18 @@ fn render(
             occlusion_query_set: None,
             multiview_mask: None,
         });
-    if let Some((pipeline_state, group)) = work {
+    if let Some((pipeline_state, group, shade)) = work {
         let size = mask_extent.as_vec2();
         pass.set_viewport(0., 0., size.x, size.y, 0., 1.);
         pass.set_pipeline(pipeline_state);
         pass.set_bind_group(0, &group, &[]);
         pass.draw(0..3, 0..1);
+        if let Some((pipeline_state, group)) = &shade {
+            pass.set_pipeline(pipeline_state);
+            pass.set_bind_group(0, group, &[]);
+            pass.draw(0..3, 0..1);
+        }
     }
+    drop(pass);
+    timed.end(context.command_encoder());
 }

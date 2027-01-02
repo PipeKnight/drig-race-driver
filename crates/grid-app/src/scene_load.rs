@@ -56,6 +56,9 @@ pub(crate) struct LowLod {
     /// The shadow mesh: the coarsest level merged in the parts' rest frame
     /// ("Shadows").
     pub(crate) shadow: Option<Mesh>,
+    /// The coarsest level with parts of its own, merged the same way, and
+    /// each part's joint with its indices (night_shadows.rs).
+    pub(crate) shadow_parts: Option<(Mesh, crate::night_shadows::Joints)>,
     /// Levels 2..5 with their parts, materials prefixed and matrices placed
     /// like the model's LOD0 parts ("Selection").
     pub(crate) parts: Vec<(u8, Part)>,
@@ -782,6 +785,7 @@ pub(crate) fn append_objects(
             )
         })
         .collect();
+    let mut lamps = night_shadows::derives(root, route).then(night_shadows::places::Search::default);
     let mut selected = std::collections::BTreeSet::new();
     let mut unplaced = std::collections::BTreeSet::new();
     let mut draw_count = 0;
@@ -864,6 +868,11 @@ pub(crate) fn append_objects(
         if let Some(surface) = car.garage_surfaces.get(&name) {
             surface.prepare_mesh(source, &mut mesh);
         }
+        if let Some(lamps) = &mut lamps {
+            let map = car.object_emissive_materials.get(&name).filter(|e| e.atlas.is_none()).map(|e| e.texture.as_str());
+            let places: Vec<_> = placements.iter().map(Mat4::from_cols_array).collect();
+            lamps.draw(&prototype, &places, &source.positions, &source.texcoords, &draw.indices, map);
+        }
         if ripple.contains(draw.material) {
             scenery_ripple::prepare(&mut mesh, &source.colors_argb, &draw.indices);
         }
@@ -925,6 +934,13 @@ pub(crate) fn append_objects(
         }
         for texture in texture::read_textures(&tree)? {
             let name = format!("{container}#{}", String::from_utf8(texture.id.to_vec())?);
+            if let Some(lamps) = lamps.as_mut().filter(|l| l.wants(&name))
+                && let Some(rgba) = crate::texture_upload::decode_format_levels(
+                    texture.base_blocks, texture.width, texture.height, 1, texture.format,
+                )
+            {
+                lamps.map(&name, (texture.width, texture.height), &rgba);
+            }
             let (dds, levels) = texture.validated_dds();
             if levels == 1 {
                 for emitter in car.object_emissive_materials.values_mut()
@@ -941,6 +957,11 @@ pub(crate) fn append_objects(
                 car.textures.insert(name, dds);
             }
         }
+    }
+    if let Some(lamps) = lamps {
+        let (places, from) = lamps.lamps();
+        println!("night_shadows derived_lamps={} from={from:?}", places.len());
+        car.ornament_lods.lamps = places;
     }
     for (material, texture) in &car.bindings {
         if material.starts_with("objects/") && !car.textures.contains_key(texture) {

@@ -225,6 +225,45 @@ the timeline at Le Mans, where the share grows as the sun's shadow fades.
   is compiled on night routes only.
 - The original's mask takes the normal from the depth buffer; the port uses the body's own normal.
 
+### Car shadows (ours, row 660)
+
+The original's lamps and beams throw no shadows. With the enhanced look on a computer the cars block
+them (`crates/grid-app/src/night_shadows.rs`). The shadow quality sets how many lamps cast at once:
+high 8, ultra 16, lower levels and the phone none. `GRID_NIGHT_SHADOWS=0..16` overrides for tests.
+
+- **Which lamps.** Street lamps and beams are ranked by their strength at the cars they reach and by
+  the distance to the camera. A lamp keeps its place until another is 1.2 times as important, and
+  shadows fade in and out over 0.3 s [authored]. A car does not shade its own beams.
+- **Depth.** Each lamp has a tile of 512 texels in one 2048 atlas (R16Float, the distance along the
+  lamp's axis, minimum blending), cropped to the cars in its cone. The car is its low-detail shadow
+  body; a car that has lost parts is drawn from its separate parts without the lost ones.
+- **Receivers.** Everything that takes lamp light through the common receiver (road, scenery, people,
+  cars) multiplies a lamp's light by its tile. A car's own surfaces ignore blockers nearer than 6 m
+  along the axis, so a car does not shade itself. Trees sum the lamps in their own loop and take no
+  car shadows.
+- **Edge.** A shadow is sharp where the car touches the road and gets softer with the distance behind
+  it: the half shadow is as wide as the lamp times (car to surface) / (lamp to car). One rule for all
+  lamps and tracks, also for the derived ones below (`night_shadows/soft.wgsl`): a headlamp is 0.2 m
+  wide, a street lamp 0.6 m [authored, chosen from films; `GRID_NIGHT_SIZE=beam,lamp` tries others].
+  After the atlas is drawn, `levels.wgsl` makes a half-size copy with mips that holds per texel the
+  covered part, 1/distance and its square. A receiver reads a coarse level to find how far the cars in
+  front are, then takes four filtered reads from the level that fits the half shadow's width; a half
+  shadow under one texel uses 4x4 texels of the atlas. Nothing is random, so nothing crawls. A half
+  shadow wider than the widest level fades out. Against an exact round lamp behind a car of boxes
+  (numpy, 96 points on the lamp) the wall 20 to 60 m away differs by 0.1 to 0.3 % on average.
+- **Night tracks without lamp data** (Shibuya: cars drive with lights on, but there is no
+  `street_lights.xml`; its lamp light is painted into the textures). The lamps come from the track's
+  own models: a small patch (at most 3 m) that glows in the emissive map, 2.5 to 15 m above the foot of
+  a standing ornament at most 8 m wide (`night_shadows/places.rs`). On Shibuya that is 133 lamps, all
+  of them `post_lamp_*`; on Yokohama Docks none. No light is added. The shadow only darkens the
+  ground's half-size screen mask (`night_shadows/shade.wgsl`): a lamp of height h gives (h/d)^2 at
+  distance d, fading out at 5 h, and its shadow takes that part of the sum of all casting lamps and a
+  constant rest of 0.2. The remaining light is squared in the mask, which the road applies to
+  display codes: stronger than true light, because a true share is hard to see where many lamps light
+  one road; the mask never falls below 0.35, so the road does not turn black beside a single lamp
+  [authored, chosen from films]. `GRID_NIGHT_SHADE=rest,reach,spread,fall,codes,darkest` tries others.
+  Walls and barriers there take no shadow, and beams throw none.
+
 ### Open
 - night sun shadow (rows 237, 372) [D] (F1440). The mask selector 0x62E0F0 takes the NightLights
   branch when pass +0x53 is set, the pass holds the NightLights plugin (+0xA4) and NightLights

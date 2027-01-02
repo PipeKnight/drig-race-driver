@@ -294,6 +294,7 @@ mod skid_banks;
 mod skid_color;
 mod skid_marks;
 mod night_lights;
+mod night_shadows;
 mod sky;
 mod sky_environment;
 mod sky_motion_projected;
@@ -960,6 +961,7 @@ fn scene_app(
     // Supervised bounded races use the same GPU Window camera as ordinary driving.
     graphics.validate_display_context(drive, output.is_some(), drive_ticks.is_some(), reference, collision, headless)?;
     graphics.validate_motion_shutter(drive, collision)?;
+    night_shadows::choose(graphics.shadow_quality, graphics.enhanced() && !headless);
     if let Ok(aperture) = dev::var("GRID_TYPE2_SWIG_APERTURE") {
         if aperture != "zero" || drive || collision || headless || output.is_none()
             || capture_orbit_rate.is_some() || motion_sequence.is_some()

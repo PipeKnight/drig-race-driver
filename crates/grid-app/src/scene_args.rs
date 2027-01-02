@@ -1283,6 +1283,19 @@ fn spectator_shadows_follow_the_shadow_quality_of_the_run() {
 }
 
 #[test]
+fn night_car_shadows_follow_the_shadow_quality_of_the_run() {
+    for (level, lamps) in [("off", 0), ("low", 0), ("medium", 0), ("high", 8), ("ultra", 16)] {
+        let profile = settings::Settings {
+            shadows: Some(shadow_layout::Quality::parse(level).unwrap()),
+            ..Default::default()
+        };
+        let quality = parse(vec![], &profile).unwrap().unwrap().graphics.shadow_quality;
+        assert_eq!(quality.night_lamps(false), lamps, "{level}");
+        assert_eq!(quality.night_lamps(true), 0, "{level} on the phone");
+    }
+}
+
+#[test]
 fn settings_anti_aliasing_reaches_the_race_unless_multisampling_is_off() {
     use crate::graphics_options::{Choice, Knobs};
     let on = Knobs::default();

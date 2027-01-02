@@ -20,7 +20,7 @@
 #import bevy_render::color_operations as finish_transfer
 #import grid::vehicle_cube_transfer::unpack_colour
 #ifdef GRID_NIGHT_VEHICLE_RECEIVER
-#import grid::night_lights_vehicle::projected_rgb
+#import grid::night_lights_vehicle::shadowed_rgb
 #endif
 #ifdef GRID_PAINT_SAVED_BASIS
 #import bevy_pbr::{forward_io::Vertex, mesh_functions, view_transformations::position_world_to_clip}
@@ -553,7 +553,7 @@ fn fragment(
         var diffuse_light = direct + back + source_light.ambient.rgb;
 #ifdef GRID_NIGHT_VEHICLE_RECEIVER
         if night_unit > 0.0 {
-            diffuse_light += projected_rgb(in.position.xy, in.world_position, geometric, night_unit);
+            diffuse_light += shadowed_rgb(in.position.xy, in.world_position, geometric, night_unit, 6.0);
         }
 #endif
         var diffuse = albedo * diffuse_light * ao;

@@ -121,6 +121,16 @@ impl Quality {
     pub fn people_cast(self, phone: bool) -> bool {
         !phone && matches!(self, Self::High | Self::Ultra)
     }
+
+    /// How many lamps at once get shadows of the cars at night
+    /// (night_shadows.rs): ours, on a computer only.
+    pub fn night_lamps(self, phone: bool) -> usize {
+        match self {
+            Self::High if !phone => 8,
+            Self::Ultra if !phone => 16,
+            _ => 0,
+        }
+    }
 }
 
 pub fn enabled() -> bool {
