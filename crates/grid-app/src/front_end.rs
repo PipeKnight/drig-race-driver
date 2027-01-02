@@ -22,8 +22,8 @@ use crate::menu_panel::{Applies, Key, Kind, Line, Owner, Page, Painter, Pointer,
 use crate::pause_menu::{Labels, Nav, Options, Repeat, View};
 use crate::pc_settings::{self, Category, Context, Entry, Setting, Values};
 use crate::refresh_pace::{Limit, Mode};
-use crate::render_scale::RenderHeight;
-use crate::settings::PhoneUpscaler;
+use crate::render_scale::{LEAST_SHARE, RenderHeight, Rows, SHARE_STEP, window_rows};
+use crate::settings::{MetalFx, PhoneUpscaler};
 use bevy::prelude::*;
 use bevy::window::PresentMode;
 use grid_tools::source_vehicle::assists::{Assists, Level, Transmission};
@@ -289,6 +289,9 @@ pub enum VideoRow {
     /// `[video] window` and `resolution`: the desktop window (row 399).
     DisplayMode,
     WindowSize,
+    /// `[video] render_height = auto`.
+    Dynamic,
+    /// `[video] render_height`: a share of the window's rows.
     RenderHeight,
     PresentMode,
     Refresh,
@@ -299,7 +302,8 @@ pub enum VideoRow {
     Pacing,
     /// `[video] anti_aliasing`: SMAA, DLAA and DLSS (row 396).
     AntiAliasing,
-    /// `[video] upscaler`: a phone's GSR 2 (row 464, Q67).
+    /// How a scaled picture reaches the screen: a phone's `[video] upscaler`
+    /// (row 464, Q67), a Mac's `metalfx`.
     Upscaler,
     CockpitFov,
     BonnetFov,
@@ -309,7 +313,7 @@ pub enum VideoRow {
 }
 /// (row, label, help line); the help says what the row does, the page adds
 /// when it applies.
-pub(crate) const VIDEO_ROWS: [(VideoRow, &str, &str); 15] = [
+pub(crate) const VIDEO_ROWS: [(VideoRow, &str, &str); 16] = [
     (
         VideoRow::Fps,
         "FPS counter",
@@ -326,9 +330,14 @@ pub(crate) const VIDEO_ROWS: [(VideoRow, &str, &str); 15] = [
         "The window's size when windowed. Default: 1280x800.",
     ),
     (
+        VideoRow::Dynamic,
+        "Dynamic resolution",
+        "Draws the 3D picture with fewer rows while the game is below 60 frames per second, down to half. Off: the render resolution below.",
+    ),
+    (
         VideoRow::RenderHeight,
-        "Render height",
-        "How many pixel rows the 3D picture is drawn with before it is stretched to the screen. Fewer rows: faster, softer. Native: the full screen. Auto: fewer rows only while frames run late (phone 480-720, desktop down to half the screen).",
+        "Render resolution",
+        "How many of the screen's rows the 3D picture is drawn with. Fewer rows: faster, softer.",
     ),
     (
         VideoRow::PresentMode,
@@ -358,12 +367,16 @@ pub(crate) const VIDEO_ROWS: [(VideoRow, &str, &str); 15] = [
     (
         VideoRow::AntiAliasing,
         "Anti-aliasing",
-        "How edges are smoothed. Auto uses DLAA on supported RTX cards and SMAA otherwise. DLSS renders fewer pixels and rebuilds the full picture. Needs Multisampling on.",
+        "How edges are smoothed. Auto uses DLAA on supported RTX cards and SMAA otherwise. DLSS draws fewer pixels than the render resolution and rebuilds the picture from several frames. Needs Multisampling on.",
     ),
     (
         VideoRow::Upscaler,
         "Upscaling",
-        "How a phone stretches the 3D picture to the screen. Standard: fastest. GSR 2: builds it from several frames, with calmer and finer lines, for up to about 4 frames per second less. No effect at the native render height.",
+        if cfg!(target_os = "macos") {
+            "How a 3D picture with fewer rows is stretched to the screen. Auto: MetalFX Temporal, or Spatial where the Mac cannot use it. Temporal: builds the picture from several frames. Spatial: sharpens each frame on its own. Standard: a plain stretch. No effect at a render resolution of 100%."
+        } else {
+            "Standard: a plain stretch, fastest. GSR 2: calmer and finer lines from several frames, for up to 4 frames per second less."
+        },
     ),
     (
         VideoRow::CockpitFov,
@@ -399,13 +412,8 @@ pub(crate) const ADVANCED_HELP: &str = "One of the original's advanced graphics 
 /// any whole degree in `camera::Fov::RANGE`).
 const FOV_STEPS: [i32; 9] = [-10, -5, 0, 5, 10, 15, 20, 25, 30];
 
-const RENDER_HEIGHTS: [RenderHeight; 5] = [
-    RenderHeight::Auto,
-    RenderHeight::Rows(720),
-    RenderHeight::Rows(900),
-    RenderHeight::Rows(1080),
-    RenderHeight::Native,
-];
+/// A Mac's ways to stretch the picture (`[video] metalfx`).
+const METALFX: [Option<MetalFx>; 4] = [None, Some(MetalFx::Temporal), Some(MetalFx::Spatial), Some(MetalFx::Off)];
 const PRESENT_MODES: [PresentMode; 3] = [
     PresentMode::Fifo,
     PresentMode::AutoVsync,
@@ -458,6 +466,9 @@ pub(crate) fn cycle<T: PartialEq + Copy>(list: &[T], current: T, up: bool) -> T 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Video {
     pub fps: bool,
+    /// "Dynamic resolution", and "Render resolution" without it, which is
+    /// never `Auto`; both are `[video] render_height` ([`Self::height`]).
+    pub dynamic: bool,
     pub render_height: RenderHeight,
     pub present_mode: PresentMode,
     pub refresh_hz: Option<f32>,
@@ -467,8 +478,9 @@ pub struct Video {
     pub refresh_pacing: Mode,
     /// `[video] anti_aliasing`, None follows the GPU at race startup.
     pub anti_aliasing: Option<u8>,
-    /// `[video] upscaler`, for phones.
+    /// `[video] upscaler`, for phones, and `metalfx`, for Macs.
     pub upscaler: PhoneUpscaler,
+    pub metalfx: Option<MetalFx>,
     /// `[video] window` and `resolution` (row 399); `None` is the default.
     pub window: Option<crate::settings::WindowMode>,
     pub window_size: Option<(u32, u32)>,
@@ -487,7 +499,8 @@ impl Video {
     pub fn from_settings(s: &crate::settings::Settings) -> Self {
         Self {
             fps: s.osd_fps.unwrap_or(cfg!(target_os = "android")),
-            render_height: s.video_render_height(),
+            dynamic: s.video_render_height() == RenderHeight::Auto,
+            render_height: s.video_fixed_height(),
             present_mode: s.present_mode.unwrap_or_default(),
             refresh_hz: s.video_refresh_hz(),
             frame_latency: s.frame_latency.map(|n| n.get()),
@@ -495,6 +508,7 @@ impl Video {
             refresh_pacing: s.video_refresh_pacing(),
             anti_aliasing: s.anti_aliasing,
             upscaler: s.upscaler,
+            metalfx: s.metalfx,
             // An explicit `windowed` is the default.
             window: s.window.filter(|mode| *mode == crate::settings::WindowMode::Fullscreen),
             window_size: s.window_resolution,
@@ -503,6 +517,11 @@ impl Video {
             shadows: s.shadows,
             picture: crate::picture::Picture::from_settings(s),
         }
+    }
+
+    /// The height the two resolution lines ask for.
+    pub fn height(&self) -> RenderHeight {
+        if self.dynamic { RenderHeight::Auto } else { self.render_height }
     }
 
     /// `[camera]` keys for the settings file.
@@ -518,13 +537,14 @@ impl Video {
     /// `[video]` keys for the settings file; default latency removes the key.
     pub fn keys(&self) -> Vec<(&'static str, Option<String>)> {
         let mut keys = vec![
+            // Absent at the default, so that a saved page does not pin it.
             (
                 "render_height",
-                Some(match self.render_height {
-                    RenderHeight::Native => "native".into(),
-                    RenderHeight::Rows(r) => r.to_string(),
-                    RenderHeight::Auto => "auto".into(),
-                }),
+                (self.height() != RenderHeight::platform_default()).then(|| self.height().key()),
+            ),
+            (
+                "render_height_fixed",
+                (self.dynamic && self.render_height != RenderHeight::platform_fixed()).then(|| self.render_height.key()),
             ),
             ("present_mode", Some(present_name(self.present_mode).into())),
             (
@@ -545,6 +565,14 @@ impl Video {
                 self.anti_aliasing.map(|code| crate::graphics::aa_name(code).into()),
             ),
             ("upscaler", (self.upscaler == PhoneUpscaler::Gsr2).then(|| "gsr2".into())),
+            (
+                "metalfx",
+                self.metalfx.map(|metalfx| match metalfx {
+                    MetalFx::Temporal => "temporal".into(),
+                    MetalFx::Spatial => "spatial".into(),
+                    MetalFx::Off => "off".into(),
+                }),
+            ),
             (
                 "window",
                 self.window.map(|mode| match mode {
@@ -573,6 +601,7 @@ impl Video {
             VideoRow::Fps => self.fps = from.fps,
             VideoRow::DisplayMode => self.window = from.window,
             VideoRow::WindowSize => self.window_size = from.window_size,
+            VideoRow::Dynamic => self.dynamic = from.dynamic,
             VideoRow::RenderHeight => self.render_height = from.render_height,
             VideoRow::PresentMode => self.present_mode = from.present_mode,
             VideoRow::Refresh => self.refresh_hz = from.refresh_hz,
@@ -580,7 +609,7 @@ impl Video {
             VideoRow::FpsLimit => self.fps_limit = from.fps_limit,
             VideoRow::Pacing => self.refresh_pacing = from.refresh_pacing,
             VideoRow::AntiAliasing => self.anti_aliasing = from.anti_aliasing,
-            VideoRow::Upscaler => self.upscaler = from.upscaler,
+            VideoRow::Upscaler => (self.upscaler, self.metalfx) = (from.upscaler, from.metalfx),
             VideoRow::CockpitFov => self.fov.cockpit = from.fov.cockpit,
             VideoRow::BonnetFov => self.fov.bonnet = from.fov.bonnet,
             VideoRow::ChaseFov => self.fov.chase = from.fov.chase,
@@ -598,8 +627,13 @@ impl Video {
         }
     }
 
-    /// The row's place on its slider, 0..1 (the FOV rows).
+    /// The row's place on its slider, 0..1 (the FOV rows and the render
+    /// resolution).
     pub(crate) fn slider(&self, row: VideoRow) -> Option<f32> {
+        if row == VideoRow::RenderHeight {
+            let percent = self.render_height.percent(window_rows());
+            return Some((percent - LEAST_SHARE) as f32 / (100 - LEAST_SHARE) as f32);
+        }
         let mut video = *self;
         let offset = *video.fov_mut(row)?;
         let [lo, hi] = [FOV_STEPS[0], FOV_STEPS[FOV_STEPS.len() - 1]];
@@ -607,6 +641,10 @@ impl Video {
     }
 
     pub(crate) fn slide(&mut self, row: VideoRow, at: f32) {
+        if row == VideoRow::RenderHeight {
+            let steps = (at.clamp(0., 1.) * ((100 - LEAST_SHARE) / SHARE_STEP) as f32).round() as u32;
+            self.render_height = RenderHeight::share(LEAST_SHARE + steps * SHARE_STEP);
+        }
         if let Some(offset) = self.fov_mut(row) {
             *offset = FOV_STEPS[(at.clamp(0., 1.) * (FOV_STEPS.len() - 1) as f32).round() as usize];
         }
@@ -615,9 +653,8 @@ impl Video {
     pub(crate) fn change(&mut self, row: VideoRow, up: bool) {
         match row {
             VideoRow::Fps => self.fps = !self.fps,
-            VideoRow::RenderHeight => {
-                self.render_height = cycle(&RENDER_HEIGHTS, self.render_height, up)
-            }
+            VideoRow::Dynamic => self.dynamic = !self.dynamic,
+            VideoRow::RenderHeight => self.render_height = self.render_height.step(window_rows(), up),
             VideoRow::PresentMode => {
                 self.present_mode = cycle(&PRESENT_MODES, self.present_mode, up)
             }
@@ -631,6 +668,7 @@ impl Video {
             VideoRow::AntiAliasing => {
                 self.anti_aliasing = cycle(&aa_choices(), self.anti_aliasing, up)
             }
+            VideoRow::Upscaler if cfg!(target_os = "macos") => self.metalfx = cycle(&METALFX, self.metalfx, up),
             VideoRow::Upscaler => {
                 self.upscaler = cycle(&[PhoneUpscaler::Bilinear, PhoneUpscaler::Gsr2], self.upscaler, up)
             }
@@ -676,15 +714,22 @@ impl Video {
         }
     }
 
-    /// `auto_rows`: the dynamic height rendered now, shown beside Auto.
-    pub(crate) fn value(&self, row: VideoRow, auto_rows: Option<u32>) -> String {
+    /// `rows`: the window's and the dynamic height's, shown beside the two
+    /// resolution lines.
+    pub(crate) fn value(&self, row: VideoRow, rows: Rows) -> String {
         match row {
             VideoRow::Fps => if self.fps { "On" } else { "Off" }.into(),
-            VideoRow::RenderHeight => match (self.render_height, auto_rows) {
-                (RenderHeight::Native, _) => "Native".into(),
-                (RenderHeight::Rows(r), _) => r.to_string(),
-                (RenderHeight::Auto, Some(r)) => format!("Auto ({r})"),
-                (RenderHeight::Auto, None) => "Auto".into(),
+            VideoRow::Dynamic => match (self.dynamic, rows.dynamic) {
+                (true, Some(r)) => format!("On ({r} rows)"),
+                (true, None) => "On".into(),
+                (false, _) => "Off".into(),
+            },
+            VideoRow::RenderHeight => match (self.render_height, rows.window) {
+                (RenderHeight::Rows(r), _) => format!("{r} rows"),
+                (height, Some(window)) => {
+                    format!("{}% ({} rows)", height.percent(window), height.rows(window).unwrap_or(window))
+                }
+                (height, None) => format!("{}%", height.percent(0)),
             },
             VideoRow::PresentMode => match self.present_mode {
                 PresentMode::Fifo => "Fifo (vsync)".into(),
@@ -698,6 +743,12 @@ impl Video {
             VideoRow::Latency => self
                 .frame_latency
                 .map_or("Default (2)".into(), |n| n.to_string()),
+            VideoRow::Upscaler if cfg!(target_os = "macos") => match self.metalfx {
+                None => "Auto".into(),
+                Some(MetalFx::Temporal) => "MetalFX Temporal".into(),
+                Some(MetalFx::Spatial) => "MetalFX Spatial".into(),
+                Some(MetalFx::Off) => "Standard".into(),
+            },
             VideoRow::Upscaler => match self.upscaler {
                 PhoneUpscaler::Bilinear => "Standard".into(),
                 PhoneUpscaler::Gsr2 => "GSR 2".into(),
@@ -859,7 +910,7 @@ pub struct FrontEnd {
     /// Performance test switches (live, never saved).
     pub perf: crate::perf_test::Switches,
     /// Rows the `Auto` render height renders now (`apply_video`).
-    pub auto_rows: Option<u32>,
+    pub rows: Rows,
     /// What the running race draws, for the picture rows that apply live.
     pub picture_running: crate::picture::Running,
     /// Where the choice is saved (`<data dir>/settings.ini`).
@@ -899,7 +950,7 @@ impl FrontEnd {
             in_race: true,
             told: Vec::new(),
             perf: Default::default(),
-            auto_rows: None,
+            rows: Rows::default(),
             picture_running: Default::default(),
             row: 0,
             aids: DriverAids::new(values),
@@ -1011,7 +1062,7 @@ impl FrontEnd {
     fn context(&self) -> Context {
         Context {
             before_race: !self.standalone,
-            auto_rows: self.auto_rows,
+            rows: self.rows,
             picture: self.picture_running,
             feedback: self.feedback_live,
         }
@@ -1799,9 +1850,9 @@ fn apply_video(mut front: ResMut<FrontEnd>, mut applied: Local<Option<Video>>, t
         display,
     } = targets;
     if let Some(scale) = &scale {
-        let rows = scale.dynamic.as_ref().filter(|_| !scale.hold).map(|d| d.rows);
-        if front.auto_rows != rows {
-            front.auto_rows = rows;
+        let rows = scale.rows();
+        if front.rows != rows {
+            front.rows = rows;
         }
     }
     let video = front.video;
@@ -1815,8 +1866,13 @@ fn apply_video(mut front: ResMut<FrontEnd>, mut applied: Local<Option<Video>>, t
         fps.shown = video.fps;
     }
     if let Some(mut scale) = scale {
-        scale.set_height(video.render_height);
+        scale.set_height(video.height());
         scale.set_upscaler(video.upscaler);
+        #[cfg(target_os = "macos")]
+        if before.metalfx != video.metalfx {
+            // Not otherwise: a Mac without Temporal has gone over to Spatial.
+            scale.set_metalfx(video.metalfx);
+        }
     }
     if let Some(mut cameras) = cameras
         && cameras.fov != video.fov
@@ -2156,36 +2212,51 @@ mod tests {
     #[test]
     fn video_rows_step_their_values() {
         let mut v = video();
-        let text = |v: &Video, row| v.value(row, None);
+        let text = |v: &Video, row| v.value(row, Rows::default());
         let fps = v.fps;
         v.change(VideoRow::Fps, true);
         assert_eq!(v.fps, !fps);
-        // Render height Auto -> 720 -> 900 -> 1080 -> Native wraps.
-        v.render_height = RenderHeight::Auto;
-        for expected in [
-            RenderHeight::Rows(720),
-            RenderHeight::Rows(900),
-            RenderHeight::Rows(1080),
-            RenderHeight::Native,
-            RenderHeight::Auto,
-        ] {
-            v.change(VideoRow::RenderHeight, true);
-            assert_eq!(v.render_height, expected);
-        }
-        // Auto shows the dynamic rows rendered now.
-        assert_eq!(text(&v, VideoRow::RenderHeight), "Auto");
-        assert_eq!(v.value(VideoRow::RenderHeight, Some(624)), "Auto (624)");
-        // GSR 2 is off until chosen, and the file holds it only then (Q67).
-        let key = |v: &Video| v.keys().into_iter().find(|k| k.0 == "upscaler").unwrap().1;
-        assert_eq!((text(&v, VideoRow::Upscaler).as_str(), key(&v)), ("Standard", None));
-        v.change(VideoRow::Upscaler, true);
-        assert_eq!((text(&v, VideoRow::Upscaler).as_str(), key(&v).as_deref()), ("GSR 2", Some("gsr2")));
-        v.change(VideoRow::Upscaler, true);
-        assert_eq!(v.upscaler, PhoneUpscaler::Bilinear);
-        // An odd value from the file goes to the first entry.
-        v.render_height = RenderHeight::Rows(600);
+        // Dynamic resolution shows the rows drawn now.
+        let rows = |dynamic| Rows { window: Some(1080), dynamic };
+        v.dynamic = false;
+        v.change(VideoRow::Dynamic, true);
+        assert_eq!((v.dynamic, text(&v, VideoRow::Dynamic).as_str()), (true, "On"));
+        assert_eq!(v.value(VideoRow::Dynamic, rows(Some(624))), "On (624 rows)");
+        v.change(VideoRow::Dynamic, true);
+        assert_eq!((v.dynamic, v.value(VideoRow::Dynamic, rows(None)).as_str()), (false, "Off"));
+        // Render resolution is a slider of shares from 50 % to every row.
+        v.render_height = RenderHeight::Native;
+        v.change(VideoRow::RenderHeight, true);
+        assert_eq!((v.render_height, v.slider(VideoRow::RenderHeight)), (RenderHeight::Native, Some(1.)));
         v.change(VideoRow::RenderHeight, false);
-        assert_eq!(v.render_height, RenderHeight::Auto);
+        assert_eq!((v.render_height, text(&v, VideoRow::RenderHeight).as_str()), (RenderHeight::Share(95), "95%"));
+        assert_eq!(v.value(VideoRow::RenderHeight, rows(None)), "95% (1026 rows)");
+        v.slide(VideoRow::RenderHeight, 0.);
+        v.change(VideoRow::RenderHeight, false);
+        assert_eq!(v.value(VideoRow::RenderHeight, rows(None)), "50% (540 rows)");
+        // A row count from the file stays until the line is changed.
+        v.render_height = RenderHeight::Rows(900);
+        assert_eq!(v.value(VideoRow::RenderHeight, rows(None)), "900 rows");
+        v.change(VideoRow::RenderHeight, false);
+        assert!(matches!(v.render_height, RenderHeight::Share(_)));
+        if cfg!(target_os = "macos") {
+            let key = |v: &Video| v.keys().into_iter().find(|k| k.0 == "metalfx").unwrap().1;
+            assert_eq!((text(&v, VideoRow::Upscaler).as_str(), key(&v)), ("Auto", None));
+            for (shown, saved) in [("MetalFX Temporal", "temporal"), ("MetalFX Spatial", "spatial"), ("Standard", "off")] {
+                v.change(VideoRow::Upscaler, true);
+                assert_eq!((text(&v, VideoRow::Upscaler).as_str(), key(&v).as_deref()), (shown, Some(saved)));
+            }
+            v.change(VideoRow::Upscaler, true);
+            assert_eq!(v.metalfx, None);
+        } else {
+            // GSR 2 is off until chosen, and the file holds it only then (Q67).
+            let key = |v: &Video| v.keys().into_iter().find(|k| k.0 == "upscaler").unwrap().1;
+            assert_eq!((text(&v, VideoRow::Upscaler).as_str(), key(&v)), ("Standard", None));
+            v.change(VideoRow::Upscaler, true);
+            assert_eq!((text(&v, VideoRow::Upscaler).as_str(), key(&v).as_deref()), ("GSR 2", Some("gsr2")));
+            v.change(VideoRow::Upscaler, true);
+            assert_eq!(v.upscaler, PhoneUpscaler::Bilinear);
+        }
         // Present mode, refresh rate (left wraps to 120), latency.
         v.change(VideoRow::PresentMode, true);
         assert_eq!(v.present_mode, PresentMode::AutoVsync);
@@ -2271,10 +2342,10 @@ mod tests {
     fn anti_aliasing_row_offers_native_modes_only_when_available_and_saves() {
         let mut v = video();
         assert_eq!(v.anti_aliasing, None);
-        assert_eq!(v.value(VideoRow::AntiAliasing, None), "Auto");
+        assert_eq!(v.value(VideoRow::AntiAliasing, Rows::default()), "Auto");
         v.change(VideoRow::AntiAliasing, true);
         assert_eq!(v.anti_aliasing, Some(1));
-        assert_eq!(v.value(VideoRow::AntiAliasing, None), "SMAA");
+        assert_eq!(v.value(VideoRow::AntiAliasing, Rows::default()), "SMAA");
         if crate::graphics::native_aa_available() {
             for code in 3..=7 {
                 v.change(VideoRow::AntiAliasing, true);
@@ -2301,9 +2372,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
 
         let mut dlss = Video { anti_aliasing: Some(4), ..video() };
-        assert_eq!(dlss.value(VideoRow::AntiAliasing, None), "DLSS Quality");
+        assert_eq!(dlss.value(VideoRow::AntiAliasing, Rows::default()), "DLSS Quality");
         dlss.graphics.set("multisampling", "off").unwrap();
-        assert_eq!(dlss.value(VideoRow::AntiAliasing, None), "Off (Multisampling)");
+        assert_eq!(dlss.value(VideoRow::AntiAliasing, Rows::default()), "Off (Multisampling)");
     }
 
     /// Row 399: Display mode and Window size step, save the `[video]`
@@ -2315,14 +2386,14 @@ mod tests {
         let mut v = video();
         if cfg!(target_os = "android") {
             v.change(VideoRow::DisplayMode, true);
-            assert_eq!((v.window, v.value(VideoRow::DisplayMode, None).as_str()), (None, "Phone screen"));
+            assert_eq!((v.window, v.value(VideoRow::DisplayMode, Rows::default()).as_str()), (None, "Phone screen"));
             return;
         }
-        assert_eq!(v.value(VideoRow::DisplayMode, None), "Windowed");
-        assert_eq!(v.value(VideoRow::WindowSize, None), "Default (1280x800)");
+        assert_eq!(v.value(VideoRow::DisplayMode, Rows::default()), "Windowed");
+        assert_eq!(v.value(VideoRow::WindowSize, Rows::default()), "Default (1280x800)");
         v.change(VideoRow::DisplayMode, true);
         assert_eq!(v.window, Some(WindowMode::Fullscreen));
-        assert_eq!(v.value(VideoRow::DisplayMode, None), "Full screen");
+        assert_eq!(v.value(VideoRow::DisplayMode, Rows::default()), "Full screen");
         v.change(VideoRow::WindowSize, false);
         assert_eq!(v.window_size, Some((3840, 2160)), "down wraps to the largest");
         v.change(VideoRow::WindowSize, true);
@@ -2683,9 +2754,9 @@ mod tests {
         let fps = front.video.fps;
         assert_ne!(fps, video().fps);
         open(&mut front, Category::Display);
-        go(&mut front, Setting::Video(VideoRow::RenderHeight));
+        go(&mut front, Setting::Video(VideoRow::Dynamic));
         front.step(press(|n| n.right = true));
-        assert_ne!(front.video.render_height, video().render_height);
+        assert_ne!(front.video.dynamic, video().dynamic);
         front.step(press(|n| n.button3 = true));
         assert_eq!(front.video, Video { fps, ..video() });
     }

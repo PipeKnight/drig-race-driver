@@ -4,7 +4,9 @@
 //! always renders at the window size. On a phone, above Full HD costs GPU
 //! time without a visible gain (owner, 2026-10-18); the mobile preset (Android
 //! default, `mobile.rs`) renders between half the screen's rows and 720 rows
-//! (owner, 2026-12-22: as on the Mac, not below half the screen). The window
+//! (owner, 2026-12-22: as on the Mac, not below half the screen). The Display
+//! page shows the key as two lines (owner, 2027-01-01): "Dynamic resolution"
+//! is `auto`, "Render resolution" a share of the window's rows. The window
 //! camera draws the HUD at display resolution. How the image is stretched is
 //! [`Upscaler`].
 use bevy::asset::uuid_handle;
@@ -26,12 +28,21 @@ pub enum RenderHeight {
     Native,
     /// A fixed row count.
     Rows(u32),
+    /// Percent of the window's rows, from [`LEAST_SHARE`] to below 100
+    /// ([`Self::share`]).
+    Share(u32),
     /// Dynamic, driven by the frame time ([`Dynamic`], F556/F559): with the
     /// mobile preset between half the screen's rows and
     /// `mobile::RENDER_ROWS`, on the desktop between half the window height
     /// and native (F573, [`auto_range`]).
     Auto,
 }
+
+/// "Render resolution" never goes below half the window's rows, as the
+/// dynamic height does not (owner, 2026-12-22).
+pub const LEAST_SHARE: u32 = 50;
+/// The line's step, percent.
+pub const SHARE_STEP: u32 = 5;
 
 impl RenderHeight {
     pub fn parse(value: &str) -> Result<Self, String> {
@@ -41,21 +52,76 @@ impl RenderHeight {
         if value.eq_ignore_ascii_case("auto") {
             return Ok(Self::Auto);
         }
-        match value.parse::<u32>() {
-            Ok(rows) if (240..=4320).contains(&rows) => Ok(Self::Rows(rows)),
-            _ => Err("`render_height` needs auto, native or 240..4320".into()),
+        let number = |text: &str| text.trim().parse::<u32>().ok();
+        let height = match value.strip_suffix('%') {
+            Some(share) => number(share).filter(|n| (LEAST_SHARE..=100).contains(n)).map(Self::share),
+            None => number(value).filter(|n| (240..=4320).contains(n)).map(Self::Rows),
+        };
+        height.ok_or_else(|| "`render_height` needs auto, native, 50%..100% or 240..4320 rows".into())
+    }
+
+    /// The settings-file value [`Self::parse`] reads back.
+    pub fn key(self) -> String {
+        match self {
+            Self::Native => "native".into(),
+            Self::Rows(rows) => rows.to_string(),
+            Self::Share(share) => format!("{share}%"),
+            Self::Auto => "auto".into(),
         }
     }
 
-    /// The mobile preset (Android) and macOS: auto; other desktops: native.
-    /// A Mac's built-in display is high-DPI, where `Auto` starts
-    /// at half the physical height, subject to the 945-row minimum.
-    pub fn platform_default() -> Self {
-        if crate::mobile::enabled() || cfg!(target_os = "macos") {
-            Self::Auto
-        } else {
-            Self::Native
+    /// `percent` of the window's rows; all of them draw straight to it.
+    pub fn share(percent: u32) -> Self {
+        if percent >= 100 { Self::Native } else { Self::Share(percent.max(LEAST_SHARE)) }
+    }
+
+    /// The rows drawn in a window `window` rows high; `None` for `Auto`.
+    pub fn rows(self, window: u32) -> Option<u32> {
+        match self {
+            Self::Native => Some(window),
+            Self::Rows(rows) => Some(rows.min(window)),
+            Self::Share(share) => Some((window * share).div_ceil(100)),
+            Self::Auto => None,
         }
+    }
+
+    /// Percent of a window `window` rows high (0: not known yet), at least
+    /// [`LEAST_SHARE`].
+    pub fn percent(self, window: u32) -> u32 {
+        match self {
+            Self::Share(share) => share,
+            Self::Rows(rows) if window > 0 => (rows * 100 / window).clamp(LEAST_SHARE, 100),
+            _ => 100,
+        }
+    }
+
+    /// The next share on the "Render resolution" line, which ends at
+    /// [`LEAST_SHARE`] and 100.
+    pub fn step(self, window: u32, up: bool) -> Self {
+        let now = self.percent(window);
+        Self::share(if up {
+            (now / SHARE_STEP + 1) * SHARE_STEP
+        } else {
+            (now.div_ceil(SHARE_STEP) - 1) * SHARE_STEP
+        })
+    }
+
+    /// Dynamic everywhere but on Windows, which draws every row (owner,
+    /// 2027-01-01). A Mac's built-in display is high-DPI, where `Auto` starts
+    /// at half the physical height, subject to the 945-row minimum; Linux
+    /// starts at the window's rows, and a phone at half the screen's.
+    pub fn platform_default() -> Self {
+        if Self::draws_all_rows() { Self::Native } else { Self::Auto }
+    }
+
+    /// What "Render resolution" is until the player sets it: 100 % on
+    /// Windows, 50 % elsewhere (owner, 2027-01-01).
+    pub fn platform_fixed() -> Self {
+        Self::share(if Self::draws_all_rows() { 100 } else { LEAST_SHARE })
+    }
+
+    fn draws_all_rows() -> bool {
+        cfg!(windows) && !crate::mobile::enabled()
     }
 }
 
@@ -115,9 +181,7 @@ pub fn frame_latency(value: &str) -> Result<std::num::NonZero<u32>, String> {
 /// the window (native, or a cap at or above the window height, so never an
 /// upscale beyond native). The width keeps the window's aspect ratio.
 pub fn scaled_size(physical: UVec2, height: RenderHeight) -> Option<UVec2> {
-    let RenderHeight::Rows(rows) = height else {
-        return None;
-    };
+    let rows = height.rows(physical.y)?;
     if physical.x == 0 || physical.y == 0 || rows >= physical.y {
         return None;
     }
@@ -228,7 +292,7 @@ fn watch_supersampling(
 ) {
     let covered = fade.is_some_and(|f| f.loading) || warmup.is_some_and(|w| !w.ready());
     let watched = scale.supersampled && supersample_switch().is_none();
-    crate::frame_split::watch_gpu(watched);
+    crate::frame_split::watch_gpu(watched || scale.needs_gpu_time());
     if !watched || covered {
         *watch = Watch::default();
         return;
@@ -298,6 +362,12 @@ fn aligned(size: UVec2, align: u32) -> UVec2 {
 /// not change (the owner's Mac traces of F981: GPU 2 ms, acquire 9-11
 /// ms, "late" moves at 17.6-18.4 ms between 1224 and 1440 rows). F932
 /// counted such waits as GPU time inside the band; that rule is gone.
+///
+/// A phone's controller ([`Self::starting_low`]; owner, 2027-01-01) has one
+/// rule instead: it starts at the floor, rises only while the target is
+/// held, and steps down whenever frames run late, whatever made them late.
+/// Its races are bound by the main thread for long stretches, and the rules
+/// above would leave it at the height where it found them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dynamic {
     pub floor: u32,
@@ -306,6 +376,8 @@ pub struct Dynamic {
     pub rows: u32,
     /// The frame time to hold, ms ([`TARGET_MS`] unless [`Self::with_target`]).
     pub target_ms: f32,
+    /// [`Self::starting_low`].
+    low: bool,
     /// Smoothed frame time and fixed-step simulation time, ms.
     pub frame_ms: f32,
     /// Frame time smoothed over a few frames, for judging a probe.
@@ -362,7 +434,7 @@ pub const DOWN_ROWS: u32 = 48;
 /// The largest step down, as a share of the height (56 % of the pixels).
 pub const MAX_DOWN_SHARE: f32 = 0.25;
 pub const UP_ROWS: u32 = 24;
-/// The desktop `Auto` ceiling on a high-DPI window (scale factor above 1):
+/// The Mac's `Auto` ceiling on a high-DPI window (scale factor above 1):
 /// 1440 rows (2K) upscaled instead of a 4K-class native height (owner,
 /// 2026-10-29, F642: a Retina MacBook rendered 3024x1890).
 pub const HIDPI_CEILING_ROWS: u32 = 1440;
@@ -422,6 +494,7 @@ impl Dynamic {
             ceiling,
             rows: ceiling,
             target_ms: TARGET_MS,
+            low: false,
             frame_ms: TARGET_MS,
             recent_ms: TARGET_MS,
             work_ms: 0.,
@@ -473,9 +546,32 @@ impl Dynamic {
         back.is_some()
     }
 
+    /// A frame under a loading cover. What comes after it is another scene, so
+    /// a phone starts at the floor again, however high a menu took it;
+    /// returns whether the rows changed.
+    pub fn load(&mut self) -> bool {
+        let back = self.pause();
+        let high = self.low && self.rows > self.floor;
+        if high {
+            (self.rows, self.blocked) = (self.floor, None);
+        }
+        back || high
+    }
+
     /// The same controller for frames of `target_ms` instead of 60 FPS.
     pub fn with_target(self, target_ms: f32) -> Self {
         Self { target_ms, frame_ms: target_ms, recent_ms: target_ms, busy_ms: target_ms, ..self }
+    }
+
+    /// The phone's controller: it starts at the floor and stays there unless
+    /// the target is held.
+    pub fn starting_low(self) -> Self {
+        Self { low: true, rows: self.floor, ..self }
+    }
+
+    /// Another frame time to hold (a frame rate limit, a slower display).
+    pub fn set_target(&mut self, target_ms: f32) {
+        self.target_ms = target_ms;
     }
 
     /// A limit given for 60 FPS, at this target.
@@ -484,12 +580,20 @@ impl Dynamic {
     }
 
     /// A new range (the desktop window changed size): start again at the
-    /// ceiling. Returns whether it changed.
+    /// ceiling, a phone at the floor. Returns whether it changed.
     pub fn set_range(&mut self, floor: u32, ceiling: u32) -> bool {
         if (floor.min(ceiling), ceiling) == (self.floor, self.ceiling) {
             return false;
         }
+        let rows = match self.low {
+            // Another ceiling alone (the thermal governor) is no new start.
+            true if floor == self.floor => self.rows.clamp(floor, ceiling),
+            true => floor.min(ceiling),
+            false => ceiling,
+        };
         *self = Self {
+            rows,
+            low: self.low,
             target_ms: self.target_ms,
             warm: self.warm,
             frame_ms: self.frame_ms,
@@ -578,6 +682,15 @@ impl Dynamic {
         if self.warm < WARM_SECONDS {
             return None;
         }
+        if self.low {
+            let frame = self.window_ms().0;
+            self.late_frames = if frame > late_ms { self.late_frames + 1 } else { 0 };
+            self.good_for = if frame < on_time_ms { self.good_for + dt } else { 0. };
+            if self.late_frames >= LATE_FRAMES && self.since_change >= DOWN_SECONDS && self.rows > self.floor {
+                return Some(self.lower());
+            }
+            return self.rise(ceiling);
+        }
         if let Some((from, to, before)) = self.probe {
             if self.since_change < PROBE_SECONDS {
                 return None;
@@ -655,19 +768,28 @@ impl Dynamic {
             && self.since_change >= DOWN_SECONDS
             && self.rows > self.floor
         {
-            let to = self.step_down();
-            self.probe = Some((self.rows, to, self.recent_ms));
-            self.blocked = Some((self.rows, BLOCK_SECONDS));
-            self.rows = to;
-            self.since_change = 0.;
-            self.good_for = 0.;
-            return Some("late");
+            self.probe = Some((self.rows, self.step_down(), self.recent_ms));
+            return Some(self.lower());
         }
         self.cpu_held = if late && cpu_bound { self.cpu_held + dt } else { 0. };
         if self.cpu_held >= CPU_REPORT_SECONDS {
             self.cpu_held = 0.;
             return Some("cpu_bound");
         }
+        self.rise(ceiling)
+    }
+
+    /// A step down from rows that ran late.
+    fn lower(&mut self) -> &'static str {
+        self.blocked = Some((self.rows, BLOCK_SECONDS));
+        self.rows = self.step_down();
+        self.since_change = 0.;
+        self.good_for = 0.;
+        "late"
+    }
+
+    /// A step up after [`UP_SECONDS`] on time.
+    fn rise(&mut self, ceiling: u32) -> Option<&'static str> {
         let next = (self.rows + UP_ROWS).min(ceiling);
         if self.good_for >= UP_SECONDS
             && self.since_change >= UP_SECONDS
@@ -749,6 +871,48 @@ impl RenderScale {
         }
     }
 
+    /// MetalFX from the Display page, applied on the next frame.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn set_metalfx(&mut self, setting: Option<crate::settings::MetalFx>) {
+        if self.metalfx != setting {
+            self.metalfx = setting;
+            self.screen = UVec2::ZERO;
+        }
+    }
+
+    /// The dynamic height's range in this window; the thermal governor lowers
+    /// its ceiling.
+    fn range(&self, rows: u32, scale_factor: f32) -> (u32, u32) {
+        let (floor, ceiling) = auto_range(rows, scale_factor);
+        let share = self.thermal_share.unwrap_or(1.);
+        (floor, if share < 1. { ((ceiling as f32 * share) as u32).max(floor) } else { ceiling })
+    }
+
+    /// The dynamic height of a PC holds its rows while the processor makes the
+    /// frames late ([`GPU_BOUND_SHARE`]), which takes the GPU's time. A phone's
+    /// ([`Dynamic::starting_low`]) does not ask, and a Mac's markers cost more.
+    fn needs_gpu_time(&self) -> bool {
+        cfg!(any(windows, target_os = "linux")) && !self.hold && self.dynamic.as_ref().is_some_and(|d| !d.low)
+    }
+
+    /// Every row of a window `rows` high is drawn now: by the player's choice,
+    /// or because the dynamic height had no reason to go lower.
+    fn draws_all(&self, rows: u32) -> bool {
+        match self.effective() {
+            RenderHeight::Native => true,
+            RenderHeight::Rows(drawn) => self.height == RenderHeight::Auto && drawn >= rows,
+            _ => false,
+        }
+    }
+
+    pub fn rows(&self) -> Rows {
+        let known = |rows: u32| Some(rows).filter(|rows| *rows > 0);
+        Rows {
+            window: known(self.screen.y),
+            dynamic: self.dynamic.as_ref().filter(|_| !self.hold).and_then(|d| known(d.rows)),
+        }
+    }
+
     /// A new cap from the Video screen, applied on the next frame.
     pub fn set_height(&mut self, height: RenderHeight) {
         if self.height != height {
@@ -776,16 +940,17 @@ impl RenderScale {
 /// The `Auto` range for a window `rows` high at `scale_factor`: with the
 /// mobile preset [`mobile_range`]; on the desktop native
 /// down to half of it, rounded up to [`UP_ROWS`] (owner, 2026-10-26), with
-/// the ceiling at most [`HIDPI_CEILING_ROWS`] on a high-DPI window (F642).
-/// Native is the default on other desktops; `Auto` is chosen on the Video
-/// screen.
+/// the ceiling at most [`HIDPI_CEILING_ROWS`] on a Mac's high-DPI window
+/// (F642). Elsewhere a fast card draws every row, also on a scaled desktop
+/// (`Auto` is the default on Linux; owner, 2027-01-01).
 pub fn auto_range(rows: u32, scale_factor: f32) -> (u32, u32) {
     if crate::mobile::enabled() {
         mobile_range(rows)
     } else {
-        let ceiling = if scale_factor > 1. { rows.min(HIDPI_CEILING_ROWS) } else { rows };
+        let hidpi = cfg!(target_os = "macos") && scale_factor > 1.;
+        let ceiling = if hidpi { rows.min(HIDPI_CEILING_ROWS) } else { rows };
         let floor = (ceiling / 2).div_ceil(UP_ROWS) * UP_ROWS;
-        if cfg!(target_os = "macos") && scale_factor > 1. {
+        if hidpi {
             // Keep at least 1512x945 on a 16:10 Retina display. Small
             // windows stay native. Very tall displays can still start at 2:1.
             (RETINA_FLOOR_ROWS.min(rows), ceiling.max(rows.div_ceil(2)))
@@ -815,8 +980,34 @@ fn auto_dynamic(height: RenderHeight) -> Option<Dynamic> {
     let (floor, ceiling) = if crate::mobile::enabled() { auto_range(0, 1.) } else { (0, 0) };
     let target_ms =
         if crate::mobile::enabled() { 1000. / crate::mobile::TARGET_FPS } else { TARGET_MS };
-    (height == RenderHeight::Auto && !off)
-        .then(|| Dynamic::new(floor, ceiling).with_target(target_ms))
+    (height == RenderHeight::Auto && !off).then(|| {
+        let dynamic = Dynamic::new(floor, ceiling).with_target(target_ms);
+        if crate::mobile::enabled() { dynamic.starting_low() } else { dynamic }
+    })
+}
+
+/// The frame time the desktop's dynamic height holds: 60 FPS, or the rate of
+/// a slower display or a lower frame rate limit. Frames that wait for those
+/// are not late, and fewer rows would not show more of them.
+fn desktop_target_ms(most_hz: Option<f32>) -> f32 {
+    most_hz.map_or(TARGET_MS, |hz| (1000. / hz.max(1.)).max(TARGET_MS))
+}
+
+/// What the Display page shows beside its two resolution lines; `None` until
+/// a frame was drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rows {
+    pub window: Option<u32>,
+    /// The dynamic height drawn now.
+    pub dynamic: Option<u32>,
+}
+
+/// The window's rows, 0 until a frame was drawn: the Display page steps a
+/// row count from the settings file to the nearest share of them.
+static WINDOW_ROWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub(crate) fn window_rows() -> u32 {
+    WINDOW_ROWS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Window camera that shows the scaled image.
@@ -988,8 +1179,15 @@ pub(crate) fn apply(
     {
         dynamic.start_window(screen.y, w.scale_factor());
     }
+    // The same on a phone, whose range is known only with the screen.
+    if screen.y != 0 && !scale.hold && crate::mobile::enabled() && screen != scale.screen {
+        let (floor, ceiling) = scale.range(screen.y, w.scale_factor());
+        if let Some(dynamic) = &mut scale.dynamic {
+            dynamic.set_range(floor, ceiling);
+        }
+    }
     // A player who chose a lower height or no anti-aliasing keeps that.
-    let double = (garage.is_some() && smooth && scale.height == RenderHeight::Native && may_supersample())
+    let double = (garage.is_some() && smooth && scale.draws_all(screen.y) && may_supersample())
         .then(|| supersampled_size(screen))
         .flatten();
     let wanted = double.or_else(|| scaled_size(screen, scale.effective()));
@@ -1007,6 +1205,7 @@ pub(crate) fn apply(
         return;
     }
     scale.screen = screen;
+    WINDOW_ROWS.store(screen.y, std::sync::atomic::Ordering::Relaxed);
     scale.supersampled = double.is_some();
     if garage.is_some() {
         // Always present, so that the render world sees it end.
@@ -1197,30 +1396,34 @@ fn adjust_height(
     time: Res<Time<Real>>,
     fade: Option<Res<crate::transition::Fade>>,
     warmup: Option<Res<crate::pipeline_warmup::Warmup>>,
+    pace: Option<Res<crate::refresh_pace::RefreshPace>>,
 ) {
     let work_ms = std::mem::take(&mut work.ms);
-    let covered = fade.is_some_and(|f| f.loading) || warmup.is_some_and(|w| !w.ready());
+    // A garage at twice the size has its own watch ([`watch_supersampling`]).
+    let loading = fade.is_some_and(|f| f.loading);
+    let covered = warmup.is_some_and(|w| !w.ready()) || scale.supersampled;
     if scale.height != RenderHeight::Auto || scale.hold || scale.screen.y == 0 {
         return;
     }
     let scale_factor = scale.scale_factor;
-    let (floor, ceiling) = auto_range(scale.screen.y, scale_factor);
-    let ceiling = match scale.thermal_share {
-        Some(share) => ((ceiling as f32 * share) as u32).max(floor),
-        None => ceiling,
-    };
+    let (floor, ceiling) = scale.range(scale.screen.y, scale_factor);
     let Some(d) = scale.dynamic.as_mut() else {
         return;
     };
+    // A phone's rows rise at 60 FPS only, whatever limits its rate.
+    if !crate::mobile::enabled() {
+        d.set_target(desktop_target_ms(pace.and_then(|p| p.most_hz())));
+    }
     if d.set_range(floor, ceiling) {
         println!(
             "render_dynamic version=5 event=range floor={floor} ceiling={ceiling} scale_factor={scale_factor}"
         );
     }
     let from = d.rows;
-    if covered {
-        if d.pause() {
-            println!("render_dynamic version=5 rows={} from={from} reason=covered", d.rows);
+    if loading || covered {
+        if if loading { d.load() } else { d.pause() } {
+            let reason = if loading { "loading" } else { "covered" };
+            println!("render_dynamic version=5 rows={} from={from} reason={reason}", d.rows);
         }
         return;
     }
@@ -1274,7 +1477,7 @@ pub fn install(app: &mut App, profile: &crate::settings::Settings) {
     if let Some(d) = &dynamic {
         println!(
             "render_dynamic version=5 event=install floor={} ceiling={} target_ms={:.2} late_ms={:.1} on_time_ms={:.1} down_rows={DOWN_ROWS}..{MAX_DOWN_SHARE}/{DOWN_SECONDS}s hidpi_ceiling={HIDPI_CEILING_ROWS} hitch_ms={HITCH_MS} up_rows={UP_ROWS}/{UP_SECONDS}s block_s={BLOCK_SECONDS} cpu_share={CPU_SHARE} cpu_ms={:.1} probe_s={PROBE_SECONDS} gpu_share={GPU_SHARE} near_ms={:.1}..{NEAR_SHARE} hold_s={HOLD_SECONDS} display_bound=near_ms+on_time_ms",
-            d.floor, d.rows, d.target_ms, d.at_target(LATE_MS), d.at_target(ON_TIME_MS),
+            d.floor, d.ceiling, d.target_ms, d.at_target(LATE_MS), d.at_target(ON_TIME_MS),
             d.at_target(CPU_MS), d.at_target(NEAR_MS)
         );
     }
@@ -1359,9 +1562,135 @@ mod tests {
         assert_eq!(RenderHeight::parse("NATIVE"), Ok(RenderHeight::Native));
         assert_eq!(RenderHeight::parse("1080"), Ok(RenderHeight::Rows(1080)));
         assert_eq!(RenderHeight::parse("Auto"), Ok(RenderHeight::Auto));
-        for bad in ["0", "100", "5000", "full", "-1080"] {
+        assert_eq!(RenderHeight::parse("75%"), Ok(RenderHeight::Share(75)));
+        assert_eq!(RenderHeight::parse("100%"), Ok(RenderHeight::Native));
+        for bad in ["0", "100", "5000", "full", "-1080", "40%", "120%", "%"] {
             assert!(RenderHeight::parse(bad).is_err(), "{bad}");
         }
+        for height in [RenderHeight::Native, RenderHeight::Rows(900), RenderHeight::Share(65), RenderHeight::Auto] {
+            assert_eq!(RenderHeight::parse(&height.key()), Ok(height));
+        }
+    }
+
+    #[test]
+    fn a_share_of_the_rows_steps_and_sizes() {
+        use RenderHeight::{Native, Rows, Share};
+        let screen = UVec2::new(2400, 1080);
+        assert_eq!(scaled_size(screen, Share(50)), scaled_size(screen, Rows(540)));
+        assert_eq!(scaled_size(screen, Share(75)), Some(UVec2::new(1800, 810)));
+        assert_eq!(Share(50).rows(1369), Some(685), "never below half");
+        assert_eq!((Share(95).step(1080, true), Native.step(1080, true)), (Native, Native));
+        assert_eq!((Native.step(1080, false), Share(55).step(1080, false), Share(50).step(1080, false)), (Share(95), Share(50), Share(50)));
+        // A row count goes to the next share of this window, an odd share too.
+        assert_eq!((Rows(720).step(1080, true), Rows(720).step(1080, false)), (Share(70), Share(65)));
+        assert_eq!((Rows(1080).step(720, false), Rows(240).step(1080, true)), (Share(95), Share(55)));
+        assert_eq!((Share(72).step(1080, true), Share(72).step(1080, false)), (Share(75), Share(70)));
+        assert_eq!(Rows(720).step(0, false), Share(95), "before the window is known");
+    }
+
+    /// The phone's controller (owner, 2027-01-01): half the screen's rows
+    /// until 60 FPS is held.
+    fn phone() -> Dynamic {
+        let mut d = Dynamic::new(720, 720).with_target(1000. / crate::mobile::TARGET_FPS).starting_low();
+        assert!(d.set_range(540, 720));
+        d
+    }
+
+    #[test]
+    fn a_phone_rises_from_half_the_screen_only_at_60_fps() {
+        assert_eq!(crate::mobile::TARGET_FPS, 60.);
+        let mut d = phone();
+        assert_eq!((d.rows, d.target_ms), (540, TARGET_MS));
+        // 45 FPS and 55 FPS: it stays. 60: up to the ceiling.
+        assert!(run(&mut d, 60., 22., 5.).is_empty());
+        assert!(run(&mut d, 60., 18.1, 5.).is_empty());
+        let up = run(&mut d, 60., 16.7, 5.);
+        assert!(up.windows(2).all(|w| w[1] == (w[0] + UP_ROWS).min(720)) && up.last() == Some(&720), "{up:?}");
+        // The thermal governor's ceiling and its end are no new start.
+        assert!(d.set_range(540, 576) && d.rows == 576 && d.set_range(540, 720) && d.rows == 576);
+    }
+
+    /// Washington's main thread takes 26 to 27 ms on the phone. The rules for
+    /// a computer hold the rows they find there, or go back to them.
+    #[test]
+    fn a_phone_goes_to_half_the_screen_whatever_makes_it_late() {
+        let late = |gpu_ms: f32, work_ms: f32, wait_ms: f32| {
+            let mut d = phone();
+            d.rows = 720;
+            for _ in 0..600 {
+                d.set_gpu_ms(gpu_ms);
+                let from = d.rows;
+                let reason = d.update(27., work_ms, wait_ms, 720);
+                assert!(d.rows <= from && reason.is_none_or(|r| r == "late"), "{reason:?} at {}", d.rows);
+            }
+            d.rows
+        };
+        // The simulation, the main thread beside it, a light GPU, a wait for the display.
+        for (gpu_ms, work_ms, wait_ms) in [(0., 20., 0.), (0., 5., 0.), (8., 5., 0.), (8., 5., 14.)] {
+            assert_eq!(late(gpu_ms, work_ms, wait_ms), 540);
+        }
+        // 50 FPS with the time spent on the display's refresh.
+        let mut d = phone();
+        d.rows = 720;
+        (0..600).for_each(|_| _ = d.update(20., 5., 10., 720));
+        assert_eq!(d.rows, 540);
+        // Single hitches do not count, and a warm-up of pipelines keeps the rows.
+        let mut d = phone();
+        d.rows = 720;
+        (0..1200).for_each(|n| _ = d.update(if n % 180 == 179 { 150. } else { 16.7 }, 5., 0., 720));
+        assert!(d.rows == 720 && !d.pause() && d.rows == 720);
+    }
+
+    #[test]
+    fn a_phone_starts_low_again_after_a_loading_cover() {
+        // A menu at 60 FPS took it to the ceiling; then a race loads.
+        let mut d = phone();
+        run(&mut d, 60., 16.7, 5.);
+        assert_eq!(d.rows, 720);
+        assert!(d.load() && d.rows == 540 && !d.load());
+        assert!(run(&mut d, 30., 27., 5.).is_empty() && d.rows == 540);
+        // A computer keeps its height, and only takes a running step back.
+        let mut d = Dynamic::new(540, 1080);
+        assert!(!d.load() && d.rows == 1080);
+        d.rows = 900;
+        d.probe = Some((1080, 900, 25.));
+        assert!(d.load() && d.rows == 1080);
+    }
+
+    #[test]
+    fn a_frame_rate_limit_or_a_slow_display_is_not_late() {
+        assert_eq!(desktop_target_ms(None), TARGET_MS);
+        assert_eq!(desktop_target_ms(Some(144.)), TARGET_MS);
+        assert_eq!(desktop_target_ms(Some(30.)), 1000. / 30.);
+        let mut d = Dynamic::new(540, 1080);
+        d.set_target(desktop_target_ms(Some(40.)));
+        assert!(run_with_ceiling(&mut d, 60., |_| 25., 5., 1080).is_empty() && d.rows == 1080);
+    }
+
+    /// Row 901's garages keep their double size on Linux, where the dynamic
+    /// height is the default since 2027-01-01.
+    #[test]
+    fn a_dynamic_height_at_every_row_counts_as_full_size() {
+        let mut scale = RenderScale::at_rows(1080);
+        assert!(!scale.draws_all(1080), "chosen as a row count");
+        scale.height = RenderHeight::Native;
+        assert!(scale.draws_all(1080));
+        scale.height = RenderHeight::Share(75);
+        assert!(!scale.draws_all(1080));
+        scale.height = RenderHeight::Auto;
+        if !crate::mobile::enabled() {
+            scale.dynamic = Some(Dynamic::new(0, 0));
+            assert!(scale.draws_all(1080), "before the first frame");
+        }
+        scale.dynamic = Some(Dynamic::new(540, 1080));
+        assert!(scale.draws_all(1080));
+        scale.dynamic.as_mut().unwrap().rows = 1032;
+        assert!(!scale.draws_all(1080));
+        // Its rows wait for the GPU's time on a PC, a phone's do not.
+        assert_eq!(scale.needs_gpu_time(), cfg!(any(windows, target_os = "linux")));
+        scale.dynamic = Some(phone());
+        assert!(!scale.needs_gpu_time());
+        assert!(!RenderScale::at_rows(1080).needs_gpu_time());
     }
 
     #[test]
@@ -1448,24 +1777,25 @@ mod tests {
 
     #[test]
     fn a_lower_target_holds_the_height_at_a_reachable_rate() {
-        let target = 1000. / crate::mobile::TARGET_FPS;
+        const FPS: f32 = 35.;
+        let target = 1000. / FPS;
         // The target outlives a new range.
         let mut d = Dynamic::new(720, 720).with_target(target);
         assert!(d.set_range(540, 720));
         assert_eq!(d.target_ms, target);
         // On target: late for 60 FPS, not for the phone.
-        let mut d = Dynamic::new(540, 720).with_target(1000. / crate::mobile::TARGET_FPS);
+        let mut d = Dynamic::new(540, 720).with_target(target);
         run(&mut d, 20., target, 5.);
         assert_eq!(d.rows, 720);
         let mut d = Dynamic::new(540, 720);
         run_with(&mut d, 20., pixel_bound(target), 5.);
         assert!(d.rows < 600, "{}", d.rows);
         // Pixel bound and 25 % late at 720 rows: lower, but not to the floor.
-        let mut d = Dynamic::new(540, 720).with_target(1000. / crate::mobile::TARGET_FPS);
+        let mut d = Dynamic::new(540, 720).with_target(target);
         run_with(&mut d, 20., pixel_bound(target * 1.25), 5.);
         assert!((600..720).contains(&d.rows), "{}", d.rows);
         // Never below the floor.
-        let mut d = Dynamic::new(540, 720).with_target(1000. / crate::mobile::TARGET_FPS);
+        let mut d = Dynamic::new(540, 720).with_target(target);
         run_with(&mut d, 60., pixel_bound(target * 3.), 5.);
         assert_eq!(d.rows, 540);
     }
@@ -1475,7 +1805,7 @@ mod tests {
     /// can hold (phone, Washington, `s12-02-V`).
     #[test]
     fn a_hold_from_the_start_spike_ends_when_the_scene_calms() {
-        let mut d = Dynamic::new(540, 720).with_target(1000. / crate::mobile::TARGET_FPS);
+        let mut d = Dynamic::new(540, 720).with_target(1000. / 35.);
         let mut seconds = 0.;
         let mut held = false;
         while seconds < 30. {
@@ -1643,13 +1973,18 @@ mod tests {
     /// rows under Auto; a high-DPI window now tops out at 1440.
     #[test]
     fn dynamic_height_hidpi_range() {
+        // A computer's range; the mobile preset has its own.
+        if crate::mobile::enabled() {
+            return;
+        }
         assert_eq!(auto_range(1890, 1.), (960, 1890));
         if cfg!(target_os = "macos") {
             assert_eq!(auto_range(1890, 2.), (945, 1440));
             assert_eq!(auto_range(1080, 1.5), (945, 1080));
             assert_eq!(auto_range(3384, 2.), (945, 1692));
         } else {
-            assert_eq!(auto_range(1890, 2.), (720, 1440));
+            // A fast card draws every row, on a scaled desktop too.
+            assert_eq!(auto_range(1890, 2.), (960, 1890));
             assert_eq!(auto_range(1080, 1.5), (552, 1080));
         }
         assert_eq!(

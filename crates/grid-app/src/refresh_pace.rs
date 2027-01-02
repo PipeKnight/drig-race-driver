@@ -433,6 +433,12 @@ impl RefreshPace {
             .reduce(f32::min)
     }
 
+    /// The most frames a second this display and the player's limit allow,
+    /// `None` while neither is known.
+    pub fn most_hz(&self) -> Option<f32> {
+        [self.refresh_hz, self.limit.hz(self.refresh_hz)].into_iter().flatten().reduce(f32::min)
+    }
+
     #[cfg(any(target_os = "macos", test))]
     pub(crate) fn paired_clock(&self) -> bool {
         self.enabled && self.pacer.n == 2 && self.refresh_hz == Some(120.)

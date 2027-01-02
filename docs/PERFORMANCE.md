@@ -1060,6 +1060,11 @@ the 720 ceiling at once and holds there for 60 s (`HOLD_SECONDS`), then probes a
   `dynamic_height_drops_fast_when_late_and_rises_slowly` (pixel-bound frames still go to 480). Not
   verified on the phone yet.
 
+**Since 1 January 2027 (owner, Q92)** the phone starts at half the screen's rows and rises only while
+60 FPS is held; late frames always step down, whatever made them late (`Dynamic::starting_low`). The
+Display page has the lines "Dynamic resolution" and "Render resolution" for the one key
+([SETTINGS.md](SETTINGS.md)). The text below is the history of the controller, which computers still use.
+
 The owner chose a dynamic resolution of 480 to 720 rows (2026-10-22). Since F559 it is the Video
 screen's Render height value **Auto** (`[video] render_height = auto`), the Android default; the
 range is fixed at 480-720 rows. A row count is a fixed height and `native` turns the scaling off.

@@ -85,8 +85,8 @@ pub struct Context {
     /// The race that these pages belong to has not started: driver aids
     /// still reach it.
     pub before_race: bool,
-    /// The dynamic height rendered now, shown beside Auto.
-    pub auto_rows: Option<u32>,
+    /// The window's rows and the dynamic height's.
+    pub rows: crate::render_scale::Rows,
     /// What the running race draws.
     pub picture: crate::picture::Running,
     /// It has force feedback.
@@ -194,6 +194,12 @@ fn without_music(field: Field, found: grid_tools::music::Installed) -> Option<&'
     silent.then_some(why)
 }
 
+/// Whether this device has more than one way to stretch the picture: GSR 2 on
+/// a phone, MetalFX on a Mac. A PC's DLSS is on the Anti-aliasing line.
+fn has_upscaling() -> bool {
+    cfg!(target_os = "macos") || crate::mobile::enabled()
+}
+
 /// A category's page, in order.
 pub fn entries(category: Category) -> Vec<Entry> {
     use Entry::{Header, Row};
@@ -206,13 +212,15 @@ pub fn entries(category: Category) -> Vec<Entry> {
             vec![Header("Window")],
             video(&[V::DisplayMode, V::WindowSize]),
             vec![Header("Picture on the screen")],
-            video(&[V::RenderHeight, V::PresentMode, V::Refresh, V::Latency]),
+            video(&[V::Dynamic, V::RenderHeight]),
+            video(if has_upscaling() { &[V::Upscaler] } else { &[] }),
+            video(&[V::PresentMode, V::Refresh, V::Latency]),
         ]
         .concat(),
         Category::Graphics => [
             vec![Header("Quality")],
             // Phones draw neither SMAA nor a native reconstruction.
-            video(if crate::mobile::enabled() { &[V::Upscaler, V::Detail] } else { &[V::AntiAliasing, V::Upscaler, V::Detail] }),
+            video(if crate::mobile::enabled() { &[V::Detail] } else { &[V::AntiAliasing, V::Detail] }),
             crate::graphics_options::rows(crate::mobile::enabled()).map(|opt| Row(S::Detail(opt))).collect(),
             vec![Header("Colours and effects")],
             crate::picture::ROWS.iter().map(|r| Row(S::Picture(r.0))).collect(),
@@ -385,11 +393,12 @@ impl Setting {
         let grade_off = values.video.picture.track_grade == Some(false);
         match self {
             Setting::Video(VideoRow::DisplayMode | VideoRow::WindowSize) if phone => Some(DEVICE),
-            Setting::Video(VideoRow::Refresh | VideoRow::Upscaler) if !phone => Some(DEVICE),
+            Setting::Video(VideoRow::Refresh) if !phone => Some(DEVICE),
+            Setting::Video(VideoRow::RenderHeight) if values.video.dynamic => Some("Needs Dynamic resolution off."),
             Setting::Video(VideoRow::Upscaler)
-                if values.video.render_height == crate::render_scale::RenderHeight::Native =>
+                if values.video.height() == crate::render_scale::RenderHeight::Native =>
             {
-                Some("Needs a render height below native.")
+                Some("Needs a render resolution below 100%.")
             }
             Setting::Video(VideoRow::WindowSize)
                 if values.video.window == Some(crate::settings::WindowMode::Fullscreen) =>
@@ -456,7 +465,7 @@ impl Setting {
             // [`FrontEnd::page`] fills it in from the bindings in use.
             Setting::Bind(..) => String::new(),
             // The Overall Detail value is a language id.
-            Setting::Video(row) => labels.get(&values.video.value(row, context.auto_rows)).to_owned(),
+            Setting::Video(row) => labels.get(&values.video.value(row, context.rows)).to_owned(),
             Setting::Detail(opt) => labels.get(values.video.option_label(opt)).to_owned(),
             Setting::Picture(row) => values.video.picture.value(row),
             Setting::Option(field) => crate::pause_menu::value(&values.options, field, labels),
@@ -664,6 +673,9 @@ mod tests {
         // A phone has no anti-aliasing to choose.
         let phone = crate::mobile::enabled();
         for (row, ..) in crate::front_end::VIDEO_ROWS {
+            if row == VideoRow::Upscaler && !has_upscaling() {
+                continue;
+            }
             assert_eq!(all.contains(&Setting::Video(row)), !(phone && row == VideoRow::AntiAliasing), "{row:?}");
         }
         for spec in &crate::graphics_options::SPECS {
@@ -757,7 +769,7 @@ mod tests {
             let own: Option<f32> = t.chars().map(|c| if c == ' ' { advance(c).or(Some(0.3)) } else { advance(c) }).sum();
             own.unwrap_or(t.chars().count() as f32 * 0.6) * size
         };
-        let contexts = [Context::default(), Context { auto_rows: Some(1440), feedback: true, ..Context::default() }];
+        let contexts = [Context::default(), Context { rows: crate::render_scale::Rows { window: Some(1440), dynamic: Some(1440) }, feedback: true, ..Context::default() }];
         let (mut seen, mut least, mut tight) = (std::collections::BTreeSet::new(), 20f32, 0f32);
         // The spoken names are other lists in each language.
         let voices = |r: Setting| {
@@ -840,8 +852,17 @@ mod tests {
         let off = |values: &Values, setting: Setting| setting.off(values).is_some();
         assert_eq!(off(&values, Setting::Video(VideoRow::DisplayMode)), phone);
         assert_eq!(off(&values, Setting::Video(VideoRow::Refresh)), !phone);
-        assert_eq!(off(&values, Setting::Video(VideoRow::Upscaler)), !phone);
-        assert!(!off(&values, Setting::Video(VideoRow::RenderHeight)));
+        // The render resolution counts only without the dynamic one, and the
+        // ways to stretch the picture only when there is something to stretch.
+        let [resolution, upscaling] = [VideoRow::RenderHeight, VideoRow::Upscaler].map(Setting::Video);
+        values.video.dynamic = true;
+        assert!(off(&values, resolution) && !off(&values, upscaling));
+        values.video.dynamic = false;
+        values.video.render_height = crate::render_scale::RenderHeight::Native;
+        assert!(!off(&values, resolution) && off(&values, upscaling));
+        values.video.render_height = crate::render_scale::RenderHeight::Share(75);
+        assert!(!off(&values, resolution) && !off(&values, upscaling));
+        assert_eq!(rows().any(|r| r == upscaling), cfg!(target_os = "macos") || crate::mobile::enabled());
         assert!(off(&values, Setting::Picture(P::ToneMap)));
         assert!(!off(&values, Setting::Picture(P::Tint)));
         for row in [P::LightShafts, P::Mist] {

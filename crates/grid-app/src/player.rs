@@ -58,8 +58,9 @@ With no flags the main menu opens: GRID World (the career), Race Day and Exit.
   --fullscreen          borderless full screen on the current display ([video] window)
   --windowed            a window (the default)
   --resolution WxH      window size, e.g. 1920x1080 (default 1280x800; [video] resolution)
-  --render-height H     render scale: auto, native or a height in rows, 240 to 4320
-                        (default native; [video] render_height)
+  --render-height H     render resolution: auto (dynamic), native, 50% to 100% or a
+                        height in rows, 240 to 4320 (default native on Windows,
+                        auto elsewhere; [video] render_height)
   --quality Q           quality preset: off, low, medium, high or ultra; sets the
                         shadow quality (default high; [video] shadows)
   --light-shafts D      the sun's rays in the Enhanced look: original, 0.25, 0.5 or 1

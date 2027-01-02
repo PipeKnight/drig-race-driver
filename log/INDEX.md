@@ -10,6 +10,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 |---|---|---|
 | [F2209](F2209.md) | 2027-01-01 | Tree light on cars without the hatched pattern |
 | [F2208](F2208.md) | 2027-01-02 | The spectator pass draws this frame's lamp samples |
+| [F2207](F2207.md) | 2027-01-01 | The player chooses dynamic resolution, render resolution and upscaling |
 | [F2206](F2206.md) | 2027-01-01 | Picture gaps against the original: grilles, position list, plain scenery in car reflections |
 | [F2204](F2204.md) | 2027-01-01 | GSR 2 is an option in the phone's graphics menu |
 | [F2202](F2202.md) | 2027-01-01 | Hanging parts stop at walls, props and debris |

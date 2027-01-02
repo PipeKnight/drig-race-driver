@@ -892,8 +892,11 @@ pub struct Settings {
     pub update_check: Option<String>,
     /// `[update] last_check`: Unix seconds of the last update request.
     pub update_last_check: Option<u64>,
-    /// `[video] render_height`: `auto`, `native` or rows (render_scale.rs).
+    /// `[video] render_height`: `auto`, `native`, a share or rows (render_scale.rs).
     pub render_height: Option<crate::render_scale::RenderHeight>,
+    /// `[video] render_height_fixed`: what "Render resolution" was set to
+    /// before "Dynamic resolution" was switched on.
+    pub render_height_fixed: Option<crate::render_scale::RenderHeight>,
     /// `[video] upscaler` (temporal_upscale.rs); phones only.
     pub upscaler: PhoneUpscaler,
     /// MetalFX for a scaled macOS view. Unset prefers Temporal, then Spatial.
@@ -1612,6 +1615,12 @@ impl Settings {
                 ("video", "render_height") => {
                     self.render_height = Some(crate::render_scale::RenderHeight::parse(value).map_err(at)?)
                 }
+                ("video", "render_height_fixed") => {
+                    use crate::render_scale::RenderHeight;
+                    let height = RenderHeight::parse(value).ok().filter(|height| *height != RenderHeight::Auto);
+                    self.render_height_fixed =
+                        Some(height.ok_or_else(|| at("render_height_fixed needs native, 50%..100% or 240..4320 rows".into()))?);
+                }
                 ("video", "render_height_version") => {
                     self.render_height_version = Some(
                         value
@@ -1682,9 +1691,6 @@ impl Settings {
         Ok(())
     }
 
-    /// The render height in use. With the mobile preset a height saved before
-    /// `auto` existed (no [`RENDER_HEIGHT_VERSION`]) reads as `auto` (F559:
-    /// the Video screen offered only fixed heights then).
     /// The `[camera]` FOV offsets over [`crate::camera::Fov::DEFAULT`].
     pub fn fov(&self) -> crate::camera::Fov {
         let d = crate::camera::Fov::DEFAULT;
@@ -1695,6 +1701,9 @@ impl Settings {
         }
     }
 
+    /// The render height in use. With the mobile preset a height saved before
+    /// `auto` existed (no [`RENDER_HEIGHT_VERSION`]) reads as `auto` (F559:
+    /// the Video screen offered only fixed heights then).
     pub fn video_render_height(&self) -> crate::render_scale::RenderHeight {
         use crate::render_scale::RenderHeight;
         let current = self.render_height_version.unwrap_or(0) >= RENDER_HEIGHT_VERSION;
@@ -1702,6 +1711,16 @@ impl Settings {
             Some(_) if crate::mobile::enabled() && !current => RenderHeight::Auto,
             Some(height) => height,
             None => RenderHeight::platform_default(),
+        }
+    }
+
+    /// "Render resolution": the height in use, or the one that comes back
+    /// when "Dynamic resolution" is switched off.
+    pub fn video_fixed_height(&self) -> crate::render_scale::RenderHeight {
+        use crate::render_scale::RenderHeight;
+        match self.video_render_height() {
+            RenderHeight::Auto => self.render_height_fixed.unwrap_or_else(RenderHeight::platform_fixed),
+            fixed => fixed,
         }
     }
 
@@ -2874,7 +2893,8 @@ display_mode_hz = 30
         let new = with_keys(old, "osd", &[("fps", Some("off".into()))]);
         let video = crate::front_end::Video {
             fps: false,
-            render_height: RenderHeight::Native,
+            dynamic: false,
+            render_height: RenderHeight::Share(75),
             present_mode: PresentMode::AutoVsync,
             refresh_hz: Some(120.),
             frame_latency: None,
@@ -2882,6 +2902,7 @@ display_mode_hz = 30
             refresh_pacing: crate::refresh_pace::Mode::Auto,
             anti_aliasing: None,
             upscaler: PhoneUpscaler::Gsr2,
+            metalfx: None,
             window: None,
             window_size: None,
             picture: Default::default(),
@@ -2892,7 +2913,7 @@ display_mode_hz = 30
         let new = with_keys(&new, "video", &video.keys());
         assert_eq!(
             new,
-            "# phone\n[osd]\nminimap = off # mine\nfps = off # counter\n[video]\nrender_height = native # cap\npresent_mode = auto_vsync\nrefresh_hz = 120\nupscaler = gsr2\nrender_height_version = 2\nrefresh_hz_version = 1\n[assists]\ntcs=on\n"
+            "# phone\n[osd]\nminimap = off # mine\nfps = off # counter\n[video]\nrender_height = 75% # cap\npresent_mode = auto_vsync\nrefresh_hz = 120\nupscaler = gsr2\nrender_height_version = 2\nrefresh_hz_version = 1\n[assists]\ntcs=on\n"
         );
         let mut s = Settings::new();
         s.apply(&new, Path::new(".")).unwrap();
@@ -3348,6 +3369,45 @@ resolution = 1280x720
         assert_eq!(settings.upscaler, PhoneUpscaler::Bilinear);
         assert!(settings.apply("[video]\nupscaler = fsr", Path::new(".")).is_err());
         assert_eq!(settings.render_height, Some(crate::render_scale::RenderHeight::Rows(945)));
+    }
+
+    /// The two resolution lines are one key (owner, 2027-01-01), so every
+    /// file from before them means what it meant.
+    #[test]
+    fn files_from_before_the_resolution_lines_keep_their_meaning() {
+        use crate::front_end::Video;
+        use crate::render_scale::RenderHeight;
+        let read = |text: &str| {
+            let mut s = Settings::default();
+            s.apply(&format!("[video]\nrender_height_version = 2\n{text}"), Path::new(".")).unwrap();
+            Video::from_settings(&s)
+        };
+        let saved = |video: &Video| {
+            let keys = with_keys("[video]\n", "video", &video.keys());
+            let lines: Vec<String> = keys.lines().filter(|l| l.starts_with("render_height")).map(str::to_owned).collect();
+            lines.into_iter().filter(|l| !l.starts_with("render_height_version")).collect::<Vec<_>>()
+        };
+        let all_rows = cfg!(windows) && !crate::mobile::enabled();
+        let (fixed, default) = (RenderHeight::platform_fixed(), read(""));
+        assert_eq!(fixed, if all_rows { RenderHeight::Native } else { RenderHeight::Share(50) });
+        assert_eq!((default.dynamic, default.render_height), (!all_rows, fixed));
+        assert!(saved(&default).is_empty(), "a saved page does not pin the default: {:?}", saved(&default));
+        // A player who chose every row keeps every row, on Linux too.
+        for (text, height) in [("native", RenderHeight::Native), ("900", RenderHeight::Rows(900)), ("65%", RenderHeight::Share(65))] {
+            let video = read(&format!("render_height = {text}"));
+            assert_eq!((video.dynamic, video.render_height, video.height()), (false, height, height));
+            let pinned = (height != RenderHeight::platform_default()).then(|| format!("render_height = {text}"));
+            assert_eq!(saved(&video), Vec::from_iter(pinned));
+        }
+        let video = read("render_height = auto");
+        assert_eq!((video.dynamic, video.render_height, video.height()), (true, fixed, RenderHeight::Auto));
+        // The fixed value survives "Dynamic resolution" and a restart.
+        let video = Video { dynamic: true, render_height: RenderHeight::Share(80), ..video };
+        let text = saved(&video).join("\n");
+        assert!(text.ends_with("render_height_fixed = 80%"), "{text}");
+        assert_eq!(read(&text), video);
+        let mut s = Settings::default();
+        assert!(s.apply("[video]\nrender_height_fixed = auto", Path::new(".")).is_err());
     }
 
     #[test]

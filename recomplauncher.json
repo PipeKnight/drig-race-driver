@@ -57,6 +57,8 @@
       "choices": [
         { "label": "Native", "set": { "video/render_height": "native" } },
         { "label": "Dynamic", "set": { "video/render_height": "auto" } },
+        { "label": "75%", "set": { "video/render_height": "75%" } },
+        { "label": "50%", "set": { "video/render_height": "50%" } },
         { "label": "1080 rows", "set": { "video/render_height": "1080" } },
         { "label": "720 rows", "set": { "video/render_height": "720" } }
       ],

@@ -277,8 +277,9 @@ The log then shows `device_profile name=...` and `gpu_preprocessing mode=none`. 
 | Row | Values | Takes effect |
 |---|---|---|
 | FPS counter | On / Off (`[osd] fps`) | at once |
-| Render height | Auto / 720 / 900 / 1080 / Native (`[video] render_height`; Auto is dynamic 480-720 rows and shows the current rows, e.g. `Auto (624)`, F559; another value from the file shows as is and goes to Auto on the next change) | at once |
-| Upscaling (Graphics page) | Standard / GSR 2 (`[video] upscaler`; GSR 2 builds the picture from several frames, Q67) | at once; greyed at the native render height |
+| Dynamic resolution (Display page) | On / Off (`[video] render_height = auto`); on by default: starts at half the screen's rows, rises to at most 720 while 60 FPS is held, and shows the rows drawn now, e.g. `On (624 rows)` | at once |
+| Render resolution (Display page) | 50 % to 100 % of the screen's rows with the rows beside it (`[video] render_height = 75%`; a row count from the file shows as it is until the line is changed); 50 % by default | at once; greyed while the dynamic resolution is on |
+| Upscaling (Display page) | Standard / GSR 2 (`[video] upscaler`; GSR 2 builds the picture from several frames, Q67) | at once; greyed at a render resolution of 100 % |
 | Present mode | Fifo (vsync) / Auto vsync / Auto no vsync (`[video] present_mode`) | at once (Bevy reconfigures the swapchain) |
 | Refresh rate | System / 60 / 90 / 120 Hz (`[video] refresh_hz`; 60 by default on Android since F636) | at once on Android (`ANativeWindow_setFrameRate` and the frame cap; System sends 0 = no preference and has no cap); no effect on the desktop |
 | Frame latency | Default (2) / 1 / 2 / 3 (`[video] frame_latency`) | next start (wgpu reads it only when the swapchain is created) |

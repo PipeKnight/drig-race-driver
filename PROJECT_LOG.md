@@ -207,6 +207,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 |---|---|---|
 | [F2209](log/F2209.md) | 2027-01-01 | Tree light on cars without the hatched pattern |
 | [F2208](log/F2208.md) | 2027-01-02 | The spectator pass draws this frame's lamp samples |
+| [F2207](log/F2207.md) | 2027-01-01 | The player chooses dynamic resolution, render resolution and upscaling |
 | [F2206](log/F2206.md) | 2027-01-01 | Picture gaps against the original: grilles, position list, plain scenery in car reflections |
 | [F2204](log/F2204.md) | 2027-01-01 | GSR 2 is an option in the phone's graphics menu |
 | [F2202](log/F2202.md) | 2027-01-01 | Hanging parts stop at walls, props and debris |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2150](log/F2150.md) | 2026-12-30 | A race for two in Race Day: host it or join it by address |
 | [F2149](log/F2149.md) | 2026-12-28 | Two programs drive one race over a network connection |
 | [F2148](log/F2148.md) | 2026-12-28 | Two game windows race each other from the lights to the results |
-| [F2147](log/F2147.md) | 2026-12-28 | Remote car in one process: driving alone and contacts measured |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
