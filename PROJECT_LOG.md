@@ -206,6 +206,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | Entry | Date | Title |
 |---|---|---|
 | [F2209](log/F2209.md) | 2027-01-01 | Tree light on cars without the hatched pattern |
+| [F2206](log/F2206.md) | 2027-01-01 | Picture gaps against the original: grilles, position list, plain scenery in car reflections |
 | [F2202](log/F2202.md) | 2027-01-01 | Hanging parts stop at walls, props and debris |
 | [F2201](log/F2201.md) | 2027-01-02 | With opponents the race goes on after the player's wreck until its screen opens |
 | [F2200](log/F2200.md) | 2026-12-30 | The tunnelling protection sweeps the player's slabs |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2147](log/F2147.md) | 2026-12-28 | Remote car in one process: driving alone and contacts measured |
 | [F2146](log/F2146.md) | 2026-12-31 | Online race: the rival's front wheels twitched between messages |
 | [F2145](log/F2145.md) | 2026-12-29 | Online race: the other car's damage, gears and name come from its owner |
-| [F2144](log/F2144.md) | 2026-12-29 | Online race: the other car in its owner's paint and number, and why it retired |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

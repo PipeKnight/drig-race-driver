@@ -21,10 +21,12 @@ struct Light {
 #endif
 
 @fragment
-fn fragment(input: VertexOutput) -> @location(0) vec4f {
+fn fragment(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4f {
     let diffuse = textureSample(diffuse_map, diffuse_sampler, input.uv);
 #ifdef GRID_PACKED_EMISSIVE_WRITER
-    let angle = dot(input.world_normal, light.direction.xyz);
+    // Wire fences turn the normal of the side that the other groups cull.
+    let side = select(1.0, -1.0, emission_controls.w == 2.0 && !front);
+    let angle = dot(side * input.world_normal, light.direction.xyz);
     let direct = light.sun.rgb * saturate(angle);
     let fill = light.back.rgb * (0.5 * (1.0 - angle)) + light.ambient.rgb;
     var occlusion = 1.0;

@@ -90,8 +90,9 @@ const MASKED_COLOUR: f32 = 9.;
 pub struct OsdDraw {
     pub mesh: Handle<Mesh>,
     pub material: Handle<OsdMaterial>,
-    /// Only generated glyph meshes get a contrast edge, never atlas quads or the map.
-    glyphs: bool,
+    /// Only generated glyph meshes get a contrast edge, never atlas quads or
+    /// the map, and no text [`on_a_plate`].
+    edge: bool,
     /// Local blend-sort centre of a streamed mesh (a text's current glyphs,
     /// F398; the minimap ribbon, F854); otherwise the mesh's bounds centre.
     centre: Option<Vec3>,
@@ -101,7 +102,7 @@ pub struct OsdDraw {
 
 impl OsdDraw {
     pub fn new(mesh: Handle<Mesh>, material: Handle<OsdMaterial>) -> Self {
-        OsdDraw { mesh, material, glyphs: false, centre: None, group: default() }
+        OsdDraw { mesh, material, edge: false, centre: None, group: default() }
     }
 
     /// Sets the local blend-sort centre of a streamed, padded mesh to the
@@ -183,6 +184,18 @@ fn mode(effect: &str) -> f32 {
         "osd3d_reflect_image" => 7.,
         _ => 8.,
     }
+}
+
+/// Whether text `i` lies on a plate of its own (a `*pill*` mesh as its parent
+/// or beside it): names and places of the running order, split times, name
+/// tags, points. Such text is see-through and needs no contrast edge: the dark
+/// copies of the edge would show through the letters and darken them.
+fn on_a_plate(nodes: &[osd::Node], i: usize) -> bool {
+    let Some(parent) = nodes[i].parent else {
+        return false;
+    };
+    let plate = |n: &osd::Node| n.render.is_some() && n.name().contains("pill");
+    plate(&nodes[parent]) || nodes.iter().any(|n| n.parent == Some(parent) && plate(n))
 }
 
 /// A node's own copy of its scene material with `scrollX`, `scrollY` or a
@@ -1272,7 +1285,7 @@ fn spawn(
             };
             node_materials.insert(e.id(), r.material);
             let mut draw = OsdDraw::new(mesh, loaded.materials[r.material].handle.clone());
-            draw.glyphs = text.is_some();
+            draw.edge = text.is_some() && !on_a_plate(&loaded.nodes, i);
             draw.group = groups[i];
             e.insert(draw);
         }
@@ -1954,6 +1967,23 @@ mod tests {
 
     #[test]
     #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn only_text_without_a_plate_gets_the_contrast_edge() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let bytes = grid_formats::game_fs::read(root.join("Osd/dial2.pssg")).unwrap();
+        let nodes = osd::read_scene(&grid_formats::pssg::read_tree(&bytes).unwrap()).unwrap().nodes;
+        let plate = |id: &str| on_a_plate(&nodes, nodes.iter().position(|n| n.id == id).unwrap_or_else(|| panic!("{id}")));
+        // The running order, a split time, a name tag, the points.
+        for id in ["name!2", "position", "name!5", "split", "name!6", "number", "points_total", "penalty_text"] {
+            assert!(plate(id), "{id}");
+        }
+        // Laps, clock and place stand before the scenery.
+        for id in ["big_lap_title", "big_lap_number", "lap_time", "race_time", "best_time", "number_text", "pos_number", "pos_total"] {
+            assert!(!plate(id), "{id}");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
     fn the_drift_hint_fits_its_box_and_stretches_the_pill() {
         let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
         let read = |p: &str| grid_formats::game_fs::read(root.join(p)).unwrap();
@@ -2144,7 +2174,7 @@ pub(crate) mod overlay {
     struct Item {
         entity: Entity,
         mesh: AssetId<Mesh>,
-        glyphs: bool,
+        edge: bool,
         world_from_local: Affine3,
         centre: Option<Vec3>,
         place: crate::hud_layout::Place,
@@ -2309,7 +2339,7 @@ pub(crate) mod overlay {
             frame.items.push(Item {
                 entity,
                 mesh: draw.mesh.id(),
-                glyphs: draw.glyphs,
+                edge: draw.edge,
                 world_from_local: Affine3::from(global.affine()),
                 centre: draw.centre,
                 place: places.0[draw.group as usize],
@@ -2413,7 +2443,7 @@ pub(crate) mod overlay {
                 world_from_local: item.world_from_local.to_transpose(),
                 p: item.params,
                 // A small text keeps a rim in proportion.
-                edge: if item.glyphs { edge * item.place.scale } else { Vec2::ZERO },
+                edge: if item.edge { edge * item.place.scale } else { Vec2::ZERO },
                 place: Vec3::new(item.place.scale, item.place.shift.x, item.place.shift.y).extend(0.),
             });
             let key = (
@@ -2442,7 +2472,7 @@ pub(crate) mod overlay {
                 .1 = true;
             p.list.push(Ready {
                 offset, textures: key, mesh: item.mesh,
-                instances: if item.glyphs { 5 } else { 1 },
+                instances: if item.edge { 5 } else { 1 },
             });
         }
         p.textures.retain(|_, v| v.1);

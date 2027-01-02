@@ -99,6 +99,32 @@ impl PlainFill {
     }
 }
 
+/// Scenery whose pass for the cars' moving cube is `object_simple`'s cheap
+/// program: the diffuse map lit by the sun and, times `fixedao_scale`, by sky
+/// and back light (docs/CAR_REFLECTIONS.md, "Plain scenery in the cube").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CubeFill {
+    OneSided,
+    /// `object_simple_mesh`: wire fences, the one group drawn from both sides.
+    TwoSided,
+    /// `object_animated_ripple`: pennants over the road, sky and back light in
+    /// full. They hang still in the cube.
+    Waving,
+}
+
+impl CubeFill {
+    fn for_group(group: &[u8]) -> Option<Self> {
+        match group {
+            b"object_simple.fx" | b"object_simple_dxt5nm.fx" | b"object_barrier.fx"
+            | b"object_lod.fx" | b"object_lod_scenery.fx" | b"object_lod_instanced.fx"
+            | b"object_ripple_no_specular.fx" | b"object_ripple_no_specular_instanced.fx" => Some(Self::OneSided),
+            b"object_simple_mesh.fx" => Some(Self::TwoSided),
+            b"object_animated_ripple.fx" | b"object_animated_ripple_instanced.fx" => Some(Self::Waving),
+            _ => None,
+        }
+    }
+}
+
 /// Diagnostics: `GRID_PLAIN_SCENERY=legacy` keeps the engine's own material
 /// where it was drawn before these groups were admitted (matched pictures).
 fn legacy_plain_scenery() -> bool {
@@ -111,6 +137,8 @@ pub(crate) struct Maps {
     fixed_reflector: bool,
     mapped: bool,
     vehicle_ao: Option<GeometryKind>,
+    /// Drawn into the cars' moving cube with the simple program's fixed fill.
+    cube_fill: Option<CubeFill>,
     glass: bool,
     mesh_coverage: bool,
     cheap_ambient: Option<Vec3>,
@@ -260,9 +288,10 @@ pub(crate) fn read_maps(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeMap<
                     mapped,
                     vehicle_ao: match group {
                         b"object_simple.fx" | b"object_simple_ao.fx" => Some(GeometryKind::Plain),
-                        b"object_simple_dxt5nm.fx" => Some(GeometryKind::Mapped),
+                        b"object_simple_dxt5nm.fx" | b"object_simple_dxt5nm_ao.fx" => Some(GeometryKind::Mapped),
                         _ => None,
                     },
+                    cube_fill: CubeFill::for_group(group),
                     glass,
                     mesh_coverage,
                     barrier,
@@ -287,6 +316,8 @@ pub(crate) fn read_maps(tree: &pssg::Tree<'_>) -> grid_formats::Result<BTreeMap<
                 && let Some(maps) = mapped.get_mut(binding.shader)
             {
                 maps.fixed_reflector = false;
+                // The source picks the occlusion program by the bound map.
+                maps.cube_fill = None;
             }
         }
         for binding in bindings {
@@ -1013,7 +1044,7 @@ fn fixed_emissive_inputs(
         if !groups.contains(group) {
             return None;
         }
-        let image = textures.get(map.emission.as_ref()?)?.clone();
+        let image = Some(textures.get(map.emission.as_ref()?)?.clone());
         let ao = if map.emissive_program == Some(EmissiveProgram::SimpleAo) {
             Some(textures.get(map.ao.as_ref()?)?.clone())
         } else {
@@ -1023,7 +1054,7 @@ fn fixed_emissive_inputs(
         // pass uses (EmissiveTime / 3) * the material's saved power.
         let gain = map.ripple_power.unwrap_or(1.);
         let fixed_fill = matches!(map.emissive_program, Some(EmissiveProgram::SimpleFixed | EmissiveProgram::Lod));
-        Some((name.clone(), CubeEmission { image, ao, gain, fixed_fill }))
+        Some((name.clone(), CubeEmission { image, ao, gain, fixed_fill, two_sided: false }))
     }).collect())
 }
 
@@ -1129,7 +1160,7 @@ pub(crate) fn install(
         let ambient_by_material = maps.iter()
             .filter_map(|(name, maps)| Some((name.clone(), maps.cheap_ambient?)))
             .collect();
-        let emissive_by_material = if packed_emissive && maps.values().any(|m| m.packed_emissive_group.is_some()) {
+        let mut emissive_by_material = if packed_emissive && maps.values().any(|m| m.packed_emissive_group.is_some()) {
             fixed_emissive_inputs(root, maps, &loaded).unwrap_or_else(|error| {
                 eprintln!("vehicle packed emissive technique unavailable: {error}");
                 BTreeMap::new()
@@ -1137,6 +1168,13 @@ pub(crate) fn install(
         } else {
             BTreeMap::new()
         };
+        if crate::dev::var("GRID_VEHICLE_PACKED_FILL").as_deref() != Ok("off") {
+            emissive_by_material.extend(maps.iter().filter_map(|(name, maps)| {
+                let fill = maps.cube_fill?;
+                let (fixed_fill, two_sided) = (fill != CubeFill::Waving, fill == CubeFill::TwoSided);
+                Some((name.clone(), CubeEmission { image: None, ao: None, gain: 0., fixed_fill, two_sided }))
+            }));
+        }
         app.insert_resource(Sources { light, ao_by_material, ambient_by_material, emissive_by_material });
     }
     if clock && timeline::requested(app) {
@@ -1970,7 +2008,7 @@ pub(crate) mod shared_timeline_tests {
     use bevy::{math::Vec4, render::settings::WgpuLimits};
     use grid_formats::track_lighting::{Fog, Sun};
 
-    use super::{InfieldLight, Terms, TimelineLight, timeline_limits_supported};
+    use super::{CubeFill, InfieldLight, pssg, Terms, TimelineLight, timeline_limits_supported};
     use crate::{effective_lighting::EffectiveLighting, graphics::Phong};
 
     #[test]
@@ -2098,5 +2136,38 @@ pub(crate) mod shared_timeline_tests {
         assert!(!timeline_limits_supported(&WgpuLimits::downlevel_webgl2_defaults()));
         let small = WgpuLimits { max_storage_buffers_per_shader_stage: 4, ..WgpuLimits::default() };
         assert!(!timeline_limits_supported(&small));
+    }
+
+    /// Every group the cube draws with the plain fill has a pass for the cube
+    /// that runs one of the plain programs, and only the fences are two-sided.
+    #[test]
+    #[ignore = "requires GRID_GAME_ROOT purchased source"]
+    fn plain_cube_scenery_runs_the_plain_cheap_programs() {
+        let root = std::path::PathBuf::from(std::env::var_os("GRID_GAME_ROOT").unwrap());
+        let bytes = grid_formats::game_fs::read(root.join("shaderpack/shaderpack.pssg")).unwrap();
+        let pack = pssg::read_tree(&bytes).unwrap();
+        let mut drawn = 0;
+        for (index, group) in pack.nodes.iter().enumerate() {
+            if pack.name(index) != b"SHADERGROUP" {
+                continue;
+            }
+            let Ok(id) = pack.string(index, b"id") else { continue };
+            let Some(fill) = CubeFill::for_group(&[id, b".fx".as_slice()].concat()) else { continue };
+            let id = String::from_utf8_lossy(id);
+            let pass = group.children.iter().copied()
+                .find(|&pass| pack.name(pass) == b"SHADERGROUPPASS"
+                    && pack.integer(pass, b"passConfigMask").is_ok_and(|mask| mask & 16 != 0))
+                .unwrap_or_else(|| panic!("{id} has no pass for the cube"));
+            let program = String::from_utf8_lossy(pack.string(pass, b"fragmentProgram").unwrap()).into_owned();
+            let waving = ["object_animated_ripple", "object_animated_ripple_instanced"];
+            let plain = ["object_simple", "object_barrier", "object_lod", "object_lod_instanced", "object_simple_mesh"];
+            let programs: &[&str] = if fill == CubeFill::Waving { &waving } else { &plain };
+            assert!(programs.iter().any(|code| program == format!("#{code}.cg.fp_cheap")), "{id}: {program}");
+            let sides: &[u8] = if fill == CubeFill::TwoSided { b"NONE" } else { b"CW" };
+            assert_eq!(pack.string(pass, b"cullFaceType").ok(), Some(sides), "{id}");
+            assert_eq!(pack.integer(pass, b"alphaTestRef").ok(), Some(0.25f32.to_bits()), "{id}");
+            drawn += 1;
+        }
+        assert_eq!(drawn, 11);
     }
 }

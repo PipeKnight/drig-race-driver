@@ -119,8 +119,8 @@ impl SourceSurface {
             ("Tyre Tread", b"car.fx") => Some(Self::Tread),
             // The lamp program with the lamp maps. `lamp_linear_trial` draws the
             // lamps themselves; this is for the parts on the body: side lamps,
-            // badges, letters, fuel caps.
-            (name, b"car_light_pod.fx") if name == "Discs" || lamp_pod(name) => Some(Self::Disc),
+            // badges, letters, fuel caps, and the wire of grilles.
+            (name, b"car_light_pod.fx") if matches!(name, "Discs" | "Grills") || lamp_pod(name) => Some(Self::Disc),
             ("Matt", b"car.fx") => Some(Self::Matte),
             ("Shiny Metal" | "Bare Metal" | "Chrome", b"car.fx") => Some(Self::Metal),
             _ => None,
@@ -335,6 +335,12 @@ fn paint_override() -> Option<Vec4> {
 }
 
 impl Controls {
+    /// Whether the part is a grille of the lamp program: its alpha test leaves
+    /// only the wire. One car's grilles have the body's program and stay solid.
+    pub(crate) fn cut_out_grille(&self, name: &str) -> bool {
+        name.trim() == "Grills" && self.source_surface == Some(SourceSurface::Disc)
+    }
+
     /// Whether the source finish may cover a part of this alpha mode: solid
     /// ones, and the lamp program's cut-out plates.
     fn covers(&self, alpha: AlphaMode) -> bool {
@@ -593,6 +599,16 @@ fn wheel_programs_route_their_own_packed_maps() {
         assert!(lamp_pod(pod));
     }
     assert!(!lamp_pod("Discs") && !lamp_pod("Rear Lights Glass"));
+    // A grille's wire has the same program and is cut out, without a
+    // reflection of its own; one with the body's program stays solid.
+    let mut dull = tuning;
+    dull[7..=8].fill(0.);
+    let grille = Controls::for_material("Grills", b"car_light_pod.fx", &values, Some(dull)).unwrap();
+    assert!(grille.cut_out_grille("Grills") && !grille.cut_out_grille("Discs"));
+    assert!(grille.covers(AlphaMode::Mask(0.5)) && !grille.has_cube_reflection());
+    assert_eq!(name(grille.general_packed_map("Grills")), Some("lights_m1"));
+    assert_eq!(SourceSurface::for_material("Grills", b"car.fx"), None);
+    assert!(!disc.cut_out_grille("Discs"));
     assert_eq!(name(tread.low_general_diffuse()), Some("tread_tm"));
     assert_eq!(name(disc.low_general_diffuse()), Some("lights"));
     assert_eq!(name(wall.low_general_diffuse()), None);

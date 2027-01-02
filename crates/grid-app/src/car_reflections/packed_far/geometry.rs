@@ -63,10 +63,12 @@ pub(crate) struct Sources {
 }
 
 pub(crate) struct CubeEmission {
-    pub(crate) image: Handle<Image>,
+    /// `None`: the program emits nothing.
+    pub(crate) image: Option<Handle<Image>>,
     pub(crate) ao: Option<Handle<Image>>,
     pub(crate) gain: f32,
     pub(crate) fixed_fill: bool,
+    pub(crate) two_sided: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,7 +80,10 @@ pub(crate) enum GeometryKind {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct PackedProgram(bool);
+struct PackedProgram {
+    emissive: bool,
+    two_sided: bool,
+}
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 #[bind_group_data(PackedProgram)]
@@ -102,9 +107,15 @@ struct PackedAo {
     emission_controls: Vec4,
 }
 
+/// `emission_controls.w` of the one program without face culling.
+const TWO_SIDED: f32 = 2.;
+
 impl From<&PackedAo> for PackedProgram {
     fn from(material: &PackedAo) -> Self {
-        Self(material.emission_controls.w != 0.)
+        Self {
+            emissive: material.emission_controls.w != 0.,
+            two_sided: material.emission_controls.w == TWO_SIDED,
+        }
     }
 }
 
@@ -134,7 +145,10 @@ impl Material for PackedAo {
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         specialize_writer(descriptor);
-        if key.bind_group_data.0 && let Some(fragment) = &mut descriptor.fragment {
+        if key.bind_group_data.two_sided {
+            descriptor.primitive.cull_mode = None;
+        }
+        if key.bind_group_data.emissive && let Some(fragment) = &mut descriptor.fragment {
             fragment.shader_defs.push("GRID_PACKED_EMISSIVE_WRITER".into());
         }
         Ok(())
@@ -371,10 +385,11 @@ fn attach(
         };
         let [lo, hi] = writer.to_le_bytes();
         let ao = ao.unwrap_or(diffuse);
-        let emission = emissive.map_or(diffuse, |emissive| &emissive.image);
+        let emission = emissive.and_then(|emissive| emissive.image.as_ref()).unwrap_or(diffuse);
         let emission_controls = emissive.map_or(Vec4::ZERO, |emissive| {
             Vec4::new(emissive.gain, f32::from(emissive.ao.is_some()),
-                      f32::from(emissive.fixed_fill), 1.)
+                      f32::from(emissive.fixed_fill),
+                      if emissive.two_sided { TWO_SIDED } else { 1. })
         });
         let emission_key = emission_controls.to_array().map(f32::to_bits);
         let ambient_key = ambient.map(|addend| addend.to_array().map(f32::to_bits));

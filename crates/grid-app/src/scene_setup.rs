@@ -287,6 +287,10 @@ pub(crate) fn setup(
         if graphics.lamp_signals == lamp_signals::Mode::Off { None }
         else { lamp_signals::receipt_for(&car, part).expect("preflight source lamp receipt") }
     }).collect();
+    let cut_out_grilles: std::collections::HashSet<String> = car.reflections.iter()
+        .filter(|(material, controls)| controls.cut_out_grille(material.rsplit('/').next().unwrap_or(material)))
+        .map(|(material, _)| material.clone())
+        .collect();
     for ((mut part, lamp_section), optics) in car.parts.drain(..)
         .zip(admitted_lamp_sections).zip(admitted_lamp_optics)
     {
@@ -366,8 +370,10 @@ pub(crate) fn setup(
                         AlphaMode::Mask((25.0_f32 / 255.0).next_up())
                     } else if glass {
                         AlphaMode::Blend
-                    } else if car_reflection_overlay::lamp_pod(name) && part_model(&part.material).is_some() {
-                        // Badges and letters are plates cut out by their alpha.
+                    } else if car_reflection_overlay::lamp_pod(name) && part_model(&part.material).is_some()
+                        || cut_out_grilles.contains(&part.material)
+                    {
+                        // Badges, letters and the wire of grilles are cut out by their alpha.
                         AlphaMode::Mask(car_reflection_overlay::lamp_linear_trial::CUTOFF)
                     } else {
                         AlphaMode::Opaque

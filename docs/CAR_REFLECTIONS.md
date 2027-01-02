@@ -510,8 +510,21 @@ The part's own material then has no specular (reflectance 0, metallic 0, no clea
 
 **Matt lamp parts on the body** (F2097). `Lights Pod Matt` (`car_light_pod.fx`) is not only a lamp's housing: side lamps, badges, letters and fuel caps have it too. In the low models, and on about 17 cars in the detailed ones, `Rear Lights Pod` and `Head Lights Pod` cover such parts as well. `lamp_linear_trial` draws only the parts on lamp joints; the others now take `SourceSurface::Disc`, the same program with the lamp maps. They are plates cut out by their alpha (the program's test, greater than 0.5), so their base material is masked and the overlay leaves the cut-out part alone. A part with a lamp signal that `lamp_linear_trial` does not draw (the original look) keeps the plain reflection instead, or it would lose its glow (`Response::on_a_lamp`).
 
+**Grilles** (F2206). Eleven cars draw `Grills` with the same lamp program (911, c5r, c6r, ccg, ccx, dbr, imp, mop, sal, spk, zon), so the alpha test leaves only the wire. They take the same path now (`Controls::cut_out_grille`); before, they were solid plates. The Jensen's `Grills` have `car.fx` and stay solid, as in the original.
+
 **AUTHORED:**
 - Lamp glass and untuned glass weigh the reflection by the pane's alpha. Tuned window glass follows its program's alpha path (above).
+
+**Plain scenery in the cube** (F2206). The packed cube of the `original` level drew only scenery with an occlusion map, an ambient addend or an emissive map, so most buildings were missing from the paint and the windows: the cube takes each key-feature type at its coarsest level (docs/TRACK_LOD.md, pass 0x402), and there nearly all buildings have `object_lod`. In the original every one of these groups has a pass for the cube (mask 16) [O, shaderpack]:
+
+| Groups | Cheap pixel program | Sides |
+|---|---|---|
+| `object_simple` without `TOcclusionMap`, `object_simple_dxt5nm`, `object_barrier`, `object_lod` (and its `_scenery` and `_instanced` forms), `object_ripple_no_specular` | `diffuse * (sun * sat(n.l) + fixedao_scale * (back * 0.5 * (1 - n.l) + ambient))`, diffuse alpha, test GREATER 0.25 | one |
+| `object_simple_mesh` (wire fences) | the same, the normal turned on the back side | both |
+| `object_animated_ripple` and its `_instanced` form (strings of pennants over the road) | the same without `fixedao_scale`; the port leaves them still | one |
+| `object_simple_dxt5nm_ao` | that of `object_simple_ao`, byte for byte | one |
+
+`object_simple`, `object_barrier` and the `_instanced` forms are byte-identical from `ps_3_0` on. `object_lod` also multiplies back light and ambient by the back light's w, which is 1 in a recorded race (docs/STATIC_OBJECT_MATERIALS.md) and in the port. The port draws them with the fixed-fill emissive writer and no emission (`CubeFill` in `mapped_ornament.rs`). `GRID_VEHICLE_PACKED_FILL=off` leaves them out, for comparisons. Still missing: cat's eyes, night-emissive objects by day, the ground (`track_infield`), and all plain scenery on routes with a running clock, whose writers are separate (`timeline.rs`).
 
 ### 4.3 Object selection and cost (31 October 2026)
 

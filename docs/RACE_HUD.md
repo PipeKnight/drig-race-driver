@@ -277,6 +277,10 @@ the repository. Private evidence: worktree `local/race-hud-look/` (`dial2-tree.t
 - Shaders (`osd.wgsl`) and text: as the original computes them, section 6.8. For contrast over sky,
   generated glyph meshes get a dark edge (AUTHORED): four offset instances under the face in the
   same sorted draw. Offsets use the current target size, not the glyph's distance from the camera.
+  Text on a plate of its own (a `*pill*` mesh as its parent or beside it: running order, split times,
+  name tags, points, messages) gets no edge: it is see-through, and the dark copies showed through the
+  letters (leader's row 107 in the original, 55 in the port before; F2206). The clock, the
+  laps and the place stand free and keep it. Opacity cannot tell them apart: the clock has 0.6 too.
 - Values to times [I]: speed and odometer digits at digit/6 s (the atlas steps), three speed digits
   with leading zeros [O], seven odometer drums with tenths on the red one; the needle at rpm/scale of its
   240 degree sweep; the red zone from the rev limit (section 6.8);
