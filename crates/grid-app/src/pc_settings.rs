@@ -43,7 +43,7 @@ pub enum Category {
 /// (category, label, help line). The labels are the port's own (no
 /// language string exists for them; translations are row 432).
 pub const CATEGORIES: [(Category, &str, &str); 7] = [
-    (Category::Display, "Display", "Window, full screen, render height, vsync, refresh rate and frame latency."),
+    (Category::Display, "Display", "Window, full screen, resolution, vsync, refresh rate and frame latency."),
     (Category::Graphics, "Graphics", "Anti-aliasing, detail, the picture's colours and effects, and the field of view."),
     (Category::Performance, "Performance", "The FPS counter, the frame rate limit and refresh pacing."),
     (Category::Audio, "Audio", "Volumes, speakers and headphones."),
@@ -51,6 +51,15 @@ pub const CATEGORIES: [(Category, &str, &str); 7] = [
     (Category::Keys, "Buttons and keys", "Your own keys and buttons for driving, for each device."),
     (Category::System, "System", "Your packs and extra content, what the race shows, the units, your nationality, the game version, and reset to default."),
 ];
+
+/// The hub's help line: a phone has no window and no anti-aliasing row.
+fn category_help(row: usize, mobile: bool) -> &'static str {
+    match CATEGORIES[row] {
+        (Category::Display, ..) if mobile => "Resolution, upscaling, vsync, refresh rate and frame latency.",
+        (Category::Graphics, ..) if mobile => "Detail, the picture's colours and effects, and the field of view.",
+        (_, _, help) => help,
+    }
+}
 
 /// The hub row of a category.
 pub fn index(category: Category) -> usize {
@@ -228,7 +237,13 @@ pub fn entries(category: Category) -> Vec<Entry> {
             video(&[V::CockpitFov, V::BonnetFov, V::ChaseFov]),
         ]
         .concat(),
-        Category::Performance => video(&[V::Fps, V::FpsLimit, V::Pacing]),
+        Category::Performance => {
+            let mut page = video(&[V::Fps, V::FpsLimit, V::Pacing]);
+            if crate::mobile::enabled() {
+                page.push(Row(S::Video(V::Heat)));
+            }
+            page
+        }
         Category::Audio => [
             vec![Header("Volume")],
             fields(&crate::pause_menu::SOUND),
@@ -394,6 +409,7 @@ impl Setting {
         match self {
             Setting::Video(VideoRow::DisplayMode | VideoRow::WindowSize) if phone => Some(DEVICE),
             Setting::Video(VideoRow::Refresh) if !phone => Some(DEVICE),
+            Setting::Video(VideoRow::Heat) if crate::thermal::missing() => Some("Not available on this phone."),
             Setting::Video(VideoRow::RenderHeight) if values.video.dynamic => Some("Needs Dynamic resolution off."),
             Setting::Video(VideoRow::Upscaler)
                 if values.video.height() == crate::render_scale::RenderHeight::Native =>
@@ -531,7 +547,7 @@ impl Setting {
 pub fn hub(row: usize, labels: &Labels) -> Page {
     Page {
         title: TITLE.into(),
-        help: CATEGORIES[row].2.into(),
+        help: category_help(row, crate::mobile::enabled()).into(),
         lines: CATEGORIES
             .iter()
             .enumerate()
@@ -660,6 +676,10 @@ mod tests {
             assert!(!entries(category).is_empty(), "{category:?}");
         }
         assert_eq!((index(Category::Display), index(Category::System)), (0, 6));
+        let names = ["Window", "Anti-aliasing"];
+        for (row, name) in names.into_iter().enumerate() {
+            assert!(category_help(row, false).contains(name) && !category_help(row, true).contains(name));
+        }
     }
 
     /// Every option of the old Video, Picture, Advanced, Sound, Screen and
@@ -676,7 +696,12 @@ mod tests {
             if row == VideoRow::Upscaler && !has_upscaling() {
                 continue;
             }
-            assert_eq!(all.contains(&Setting::Video(row)), !(phone && row == VideoRow::AntiAliasing), "{row:?}");
+            let here = match row {
+                VideoRow::Heat => phone,
+                VideoRow::AntiAliasing => !phone,
+                _ => true,
+            };
+            assert_eq!(all.contains(&Setting::Video(row)), here, "{row:?}");
         }
         for spec in &crate::graphics_options::SPECS {
             assert_eq!(all.contains(&Setting::Detail(spec.opt)), !(phone && spec.opt == Opt::Multisampling), "{:?}", spec.opt);

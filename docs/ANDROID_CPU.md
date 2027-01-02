@@ -111,17 +111,29 @@ gains `thermal_h` (forecast headroom; 1.0 = the SEVERE status), `thermal_status`
 threshold for each status where the system has them (API 35); the governor's thresholds should come from
 those numbers.
 
-Governor, off by default: `GRID_THERMAL_GOV` lists its steps in order, and each level adds the next one.
-- `scale`: the dynamic render height's ceiling drops to 0.8 of itself (720 → 576 rows on the phone).
-- `cap`: the frame cap drops to 30 FPS.
-A sample is hot at headroom ≥ `GRID_THERMAL_HOT` (0.8) or status ≥ MODERATE. Hysteresis: at most one raise
-per 5 s, and one step down after 30 s of uninterrupted cool samples (headroom ≤ `GRID_THERMAL_COOL` (0.6), status
-below MODERATE). It acts before the throttle when the forecast headroom crosses the threshold, and is general:
-it reads only the system's headroom, not the track, car or phone model.
+**Heat protection** (owner, 1 January 2027, Q93) is the governor behind `[video] heat_protection`, a row of the
+Performance page on phones, off by default and live. Each level adds a step:
 
-Interaction to watch: the dynamic render height judges frames against the 60 Hz period. Under a 30 cap, a
-smaller height cannot make frames faster, so its probes come back ineffective and it returns to the ceiling.
-It does not drift to the floor, but it keeps probing.
+- the 3D view gets 0.8 of the rows it has, in steps of 24 and never below the dynamic height's floor, and no more
+  until the step is lifted. This holds for the dynamic height, a fixed one and every row alike;
+- at most 40 frames per second (45 on a phone with 90 Hz only, left out on a 60 Hz screen);
+- at most 30 frames per second.
+
+A step that would change nothing (the rows are at the floor, the player's own limit is as low) is taken together
+with the next one. A sample is hot at headroom ≥ `GRID_THERMAL_HOT` (0.75) or status ≥ MODERATE, and cool at headroom
+≤ `GRID_THERMAL_COOL` (0.6) with the status below MODERATE. The first step comes after 5 s at the earliest, each further
+one 30 s after the last, and one is taken back after 30 s of uninterrupted cool samples. The thresholds are AUTHORED
+from races on two phones at status 0: 0.69 to 0.75 after 8.5 minutes (Adreno 740, rows at the floor), 0.67 after five
+minutes at 720 rows and 0.81 with all 1200 (Adreno 840). Pairs 9 and 10 below read 0.93 to 1.09 in November on the same
+Adreno 740; why it reads less now is not known. A phone without a headroom value shows "Not available on this phone".
+
+For tests: `GRID_THERMAL_GOV=scale,cap40,cap` lists the steps in order and turns it on by itself; on a desktop with the
+mobile preset `GRID_THERMAL_CURVE=0.4,0.8,...` gives a headroom for each second. Log: `thermal version=2 event=level
+level= reason= headroom= status= scale= rows= cap=`. Until 1 January 2027 the steps were `scale` and `cap` (30), a raise
+came every 5 s, hot was 0.8, and a fixed height was not lowered.
+
+Under these caps the dynamic height goes to its floor: it works for 60 FPS, or for a lower limit of the player's own, and
+cannot rise while the protection acts.
 
 The phone executor is testing a static 30 cap and `sustainedPerformanceMode` in parallel; the governor is the
 dynamic counterpart (60 cap while cool, 30 when hot).

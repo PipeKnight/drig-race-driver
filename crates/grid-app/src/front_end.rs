@@ -300,6 +300,8 @@ pub enum VideoRow {
     FpsLimit,
     /// `[video] refresh_pacing`.
     Pacing,
+    /// `[video] heat_protection` (thermal.rs).
+    Heat,
     /// `[video] anti_aliasing`: SMAA, DLAA and DLSS (row 396).
     AntiAliasing,
     /// How a scaled picture reaches the screen: a phone's `[video] upscaler`
@@ -313,7 +315,7 @@ pub enum VideoRow {
 }
 /// (row, label, help line); the help says what the row does, the page adds
 /// when it applies.
-pub(crate) const VIDEO_ROWS: [(VideoRow, &str, &str); 16] = [
+pub(crate) const VIDEO_ROWS: [(VideoRow, &str, &str); 17] = [
     (
         VideoRow::Fps,
         "FPS counter",
@@ -332,7 +334,7 @@ pub(crate) const VIDEO_ROWS: [(VideoRow, &str, &str); 16] = [
     (
         VideoRow::Dynamic,
         "Dynamic resolution",
-        "Draws the 3D picture with fewer rows while the game is below 60 frames per second, down to half. Off: the render resolution below.",
+        "Draws the 3D picture with fewer rows while the game is slower than 60 frames per second, or than your own lower limit, down to half. Off: the render resolution below.",
     ),
     (
         VideoRow::RenderHeight,
@@ -357,12 +359,21 @@ pub(crate) const VIDEO_ROWS: [(VideoRow, &str, &str); 16] = [
     (
         VideoRow::FpsLimit,
         "Frame rate limit",
-        "Holds the frame rate at or below this number. Below refresh: a few frames under the screen's rate, for G-Sync and FreeSync screens, so frames never wait for vsync. Off: no limit.",
+        if cfg!(target_os = "android") {
+            "Holds the frame rate at or below this number. At 40 the screen runs at 120 Hz; if you chose 90 Hz or System as its rate, the nearest even number of frames is used."
+        } else {
+            "Holds the frame rate at or below this number. Below refresh: a few frames under the screen's rate, for G-Sync and FreeSync screens, so frames never wait for vsync. Off: no limit."
+        },
     ),
     (
         VideoRow::Pacing,
         "Refresh pacing",
         "On: when frames cannot keep up with the screen, holds them to an even share of its rate (165 Hz: 82.5, 55) instead of an uneven mix. Off: frames are shown as they come, best with G-Sync or FreeSync. Auto: on for phones and Macs, off on Windows and Linux.",
+    ),
+    (
+        VideoRow::Heat,
+        "Heat protection",
+        "While the phone is hot: a lower resolution first, then 40 and at last 30 frames per second. All comes back when it has cooled.",
     ),
     (
         VideoRow::AntiAliasing,
@@ -396,7 +407,7 @@ pub(crate) const VIDEO_ROWS: [(VideoRow, &str, &str); 16] = [
     (
         VideoRow::Detail,
         "pc_gfx_title_overall",
-        "The original's graphics detail preset: it sets every option from Multisampling to Trees below. Custom: the options match no preset (this port's default).",
+        "The original's graphics detail preset: it sets all the quality options below. Custom: the options match no preset (this port's default).",
     ),
 ];
 
@@ -421,10 +432,11 @@ const PRESENT_MODES: [PresentMode; 3] = [
 ];
 const REFRESH: [Option<f32>; 4] = [None, Some(60.), Some(90.), Some(120.)];
 const LATENCY: [Option<u32>; 4] = [None, Some(1), Some(2), Some(3)];
-const FPS_LIMITS: [Limit; 12] = [
+const FPS_LIMITS: [Limit; 13] = [
     Limit::Off,
     Limit::BelowRefresh,
     Limit::Hz(30),
+    Limit::Hz(40),
     Limit::Hz(60),
     Limit::Hz(72),
     Limit::Hz(90),
@@ -435,6 +447,15 @@ const FPS_LIMITS: [Limit; 12] = [
     Limit::Hz(200),
     Limit::Hz(240),
 ];
+
+/// The limits on offer: a phone with these display modes has only such rates
+/// below 60 as its screen shows evenly.
+fn fps_limits(phone_modes: Option<&[f32]>) -> Vec<Limit> {
+    let Some(modes) = phone_modes else { return FPS_LIMITS.to_vec() };
+    let between = crate::refresh_pace::between(modes).map(Limit::Hz);
+    FPS_LIMITS.iter().filter_map(|limit| if *limit == Limit::Hz(40) { between } else { Some(*limit) }).collect()
+}
+
 const PACING: [Mode; 3] = [Mode::Auto, Mode::On, Mode::Off];
 const DISPLAY_MODES: [Option<crate::settings::WindowMode>; 2] =
     [None, Some(crate::settings::WindowMode::Fullscreen)];
@@ -476,6 +497,8 @@ pub struct Video {
     /// `[video] fps_limit` and `refresh_pacing` (refresh_pace.rs).
     pub fps_limit: Limit,
     pub refresh_pacing: Mode,
+    /// `[video] heat_protection`, phones only.
+    pub heat: bool,
     /// `[video] anti_aliasing`, None follows the GPU at race startup.
     pub anti_aliasing: Option<u8>,
     /// `[video] upscaler`, for phones, and `metalfx`, for Macs.
@@ -506,6 +529,7 @@ impl Video {
             frame_latency: s.frame_latency.map(|n| n.get()),
             fps_limit: s.video_fps_limit(),
             refresh_pacing: s.video_refresh_pacing(),
+            heat: s.heat_protection.unwrap_or(false),
             anti_aliasing: s.anti_aliasing,
             upscaler: s.upscaler,
             metalfx: s.metalfx,
@@ -560,6 +584,7 @@ impl Video {
                 "refresh_pacing",
                 (self.refresh_pacing != Mode::Auto).then(|| self.refresh_pacing.key().into()),
             ),
+            ("heat_protection", self.heat.then(|| "on".into())),
             (
                 "anti_aliasing",
                 self.anti_aliasing.map(|code| crate::graphics::aa_name(code).into()),
@@ -608,6 +633,7 @@ impl Video {
             VideoRow::Latency => self.frame_latency = from.frame_latency,
             VideoRow::FpsLimit => self.fps_limit = from.fps_limit,
             VideoRow::Pacing => self.refresh_pacing = from.refresh_pacing,
+            VideoRow::Heat => self.heat = from.heat,
             VideoRow::AntiAliasing => self.anti_aliasing = from.anti_aliasing,
             VideoRow::Upscaler => (self.upscaler, self.metalfx) = (from.upscaler, from.metalfx),
             VideoRow::CockpitFov => self.fov.cockpit = from.fov.cockpit,
@@ -660,7 +686,11 @@ impl Video {
             }
             VideoRow::Refresh => self.refresh_hz = cycle(&REFRESH, self.refresh_hz, up),
             VideoRow::Latency => self.frame_latency = cycle(&LATENCY, self.frame_latency, up),
-            VideoRow::FpsLimit => self.fps_limit = cycle(&FPS_LIMITS, self.fps_limit, up),
+            VideoRow::FpsLimit => {
+                let modes = crate::mobile::enabled().then(crate::refresh_pace::phone_modes);
+                self.fps_limit = cycle(&fps_limits(modes), self.fps_limit, up);
+            }
+            VideoRow::Heat => self.heat = !self.heat,
             VideoRow::DisplayMode | VideoRow::WindowSize if cfg!(target_os = "android") => {}
             VideoRow::DisplayMode => self.window = cycle(&DISPLAY_MODES, self.window, up),
             VideoRow::WindowSize => self.window_size = cycle(&WINDOW_SIZES, self.window_size, up),
@@ -719,6 +749,7 @@ impl Video {
     pub(crate) fn value(&self, row: VideoRow, rows: Rows) -> String {
         match row {
             VideoRow::Fps => if self.fps { "On" } else { "Off" }.into(),
+            VideoRow::Heat => if self.heat { "On" } else { "Off" }.into(),
             VideoRow::Dynamic => match (self.dynamic, rows.dynamic) {
                 (true, Some(r)) => format!("On ({r} rows)"),
                 (true, None) => "On".into(),
@@ -1792,6 +1823,7 @@ struct VideoTargets<'w, 's> {
     windows: Query<'w, 's, &'static mut Window, With<bevy::window::PrimaryWindow>>,
     cameras: Option<ResMut<'w, crate::camera::Cameras>>,
     pace: Option<ResMut<'w, crate::refresh_pace::RefreshPace>>,
+    heat: Option<ResMut<'w, crate::thermal::Protection>>,
     #[cfg(target_os = "android")]
     display: Option<ResMut<'w, crate::android_display::Display>>,
 }
@@ -1846,6 +1878,7 @@ fn apply_video(mut front: ResMut<FrontEnd>, mut applied: Local<Option<Video>>, t
         mut windows,
         cameras,
         pace,
+        heat,
         #[cfg(target_os = "android")]
         display,
     } = targets;
@@ -1882,6 +1915,9 @@ fn apply_video(mut front: ResMut<FrontEnd>, mut applied: Local<Option<Video>>, t
     if let Some(mut pace) = pace {
         pace.set_limit(video.fps_limit);
         pace.set_mode(video.refresh_pacing);
+    }
+    if let Some(mut heat) = heat {
+        heat.switch(video.heat);
     }
     for mut window in &mut windows {
         if window.present_mode != video.present_mode {
@@ -2303,6 +2339,32 @@ mod tests {
 
     /// The frame rate limit and refresh pacing save, read back and reach the
     /// pacer live (docs/VRR.md).
+    /// 40 FPS only where a phone's screen shows it evenly, else 45 or nothing.
+    #[test]
+    fn a_phone_offers_only_even_limits_below_60() {
+        let low = |modes: Option<&[f32]>| {
+            let low = |limit: &Limit| matches!(limit, Limit::Hz(n) if *n < 60);
+            fps_limits(modes).into_iter().filter(low).map(|limit| limit.key()).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(low(None), "30 40");
+        assert_eq!(low(Some(&[])), "30 40");
+        assert_eq!(low(Some(&[60., 120.])), "30 40");
+        assert_eq!(low(Some(&[60., 90.])), "30 45");
+        assert_eq!(low(Some(&[60.])), "30");
+    }
+
+    #[test]
+    fn heat_protection_is_saved_only_when_on() {
+        let mut v = video();
+        let key = |v: &Video| v.keys().into_iter().find(|(key, _)| *key == "heat_protection").unwrap().1;
+        assert!(!v.heat && key(&v).is_none());
+        v.change(VideoRow::Heat, true);
+        assert_eq!((v.value(VideoRow::Heat, Rows::default()).as_str(), key(&v).as_deref()), ("On", Some("on")));
+        let mut s = crate::settings::Settings::new();
+        s.apply("[video]\nheat_protection = on\n", std::path::Path::new(".")).unwrap();
+        assert!(Video::from_settings(&s).heat);
+    }
+
     #[test]
     fn fps_limit_and_pacing_save_and_apply() {
         let dir = std::env::temp_dir().join(format!("drig-fps-limit-{}", std::process::id()));

@@ -229,6 +229,61 @@ impl Limit {
     }
 }
 
+/// What a phone's 60 Hz default gives way to for a rate `held` below 60: the
+/// slowest display mode, from 60 Hz up, that shows every frame equally long (40
+/// FPS: 80 or 120 Hz). `chosen` is `[video] refresh_hz`; 90 or 120 Hz and
+/// System are the player's own and stay, as does 60 where no mode fits.
+#[cfg_attr(not(target_os = "android"), allow(dead_code, reason = "Android's display only"))]
+pub fn hint_hz(chosen: Option<f32>, held: Option<f32>, modes: &[f32]) -> Option<f32> {
+    match (chosen, held) {
+        (Some(default), Some(held)) if default == crate::settings::MOBILE_REFRESH_HZ && held < MIN_HZ => {
+            let fitting = modes.iter().copied().filter(|m| *m >= MIN_HZ && divides(*m, held));
+            fitting.reduce(f32::min).or(chosen)
+        }
+        _ => chosen,
+    }
+}
+
+/// A display of `refresh_hz` shows frames at `hz` for equally many refreshes.
+fn divides(refresh_hz: f32, hz: f32) -> bool {
+    let n = refresh_hz / hz;
+    n > 0.99 && (n - n.round()).abs() < 0.02
+}
+
+/// The rate below 60 that a phone holds for a limit of `hz`: the nearest one
+/// whose frames are all equally long on its display. 40 on 90 Hz would be a mix
+/// of two and three refreshes, so it becomes 45, and 30 on 60 Hz.
+fn even_hz(hz: f32, refresh_hz: Option<f32>) -> f32 {
+    match refresh_hz {
+        Some(refresh) if hz < MIN_HZ => refresh / (refresh / hz).round().max(1.),
+        _ => hz,
+    }
+}
+
+/// The rates of the phone's display modes, empty where they are not known.
+/// `GRID_DISPLAY_MODES=60,90` gives them for tests on a desktop.
+pub fn phone_modes() -> &'static [f32] {
+    static MODES: std::sync::OnceLock<Vec<f32>> = std::sync::OnceLock::new();
+    MODES.get_or_init(|| {
+        #[cfg(target_os = "android")]
+        let modes = crate::android::display_modes_hz();
+        #[cfg(not(target_os = "android"))]
+        let modes = crate::dev::var("GRID_DISPLAY_MODES")
+            .ok()
+            .map(|list| list.split(',').filter_map(|hz| hz.trim().parse().ok()).collect());
+        modes.unwrap_or_default()
+    })
+}
+
+/// The step between 30 and 60 FPS on a phone with these display modes: 40, or
+/// 45 where only 90 Hz divides evenly, or none on a 60 Hz display.
+pub fn between(modes: &[f32]) -> Option<u32> {
+    if modes.is_empty() {
+        return Some(40);
+    }
+    [40, 45].into_iter().find(|hz| modes.iter().any(|m| *m >= MIN_HZ && divides(*m, *hz as f32)))
+}
+
 /// A cap just below a variable-refresh display's rate: `hz - hz²/3600`
 /// (60 -> 59, 144 -> 138, 165 -> 157.4, 240 -> 224). The margin grows with
 /// the rate because the sleep's error is a larger share of a shorter period.
@@ -359,11 +414,15 @@ pub struct RefreshPace {
     cap_hz: Option<f32>,
     /// The player's cap (`[video] fps_limit`).
     limit: Limit,
+    /// A phone: rates below 60 are made even ([`even_hz`]).
+    even: bool,
     pacer: Pacer,
     refresh_hz: Option<f32>,
     due: Option<Instant>,
     last: Option<Instant>,
     slept: Duration,
+    /// [`frame_work`] of the last frame, ms.
+    own_ms: f32,
     second: Option<Instant>,
     intervals: Vec<f32>,
     work: Vec<f32>,
@@ -377,11 +436,13 @@ impl RefreshPace {
             enabled: mode.enabled(),
             cap_hz,
             limit,
+            even: crate::mobile::enabled(),
             pacer: Pacer::default(),
             refresh_hz: None,
             due: None,
             last: None,
             slept: Duration::ZERO,
+            own_ms: 0.,
             second: None,
             intervals: Vec::with_capacity(256),
             work: Vec::with_capacity(256),
@@ -392,8 +453,8 @@ impl RefreshPace {
     }
 
     /// A fixed cap (`None`: none); the lower of it and the pace applies.
-    /// Called by the Android frame cap (android_display.rs) only.
-    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    /// Called by the Android frame cap (android_display.rs), and by heat
+    /// protection's rehearsal on a desktop.
     pub fn set_cap(&mut self, hz: Option<f32>) {
         self.cap_hz = hz;
     }
@@ -427,11 +488,19 @@ impl RefreshPace {
     /// The rate frames are held to: the lowest of the cap, the player's
     /// limit and the pace, `None` at plain vsync.
     pub fn target_hz(&self) -> Option<f32> {
-        [self.cap_hz, self.limit.hz(self.refresh_hz), self.pace_hz()]
-            .into_iter()
-            .flatten()
-            .reduce(f32::min)
+        let capped = [self.cap_hz, self.limit.hz(self.refresh_hz)].into_iter().flatten().reduce(f32::min);
+        let capped = capped.map(|hz| if self.even { even_hz(hz, self.refresh_hz) } else { hz });
+        [capped, self.pace_hz()].into_iter().flatten().reduce(f32::min)
     }
+
+    /// The fixed number of frames the player chose as the limit.
+    pub fn chosen_hz(&self) -> Option<f32> {
+        match self.limit {
+            Limit::Hz(n) => Some(n as f32),
+            _ => None,
+        }
+    }
+
 
     /// The most frames a second this display and the player's limit allow,
     /// `None` while neither is known.
@@ -443,6 +512,14 @@ impl RefreshPace {
     pub(crate) fn paired_clock(&self) -> bool {
         self.enabled && self.pacer.n == 2 && self.refresh_hz == Some(120.)
             && self.target_hz() == Some(60.)
+    }
+
+    /// The rate below 60 that a phone holds because the player chose such a
+    /// limit, and the last frame's own time on the processor, ms. Heat
+    /// protection's caps do not count.
+    pub fn phone_limit(&self) -> Option<(f32, f32)> {
+        let chosen = self.chosen_hz().filter(|hz| *hz < MIN_HZ)?;
+        Some((even_hz(chosen, self.refresh_hz), self.own_ms))
     }
 
     /// The paced rate, `None` at plain vsync.
@@ -543,7 +620,8 @@ impl RefreshPace {
             let interval = (now - last).as_secs_f32() * 1000.;
             if interval < HITCH_MS {
                 state.intervals.push(interval);
-                state.work.push(frame_work(interval, state.slept.as_secs_f32() * 1000., acquire));
+                state.own_ms = frame_work(interval, state.slept.as_secs_f32() * 1000., acquire);
+                state.work.push(state.own_ms);
             }
         }
         state.last = Some(now);
@@ -621,6 +699,56 @@ mod tests {
             p.second(refresh, mean, work);
         }
         refresh / p.n as f32
+    }
+
+    #[test]
+    fn forty_frames_get_a_display_rate_that_divides_evenly() {
+        let hint = |chosen, held| hint_hz(chosen, held, &[60., 90., 120., 60.]);
+        assert_eq!(hint(Some(60.), Some(40.)), Some(120.));
+        assert_eq!(hint(Some(60.), Some(30.)), Some(60.));
+        assert_eq!(hint(Some(60.), Some(45.)), Some(90.));
+        // Back with the limit; the player's own rate and System stay.
+        assert_eq!(hint(Some(60.), None), Some(60.));
+        assert_eq!(hint(Some(60.), Some(60.)), Some(60.));
+        assert_eq!(hint(Some(90.), Some(40.)), Some(90.));
+        assert_eq!(hint(None, Some(40.)), None);
+        // 80 Hz does it with a cooler display; 59.94 and 119.88 count as well.
+        assert_eq!(hint_hz(Some(60.), Some(40.), &[59.94, 80., 119.88]), Some(80.));
+        assert_eq!(hint_hz(Some(60.), Some(40.), &[59.94, 119.88]), Some(119.88));
+        assert_eq!(hint_hz(Some(60.), Some(40.), &[60.]), Some(60.));
+        assert_eq!(hint_hz(Some(60.), Some(40.), &[]), Some(60.));
+    }
+
+    #[test]
+    fn a_phone_offers_and_holds_only_even_rates_below_60() {
+        assert_eq!([&[][..], &[60., 120.], &[60., 90.], &[60.]].map(between), [Some(40), Some(40), Some(45), None]);
+        let pace = |refresh, cap, limit| {
+            let mut pace = RefreshPace { even: true, ..RefreshPace::new(Mode::Auto, cap, limit) };
+            pace.refresh_hz = refresh;
+            pace.target_hz().unwrap().round()
+        };
+        let forty = Limit::Hz(40);
+        assert_eq!(pace(Some(120.), Some(60.), forty), 40.);
+        assert_eq!(pace(Some(80.), Some(60.), forty), 40.);
+        assert_eq!(pace(Some(90.), Some(90.), forty), 45., "the player asked for 90 Hz");
+        assert_eq!(pace(Some(60.), Some(60.), forty), 30., "the phone ignored the hint");
+        assert_eq!(pace(None, Some(60.), forty), 40.);
+        assert_eq!(pace(Some(90.), Some(60.), Limit::Off), 60., "as before");
+        // Heat protection's cap, and the lower of it and the player's.
+        assert_eq!(pace(Some(120.), Some(40.), Limit::Off), 40.);
+        assert_eq!(pace(Some(120.), Some(30.), forty), 30.);
+        // The rate that the dynamic height works for: the player's limit only.
+        let limit = |refresh, limit| {
+            let mut pace = RefreshPace { even: true, ..RefreshPace::new(Mode::Auto, Some(30.), limit) };
+            pace.refresh_hz = refresh;
+            pace.phone_limit().map(|(hz, _)| hz)
+        };
+        assert_eq!([Some(120.), Some(90.)].map(|hz| limit(hz, forty)), [Some(40.), Some(45.)]);
+        assert_eq!([Limit::Off, Limit::BelowRefresh, Limit::Hz(60)].map(|l| limit(Some(120.), l)), [None; 3]);
+        // A PC's limit is what it says.
+        let mut pc = RefreshPace { even: false, ..RefreshPace::new(Mode::Off, None, forty) };
+        pc.refresh_hz = Some(60.);
+        assert_eq!(pc.target_hz(), Some(40.));
     }
 
     #[test]
@@ -921,7 +1049,7 @@ mod tests {
 
     #[test]
     fn paired_clock_follows_the_existing_half_refresh_pace() {
-        let mut p = RefreshPace::new(Mode::On, None, Limit::Off);
+        let mut p = RefreshPace { even: false, ..RefreshPace::new(Mode::On, None, Limit::Off) };
         assert!(!p.paired_clock());
         p.refresh_hz = Some(120.);
         p.pacer.n = 2;
@@ -957,7 +1085,7 @@ mod tests {
         assert!((rate - 97.).abs() < 1., "{rate}");
         assert_eq!(p.pace_hz(), None);
 
-        let mut p = RefreshPace::new(Mode::Off, None, Limit::BelowRefresh);
+        let mut p = RefreshPace { even: false, ..RefreshPace::new(Mode::Off, None, Limit::BelowRefresh) };
         let mut now = Instant::now();
         assert_eq!(p.frame(now, 0., || Some(165.), || false), Duration::ZERO);
         now += Duration::from_millis(1001);

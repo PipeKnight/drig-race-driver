@@ -103,9 +103,9 @@ pub(crate) fn install_player_screens(
     // Phone CPU placement experiments and per-thread scheduler counters
     // (cpu_place.rs, docs/ANDROID_CPU.md); off by default.
     cpu_place::install(app);
-    // Phone thermal headroom in frame_stats and the optional thermal
-    // governor (thermal.rs, GRID_THERMAL_GOV); the governor is off by default.
-    thermal::install(app);
+    // Phone thermal headroom in frame_stats and heat protection (thermal.rs),
+    // off by default.
+    thermal::install(app, profile.heat_protection == Some(true));
     // The Race Options front end with Driver Aids before the race
     // (docs/DRIVER_AIDS.md); not for scripted runs.
     if profile.front_end != Some(false)

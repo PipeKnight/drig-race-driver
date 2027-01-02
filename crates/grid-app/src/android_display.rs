@@ -25,7 +25,11 @@ const COMPATIBILITY_DEFAULT: i8 = 0;
 
 #[derive(Resource)]
 pub struct Display {
+    /// `[video] refresh_hz`.
     refresh_hz: Option<f32>,
+    /// What Android is asked for: another rate than `refresh_hz` while a lower
+    /// frame rate needs one (`refresh_pace::hint_hz`).
+    hint_hz: Option<f32>,
     /// Native window the hint was last sent to.
     hinted: Option<usize>,
     /// A hint was sent, so `None` must be sent as 0 (no preference).
@@ -41,12 +45,9 @@ impl Display {
         self.thermal_hz = hz;
     }
 
-    /// A new hint from the Video screen, sent on the next frame.
+    /// A new rate from the Video screen; [`cap`] makes the hint of it.
     pub fn set_refresh(&mut self, hz: Option<f32>) {
-        if self.refresh_hz != hz {
-            self.refresh_hz = hz;
-            self.hinted = None;
-        }
+        self.refresh_hz = hz;
     }
 }
 
@@ -105,11 +106,11 @@ fn update(mut display: ResMut<Display>, mut windows: Query<&mut Window, With<Pri
     };
     fit(&mut window, native.width(), native.height(), density_scale());
     let ptr = native.ptr().as_ptr();
-    if (display.refresh_hz.is_some() || display.sent) && display.hinted != Some(ptr as usize) {
+    if (display.hint_hz.is_some() || display.sent) && display.hinted != Some(ptr as usize) {
         // 0 Hz clears an earlier hint (no preference).
-        let hz = display.refresh_hz.unwrap_or(0.);
+        let hz = display.hint_hz.unwrap_or(0.);
         display.hinted = Some(ptr as usize);
-        display.sent = display.refresh_hz.is_some();
+        display.sent = display.hint_hz.is_some();
         // SAFETY: `native` keeps a reference to the window for this call.
         let result = unsafe { ANativeWindow_setFrameRate(ptr.cast(), hz, COMPATIBILITY_DEFAULT) };
         println!(
@@ -139,14 +140,28 @@ fn watch_rate(time: Res<Time<Real>>, mut next: Local<f32>, mut last: Local<Optio
 /// Frame cap at `refresh_hz` (60 Hz by default): the display may run faster
 /// than the hint asks (a 120 Hz panel), and Fifo alone would then present at
 /// the panel's rate. The shared pacer sleeps to it (refresh_pace.rs, with
-/// the refresh-divisor pace for `system`); System has no fixed cap.
-fn cap(display: Res<Display>, pace: Option<ResMut<crate::refresh_pace::RefreshPace>>) {
+/// the refresh-divisor pace for `system`); System has no fixed cap. A limit of
+/// the player's or of heat protection below 60 also chooses the display's rate.
+fn cap(mut display: ResMut<Display>, pace: Option<ResMut<crate::refresh_pace::RefreshPace>>) {
     let hz = match (display.refresh_hz, display.thermal_hz) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
     };
+    let chosen = pace.as_ref().and_then(|pace| pace.chosen_hz());
     if let Some(mut pace) = pace {
         pace.set_cap(hz);
+    }
+    let held = [chosen, display.thermal_hz].into_iter().flatten().reduce(f32::min);
+    let hint = crate::refresh_pace::hint_hz(display.refresh_hz, held, crate::refresh_pace::phone_modes());
+    if display.hint_hz != hint {
+        println!(
+            "android_rate_wish held_hz={held:?} refresh_hz={:?} hint_hz={hint:?} was={:?} display_hz={:?}",
+            display.refresh_hz,
+            display.hint_hz,
+            crate::android::display_refresh_hz()
+        );
+        display.hint_hz = hint;
+        display.hinted = None;
     }
 }
 
@@ -154,6 +169,7 @@ pub fn install(app: &mut App, refresh_hz: Option<f32>) {
     println!("android_frame_cap hz={refresh_hz:?}");
     app.insert_resource(Display {
         refresh_hz,
+        hint_hz: refresh_hz,
         hinted: None,
         sent: false,
         thermal_hz: None,

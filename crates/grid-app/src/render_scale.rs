@@ -404,6 +404,9 @@ pub struct Dynamic {
     late_frames: u32,
     /// Smoothed GPU time of a frame, ms; 0 where it is not measured.
     gpu_ms: f32,
+    /// A phone held below 60 FPS by the player's own limit: the smoothed time
+    /// of the processor's part of a frame, ms ([`Self::set_limit`]).
+    limit_work_ms: Option<f32>,
     /// The last probe's gain and the gain of a pixel-bound frame, ms (log).
     pub gain: (f32, f32),
     /// The last [`WINDOW`] frame times and busy times (without the
@@ -442,6 +445,15 @@ const RETINA_FLOOR_ROWS: u32 = 945;
 pub const DOWN_SECONDS: f32 = 0.5;
 pub const UP_SECONDS: f32 = 3.;
 pub const BLOCK_SECONDS: f32 = 15.;
+/// A limit of the player's is always reached, so there the rows rise only
+/// while the processor's and the GPU's part of a frame would take at most this
+/// share of its time after the step. AUTHORED.
+pub const SPARE_SHARE: f32 = 0.8;
+/// Under such a limit late frames lower the rows only while the GPU takes more
+/// than this share of a frame. On the Mali-G68 at Donington all ten steps down
+/// were the processor's (24 to 29 ms, the GPU 16 to 20), and 540 to 720 rows
+/// ran at the same 39 FPS. AUTHORED.
+pub const GPU_LATE_SHARE: f32 = 0.9;
 /// Simulation bound: the fixed-step loop (driving ticks) takes this share of
 /// the frame, or more than [`CPU_MS`], a whole 60 FPS frame (a tyre pile):
 /// the height holds. The phone's paused pre-race ticks took 10.7 ms (F549).
@@ -509,6 +521,7 @@ impl Dynamic {
             verify: None,
             late_frames: 0,
             gpu_ms: 0.,
+            limit_work_ms: None,
             gain: (0., 0.),
             frames: [0.; WINDOW],
             busy: [0.; WINDOW],
@@ -574,6 +587,25 @@ impl Dynamic {
         self.target_ms = target_ms;
     }
 
+    /// A phone's target: the rate it holds and the last frame's own time on the
+    /// processor, ms, under a limit below 60 that the player chose (owner,
+    /// 2027-01-01, Q92), else 60 FPS.
+    fn set_limit(&mut self, limit: Option<(f32, f32)>) {
+        self.target_ms = 1000. / limit.map_or(crate::mobile::TARGET_FPS, |(hz, _)| hz);
+        self.limit_work_ms = limit.map(|(_, work)| match self.limit_work_ms {
+            Some(smooth) => smooth + (work - smooth) * SMOOTHING,
+            None => work,
+        });
+    }
+
+    /// Whether the frame has time for `next` rows.
+    fn has_room(&self, next: u32) -> bool {
+        let Some(work) = self.limit_work_ms else { return true };
+        let most = SPARE_SHARE * self.target_ms;
+        let pixels = (next as f32 / self.rows as f32).powi(2);
+        work <= most && self.gpu_ms > 0. && self.gpu_ms * pixels <= most
+    }
+
     /// A limit given for 60 FPS, at this target.
     fn at_target(&self, limit_ms: f32) -> f32 {
         limit_ms * (self.target_ms / TARGET_MS)
@@ -595,6 +627,7 @@ impl Dynamic {
             rows,
             low: self.low,
             target_ms: self.target_ms,
+            limit_work_ms: self.limit_work_ms,
             warm: self.warm,
             frame_ms: self.frame_ms,
             recent_ms: self.recent_ms,
@@ -686,7 +719,14 @@ impl Dynamic {
             let frame = self.window_ms().0;
             self.late_frames = if frame > late_ms { self.late_frames + 1 } else { 0 };
             self.good_for = if frame < on_time_ms { self.good_for + dt } else { 0. };
-            if self.late_frames >= LATE_FRAMES && self.since_change >= DOWN_SECONDS && self.rows > self.floor {
+            let rows_help = self.limit_work_ms.is_none()
+                || self.gpu_ms <= 0.
+                || self.gpu_ms > GPU_LATE_SHARE * self.target_ms;
+            if self.late_frames >= LATE_FRAMES
+                && rows_help
+                && self.since_change >= DOWN_SECONDS
+                && self.rows > self.floor
+            {
                 return Some(self.lower());
             }
             return self.rise(ceiling);
@@ -795,6 +835,7 @@ impl Dynamic {
             && self.since_change >= UP_SECONDS
             && next > self.rows
             && !self.blocked.is_some_and(|(rows, _)| next >= rows)
+            && self.has_room(next)
         {
             self.rows = next;
             self.since_change = 0.;
@@ -822,9 +863,9 @@ pub struct RenderScale {
     pub dynamic: Option<Dynamic>,
     /// The Performance test holds the setting (no dynamic height).
     pub hold: bool,
-    /// The thermal governor's `scale` step (thermal.rs, F935): the dynamic
-    /// height's ceiling as a share of its normal value (never below the floor).
-    pub thermal_share: Option<f32>,
+    /// The most rows while heat protection holds them down (thermal.rs), for
+    /// the dynamic height and a fixed one.
+    heat: Option<u32>,
     #[cfg(target_os = "macos")]
     metalfx: Option<crate::settings::MetalFx>,
     image: Option<Handle<Image>>,
@@ -861,7 +902,7 @@ impl RenderScale {
             supersampled: false,
             dynamic: None,
             hold: false,
-            thermal_share: None,
+            heat: None,
             #[cfg(target_os = "macos")]
             metalfx: Some(crate::settings::MetalFx::Off),
             image: None,
@@ -884,15 +925,33 @@ impl RenderScale {
     /// its ceiling.
     fn range(&self, rows: u32, scale_factor: f32) -> (u32, u32) {
         let (floor, ceiling) = auto_range(rows, scale_factor);
-        let share = self.thermal_share.unwrap_or(1.);
-        (floor, if share < 1. { ((ceiling as f32 * share) as u32).max(floor) } else { ceiling })
+        (floor, self.heat.map_or(ceiling, |heat| ceiling.min(heat).max(floor)))
+    }
+
+    /// The rows drawn now and those of heat protection's step
+    /// ([`crate::thermal::SCALE_SHARE`]), which ends at the dynamic height's
+    /// floor; `None` before the screen is known.
+    pub fn cooler_rows(&self) -> Option<(u32, u32)> {
+        let window = self.screen.y;
+        let now = self.effective().rows(window).filter(|rows| *rows > 0)?;
+        let floor = auto_range(window, self.scale_factor).0;
+        let fewer = (now as f32 * crate::thermal::SCALE_SHARE) as u32 / UP_ROWS * UP_ROWS;
+        Some((now, fewer.max(floor).min(now)))
+    }
+
+    /// At most this many rows from the next frame on, `None`: no such limit.
+    pub fn set_heat(&mut self, rows: Option<u32>) {
+        self.heat = rows;
     }
 
     /// The dynamic height of a PC holds its rows while the processor makes the
     /// frames late ([`GPU_BOUND_SHARE`]), which takes the GPU's time. A phone's
-    /// ([`Dynamic::starting_low`]) does not ask, and a Mac's markers cost more.
+    /// ([`Dynamic::starting_low`]) asks only under a limit of the player's
+    /// ([`Dynamic::has_room`]), and a Mac's markers cost more.
     fn needs_gpu_time(&self) -> bool {
-        cfg!(any(windows, target_os = "linux")) && !self.hold && self.dynamic.as_ref().is_some_and(|d| !d.low)
+        let pc = cfg!(any(windows, target_os = "linux"));
+        let asks = |d: &Dynamic| if d.low { d.limit_work_ms.is_some() } else { pc };
+        !self.hold && self.dynamic.as_ref().is_some_and(asks)
     }
 
     /// Every row of a window `rows` high is drawn now: by the player's choice,
@@ -926,6 +985,19 @@ impl RenderScale {
     /// while held, with `GRID_DYNAMIC_RES=0` or before the desktop window is
     /// known: 720 rows with the mobile preset, else native).
     pub fn effective(&self) -> RenderHeight {
+        self.effective_on(self.screen.y)
+    }
+
+    /// The same for a window `window` rows high.
+    fn effective_on(&self, window: u32) -> RenderHeight {
+        let wanted = self.wanted();
+        match self.heat.filter(|_| !self.hold) {
+            Some(heat) if wanted.rows(window).is_some_and(|rows| rows > heat) => RenderHeight::Rows(heat),
+            _ => wanted,
+        }
+    }
+
+    fn wanted(&self) -> RenderHeight {
         match (&self.dynamic, self.height) {
             (Some(d), RenderHeight::Auto) if !self.hold && d.rows > 0 => RenderHeight::Rows(d.rows),
             (_, RenderHeight::Auto) if crate::mobile::enabled() => {
@@ -1190,7 +1262,7 @@ pub(crate) fn apply(
     let double = (garage.is_some() && smooth && scale.draws_all(screen.y) && may_supersample())
         .then(|| supersampled_size(screen))
         .flatten();
-    let wanted = double.or_else(|| scaled_size(screen, scale.effective()));
+    let wanted = double.or_else(|| scaled_size(screen, scale.effective_on(screen.y)));
     #[cfg(target_os = "macos")]
     if let Ok((Some(old), _)) = previous.get(camera)
         && old.temporal_failed()
@@ -1407,11 +1479,15 @@ fn adjust_height(
     }
     let scale_factor = scale.scale_factor;
     let (floor, ceiling) = scale.range(scale.screen.y, scale_factor);
+    let hot = scale.heat.is_some();
     let Some(d) = scale.dynamic.as_mut() else {
         return;
     };
-    // A phone's rows rise at 60 FPS only, whatever limits its rate.
-    if !crate::mobile::enabled() {
+    // A phone's rows rise at 60 FPS only, or under the player's own lower
+    // limit with time to spare; not while heat protection holds them (Q92).
+    if crate::mobile::enabled() {
+        d.set_limit(pace.and_then(|p| p.phone_limit()).filter(|_| !hot));
+    } else {
         d.set_target(desktop_target_ms(pace.and_then(|p| p.most_hz())));
     }
     if d.set_range(floor, ceiling) {
@@ -1431,8 +1507,8 @@ fn adjust_height(
     d.set_gpu_ms(crate::frame_split::last_gpu_ns() as f32 / 1e6);
     if let Some(reason) = d.update(time.delta_secs() * 1000., work_ms, wait_ms, ceiling) {
         println!(
-            "render_dynamic version=5 rows={} from={from} reason={reason} frame_ms={:.1} work_ms={:.1} probe_gain_ms={:.2} pixel_gain_ms={:.2} floor={} ceiling={ceiling} busy_ms={:.2} gpu_ms={:.2}",
-            d.rows, d.frame_ms, d.work_ms, d.gain.0, d.gain.1, d.floor, d.busy_ms, d.gpu_ms
+            "render_dynamic version=5 rows={} from={from} reason={reason} frame_ms={:.1} work_ms={:.1} probe_gain_ms={:.2} pixel_gain_ms={:.2} floor={} ceiling={ceiling} busy_ms={:.2} gpu_ms={:.2} limit_work_ms={:.1}",
+            d.rows, d.frame_ms, d.work_ms, d.gain.0, d.gain.1, d.floor, d.busy_ms, d.gpu_ms, d.limit_work_ms.unwrap_or(0.)
         );
     }
 }
@@ -1507,7 +1583,7 @@ pub fn install(app: &mut App, profile: &crate::settings::Settings) {
         supersampled: false,
         dynamic,
         hold: false,
-        thermal_share: None,
+        heat: None,
         #[cfg(target_os = "macos")]
         metalfx: profile.metalfx,
         image: None,
@@ -1536,6 +1612,39 @@ pub fn install(app: &mut App, profile: &crate::settings::Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Heat protection takes rows off a fixed height as off the dynamic one,
+    /// never below the dynamic height's floor, and gives them back.
+    #[test]
+    fn heat_holds_the_rows_down_at_every_height() {
+        let window = 1200;
+        let floor = auto_range(window, 1.).0;
+        for height in [RenderHeight::Native, RenderHeight::Share(75), RenderHeight::Rows(700)] {
+            let mut scale = RenderScale { height, screen: UVec2::new(2670, window), ..RenderScale::at_rows(0) };
+            let (now, then) = scale.cooler_rows().unwrap();
+            assert_eq!(Some(now), height.rows(window));
+            assert!(then < now && then >= floor && (then == floor || then >= now * 3 / 4), "{height:?} {now} {then}");
+            scale.set_heat(Some(then));
+            assert_eq!(scale.effective(), RenderHeight::Rows(then));
+            // Known in the frame after a change of the setting too.
+            scale.screen = UVec2::ZERO;
+            assert_eq!(scale.effective_on(window), RenderHeight::Rows(then));
+            scale.set_heat(None);
+            assert_eq!(scale.effective(), height);
+        }
+        // Nothing to take at the floor; fewer rows by choice stay as they are.
+        for rows in [floor, 300] {
+            let screen = UVec2::new(2670, window);
+            let scale = RenderScale { screen, ..RenderScale::at_rows(rows) };
+            assert_eq!(scale.cooler_rows(), Some((rows, rows)));
+        }
+        let mut scale = RenderScale { height: RenderHeight::Auto, ..RenderScale::at_rows(0) };
+        let (_, ceiling) = scale.range(window, 1.);
+        scale.set_heat(Some(floor + 24));
+        assert_eq!(scale.range(window, 1.), (floor, ceiling.min(floor + 24)));
+        scale.set_heat(Some(floor));
+        assert_eq!(scale.range(window, 1.), (floor, floor), "no row comes back while it is hot");
+    }
 
     #[test]
     fn garages_are_drawn_at_twice_the_size_up_to_1080_rows() {
@@ -1608,6 +1717,61 @@ mod tests {
         assert!(up.windows(2).all(|w| w[1] == (w[0] + UP_ROWS).min(720)) && up.last() == Some(&720), "{up:?}");
         // The thermal governor's ceiling and its end are no new start.
         assert!(d.set_range(540, 576) && d.rows == 576 && d.set_range(540, 720) && d.rows == 576);
+    }
+
+    /// The player's own 30, 40 or 45 FPS (owner, 2027-01-01): always reached, so
+    /// the time to spare decides, and the rows do not climb into late frames.
+    #[test]
+    fn a_phone_rises_under_the_players_own_limit_while_there_is_time_to_spare() {
+        // `gpu_ms`: at the floor, growing with the pixels.
+        let rows = |hz: f32, work_ms: f32, gpu_ms: f32| {
+            let mut d = phone();
+            let period = 1000. / hz;
+            for _ in 0..(90. * hz) as u32 {
+                let gpu = gpu_ms * (d.rows as f32 / 540.).powi(2);
+                d.set_limit(Some((hz, work_ms)));
+                d.set_gpu_ms(gpu);
+                let from = d.rows;
+                let reason = d.update(period.max(work_ms).max(gpu), 5., 0., 720);
+                assert!(reason.is_none_or(|r| r != "late"), "{hz} {work_ms} {gpu_ms}: late at {from}");
+            }
+            d.rows
+        };
+        for hz in [30., 40., 45.] {
+            let most = SPARE_SHARE * 1000. / hz;
+            assert_eq!(rows(hz, 0.5 * most, 0.5 * most), 720, "{hz}");
+            assert_eq!(rows(hz, 1.05 * most, 0.3 * most), 540, "{hz}: the processor has no time");
+            assert_eq!(rows(hz, 0.3 * most, 0.98 * most), 540, "{hz}: the GPU has no time");
+            assert_eq!(rows(hz, 0.3 * most, 0.), 540, "{hz}: its time is not known");
+            let between = rows(hz, 0.3 * most, 0.75 * most);
+            assert!((564..720).contains(&between), "{hz}: {between}");
+        }
+        // A stretch that is late for the processor keeps the rows, one that is
+        // late for the GPU lowers them, and so does one of an unknown cause.
+        for (work_ms, gpu_ms, after) in [(28., 20., 720), (20., 24., 540), (28., 24., 540), (28., 0., 540)] {
+            let mut d = phone();
+            d.rows = 720;
+            d.warm = WARM_SECONDS;
+            for _ in 0..600 {
+                d.set_limit(Some((40., work_ms)));
+                d.set_gpu_ms(gpu_ms);
+                d.update(28., 5., 0., 720);
+            }
+            assert_eq!(d.rows, after, "{work_ms} {gpu_ms}");
+        }
+        // Without the limit 40 FPS is late again.
+        let mut d = phone();
+        d.set_limit(Some((40., 5.)));
+        d.rows = 720;
+        d.set_limit(None);
+        assert_eq!(d.target_ms, TARGET_MS);
+        (0..600).for_each(|_| _ = d.update(25., 5., 0., 720));
+        assert_eq!(d.rows, 540);
+        // The GPU's time is measured only for this.
+        let mut scale = RenderScale { height: RenderHeight::Auto, dynamic: Some(phone()), ..RenderScale::at_rows(0) };
+        assert!(!scale.needs_gpu_time());
+        scale.dynamic.as_mut().unwrap().set_limit(Some((40., 5.)));
+        assert!(scale.needs_gpu_time());
     }
 
     /// Washington's main thread takes 26 to 27 ms on the phone. The rules for
