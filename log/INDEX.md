@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2221](F2221.md) | 2027-01-02 | Subtitles for the spoken lines: the owner's wish recorded |
 | [F2220](F2220.md) | 2027-01-02 | More finished session records moved to the HSE cloud |
 | [F2219](F2219.md) | 2027-01-02 | Phone render thread: command counters, the Android transparent split and Le Mans fragment counts |
 | [F2218](F2218.md) | 2027-01-02 | The push gate knows the launcher manifest |
