@@ -50,7 +50,7 @@ It needs your own installed copy of GRID; no game data is included.
 Usage: DRIG [FLAGS]
 With no flags the main menu opens: GRID World (the career), Race Day and Exit.
 
-  --game-root PATH      the GRID game folder (default: Steam, then registered GOG on Windows)
+  --game-root PATH      the GRID folder or Feral GRID.app (auto: Steam, then GOG on Windows or Applications on macOS)
   --check-game-copy DIR  check installed GRID data without opening a window
   --data-dir DIR        where settings, records, replays and the log go
                         (default: DRIG-data next to the program, or the per-user

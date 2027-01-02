@@ -10,13 +10,13 @@ use grid_tools::voices::{NameId, Voices};
 use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, PoisonError, RwLock};
 
-pub const HELP: &str = "--settings FILE (repeatable): settings file, applied after DATA_DIR/settings.ini; command-line flags override it (docs/SETTINGS.md). --data-dir DIR: records, renders and the default settings file (default: local/ when the current folder has one, else DRIG-data/ next to the executable, or the per-user folder such as %APPDATA%\\GRID Reassembly when that folder is not writable). --game-root is optional: without it DRIG checks Steam libraries first, then the GOG registry on Windows.";
+pub const HELP: &str = "--settings FILE (repeatable): settings file, applied after DATA_DIR/settings.ini; command-line flags override it (docs/SETTINGS.md). --data-dir DIR: records, renders and the default settings file (default: local/ when the current folder has one, else DRIG-data/ next to the executable, or the per-user folder such as %APPDATA%\\GRID Reassembly when that folder is not writable). --game-root is optional: without it DRIG checks Steam libraries first, then the GOG registry on Windows or GRID.app in Applications on macOS.";
 
 /// Where a private parameter table comes from.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Private {
     File(PathBuf),
-    /// Read from the user's own `grid.exe` (grid_tools::private_parameters).
+    /// Read from the user's GRID executable (grid_tools::private_parameters).
     Derive,
 }
 
@@ -32,14 +32,15 @@ impl Private {
     /// The table bytes; `kind` is "BP01", "DF01" or "CD01".
     pub fn bytes(&self, root: &Path, kind: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
         use grid_tools::private_parameters as p;
+        let mut source = "file";
         let bytes = match self {
             Self::File(path) => grid_formats::game_fs::read(path)
                 .map_err(|e| format!("private {kind} file {}: {e}", path.display()))?,
             Self::Derive => {
-                let exe = grid_formats::game_fs::read(root.join("grid.exe")).or_else(|_| {
-                    let index = grid_tools::install::FileIndex::build(root)?;
-                    grid_formats::game_fs::read(index.resolve("grid.exe"))
-                })?;
+                let image = grid_tools::install::parameter_image(root);
+                source = if image.ends_with("MacOS/GRID") { "derived-from-mac-grid" } else { "derived-from-grid.exe" };
+                let exe = grid_formats::game_fs::read(&image)
+                    .map_err(|e| format!("private {kind} source {}: {e}", image.display()))?;
                 match kind {
                     "BP01" => p::body_impact(&exe)?,
                     "CD01" => p::contact_directions(&exe)?,
@@ -48,11 +49,7 @@ impl Private {
             }
         };
         println!(
-            "drive_private_parameters kind={kind} source={} sha256={}",
-            match self {
-                Self::File(_) => "file",
-                Self::Derive => "derived-from-grid.exe",
-            },
+            "drive_private_parameters kind={kind} source={source} sha256={}",
             p::hex(&p::sha256(&bytes))
         );
         Ok(bytes)

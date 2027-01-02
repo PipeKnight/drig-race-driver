@@ -21,7 +21,7 @@ Grammar:
 
 | Section | Key | Values | CLI equivalent |
 |---|---|---|---|
-| `[game]` | `root` | `auto` (Steam first, then registered GOG on Windows) or a folder | `--game-root` |
+| `[game]` | `root` | `auto` (Steam first, then registered GOG on Windows or Applications on macOS) or a folder / Feral GRID.app | `--game-root` |
 | | `mods` | `auto` (default: `<data dir>/mods`), `off` or a folder (relative to the data dir): files there shadow the install's files ([MODS.md](MODS.md)) | – |
 | | `extra_content` | `on` (default on computers; owner, 29 December 2026): the downloadable packs that the player's own folder holds ([DLC_PACKS.md](DLC_PACKS.md)), and what the original holds without offering it. `packs`: the packs only; without a pack the same as `off`. `off` (default on Android): the original game. The environment variable `GRID_EXTRA_CONTENT` goes before the file. `on` sells the Porsche 911 GT3, gives the rival's car, or a sum to a team that has it, for the first win of a head-to-head ([CUT_CONTENT.md](CUT_CONTENT.md) section 4.1), adds five routes to career events, scores the events of each region with its own points and rewards Realistic Damage (sections 3.3, 4.2 and 6.6), and lets the race engineer say recorded lines that the original never plays ([EXTRA_SPEECH.md](EXTRA_SPEECH.md)). It also adds Slow Motion to the wreck menu ([REPLAY.md](REPLAY.md) section 2.5) | – |
 | | `opening_film` | `on` (default) or `off`: the original's film when the game starts; a key, a click or a button skips it ([FILMS.md](FILMS.md)) | – |
@@ -143,7 +143,7 @@ Notes:
 - `GRID_EXHAUST_FLAMES=1` (developer builds) shows the exhaust flames in runs without sound, such as `--render`, and prints the tick and car of every flame (AUDIO_RESEARCH.md §58).
 - `GRID_DAMAGE_SMOKE=CAR,ENGINE,RADIATOR,TURBO[;…]` (developer builds) shows the smoke and steam of damaged parts at the given levels (0 to 1) instead of the cars' own, for pictures; the damage itself stays as it is ([DAMAGE_SMOKE.md](DAMAGE_SMOKE.md)).
 - `GRID_HEAP_ARENAS=N` (developer builds, Linux) sets how many arenas glibc's allocator may use instead of 2; 0 leaves glibc's own limit. `GRID_HEAP_KEEP=1` (Windows and Linux) skips the return of free heap pages between races. Both exist to measure memory between races (row 566).
-- The run log records `settings_file path=…` for every file read, `data_dir path=…`, `game_root path=…` and `drive_private_parameters kind=… source=file|derived-from-grid.exe sha256=…`.
+- The run log records `settings_file path=…` for every file read, `data_dir path=…`, `game_root path=…` and `drive_private_parameters kind=… source=file|derived-from-grid.exe|derived-from-mac-grid sha256=…`.
 
 The pause menu (Escape/P, pad Start; [PAUSE_MENU.md](PAUSE_MENU.md)) starts from the `[sound]`, `[osd]` and `[input]` values. Since F480 it saves them in `<data dir>/settings.ini` whenever a settings screen is left, like the original's profile autosave. It writes `[sound] effects`, `speech`, `music` and `hrtf`, the `[osd]` Screen Setup keys, plus the `[input]` dead zones and saturations after the Advanced screen. The other options are in **PC Settings** (section "PC Settings pages" below).
 
@@ -201,11 +201,12 @@ It holds `settings.ini`, the time-trial records (`playtest/time-trial-records.ts
 
 `grid_tools::install` [V unit tests, V on this PC]:
 
+- On macOS, after Steam, check `/Applications/GRID.app` and `~/Applications/GRID.app`. A Feral bundle and its `Contents/Resources/Data` folder resolve to the same asset root.
 - `steam_roots()`: `%ProgramFiles(x86)%\Steam`, `%ProgramFiles%\Steam` on Windows; `~/.steam/steam`, `~/.local/share/Steam`, the Flatpak folder on Linux; `~/Library/Application Support/Steam` on macOS. The Windows registry (`SteamPath`) is not read.
 - `library_folders(vdf)`: the libraries from `steamapps/libraryfolders.vdf`, both the current `"N" { "path" "…" }` form and the old `"N" "path"` form (KeyValues tokenizer with `\\` escapes and `//` comments).
 - For each library, `steamapps/appmanifest_12750.acf` gives `installdir` (the owner's manifest: app 12750, name "GRID", installdir "Grid"; default "Grid"). A candidate is accepted when `cars/lac/lac.ned` exists in any casing.
 - If no Steam library contains GRID, Windows reads the GOG product `1207659233`'s `path` value under `HKLM\SOFTWARE\GOG.com\Games`, checking the 32-bit and 64-bit registry views. GOG paths must pass the same marker check as Steam paths. Use an explicit folder for a copied installation, to select GOG on non-Windows platforms, or to choose GOG over Steam.
-- `FileIndex::build(root)` lists the install once (no symlink following, depth 32) and maps lower-case `/`-separated relative paths to the real names; `resolve()` tries the exact path first. `grid-app` uses it for `grid.exe` when deriving BP01/DF01.
+- `FileIndex::build(root)` lists the install once (no symlink following, depth 32) and maps lower-case `/`-separated relative paths to the real names; `resolve()` tries the exact path first. The parameter reader uses `resolve_case` for `grid.exe`.
 
 `grid-app` without `--game-root` and without `[game] root` uses desktop discovery and logs `game_root path=…`. The asset test `install::tests::discovers_the_installed_game` checks that automatic discovery still prefers `GRID_GAME_ROOT` (the Steam fixture). Set `GRID_GOG_GAME_ROOT` in the test environment to additionally check the registered GOG fallback with Steam excluded from the search.
 
@@ -218,7 +219,8 @@ It holds `settings.ini`, the time-trial records (`playtest/time-trial-records.ts
 - Build selection uses the full SHA-256 of `grid.exe`: `dd7b0933…e48f` for Steam and `40350b08…6dc4` for GOG offline build `50950840988584044` (PE product version 1.3.0.0). Both readers reject unknown executables before applying any addresses.
 - Steam uses the existing PE rules: BP01 reads file-backed words, and DF01 reads mapped ranges with zero-fill past file-backed bytes.
 - GOG is UPX-packed. DRIG decodes the known NRV2E stream in memory and reads the equivalent data ranges, translating the relocated `.rdata` sources. No separate program, write to the installation, or execution of the original is required.
-- BP01 (28 bytes), DF01 (252 bytes) and CD01 (712 bytes) are byte-identical across the two supported executables. `GRID_GOG_GAME_ROOT` also enables this comparison in `private_parameters::tests::derived_parameters_equal_the_python_output`.
+- [Feral GRID 1.0](MACOS.md#using-grid-for-mac) reads the verified i386 Mach-O as data. The recipe uses constant-pool words, a 64-byte deformation table and 41 contiguous direction vectors. It retains the signed zeroes for the first three axis vectors. This reproduces the DRIG parameter format without claiming that the original Mac physics ran identically. Set `GRID_MAC_APP` to the purchased app and run `cargo test --release -p grid-tools --lib feral_parameters_match_the_verified_pc_tables` to compare all three table digests.
+- BP01 (28 bytes), DF01 (252 bytes) and CD01 (712 bytes) are byte-identical across the verified Steam, GOG and Feral executables. `GRID_GOG_GAME_ROOT` also enables this comparison in `private_parameters::tests::derived_parameters_equal_the_python_output`.
 
 `settings::Private::Derive` (`body_events = derive`, `deformation = derive`, or `--body-events derive`) computes the bytes in memory at start-up; nothing is written. `grid-private-parameters GRID_EXE BP01_OUT DF01_OUT` writes the files (refuses to overwrite) for tools and tests.
 

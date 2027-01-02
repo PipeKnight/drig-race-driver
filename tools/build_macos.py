@@ -17,6 +17,36 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
+MARKERS = ("grid.exe", "cars/lac/lac.ned", "database/schema.bin", "database/database.bin")
+MAC_DATA = Path("Contents/Resources/Data")
+MAC_IMAGE = Path("Contents/MacOS/GRID")
+
+
+def installation(path):
+    """Return the flat PC folder or Feral bundle root, including private staging."""
+    path = Path(path).expanduser().resolve()
+    if all((path / marker).is_file() for marker in MARKERS):
+        return path
+    if path.parts[-3:] == MAC_DATA.parts:
+        path = path.parents[2]
+    data = path / MAC_DATA
+    if ((path / MAC_IMAGE).is_file() and (data / "tracks").is_dir()
+            and all((data / marker).is_file() for marker in MARKERS[1:])):
+        return path
+    return None
+
+
+def copy_game(source, game):
+    """Clone only the data and parameter source. Never execute the original."""
+    if (source / "grid.exe").is_file():
+        subprocess.run(["/bin/cp", "-cR", str(source), str(game)], check=True)
+    else:
+        (game / MAC_DATA).parent.mkdir(parents=True)
+        (game / MAC_IMAGE).parent.mkdir(parents=True)
+        subprocess.run(["/bin/cp", "-cR", str(source / MAC_DATA), str(game / MAC_DATA)], check=True)
+        shutil.copyfile(source / MAC_IMAGE, game / MAC_IMAGE)
+
+
 # Finder supplies no command line or useful working directory. The launcher
 # only chooses the data folder and the game folder and starts the engine. The
 # engine writes the run log itself (DATA_DIR/playtest/drig-*.log, the newest
@@ -55,10 +85,35 @@ else
     root_file="$data_dir/game-root.txt"
     game_root=""
     if [ -f "$root_file" ]; then IFS= read -r game_root < "$root_file" || true; fi
-    if [ ! -f "$game_root/grid.exe" ] || [ ! -f "$game_root/cars/lac/lac.ned" ]; then
-        game_root=$(/usr/bin/osascript -e 'POSIX path of (choose folder with prompt "Select your purchased Windows GRID 2008 folder (containing grid.exe and cars).")') || exit 0
-        if [ ! -f "$game_root/grid.exe" ] || [ ! -f "$game_root/cars/lac/lac.ned" ]; then
-            /usr/bin/osascript -e 'display alert "GRID game files not found" message "Select the complete Windows GRID 2008 installation folder."'
+    valid_game() {
+        [ -n "$1" ] || return 1
+        if [ -f "$1/grid.exe" ] && [ -f "$1/cars/lac/lac.ned" ]; then
+            return 0
+        fi
+        case "$1" in
+            */Contents/Resources/Data|*/Contents/Resources/Data/) ;;
+            *) [ -f "$1/Contents/MacOS/GRID" ] || return 1 ;;
+        esac
+        "$engine" --check-game-copy "$1" >/dev/null 2>&1
+    }
+    if ! valid_game "$game_root"; then
+        # Let the engine honour settings.ini and Steam precedence when it
+        # can discover a local Mac installation without a file dialog.
+        if [ -f "/Applications/GRID.app/Contents/Resources/Data/cars/lac/lac.ned" ] ||
+           [ -f "$HOME/Applications/GRID.app/Contents/Resources/Data/cars/lac/lac.ned" ]; then
+            exec "$engine" --data-dir "$data_dir"
+        fi
+        game_root=$(/usr/bin/osascript <<'APPLESCRIPT'
+set edition to button returned of (display dialog "Select your purchased copy of Race Driver: GRID (2008)." buttons {"Cancel", "Windows folder", "Mac app"} default button "Mac app" cancel button "Cancel")
+if edition is "Mac app" then
+    return POSIX path of (choose file of type {"com.apple.application-bundle"} with prompt "Select GRID.app")
+else
+    return POSIX path of (choose folder with prompt "Select the GRID folder containing grid.exe and cars")
+end if
+APPLESCRIPT
+        ) || exit 0
+        if ! valid_game "$game_root"; then
+            /usr/bin/osascript -e 'display alert "GRID game files not found or unsupported" message "Select Feral GRID.app 1.0 or a complete Windows GRID 2008 folder."'
             exit 1
         fi
         printf '%s
@@ -94,7 +149,7 @@ def main():
     parser.add_argument("--binary", type=Path, help="verified native executable to package with --no-build")
     parser.add_argument("--source-root", type=Path, help="source checkout that produced the executable")
     parser.add_argument("--game-root", type=Path,
-                        help="embed your purchased Windows GRID folder; keep this build private")
+                        help="embed your purchased Windows GRID folder or Feral GRID.app; keep this build private")
     parser.add_argument("--output-dir", type=Path,
                         help="bundle directory (required with --game-root; must be inside ignored local/)")
     parser.add_argument("--dmg", type=Path, help="create a compressed DMG at this new path inside local/")
@@ -109,12 +164,11 @@ def main():
         if path and args.game_root and not path.resolve().is_relative_to(private):
             parser.error("bundles containing game data and their DMGs must stay under ignored local/")
     if args.game_root:
-        args.game_root = args.game_root.resolve()
+        args.game_root = installation(args.game_root)
+        if args.game_root is None:
+            parser.error("select a complete Windows GRID folder or Feral GRID.app")
         if not args.output_dir:
             parser.error("--game-root requires --output-dir under ignored local/")
-        for marker in ["grid.exe", "cars/lac/lac.ned", "database/database.bin", "database/schema.bin"]:
-            if not (args.game_root / marker).is_file():
-                parser.error(f"incomplete game folder: {marker} is missing")
     if args.dmg and args.dmg.exists():
         parser.error("DMG already exists; choose a new output path")
     if args.binary:
@@ -143,15 +197,17 @@ def main():
         parser.error("private bundle already exists; use a fresh output directory")
     if not args.game_root and (bundle / "Contents/Resources/Grid").exists():
         parser.error("existing bundle contains private game data; use a fresh output directory")
+    if args.game_root and (args.game_root / MAC_IMAGE).is_file():
+        # A release tag from before Mac data support must not produce an unusable DMG.
+        subprocess.run([str(binary), "--check-game-copy", str(args.game_root)], check=True)
     contents = bundle / "Contents"
     macos = contents / "MacOS"
     macos.mkdir(parents=True, exist_ok=True)
     (contents / "Resources").mkdir(exist_ok=True)
     if args.game_root:
         # APFS clone-on-write avoids a second physical copy of the 10 GB install.
-        subprocess.run(["/bin/cp", "-cR", str(args.game_root),
-                        str(contents / "Resources/Grid")], check=True)
         game = contents / "Resources/Grid"
+        copy_game(args.game_root, game)
         # Archive extraction often creates owner-only directories. The app
         # must also be readable after an administrator copies it to Applications.
         for path in [game, *game.rglob("*")]:

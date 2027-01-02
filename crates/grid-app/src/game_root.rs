@@ -10,8 +10,11 @@ use super::*;
 /// and exited 0.
 pub(crate) fn game_root(root: Option<PathBuf>) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let root = match root {
-        Some(root) if cfg!(not(target_os = "android")) && !grid_tools::install::is_install(&root) => {
-            return Err(GameInstallNotFound::Wrong(root).into());
+        Some(root) if cfg!(not(target_os = "android")) => {
+            if !grid_tools::install::is_install(&root) {
+                return Err(GameInstallNotFound::Wrong(root).into());
+            }
+            grid_tools::install::data_root(&root)
         }
         Some(root) => root,
         None if cfg!(target_os = "android") => settings::data_dir().join("Grid"),
@@ -39,9 +42,16 @@ impl GameInstallNotFound {
     /// What the player reads on that page.
     pub fn advice(&self) -> String {
         let found = match self {
+            Self::Nowhere(_) if cfg!(target_os = "macos") => "DRIG could not find GRID (2008) in Steam or Applications.".to_owned(),
             Self::Nowhere(_) => format!("DRIG needs your own PC copy of Race Driver: GRID (2008) and did not find it{}.", if cfg!(windows) { " in the Steam and GOG folders" } else { " in the Steam folders" }),
             Self::Wrong(root) => format!("There is no GRID (2008) in the folder that is set for it:\n{}", root.display()),
         };
+        if cfg!(target_os = "macos") {
+            return format!(
+                "{found}\n\nSet the path to your Feral GRID.app or Windows GRID folder (with grid.exe) in {}:\n[game]\nroot = /Applications/GRID.app",
+                settings::data_dir().join("settings.ini").display()
+            );
+        }
         format!(
             "{found}\n\nInstall the game and start DRIG again. If it is somewhere else, open this text file (make it if it is not there):\n{}\nand write these two lines into it:\n[game]\nroot = {}\nThe right folder has grid.exe and the folders cars and tracks in it. In Steam its name is Grid, in steamapps/common.",
             settings::data_dir().join("settings.ini").display(),

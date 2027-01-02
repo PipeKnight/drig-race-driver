@@ -6,6 +6,29 @@ Original GRID files are not needed to compile or package the application.
 They are needed to open the event menu and drive. This does not convert or run
 the original Windows executable.
 
+## Using GRID for Mac
+
+Keep your purchased Feral `GRID.app` in `/Applications` or `~/Applications`.
+A code-only DRIG can read it in place. The original 32-bit program does not
+need to run. The verified build is Feral 1.0, bundle ID
+`com.feralinteractive.grid.gr`, with executable SHA-256
+`e49717a8049e84efb8790ef4a7e61a5a49badf57c4fcd96e159bf3ad746ff224`.
+Other Mac builds need a separate check of their [parameter layout](SETTINGS.md#4-bp01-df01-and-cd01-from-the-users-gridexe).
+
+To check a copy without opening a game window, run:
+
+```sh
+/Applications/DRIG.app/Contents/MacOS/DRIG --check-game-copy "/Applications/GRID.app"
+/Applications/DRIG.app/Contents/MacOS/DRIG --game-root "/Applications/GRID.app" --list-tracks
+```
+
+If you have more than one edition, pass `--game-root "/Applications/GRID.app"`
+to select the Mac one for a launch, including in a private app with embedded
+Windows data. The engine also accepts the path in `[game] root` in `settings.ini`
+when the launcher does not supply an explicit game folder. Keep the bundle
+intact. DRIG reads assets from `Contents/Resources/Data` and physics parameters
+from `Contents/MacOS/GRID`. A detached copy of Data alone lacks those parameters.
+
 ## Prerequisites and build
 
 ### One-click rebuild from fresh main
@@ -16,6 +39,10 @@ clone, builds the native release and packages a new private portable DMG with
 the resources from `/Applications/DRIG.app/Contents/Resources/Grid` and the
 DRIG icon. It does not switch, reset or stash the current branch, install over
 a running game, publish a release, or alter the original game folder.
+
+To build from the Mac edition even when DRIG already contains Windows data,
+pass `--game-root "/Applications/GRID.app"`. The selected engine revision
+must support the Mac edition.
 
 Results appear in `local/macos-rebuilds/<time>-<revision>-<unique-id>/`:
 the DMG, SHA-256 sidecar, `build.json` provenance/status and `build.log`.
@@ -30,6 +57,7 @@ python3 -I tools/rebuild_macos.py
 python3 -I tools/rebuild_macos.py --code-only
 python3 -I tools/rebuild_macos.py --code-only --release-tag v0.1.1
 python3 -I tools/rebuild_macos.py --game-root "/absolute/path/to/Grid"
+python3 -I tools/rebuild_macos.py --game-root "/Applications/GRID.app"
 python3 -I tools/rebuild_macos.py --keep-cache
 ```
 
@@ -50,8 +78,9 @@ engine, project license and font license; `build.json` records the engine source
 
 The installed app is used when it contains the required GRID files. The script
 then falls back to `local/macos-portable/source/Grid.reference`,
-`local/macos-portable/source/Grid`, and the folder recorded in the legacy
-Application Support `game-root.txt`. Use `--game-root` to override that search. If your private
+`local/macos-portable/source/Grid`, the folder recorded in the legacy
+Application Support `game-root.txt`, `/Applications/GRID.app` and
+`~/Applications/GRID.app`. Use `--game-root` to override that search. If your private
 `DRIG.app` is in another location, pass its `Contents/Resources/Grid` folder.
 
 ### Manual build
@@ -93,16 +122,17 @@ Rebuild the bundle when its running instance has exited.
 The packaging helper includes `crates/grid-app/assets/macos/DRIG.icns` as the
 application icon when present; its generated source image is `DRIG.png` beside it.
 
-For a public code-only app, the first ordinary launch asks for the user's own
-Windows GRID 2008 installation folder. Its location is saved as `game-root.txt`
-in the user data directory. The launcher passes the selected folder to the player.
+The public code-only app reuses a saved selection. With GRID.app in Applications,
+it can start through engine discovery (Steam first). Otherwise choose **Mac app**
+for a Feral bundle or **Windows folder** for a PC installation. The launcher saves
+a manual selection in `game-root.txt` in the user data directory.
 Remove `game-root.txt` to select a different folder next time.
 Explicit command-line launches keep their arguments and do not open the picker.
 No original game files are copied into a code-only app.
 
 ## Private portable app and DMG
 
-To embed your purchased Windows GRID installation and create a compressed disk
+To embed your purchased Windows or Mac GRID installation and create a compressed disk
 image, use a fresh output directory under the repository's ignored `local/`:
 
 ```sh
@@ -112,10 +142,11 @@ python3 -I tools/build_macos.py \
   --dmg local/macos-private/GRID-macos.dmg
 ```
 
-`--no-build` can reuse a release binary you have just built. The complete game
-folder, including `grid.exe`, is copied into `Contents/Resources/Grid` using
-APFS copy-on-write clones. The original executable is read for parameter tables,
-not executed. Use an APFS workspace for this packaging path. Existing private
+`--no-build` can reuse a release binary you have just built. For Mac data use
+`--game-root "/Applications/GRID.app"`. The packager copies the Data directory
+and parameter image into `Contents/Resources/Grid`, preserving their relative
+paths and omitting the original frameworks and launcher. For Windows it copies
+the full game folder including `grid.exe`. Use an APFS workspace for this packaging path. Existing private
 bundles and DMGs are not overwritten; choose a fresh destination for a new build.
 
 The launcher discovers the embedded game relative to itself, so moving the app
@@ -157,23 +188,14 @@ This checks executable startup and argument parsing without opening a window.
 Compilation and this check do not verify Metal rendering, audio, gamepad input,
 physics parity, or performance. Real menu and race checks require the game data.
 
-## After copying the game
+## Using a Windows copy
 
-Copy the complete Windows Steam installation of GRID 2008, preserving its
-directory structure, including `grid.exe` (private parameter tables are read
-from it; it is not executed). Keep the files outside Git.
-
-For a first run, supply an absolute folder path:
+Keep the complete Steam or GOG installation including `grid.exe` outside Git.
+For a first run with a manually copied folder, supply its absolute path:
 
 ```sh
 target/release/grid-app --game-root "/absolute/path/to/Grid"
 ```
-
-The packaged app prompts for that folder on first launch. Its logs follow the
-`DRIG-data` and Application Support paths above.
-
-Until actual game files are available, a missing-installation error is expected;
-it is not evidence that a race or a graphics backend has been tested.
 
 ## Capturing a log of frame dips
 

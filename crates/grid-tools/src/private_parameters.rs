@@ -1,10 +1,11 @@
-//! BP01, DF01 and CD01 from the user's own purchased `grid.exe` (P5, P6). A
+//! BP01, DF01 and CD01 from the user's own purchased GRID executable (P5, P6). A
 //! port of `tools/extract_body_impact_parameters.py`,
 //! `tools/extract_deformation_parameters.py` and
 //! `tools/extract_contact_directions.py`. Each supported build has a pinned
 //! hash and known addresses. Read-only; no original code is executed.
 //! The result stays on the user's machine.
 
+mod feral;
 mod nrv2e;
 
 /// SHA-256 of the supported Steam `grid.exe`.
@@ -179,16 +180,19 @@ impl<'a> Pe<'a> {
 enum GameImage<'a> {
     Steam(Pe<'a>),
     Gog(Vec<u8>),
+    Feral(&'a [u8]),
 }
 
 impl<'a> GameImage<'a> {
     fn open(exe: &'a [u8]) -> Result<Self, String> {
         match hex(&sha256(exe)).as_str() {
+            feral::SHA256 => Ok(Self::Feral(exe)),
             STEAM_SHA256 => Ok(Self::Steam(Pe::parse(exe)?)),
             GOG_SHA256 => exe.get(GOG_STREAM)
                 .and_then(|stream| nrv2e::decode(stream, GOG_DECODED_SIZE))
                 .map(Self::Gog)
                 .ok_or_else(|| "could not decode the GOG GRID.exe data".into()),
+            _ if exe.starts_with(&[0xce, 0xfa, 0xed, 0xfe]) => Err("unsupported Mac GRID executable (SHA-256 mismatch). Use the verified Feral 1.0 build.".into()),
             _ => Err("unsupported grid.exe (SHA-256 mismatch); BP01/DF01/CD01 require a supported Steam or GOG build".into()),
         }
     }
@@ -196,6 +200,7 @@ impl<'a> GameImage<'a> {
     fn file_word(&self, address: u32) -> Result<[u8; 4], String> {
         match self {
             Self::Steam(pe) => pe.file_word(address),
+            Self::Feral(data) => feral::word(data, address),
             Self::Gog(data) => Ok(Self::gog_data(data, address, 4)?.try_into().unwrap()),
         }
     }
@@ -203,6 +208,7 @@ impl<'a> GameImage<'a> {
     fn mapped(&self, address: u32, count: usize) -> Result<Vec<u8>, String> {
         match self {
             Self::Steam(pe) => pe.mapped(address, count),
+            Self::Feral(data) => feral::mapped(data, address, count),
             Self::Gog(data) => Ok(Self::gog_data(data, address, count)?.to_vec()),
         }
     }
@@ -275,11 +281,14 @@ pub fn contact_directions(exe: &[u8]) -> Result<Vec<u8>, String> {
     let pe = GameImage::open(exe)?;
     let mut out = b"CD01".to_vec();
     out.extend(44u32.to_le_bytes());
-    for lanes in CD01_SOURCES {
+    for (index, lanes) in CD01_SOURCES.iter().enumerate() {
         let mut v = [0f32; 3];
-        for (value, address) in v.iter_mut().zip(lanes) {
+        for (axis, (value, &address)) in v.iter_mut().zip(lanes).enumerate() {
             if address != 0 {
-                let word = pe.file_word(address)?;
+                let word = match &pe {
+                    GameImage::Feral(data) if index >= 3 => feral::direction(data, index, axis)?,
+                    _ => pe.file_word(address)?,
+                };
                 out.extend(word);
                 *value = f32::from_le_bytes(word);
             } else {
@@ -355,6 +364,26 @@ mod tests {
         assert_eq!(pe.mapped(0x401080, 4).unwrap(), [0; 4]);
         assert!(pe.mapped(0x4010fe, 4).is_err());
         assert!(GameImage::open(&raw).is_err());
+    }
+
+    #[test]
+    fn feral_parameters_match_the_verified_pc_tables() {
+        let Some(app) = std::env::var_os("GRID_MAC_APP") else {
+            eprintln!("skipped: set GRID_MAC_APP to a purchased Feral GRID.app 1.0");
+            return;
+        };
+        let app = std::path::PathBuf::from(app);
+        crate::install::validate_desktop_copy(&app).unwrap();
+        let data = crate::install::data_root(&app);
+        let exe = std::fs::read(crate::install::parameter_image(&data)).unwrap();
+        assert_eq!(hex(&sha256(&exe)), feral::SHA256);
+        for (result, expected) in [
+            (body_impact(&exe), "493380e174053568b81e90917fe8f55c0b2f43ee6c9a7715614f20b8c271946d"),
+            (deformation(&exe), "5d48e35d630315b50a7e07450501e6e90d43311a8552bc98367c3e69f9c93292"),
+            (contact_directions(&exe), "ea8d8bff5270d5b75410f822c3e784a66399b7aae4e39365f8f54747639179c7"),
+        ] {
+            assert_eq!(hex(&sha256(&result.unwrap())), expected);
+        }
     }
 
     /// The Rust readers give the bytes the Python tools wrote (local/*.bin).

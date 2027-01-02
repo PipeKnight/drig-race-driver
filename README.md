@@ -64,7 +64,7 @@ Get the [latest release](https://github.com/PipeKnight/drig-race-driver/releases
 | macOS | the DMG, added to the release by the Mac build |
 | Android | `DRIG-vX-android-arm64.apk`: experimental arm64 build for Android 12 or newer, signed with the DRIG release key; see [Android](https://github.com/PipeKnight/drig-race-driver#android) |
 
-No game data is included. On desktop you need your own installed Steam or GOG copy of Race Driver: GRID (2008) for PC. DRIG checks your Steam libraries first and can also find a registered GOG installation on Windows. To choose GOG when both editions are installed, or to use a manually copied game folder, start DRIG with `--game-root "D:\Games\GRID"` (using your actual path), or set `root` under `[game]` in `DRIG-data/settings.ini`. `--help` lists every player option, and `--career` starts the career.
+No game data is included. Use your own Steam or GOG copy of Race Driver: GRID (2008) for PC, or [Feral GRID 1.0 for Mac](docs/MACOS.md#using-grid-for-mac). DRIG checks your Steam libraries first and can also find a registered GOG installation on Windows. To choose GOG when both editions are installed, or to use a manually copied game folder, start DRIG with `--game-root "D:\Games\GRID"` (using your actual path), or set `root` under `[game]` in `DRIG-data/settings.ini`. `--help` lists every player option, and `--career` starts the career.
 
 Put the program in a folder you can write to. DRIG keeps your settings, records, replays and the log in a `DRIG-data` folder next to it. To update, replace the program file; `DRIG-data` stays.
 
@@ -178,7 +178,7 @@ I ran each combination twice on 25 December 2026 with a MacBook Pro (Apple M4, 1
 
 ## What you need
 
-- A legally purchased Steam or GOG copy of **Race Driver: GRID** (2008) for PC.
+- A legally purchased copy of **Race Driver: GRID** (2008) for PC (Steam or GOG) or Mac (Feral 1.0).
 - One of:
   - Windows 10 or 11 with a reasonably modern GPU;
   - Linux on x86_64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, SteamOS 3 or newer) and a working Vulkan driver. So far it was tested only in WSLg on Windows 11, not on native Linux hardware;
@@ -249,8 +249,9 @@ The Android build is experimental. It runs the same program on arm64 phones (And
 ### macOS
 
 Native build and local `.app` packaging: `python3 -I tools/build_macos.py`.
-Compilation needs no original game files; playing requires your own Windows GRID
-2008 installation. See [docs/MACOS.md](docs/MACOS.md) for setup and validation limits.
+I tested the original Mac edition with Feral GRID 1.0. Keep `GRID.app` in
+`/Applications` or pass `--game-root "/path/to/GRID.app"`. Windows game folders
+are also supported. See [docs/MACOS.md](docs/MACOS.md) for setup and validation limits.
 
 ## Reporting bugs and testing
 
