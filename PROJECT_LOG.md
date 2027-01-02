@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2222](log/F2222.md) | 2027-01-02 | Subtitle text may be in the repository, all languages later |
 | [F2221](log/F2221.md) | 2027-01-02 | Subtitles for the spoken lines: the owner's wish recorded |
 | [F2220](log/F2220.md) | 2027-01-02 | More finished session records moved to the HSE cloud |
 | [F2219](log/F2219.md) | 2027-01-02 | Phone render thread: command counters, the Android transparent split and Le Mans fragment counts |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2165](log/F2165.md) | 2027-01-01 | Seven more parts of the loop for hanging starts, none hung |
 | [F2164](log/F2164.md) | 2027-01-01 | Ground cover takes the original's light by day |
 | [F2163](log/F2163.md) | 2027-01-01 | Phone render thread: where the Mali-G68's render thread goes; a per-frame mesh uniform cache is slower |
-| [F2162](log/F2162.md) | 2027-01-01 | Two scripted runs of one race line up the same cars |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 
