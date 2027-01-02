@@ -201,6 +201,62 @@ fn the_terminal_damage_replay_pauses_at_its_end_and_falls_silent() {
     assert_eq!(level, 0.);
 }
 
+/// A race of one car goes on under the wreck menu. However long the player stays there, and
+/// each time anew, the slow crash shows the same seconds, also once the crash has left the
+/// memory for the spool file. The ordinary crash replay and a whole race keep their windows.
+#[test]
+fn the_slow_crash_does_not_grow_with_the_time_in_the_wreck_menu() {
+    let (wreck, shown) = (seconds(800), seconds(1050));
+    let views = crate::camera::Views::fallback();
+    let dir = std::env::temp_dir().join(format!("grid-slow-crash-test-{}", std::process::id()));
+    let recorded = |frames, spool: bool| {
+        let path = spool.then(|| dir.join(format!("spool-{frames}.bin")));
+        Replay::new(file::tests::race(frames, path, 300_000), None)
+    };
+    let show = |r: &mut Replay| {
+        r.request_crash_slow(Some(wreck), Some(shown));
+        let (kind, origin) = r.request.take().unwrap();
+        assert!(r.start(kind, origin, false, &views));
+        let p = r.session.take().unwrap().player;
+        let first = r.stream.at_or_before((p.time / f64::from(DELTA)) as u64).unwrap();
+        assert!(r.stream.read(first).is_some(), "the crash can be read");
+        (p.start, p.time, p.crash_end)
+    };
+    // The menu opened this moment, 12 s later, and after two minutes.
+    for frames in [526, 900, 4200] {
+        let mut r = recorded(frames, true);
+        let left_memory = r.stream.tick(r.stream.memory_start()) > 800;
+        assert_eq!(left_memory, frames == 4200, "{frames}: {}", r.stream.tick(r.stream.memory_start()));
+        for round in 0..2 {
+            let (start, from, end) = show(&mut r);
+            assert!((start - (wreck - INSTANT_REWIND)).abs() < 1e-9, "{frames} {round}: {start}");
+            assert!((from - (wreck - 0.6)).abs() < 1e-9, "{frames} {round}: {from}");
+            assert!((end.unwrap() - shown).abs() < 1e-9, "{frames} {round}: {end:?}");
+        }
+        // The crash replay of the menu and the whole race are as they were.
+        let (oldest, end) = r.window(Kind::Instant).unwrap();
+        r.request_terminal(Some(wreck));
+        let (kind, origin) = r.request.take().unwrap();
+        assert!(r.start(kind, origin, false, &views));
+        let p = r.session.take().unwrap().player;
+        assert_eq!((p.start, p.end, p.loops, p.crash_end), (terminal_start(oldest, end, wreck), end, false, None));
+        assert!(r.start(Kind::Full, Origin::Results, false, &views));
+        let p = r.session.take().unwrap().player;
+        assert_eq!((p.start, p.time, p.end, p.loops, p.crash_end), (0., 0., end, true, None));
+    }
+    // Without the file the crash is gone: the ordinary crash replay, as before.
+    let mut r = recorded(4200, false);
+    let (oldest, _) = r.window(Kind::Instant).unwrap();
+    assert!(oldest > wreck);
+    r.request_crash_slow(Some(wreck), Some(shown));
+    let (kind, origin) = r.request.take().unwrap();
+    assert!(r.start(kind, origin, false, &views));
+    let p = &r.session.as_ref().unwrap().player;
+    assert_eq!((p.start, p.crash_end, p.loops), (oldest, None, false));
+    drop(r);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The race harness plus the recorder after each tick and the replay
 /// controls before the menus; real time advances 1/60 s per frame.
 pub(crate) fn with_replay(mut app: App, route: &str) -> App {
@@ -1043,6 +1099,70 @@ fn a_real_wreck_plays_the_crash_replay_by_itself() {
         assert_eq!(app.world().resource::<PostRace>().stage, Stage::Wreck);
         assert_eq!(digest(&app), before);
         eprintln!("crash replay: hits={hits} wreck_tick={wreck} frames_to_replay={frames}");
+    });
+}
+
+/// Slow Motion from the wreck menu after a real run of one car, which goes on under the menu:
+/// chosen at once and after half a minute, and watched twice, the show ends where the wreck
+/// screen opened. The ordinary crash replay still holds all that was recorded.
+#[test]
+#[ignore = "requires GRID_GAME_ROOT and private GRID_CONTACT_DIRECTIONS / GRID_BODY_EVENT_PARAMETERS / GRID_DEFORMATION_PARAMETERS"]
+fn slow_motion_after_a_real_wreck_ends_where_the_menu_opened() {
+    use crate::post_race::{Pill, Stage};
+    big_stack(|| {
+        let mut app = with_replay(race_app_with(DONINGTON, &["lac"], 2, false), DONINGTON);
+        app.world_mut().resource_mut::<Driving>().opponents = None;
+        app.world_mut().resource_mut::<crate::time_trial::Trial>().race = false;
+        app.world_mut().resource_mut::<PostRace>().extras = true;
+        keys(&mut app).press(KeyCode::KeyW);
+        run_to(&mut app, 700, frame);
+        app.world_mut().resource_mut::<Driving>().runtime.state.car.owner.vehicle[0xd234 / 4] = 3;
+        let mut frames = 0;
+        while replay(&app).session.is_none() {
+            assert!(frames < 1200, "no crash replay {frames} frames after the wreck");
+            frame(&mut app);
+            frames += 1;
+        }
+        let post = app.world().resource::<PostRace>();
+        let [wreck, shown] = [post.wreck_tick, post.wreck_shown].map(|t| seconds(t.unwrap()));
+        assert!(shown > wreck + 1., "the car rolls out first: {wreck} {shown}");
+        tap(&mut app, KeyCode::Escape);
+        let mut ends = Vec::new();
+        for wait in [0, 0, 1800] {
+            assert!(replay(&app).session.is_none());
+            assert_eq!(app.world().resource::<PostRace>().stage, Stage::Wreck);
+            let opened = ticks(&app);
+            for _ in 0..wait {
+                frame(&mut app);
+            }
+            assert!(wait == 0 || ticks(&app) > opened + 1000, "the race of one car goes on");
+            app.world_mut().resource_mut::<PostRace>().choose(Pill::CrashSlow);
+            tap(&mut app, KeyCode::Enter);
+            for _ in 0..240 {
+                frame(&mut app);
+                if replay(&app).session.is_some() {
+                    break;
+                }
+            }
+            let r = replay(&app);
+            let p = &r.session.as_ref().expect("the show").player;
+            assert!(r.crash_slow() && p.time < wreck, "it begins before the crash: {} {wreck}", p.time);
+            assert!((p.crash_end.unwrap() - shown).abs() <= seconds(3), "{:?} {shown}", p.crash_end);
+            ends.push(p.end);
+            tap(&mut app, KeyCode::Escape);
+        }
+        assert!(ends[2] > ends[0] + 15., "the recording goes on: {ends:?}");
+        app.world_mut().resource_mut::<PostRace>().choose(Pill::Replay);
+        tap(&mut app, KeyCode::Enter);
+        for _ in 0..240 {
+            frame(&mut app);
+            if replay(&app).session.is_some() {
+                break;
+            }
+        }
+        let p = &replay(&app).session.as_ref().expect("the crash replay").player;
+        assert!(p.crash_end.is_none() && p.end >= ends[2], "{} {ends:?}", p.end);
+        eprintln!("slow crash: wreck={wreck:.3} shown={shown:.3} ends={ends:?}");
     });
 }
 

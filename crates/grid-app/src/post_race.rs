@@ -614,7 +614,7 @@ pub struct PostRace {
     /// (`post_touge_round_decision_maker`, link `midnight` [D]).
     pub(crate) midnight: bool,
     /// `[game] extra_content` is on.
-    extras: bool,
+    pub(crate) extras: bool,
     /// Continue pressed during the results scene, for [`drift_scene`].
     scene_continue: bool,
     /// A Drift GP, on a Race Day or in the career: its scoreboard is the last page
@@ -641,6 +641,8 @@ pub struct PostRace {
     /// The simulation tick of the terminal damage (the original stores the
     /// crash time in P+0xA18 from 0x59D870), the terminal replay's anchor.
     pub wreck_tick: Option<u64>,
+    /// The tick at which the wreck screen opened; a race of one car goes on under it.
+    pub wreck_shown: Option<u64>,
     crash: Crash,
     /// Seconds since the wrecked car came to rest (or the rest wait gave up).
     wreck_rest: Option<f32>,
@@ -693,6 +695,7 @@ impl PostRace {
             answer: 1,
             wreck_timer: 0.,
             wreck_tick: None,
+            wreck_shown: None,
             crash: Crash::default(),
             wreck_rest: None,
             crash_replay: false,
@@ -1391,7 +1394,7 @@ pub fn update(
         post.on_retire();
     }
     if !wrecked {
-        post.wreck_tick = None;
+        (post.wreck_tick, post.wreck_shown) = (None, None);
     } else if post.wreck_tick.is_none() {
         post.wreck_tick = Some(driving.runtime.ticks);
         post.crash = Crash::read(&driving.runtime.state.car.owner.vehicle);
@@ -1400,6 +1403,7 @@ pub fn update(
     let rest = at_rest(driving.runtime.velocity(), driving.runtime.angular_velocity());
     post.on_wreck(wrecked, rest, if driving.paused { 0. } else { dt });
     if before != post.stage {
+        post.wreck_shown = Some(driving.runtime.ticks);
         log_line!(
             "drive_post_race version=1 segment={} tick={} stage=wreck",
             driving.segment,
@@ -1641,7 +1645,8 @@ pub fn update(
         }
         Command::CrashSlowReplay => {
             if let Some(replay) = replay.as_mut() {
-                replay.request_crash_slow(post.wreck_tick.map(crate::replay::seconds));
+                let [wreck, shown] = [post.wreck_tick, post.wreck_shown].map(|t| t.map(crate::replay::seconds));
+                replay.request_crash_slow(wreck, shown);
             }
         }
         Command::TerminalReplay => {

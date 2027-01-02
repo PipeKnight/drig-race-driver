@@ -190,7 +190,10 @@ From `flow.bin` and `states.bin` [D]:
   - TerminalFX_02 has the values of FlashbackFX_01 (FLASHBACK.md §2.5) [O].
   - Port: Slow Motion, the last button of the wreck menu (row 835), only with `[game] extra_content` on. `player::Player::crash`
     plays from 0.6 s before the crash at a tenth of the speed, the last second at full speed, and
-    repeats. Any playback control pauses it and gives the ordinary crash replay with its whole window;
+    repeats. Its end is the moment when the wreck screen opened (`Player::until`): the original's rewind counts
+    back from now, right after the wait at the wreck, while the port has the menu in between, and a race of one
+    car is recorded on under it. After about two minutes there the crash is read from the spool file. In a race with opponents the
+    port stops at the tick of the wreck, so nothing after the hit is recorded (row 1081). Any playback control pauses it and gives the ordinary crash replay with its whole window;
     a change of camera does not (AUTHORED). `flashback::wreck_grade` draws the effect.
 
 ### 2.6 Replay cameras

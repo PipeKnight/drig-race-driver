@@ -352,8 +352,9 @@ pub struct Replay {
     terminal_request: Option<Option<f64>>,
     /// The screen is fading to black for `request`; whether the race was paused before.
     covered: Option<bool>,
-    /// That session plays the crash in slow motion ([`player::Player::crash`]).
-    crash_slow_request: bool,
+    /// That session plays the crash in slow motion ([`player::Player::crash`]), up to the time
+    /// when the wreck screen opened.
+    crash_slow_request: Option<Option<f64>>,
     /// The recording is a saved race: nothing is recorded, and [`Self::left`]
     /// asks to leave once its replay ended.
     saved: bool,
@@ -417,7 +418,7 @@ impl Replay {
             flash_camera: None,
             terminal_request: None,
             covered: None,
-            crash_slow_request: false,
+            crash_slow_request: None,
             saved: false,
             left: false,
             played: None,
@@ -599,7 +600,7 @@ impl Replay {
     pub fn request(&mut self, kind: Kind, origin: Origin) {
         self.request = Some((kind, origin));
         self.terminal_request = None;
-        self.crash_slow_request = false;
+        self.crash_slow_request = None;
     }
 
     /// The wreck screen's Replay: the terminal-damage replay of the
@@ -613,14 +614,15 @@ impl Replay {
     pub fn request_terminal(&mut self, wreck: Option<f64>) {
         self.request = Some((Kind::Instant, Origin::Results));
         self.terminal_request = Some(wreck);
-        self.crash_slow_request = false;
+        self.crash_slow_request = None;
     }
 
     /// The wreck screen's Slow Motion, an extra: the same replay, begun with
-    /// the crash in slow motion ([`player::Player::crash`]).
-    pub fn request_crash_slow(&mut self, wreck: Option<f64>) {
+    /// the crash in slow motion ([`player::Player::crash`]); the wreck screen
+    /// opened at `shown`.
+    pub fn request_crash_slow(&mut self, wreck: Option<f64>, shown: Option<f64>) {
         self.request_terminal(wreck);
-        self.crash_slow_request = true;
+        self.crash_slow_request = Some(shown);
     }
 
     /// A replay is on the screen.
@@ -631,7 +633,7 @@ impl Replay {
     /// The final crash plays in slow motion, with the picture effect of
     /// `StateTerminalDamageReplay`.
     pub(crate) fn crash_slow(&self) -> bool {
-        self.session.as_ref().is_some_and(|s| s.player.crash_slow_until.is_some())
+        self.session.as_ref().is_some_and(|s| s.player.crash_end.is_some())
     }
 
     fn clear(&mut self) {
@@ -1120,12 +1122,16 @@ impl Replay {
     pub fn start(&mut self, kind: Kind, origin: Origin, paused: bool, views: &crate::camera::Views) -> bool {
         let terminal_request = self.terminal_request.take();
         let terminal = terminal_request.is_some();
-        let crash_slow = std::mem::take(&mut self.crash_slow_request);
+        let crash_slow = self.crash_slow_request.take();
         let Some((mut start, end)) = self.window(kind) else {
             return false;
         };
         let from = match (kind, terminal_request) {
             (Kind::Instant, Some(Some(wreck))) => {
+                // After two minutes in the wreck menu only the spooled part still holds the crash.
+                if crash_slow.is_some() {
+                    start = seconds(self.stream.tick(self.stream.frames().start));
+                }
                 // The terminal window: rewind stops at its START.
                 start = terminal_start(start, end, wreck);
                 start
@@ -1133,8 +1139,8 @@ impl Replay {
             (Kind::Instant, _) => end - INSTANT_REWIND,
             (Kind::Full, _) => start,
         };
-        let player = match terminal_request {
-            Some(Some(wreck)) if crash_slow => player::Player::crash(start, end, wreck),
+        let player = match (terminal_request, crash_slow) {
+            (Some(Some(wreck)), Some(shown)) if start < wreck => player::Player::crash(start, end, wreck).until(shown),
             _ => player::Player { loops: !terminal, ..player::Player::new(start, end, from) },
         };
         let mut cameras = Vec::new();
@@ -1535,7 +1541,7 @@ pub fn control(
         if crate::settings::diagnostics().replay_terminal {
             let wreck = post.as_ref().and_then(|p| p.wreck_tick).map(seconds);
             if crate::settings::diagnostics().replay_slow {
-                replay.request_crash_slow(wreck);
+                replay.request_crash_slow(wreck, post.as_ref().and_then(|p| p.wreck_shown).map(seconds));
             } else {
                 replay.request_terminal(wreck);
             }
@@ -1572,7 +1578,7 @@ pub fn control(
             if covered.is_some() {
                 s.open();
             }
-            s.player.slow = crate::settings::diagnostics().replay_slow && s.player.crash_slow_until.is_none();
+            s.player.slow = crate::settings::diagnostics().replay_slow && s.player.crash_end.is_none();
             if kind == Kind::Full && matches!(origin, Origin::Results | Origin::Saved)
                 && let Some(fade) = fade.as_mut()
                 // By itself after the statistics, or chosen on a board, which has darkened.

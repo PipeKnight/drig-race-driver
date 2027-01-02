@@ -99,9 +99,9 @@ pub struct Player {
     pub shuttle: f32,
     /// Slow motion: play and its shuttle run at a tenth.
     pub slow: bool,
-    /// The final crash's own slow motion ([`Player::crash`]): up to this time
-    /// play has a shuttle of a tenth; `slow` stays off.
-    pub crash_slow_until: Option<f64>,
+    /// The final crash's own slow motion ([`Player::crash`]): it ends and repeats here, a
+    /// second before which play has a shuttle of a tenth; `slow` stays off.
+    pub crash_end: Option<f64>,
 }
 
 impl Player {
@@ -116,7 +116,7 @@ impl Player {
             mode: Mode::Play,
             shuttle: 1.,
             slow: false,
-            crash_slow_until: None,
+            crash_end: None,
         }
     }
 
@@ -128,7 +128,19 @@ impl Player {
     /// [D]: the wait at the wreck, 2 s for the two picture transitions, and
     /// that lead). At the end the state takes a `loop` link.
     pub fn crash(start: f64, end: f64, wreck: f64) -> Self {
-        Self { crash_slow_until: Some(end - CRASH_FULL_SPEED), ..Self::new(start, end, wreck - CRASH_LEAD) }
+        Self { crash_end: Some(end), ..Self::new(start, end, wreck - CRASH_LEAD) }
+    }
+
+    /// Ends [`Player::crash`] where the wreck screen opened. The original's
+    /// rewind counts back from now, so its state belongs at the end of the
+    /// wait, and the full speed is the second after the car came to rest. The
+    /// port has the wreck menu in between, under which a race of one car goes
+    /// on.
+    pub fn until(mut self, shown: Option<f64>) -> Self {
+        if let (Some(end), Some(shown)) = (&mut self.crash_end, shown) {
+            *end = shown.clamp(self.time, self.end);
+        }
+        self
     }
 
     /// A window without a `loop` link paused at its END (nothing plays on).
@@ -158,10 +170,10 @@ impl Player {
     /// Lap markers (seconds): Next Lap jumps to the first after now,
     /// Previous Lap to the last more than a second before now (AUTHORED).
     pub fn step(&mut self, mut input: Input, dt: f64, laps: &[f64]) -> Option<Event> {
-        if self.crash_slow_until.is_some() && input.touched() {
+        if self.crash_end.is_some() && input.touched() {
             // The `interact` link (0x57F630 [D]): the ordinary crash replay
             // takes over, paused here, with its whole window.
-            self.crash_slow_until = None;
+            self.crash_end = None;
             self.loops = false;
             self.mode = Mode::Pause;
             input.pause = false;
@@ -194,7 +206,7 @@ impl Player {
                 };
             }
             (Mode::Play, false) => {
-                let crash = self.crash_slow_until.is_some_and(|t| self.time < t);
+                let crash = self.crash_end.is_some_and(|t| self.time < t - CRASH_FULL_SPEED);
                 self.shuttle = if crash { CRASH_SHUTTLE } else { 1. };
             }
             (Mode::Pause, true) | (Mode::Scrub, true) => {
@@ -221,7 +233,7 @@ impl Player {
         }
         let rate = self.rate();
         let next = self.time + rate * dt;
-        if next >= self.end && self.mode == Mode::Play && rate > 0. {
+        if next >= self.crash_end.unwrap_or(self.end) && self.mode == Mode::Play && rate > 0. {
             if !self.loops {
                 self.time = self.end;
                 self.mode = Mode::Pause;
@@ -286,6 +298,42 @@ mod tests {
         assert_eq!(p.time, 0.);
     }
 
+    /// The race of one car goes on under the wreck menu: the show does not grow with the time
+    /// spent there, and the player's controls still give the whole recording.
+    #[test]
+    fn the_show_ends_where_the_wreck_screen_opened() {
+        let rounds = |end: f64| {
+            let mut p = Player::crash(10., end, 20.).until(Some(23.));
+            let (mut times, mut slow) = (Vec::new(), 0);
+            for frame in 0..60 * 60u32 {
+                slow += usize::from(times.is_empty() && p.rate() < 1.);
+                if p.step(Input::default(), 1. / 60., &[]) == Some(Event::Loop) {
+                    assert!((p.time - 19.4).abs() < 1e-9);
+                    times.push(frame);
+                }
+            }
+            (times, slow)
+        };
+        // Opened at once, a while later, and much later: 26 s slowly and one at full speed.
+        let at_once = rounds(23.);
+        assert_eq!(at_once.0.len(), 2, "it repeats: {at_once:?}");
+        assert!((60 * 27 - 3..=60 * 27 + 3).contains(&at_once.0[0]), "{at_once:?}");
+        assert!((60 * 26 - 3..=60 * 26 + 3).contains(&at_once.1), "{at_once:?}");
+        for end in [22.98, 28., 500.] {
+            let later = rounds(end);
+            assert!(later.0.iter().zip(&at_once.0).all(|(a, b)| a.abs_diff(*b) <= 24), "{end}: {later:?}");
+        }
+        let mut p = Player::crash(10., 60., 20.).until(Some(23.));
+        p.step(Input { pause: true, ..Default::default() }, 1., &[]);
+        assert_eq!((p.crash_end, p.start, p.end, p.loops), (None, 10., 60., false));
+        p.step(Input { pause: true, ..Default::default() }, 0., &[]);
+        for _ in 0..50 {
+            p.step(Input::default(), 1., &[]);
+        }
+        assert!(p.at_end() && p.time == 60.);
+        assert_eq!(Player::crash(10., 20., 20.).until(Some(25.)).crash_end, Some(20.), "not past the recording");
+    }
+
     #[test]
     fn the_final_crash_plays_slowly_until_the_player_takes_the_controls() {
         // Crash at 20 s, the car at rest and the wait over at 23 s.
@@ -304,7 +352,7 @@ mod tests {
         assert_eq!(p.shuttle, 0.1);
         // Pause stops it; play then runs at full speed to the end, once.
         p.step(Input { pause: true, ..Default::default() }, 1., &[]);
-        assert_eq!((p.mode, p.crash_slow_until), (Mode::Pause, None));
+        assert_eq!((p.mode, p.crash_end), (Mode::Pause, None));
         p.step(Input { pause: true, ..Default::default() }, 1., &[]);
         assert_eq!(p.rate(), 1.);
         assert_eq!(p.step(Input::default(), 10., &[]), Some(Event::End));
