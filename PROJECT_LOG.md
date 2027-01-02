@@ -205,6 +205,7 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2219](log/F2219.md) | 2027-01-02 | Phone render thread: command counters, the Android transparent split and Le Mans fragment counts |
 | [F2218](log/F2218.md) | 2027-01-02 | The push gate knows the launcher manifest |
 | [F2217](log/F2217.md) | 2027-01-02 | The sky test failed on a missing folder, it is not unstable |
 | [F2216](log/F2216.md) | 2027-01-02 | Cars cast shadows from street lamps and headlights at night, softer with the distance |
@@ -264,7 +265,6 @@ event 13 rerun (Q10); the HUD stats slide-in, row 162 (Q16).
 | [F2162](log/F2162.md) | 2027-01-01 | Two scripted runs of one race line up the same cars |
 | [F2161](log/F2161.md) | 2027-01-01 | Interface text keeps the shape of the game's letters |
 | [F2160](log/F2160.md) | 2026-12-31 | Row 985: placed ornaments are built without the lighting code their light never uses, 0.5 to 1.3 ms less GPU time on the phone; Adreno phones draw directly |
-| [F2159](log/F2159.md) | 2027-01-01 | Tracks of GRID Autosport and GRID 2: what the files share and what the engine lacks |
 
 Older entries: [log/INDEX.md](log/INDEX.md).
 

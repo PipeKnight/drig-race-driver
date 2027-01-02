@@ -8,6 +8,7 @@ details are in the entry files: `grep -rn "F512 " log/` lands in log/F0512.md.
 
 | Entry | Date | Title |
 |---|---|---|
+| [F2219](F2219.md) | 2027-01-02 | Phone render thread: command counters, the Android transparent split and Le Mans fragment counts |
 | [F2218](F2218.md) | 2027-01-02 | The push gate knows the launcher manifest |
 | [F2217](F2217.md) | 2027-01-02 | The sky test failed on a missing folder, it is not unstable |
 | [F2216](F2216.md) | 2027-01-02 | Cars cast shadows from street lamps and headlights at night, softer with the distance |
